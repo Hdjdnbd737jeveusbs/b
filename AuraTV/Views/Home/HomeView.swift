@@ -748,93 +748,31 @@ struct AddonCustomMetaDetailView: View {
         meta?.description ?? item.description ?? ""
     }
 
+    private var metadataLineText: String {
+        let yearOrRelease = meta?.releaseInfo ?? item.releaseInfo ?? item.year
+        let runtimeText = meta?.runtime
+        let genresArray = meta?.genres ?? item.genres
+        let genresText = genresArray?.prefix(3).joined(separator: ", ")
+        let rawParts: [String?] = [yearOrRelease, runtimeText, genresText, metaSourceName]
+        let cleanParts: [String] = rawParts.compactMap { part in
+            guard let part, !part.isEmpty else { return nil }
+            return part
+        }
+        return cleanParts.joined(separator: " · ")
+    }
+
+    private var isStreamErrorPresented: Binding<Bool> {
+        Binding(
+            get: { streamError != nil },
+            set: { if !$0 { streamError = nil } }
+        )
+    }
+
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             Color.black.ignoresSafeArea()
-
-            if let backdropStr = effectiveBackdrop,
-               let backdropURL = URL(string: backdropStr) {
-                AuraCachedImage(url: backdropURL, targetSize: CGSize(width: 1920, height: 1080)) { image in
-                    image
-                        .resizable()
-                        .scaledToFill()
-                        .ignoresSafeArea()
-                } placeholder: {
-                    AppPalette.charcoalDeep.ignoresSafeArea()
-                }
-                .overlay(
-                    LinearGradient(
-                        colors: [Color.black.opacity(0.92), Color.black.opacity(0.55), Color.black.opacity(0.25)],
-                        startPoint: .bottomLeading,
-                        endPoint: .topTrailing
-                    )
-                    .ignoresSafeArea()
-                )
-            }
-
-            VStack(alignment: .leading, spacing: 22) {
-                Spacer()
-
-                Text(displayTitle)
-                    .font(.system(size: 56, weight: .bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-
-                let metadataParts = [
-                    meta?.releaseInfo ?? item.releaseInfo ?? item.year,
-                    meta?.runtime,
-                    (meta?.genres ?? item.genres)?.prefix(3).joined(separator: ", "),
-                    metaSourceName
-                ].compactMap { $0?.isEmpty == false ? $0 : nil }
-
-                if !metadataParts.isEmpty {
-                    Text(metadataParts.joined(separator: " · "))
-                        .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(AppPalette.textSecondary)
-                }
-
-                if !effectiveOverview.isEmpty {
-                    Text(effectiveOverview)
-                        .font(.system(size: 24))
-                        .foregroundStyle(.white.opacity(0.86))
-                        .lineLimit(4)
-                        .frame(maxWidth: 860, alignment: .leading)
-                }
-
-                HStack(spacing: 18) {
-                    Button {
-                        fetchStreams(forcePicker: false)
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "play.fill")
-                            Text(isLoadingStreams ? "Loading Streams..." : "Play")
-                        }
-                        .font(.system(size: 26, weight: .semibold))
-                        .foregroundStyle(playFocused ? AppPalette.focusedInk : .white)
-                        .padding(.horizontal, 36)
-                        .frame(height: 70)
-                        .background(playFocused ? AppPalette.focusedFill : AppPalette.charcoalElevated, in: Capsule())
-                    }
-                    .buttonStyle(AuraButtonStyle())
-                    .focusEffectDisabled()
-                    .focused($playFocused)
-
-                    Button {
-                        fetchStreams(forcePicker: true)
-                    } label: {
-                        Text("Streams")
-                            .font(.system(size: 24, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 30)
-                            .frame(height: 70)
-                            .background(AppPalette.charcoal, in: Capsule())
-                    }
-                    .buttonStyle(AuraButtonStyle())
-                    .focusEffectDisabled()
-                }
-            }
-            .padding(.horizontal, 80)
-            .padding(.bottom, 84)
+            backdropLayer
+            heroContentLayer
         }
         .onExitCommand {
             if !showPlayer && !showStreamPicker {
@@ -850,33 +788,123 @@ struct AddonCustomMetaDetailView: View {
             }
         }
         .sheet(isPresented: $showStreamPicker) {
-            StreamPickerSheet(
-                title: displayTitle,
-                streams: availableStreams,
-                selectedStream: selectedStream,
-                preferredQuality: settingsList.first?.preferredQuality ?? "4K",
-                isLoadingMore: isLoadingMoreStreams,
-                onSelect: { stream in
-                    isLoadingMoreStreams = false
-                    selectedStream = stream
-                    if let urlString = stream.url, let url = URL(string: urlString) {
-                        launchPlayer(url: url, stream: stream)
-                    }
-                },
-                onDismiss: {
-                    isLoadingStreams = false
-                    isLoadingMoreStreams = false
-                    showStreamPicker = false
-                }
-            )
+            streamPickerSheetContent
         }
         .fullScreenCover(isPresented: $showPlayer) {
             PlayerView(viewModel: playerViewModel)
         }
-        .alert("Streams", isPresented: Binding(get: { streamError != nil }, set: { if !$0 { streamError = nil } })) {
+        .alert("Streams", isPresented: isStreamErrorPresented) {
             Button("OK", role: .cancel) { streamError = nil }
         } message: {
             Text(streamError ?? "")
+        }
+    }
+
+    private var streamPickerSheetContent: some View {
+        StreamPickerSheet(
+            title: displayTitle,
+            streams: availableStreams,
+            selectedStream: selectedStream,
+            preferredQuality: settingsList.first?.preferredQuality ?? "4K",
+            isLoadingMore: isLoadingMoreStreams,
+            onSelect: { stream in
+                isLoadingMoreStreams = false
+                selectedStream = stream
+                if let urlString = stream.url, let url = URL(string: urlString) {
+                    launchPlayer(url: url, stream: stream)
+                }
+            },
+            onDismiss: {
+                isLoadingStreams = false
+                isLoadingMoreStreams = false
+                showStreamPicker = false
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var backdropLayer: some View {
+        if let backdropStr = effectiveBackdrop,
+           let backdropURL = URL(string: backdropStr) {
+            AuraCachedImage(url: backdropURL, targetSize: CGSize(width: 1920, height: 1080)) { image in
+                image
+                    .resizable()
+                    .scaledToFill()
+                    .ignoresSafeArea()
+            } placeholder: {
+                AppPalette.charcoalDeep.ignoresSafeArea()
+            }
+            .overlay(
+                LinearGradient(
+                    colors: [Color.black.opacity(0.92), Color.black.opacity(0.55), Color.black.opacity(0.25)],
+                    startPoint: .bottomLeading,
+                    endPoint: .topTrailing
+                )
+                .ignoresSafeArea()
+            )
+        }
+    }
+
+    private var heroContentLayer: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            Spacer()
+
+            Text(displayTitle)
+                .font(.system(size: 56, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+
+            if !metadataLineText.isEmpty {
+                Text(metadataLineText)
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundStyle(AppPalette.textSecondary)
+            }
+
+            if !effectiveOverview.isEmpty {
+                Text(effectiveOverview)
+                    .font(.system(size: 24))
+                    .foregroundStyle(.white.opacity(0.86))
+                    .lineLimit(4)
+                    .frame(maxWidth: 860, alignment: .leading)
+            }
+
+            actionButtonsRow
+        }
+        .padding(.horizontal, 80)
+        .padding(.bottom, 84)
+    }
+
+    private var actionButtonsRow: some View {
+        HStack(spacing: 18) {
+            Button {
+                fetchStreams(forcePicker: false)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "play.fill")
+                    Text(isLoadingStreams ? "Loading Streams..." : "Play")
+                }
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(playFocused ? AppPalette.focusedInk : .white)
+                .padding(.horizontal, 36)
+                .frame(height: 70)
+                .background(playFocused ? AppPalette.focusedFill : AppPalette.charcoalElevated, in: Capsule())
+            }
+            .buttonStyle(AuraButtonStyle())
+            .focusEffectDisabled()
+            .focused($playFocused)
+
+            Button {
+                fetchStreams(forcePicker: true)
+            } label: {
+                Text("Streams")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 30)
+                    .frame(height: 70)
+                    .background(AppPalette.charcoal, in: Capsule())
+            }
+            .buttonStyle(AuraButtonStyle())
+            .focusEffectDisabled()
         }
     }
 

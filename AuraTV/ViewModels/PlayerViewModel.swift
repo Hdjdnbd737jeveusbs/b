@@ -1315,7 +1315,7 @@ final class PlayerViewModel {
     func fetchSubtitles() async {
         isFetchingSubtitles = true
         if imdbId.isEmpty && tmdbId > 0 {
-            if isSeries {
+            if mediaType == "series" {
                 if let ext = try? await TMDBService.shared.fetchSeriesExternalIds(id: tmdbId),
                    let resolved = ext.imdbId, !resolved.isEmpty {
                     imdbId = resolved

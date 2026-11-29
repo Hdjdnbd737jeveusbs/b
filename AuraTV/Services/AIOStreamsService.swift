@@ -845,11 +845,21 @@ extension AIOStreamsService {
     private nonisolated static let catalogCacheLock = NSLock()
     private nonisolated(unsafe) static var cachedCatalogsSnapshot: (key: String, catalogs: [LoadedAddonCatalog], timestamp: Date)?
 
+    private nonisolated static func readCachedCatalogs() -> (key: String, catalogs: [LoadedAddonCatalog], timestamp: Date)? {
+        catalogCacheLock.lock()
+        defer { catalogCacheLock.unlock() }
+        return cachedCatalogsSnapshot
+    }
+
+    private nonisolated static func writeCachedCatalogs(_ snapshot: (key: String, catalogs: [LoadedAddonCatalog], timestamp: Date)?) {
+        catalogCacheLock.lock()
+        cachedCatalogsSnapshot = snapshot
+        catalogCacheLock.unlock()
+    }
+
     func clearAddonRuntimeCaches() {
         invalidatePrefetchCache()
-        Self.catalogCacheLock.lock()
-        Self.cachedCatalogsSnapshot = nil
-        Self.catalogCacheLock.unlock()
+        Self.writeCachedCatalogs(nil)
     }
 
     // MARK: - Catalog Addons
@@ -859,15 +869,11 @@ extension AIOStreamsService {
         guard !catalogAddons.isEmpty else { return [] }
 
         let cacheKey = catalogAddons.map(\.url).joined(separator: "|")
-        if !forceRefresh {
-            Self.catalogCacheLock.lock()
-            let cached = Self.cachedCatalogsSnapshot
-            Self.catalogCacheLock.unlock()
-            if let cached,
-               cached.key == cacheKey,
-               Date().timeIntervalSince(cached.timestamp) < 300 {
-                return cached.catalogs
-            }
+        if !forceRefresh,
+           let cached = Self.readCachedCatalogs(),
+           cached.key == cacheKey,
+           Date().timeIntervalSince(cached.timestamp) < 300 {
+            return cached.catalogs
         }
 
         struct CatalogRequestTarget: Sendable {
@@ -998,9 +1004,7 @@ extension AIOStreamsService {
             return results.sorted { $0.0 < $1.0 }.map(\.1)
         }.value
 
-        Self.catalogCacheLock.lock()
-        Self.cachedCatalogsSnapshot = (cacheKey, loaded, Date())
-        Self.catalogCacheLock.unlock()
+        Self.writeCachedCatalogs((cacheKey, loaded, Date()))
 
         return loaded
     }
@@ -1256,42 +1260,58 @@ extension AIOStreamsService {
         guard !targets.isEmpty else { return nil }
         let urlSession = self.session
 
-        return await Task.detached(priority: .userInitiated) {
-            var candidates: [(String, StremioMeta)] = []
+        let result: (String, StremioMeta)? = await Task<(String, StremioMeta)?, Never>.detached(priority: .userInitiated) {
+            var candidates: [(addonName: String, meta: StremioMeta)] = []
 
             await withTaskGroup(of: (String, StremioMeta)?.self) { group in
                 for target in targets {
                     group.addTask {
-                        guard let (data, response) = try? await urlSession.data(from: target.url),
-                              let http = response as? HTTPURLResponse,
-                              (200...299).contains(http.statusCode) else {
-                            return nil
-                        }
-                        let bgDecoder = JSONDecoder()
-                        if let wrapped = try? bgDecoder.decode(StremioMetaResponse.self, from: data),
-                           let meta = wrapped.meta {
-                            return (target.addonName, meta)
-                        }
-                        if let directMeta = try? bgDecoder.decode(StremioMeta.self, from: data),
-                           (directMeta.name != nil || directMeta.description != nil || directMeta.id != nil) {
-                            return (target.addonName, directMeta)
-                        }
-                        return nil
+                        await Self.fetchSingleMeta(targetName: target.addonName, url: target.url, session: urlSession)
                     }
                 }
 
                 for await match in group {
                     if let match {
-                        candidates.append(match)
+                        candidates.append((match.0, match.1))
                     }
                 }
             }
 
-            return candidates.max { a, b in
-                let scoreA = (a.1.description?.count ?? 0) + (a.1.cast?.count ?? 0) * 20 + (a.1.videos?.count ?? 0) * 10
-                let scoreB = (b.1.description?.count ?? 0) + (b.1.cast?.count ?? 0) * 20 + (b.1.videos?.count ?? 0) * 10
-                return scoreA < scoreB
+            guard let best = candidates.max(by: { Self.metaRichnessScore($0.meta) < Self.metaRichnessScore($1.meta) }) else {
+                return nil
             }
+            return (best.addonName, best.meta)
         }.value
+
+        return result
+    }
+
+    private nonisolated static func fetchSingleMeta(
+        targetName: String,
+        url: URL,
+        session: URLSession
+    ) async -> (String, StremioMeta)? {
+        guard let (data, response) = try? await session.data(from: url),
+              let http = response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode) else {
+            return nil
+        }
+        let bgDecoder = JSONDecoder()
+        if let wrapped = try? bgDecoder.decode(StremioMetaResponse.self, from: data),
+           let meta = wrapped.meta {
+            return (targetName, meta)
+        }
+        if let directMeta = try? bgDecoder.decode(StremioMeta.self, from: data),
+           (directMeta.name != nil || directMeta.description != nil || directMeta.id != nil) {
+            return (targetName, directMeta)
+        }
+        return nil
+    }
+
+    private nonisolated static func metaRichnessScore(_ meta: StremioMeta) -> Int {
+        let descCount = meta.description?.count ?? 0
+        let castCount = (meta.cast?.count ?? 0) * 20
+        let videosCount = (meta.videos?.count ?? 0) * 10
+        return descCount + castCount + videosCount
     }
 }
