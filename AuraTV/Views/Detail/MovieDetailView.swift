@@ -72,6 +72,9 @@ struct MovieDetailView: View {
         case more
     }
 
+    @FocusState private var focusedButton: DetailButton?
+    @State private var lastActionButton: DetailButton = .play
+
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .topLeading) {
@@ -117,8 +120,16 @@ struct MovieDetailView: View {
             }
         }
         .ignoresSafeArea()
+        .defaultFocus($focusedButton, .play)
         .onAppear {
             AuraNavigationMemory.shared.pushDetail(id: detailToken) { dismiss() }
+            if focusedButton == nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    if focusedButton == nil {
+                        focusedButton = .play
+                    }
+                }
+            }
         }
         .onDisappear {
             AuraNavigationMemory.shared.popDetail(id: detailToken)
@@ -128,6 +139,23 @@ struct MovieDetailView: View {
                 backdropPath: effectiveBackdropPath,
                 cast: viewModel.cast
             )
+        }
+        .onExitCommand {
+            if isLoadingStreams {
+                activeStreamFetchTask?.cancel()
+                isLoadingStreams = false
+                isLoadingMoreStreams = false
+                DispatchQueue.main.async {
+                    focusedButton = lastActionButton
+                }
+            } else if streamError != nil {
+                streamError = nil
+                DispatchQueue.main.async {
+                    focusedButton = lastActionButton
+                }
+            } else if !showPlayer && !showStreamPicker && !showChangeArtwork && !showMoreOptions {
+                dismiss()
+            }
         }
         .task {
             let quality = preferredQuality
@@ -149,6 +177,9 @@ struct MovieDetailView: View {
                 posterPath: effectivePosterPath,
                 backdropPath: effectiveBackdropPath
             )
+            if focusedButton == nil {
+                focusedButton = .play
+            }
             if autoPlayOnAppear && !didTriggerAutoPlay {
                 didTriggerAutoPlay = true
                 playMovie()
@@ -157,6 +188,30 @@ struct MovieDetailView: View {
         .onChange(of: showPlayer) { _, isPresented in
             if !isPresented {
                 viewModel.loadWatchProgress(tmdbId: tmdbId, mediaType: "movie", context: modelContext)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    focusedButton = lastActionButton
+                }
+            }
+        }
+        .onChange(of: showStreamPicker) { _, isPresented in
+            if !isPresented && !showPlayer {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    focusedButton = lastActionButton
+                }
+            }
+        }
+        .onChange(of: showChangeArtwork) { _, isPresented in
+            if !isPresented {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    focusedButton = .artwork
+                }
+            }
+        }
+        .onChange(of: showMoreOptions) { _, isPresented in
+            if !isPresented && !showStreamPicker && !showChangeArtwork && !showPlayer {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    focusedButton = .more
+                }
             }
         }
         .sheet(isPresented: $showStreamPicker) {
@@ -415,19 +470,24 @@ struct MovieDetailView: View {
                 title: playLabel,
                 progress: hasProgress ? viewModel.watchProgress?.progress : nil
             ) {
+                lastActionButton = .play
                 playMovie()
             }
+            .focused($focusedButton, equals: .play)
 
             if hasProgress {
                 DetailSecondaryPillButton(title: "Rewatch", systemName: "arrow.counterclockwise") {
+                    lastActionButton = .rewatch
                     rewatchMovie()
                 }
+                .focused($focusedButton, equals: .rewatch)
             }
 
             DetailCircleGlassButton(
                 systemName: viewModel.isWatched ? "checkmark.circle.fill" : "checkmark.circle",
                 isActive: viewModel.isWatched
             ) {
+                lastActionButton = .watched
                 viewModel.toggleWatched(
                     tmdbId: tmdbId,
                     mediaType: "movie",
@@ -437,17 +497,22 @@ struct MovieDetailView: View {
                     context: modelContext
                 )
             }
+            .focused($focusedButton, equals: .watched)
 
             DetailCircleGlassButton(
                 systemName: "paintpalette",
                 isActive: customArtwork != nil
             ) {
+                lastActionButton = .artwork
                 showChangeArtwork = true
             }
+            .focused($focusedButton, equals: .artwork)
 
             DetailCircleGlassButton(systemName: "ellipsis") {
+                lastActionButton = .more
                 showMoreOptions = true
             }
+            .focused($focusedButton, equals: .more)
         }
     }
 

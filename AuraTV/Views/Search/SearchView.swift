@@ -126,12 +126,12 @@ struct SearchView: View {
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 16) {
-                    ForEach(Array(viewModel.recentSearches.enumerated()), id: \.offset) { index, term in
+                LazyHStack(spacing: 16) {
+                    ForEach(viewModel.recentSearches, id: \.self) { term in
                         SearchHistoryActionButton(
                             title: term,
                             systemName: "clock.arrow.circlepath",
-                            isFirst: index == 0
+                            isFirst: term == viewModel.recentSearches.first
                         ) {
                             viewModel.selectRecentSearch(term)
                         }
@@ -229,8 +229,8 @@ private struct SearchHistoryActionButton: View {
                 Capsule()
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2 : 1)
             )
-            .scaleEffect(isFocused ? 1.05 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isFocused)
+            .scaleEffect(isFocused ? 1.06 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -315,8 +315,8 @@ private struct SearchResultCard: View, Equatable {
                 }
                 .frame(width: cardWidth, alignment: .leading)
             }
-            .scaleEffect(isFocused ? 1.05 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isFocused)
+            .scaleEffect(isFocused ? 1.06 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()

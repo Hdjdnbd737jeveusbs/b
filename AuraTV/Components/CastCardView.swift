@@ -56,8 +56,8 @@ struct CastCardView: View, Equatable {
                 }
             }
             .padding(6)
-            .scaleEffect(isFocused ? 1.05 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isFocused)
+            .scaleEffect(isFocused ? 1.06 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()

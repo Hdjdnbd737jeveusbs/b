@@ -146,15 +146,17 @@ struct ContentView: View {
                     .focusSection()
                     .prefersDefaultFocus(true, in: rootFocusScope)
 
-                    // Isolated Floating Rounded Left Sidebar (Collapsed 56pt Pill <-> 420pt Panel)
-                    FloatingSidebarOverlay(
-                        selectedTab: $selectedTab,
-                        isSidebarExpanded: $isSidebarExpanded,
-                        onOpenSidebar: openSidebar,
-                        onCloseReturningFocus: closeSidebarReturningFocus
-                    )
-                    .frame(maxHeight: .infinity, alignment: .topLeading)
-                    .focusSection()
+                    // Isolated Floating Rounded Left Sidebar (hidden inside pushed Detail screens so Up/Left never traps Detail focus)
+                    if navMemory.detailStackDepth == 0 {
+                        FloatingSidebarOverlay(
+                            selectedTab: $selectedTab,
+                            isSidebarExpanded: $isSidebarExpanded,
+                            onOpenSidebar: openSidebar,
+                            onCloseReturningFocus: closeSidebarReturningFocus
+                        )
+                        .frame(maxHeight: .infinity, alignment: .topLeading)
+                        .focusSection()
+                    }
                 }
                 .focusScope(rootFocusScope)
                 .ignoresSafeArea()
@@ -165,6 +167,7 @@ struct ContentView: View {
             if case .standard(let requested) = launchMode, selectedTab != requested {
                 selectedTab = requested
             }
+            AuraNavigationMemory.shared.activeTabKey = selectedTab.rawValue
             let activeMode: String
             switch launchMode {
             case .movieDetail: activeMode = "MovieDetail"
@@ -179,6 +182,7 @@ struct ContentView: View {
             print("[AuraTV] ContentView active tab: \(activeMode)")
         }
         .onChange(of: selectedTab) { _, newTab in
+            AuraNavigationMemory.shared.activeTabKey = newTab.rawValue
             if newTab != .home {
                 AppThemeCoordinator.shared.clearHomePreview()
             }
@@ -190,14 +194,12 @@ struct ContentView: View {
         .onExitCommand {
             if isSidebarExpanded {
                 closeSidebarReturningFocus()
-            } else if selectedTab == .settings && !AuraNavigationMemory.shared.hasActiveDetail {
+            } else if AuraNavigationMemory.shared.hasActiveDetail {
+                _ = AuraNavigationMemory.shared.dismissTopDetail()
+            } else if selectedTab == .home && AuraNavigationMemory.shared.homeScrolledPastHero() {
+                AuraNavigationMemory.shared.requestHomeScrollToTop()
+            } else {
                 openSidebar()
-            } else if selectedTab == .home && !AuraNavigationMemory.shared.hasActiveDetail {
-                if AuraNavigationMemory.shared.homeScrolledPastHero() {
-                    AuraNavigationMemory.shared.requestHomeScrollToTop()
-                } else {
-                    openSidebar()
-                }
             }
         }
         .onOpenURL { url in
@@ -223,13 +225,13 @@ struct ContentView: View {
 
     private func openSidebar() {
         guard !isSidebarExpanded else { return }
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+        withAnimation(.easeOut(duration: 0.14)) {
             isSidebarExpanded = true
         }
     }
 
     private func closeSidebarReturningFocus() {
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+        withAnimation(.easeOut(duration: 0.14)) {
             isSidebarExpanded = false
         }
         Task { @MainActor in
@@ -305,7 +307,7 @@ private struct FloatingSidebarOverlay: View {
                                 selectedTab = tab
                                 isCollapsedPillFocused = false
                                 focusedSidebarTab = nil
-                                withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                                withAnimation(.easeOut(duration: 0.14)) {
                                     isSidebarExpanded = false
                                 }
                             } label: {
@@ -330,8 +332,8 @@ private struct FloatingSidebarOverlay: View {
                             .buttonStyle(AuraButtonStyle())
                             .focusEffectDisabled()
                             .focused($focusedSidebarTab, equals: tab)
-                            .scaleEffect(isFocused ? 1.03 : 1.0)
-                            .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isFocused)
+                            .scaleEffect(isFocused ? 1.04 : 1.0)
+                            .animation(.easeOut(duration: 0.14), value: isFocused)
                         }
                     }
                     .padding(24)
@@ -399,8 +401,8 @@ private struct FloatingSidebarOverlay: View {
                         Capsule()
                             .stroke(Color.white.opacity(isCollapsedPillFocused ? 1.0 : 0.16), lineWidth: isCollapsedPillFocused ? 2 : 1)
                     )
-                    .scaleEffect(isCollapsedPillFocused ? 1.05 : 1.0)
-                    .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isCollapsedPillFocused)
+                    .scaleEffect(isCollapsedPillFocused ? 1.06 : 1.0)
+                    .animation(.easeOut(duration: 0.14), value: isCollapsedPillFocused)
                 }
                 .buttonStyle(AuraButtonStyle())
                 .focusEffectDisabled()

@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Sync to a Line Sheet (Pick Currently Spoken Line for Exact Offset)
+// MARK: - Enlarged 10-Foot Sync to a Line Sheet (600pt Width, 74pt Rows, 28pt Font)
 
 struct SyncToLineSheet: View {
     let cues: [AuraSubtitleCue]
@@ -41,34 +41,29 @@ struct SyncToLineSheet: View {
         VStack(alignment: .trailing) {
             Spacer()
 
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Sync to a Line")
-                            .font(.system(size: 19, weight: .bold))
-                            .foregroundStyle(.white)
-                        Text("Select the line being spoken right now to align timing instantly.")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.6))
-                    }
+                    Text("Sync to a Line")
+                        .font(.system(size: 32, weight: .bold))
+                        .foregroundStyle(.white)
 
                     Spacer()
 
-                    Text("At \(formatTimestamp(currentTime))")
-                        .font(.system(size: 13, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.85))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.10), in: Capsule())
+                    Text(formatTimestamp(currentTime))
+                        .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.14), in: Capsule())
                 }
 
-                Divider().background(Color.white.opacity(0.12))
+                Divider().background(Color.white.opacity(0.16))
 
                 if nearbyCues.isEmpty {
                     Text("No subtitle lines loaded for this track yet.")
-                        .font(.system(size: 15))
-                        .foregroundStyle(.white.opacity(0.65))
-                        .frame(maxWidth: .infinity, minHeight: 160, alignment: .center)
+                        .font(.system(size: 26, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .frame(maxWidth: .infinity, minHeight: 180, alignment: .center)
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView(.vertical, showsIndicators: false) {
@@ -78,9 +73,9 @@ struct SyncToLineSheet: View {
                                         .id(cue.id)
                                 }
                             }
-                            .padding(.vertical, 2)
+                            .padding(.vertical, 4)
                         }
-                        .frame(maxHeight: 420)
+                        .frame(maxHeight: 480)
                         .onAppear {
                             if let targetId = defaultCueId {
                                 proxy.scrollTo(targetId, anchor: .center)
@@ -89,18 +84,20 @@ struct SyncToLineSheet: View {
                     }
                 }
 
-                Divider().background(Color.white.opacity(0.10))
+                Divider().background(Color.white.opacity(0.14))
 
                 HStack {
                     Button(action: onDismiss) {
                         Text("Cancel")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(focusedItem == .cancel ? Color.black : Color.white.opacity(0.82))
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 8)
+                            .font(.system(size: 28, weight: .semibold))
+                            .foregroundStyle(focusedItem == .cancel ? Color.black : Color.white)
+                            .padding(.horizontal, 28)
+                            .frame(height: 68)
                             .background(
-                                Capsule().fill(focusedItem == .cancel ? Color.white : Color.white.opacity(0.10))
+                                Capsule().fill(focusedItem == .cancel ? Color.white : Color.white.opacity(0.14))
                             )
+                            .scaleEffect(focusedItem == .cancel ? 1.04 : 1.0)
+                            .animation(.easeOut(duration: 0.14), value: focusedItem)
                     }
                     .buttonStyle(AuraButtonStyle())
                     .focusEffectDisabled()
@@ -108,24 +105,25 @@ struct SyncToLineSheet: View {
 
                     Spacer()
 
-                    Text("Offset: \(SubtitleSyncEngine.formatOffset(currentOffset))")
-                        .font(.system(size: 12.5, weight: .medium, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.55))
+                    Text("Offset \(SubtitleSyncEngine.formatOffset(currentOffset))")
+                        .font(.system(size: 22, weight: .medium, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.65))
                 }
             }
-            .padding(24)
-            .frame(width: 580)
-            .background(Color.auraCardSurface, in: RoundedRectangle(cornerRadius: 18))
+            .padding(26)
+            .frame(width: 600)
+            .background(Color.auraPlayerSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18)
-                    .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(Color.white.opacity(0.16), lineWidth: 1)
             )
             .padding(.trailing, 70)
             .padding(.bottom, 64)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .focusSection()
         .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                 if let targetId = defaultCueId {
                     focusedItem = .cue(targetId)
                 } else {
@@ -133,13 +131,15 @@ struct SyncToLineSheet: View {
                 }
             }
         }
+        .onExitCommand {
+            onDismiss()
+        }
     }
 
     @ViewBuilder
     private func cueRow(for cue: AuraSubtitleCue) -> some View {
         let isFocused = focusedItem == .cue(cue.id)
         let isCurrentlyActive = cue.isActive(at: currentTime, offset: currentOffset)
-        let candidateOffset = currentTime - cue.startTime
         let displayLine = SubtitleProcessor.process(
             text: cue.text.replacingOccurrences(of: "\n", with: " "),
             isArabic: cue.isArabic,
@@ -150,38 +150,26 @@ struct SyncToLineSheet: View {
         Button {
             onSelectCue(cue)
         } label: {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(formatTimestamp(cue.startTime))
-                        .font(.system(size: 12, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(isFocused ? Color.black.opacity(0.72) : Color.white.opacity(0.65))
-
-                    Text(SubtitleSyncEngine.formatOffset(candidateOffset))
-                        .font(.system(size: 10.5, weight: .medium, design: .rounded).monospacedDigit())
-                        .foregroundStyle(isFocused ? Color.black.opacity(0.55) : (isCurrentlyActive ? Color.auraAccent : Color.white.opacity(0.42)))
-                }
-                .frame(width: 78, alignment: .leading)
+            HStack(alignment: .center, spacing: 14) {
+                Text(formatTimestamp(cue.startTime))
+                    .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(isFocused ? Color.black.opacity(0.75) : Color.white.opacity(0.68))
+                    .frame(width: 82, alignment: .leading)
 
                 Text(displayLine)
-                    .font(.system(size: 15, weight: isCurrentlyActive ? .semibold : .regular))
+                    .font(.system(size: 28, weight: .medium))
                     .foregroundStyle(isFocused ? Color.black : .white)
-                    .lineLimit(2)
+                    .lineLimit(1)
                     .multilineTextAlignment(cue.isArabic ? .trailing : .leading)
                     .frame(maxWidth: .infinity, alignment: cue.isArabic ? .trailing : .leading)
-
-                if isCurrentlyActive {
-                    Circle()
-                        .fill(isFocused ? Color.black : Color.auraAccent)
-                        .frame(width: 7, height: 7)
-                }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 18)
+            .frame(minHeight: 74)
             .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(isFocused ? Color.white : (isCurrentlyActive ? Color.white.opacity(0.11) : Color.white.opacity(0.04)))
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isFocused ? Color.white : (isCurrentlyActive ? Color.white.opacity(0.14) : Color.clear))
             )
-            .scaleEffect(isFocused ? 1.015 : 1.0)
+            .scaleEffect(isFocused ? 1.02 : 1.0)
             .animation(.easeOut(duration: 0.14), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())

@@ -48,7 +48,6 @@ struct LoadingOverlayView: View {
                         .font(.system(size: 44, weight: .bold))
                         .tracking(8)
                         .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.85), radius: 14, x: 0, y: 4)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 80)
                 }

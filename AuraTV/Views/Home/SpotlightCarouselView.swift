@@ -132,7 +132,7 @@ struct SpotlightCarouselView: View {
             .frame(maxWidth: .infinity, minHeight: 590, maxHeight: 590)
             .clipped()
             .scaleEffect(isHeroFocused ? 1.006 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isHeroFocused)
+            .animation(.easeOut(duration: 0.14), value: isHeroFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -222,7 +222,7 @@ struct SpotlightCarouselView: View {
                                 .stroke(isHeroFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isHeroFocused ? 3.5 : 1)
                         )
                         .scaleEffect(isHeroFocused ? 1.015 : 1.0)
-                        .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isHeroFocused)
+                        .animation(.easeOut(duration: 0.14), value: isHeroFocused)
                     }
                     .buttonStyle(AuraButtonStyle())
                     .focusEffectDisabled()
@@ -395,7 +395,6 @@ struct SpotlightCarouselView: View {
                     AuraMutedTrailerVideoView(url: streamURL)
                         .frame(maxWidth: width ?? .infinity, minHeight: height, maxHeight: height)
                         .clipped()
-                        .transition(.opacity.animation(.easeInOut(duration: 0.4)))
                 }
             }
         } else {

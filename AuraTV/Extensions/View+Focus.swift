@@ -21,10 +21,14 @@ final class AuraNavigationMemory {
     /// Incremented ONLY when Home should smoothly scroll back to top on Menu/Back press.
     var homeScrollToTopTick: Int = 0
 
+    /// Reactive detail stack depth so overlays (like ContentView's top-left pill) hide cleanly inside Detail screens.
+    var detailStackDepth: Int = 0
+
     /// Root-level destination pushed from Hold-OK quick action menus anywhere in the app.
     var pendingContextNavigation: AuraContextNavigationTarget?
 
     /// Incremented when returning inside a detail view or switching back cleanly.
+    @ObservationIgnored var activeTabKey: String = "Home"
     @ObservationIgnored private var lastFocusedItemByTab: [String: String] = [:]
     @ObservationIgnored private var lastScrollItemByTab: [String: String] = [:]
     @ObservationIgnored private var isHomeScrolledPastHero: Bool = false
@@ -73,10 +77,21 @@ final class AuraNavigationMemory {
     func pushDetail(id: UUID, dismiss: @escaping () -> Void) {
         detailDismissStack.removeAll { $0.id == id }
         detailDismissStack.append((id: id, dismiss: dismiss))
+        detailStackDepth = detailDismissStack.count
     }
 
     func popDetail(id: UUID) {
+        let wasActive = !detailDismissStack.isEmpty
         detailDismissStack.removeAll { $0.id == id }
+        detailStackDepth = detailDismissStack.count
+        if wasActive && detailDismissStack.isEmpty {
+            let tab = activeTabKey
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                guard AuraNavigationMemory.shared.detailDismissStack.isEmpty else { return }
+                AuraNavigationMemory.shared.requestRestoreFocus(for: tab)
+            }
+        }
     }
 
     var hasActiveDetail: Bool {
@@ -172,8 +187,8 @@ private struct FocusableCardModifier: ViewModifier {
                 RoundedRectangle(cornerRadius: cornerRadius)
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 3.5 : 1)
             )
-            .scaleEffect(isFocused ? 1.05 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isFocused)
+            .scaleEffect(isFocused ? 1.06 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: isFocused)
     }
 }
 

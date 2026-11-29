@@ -67,8 +67,8 @@ struct StreamPickerSheet: View {
                             .padding(.horizontal, 28)
                             .padding(.vertical, 16)
                             .background(Color.white, in: Capsule())
-                            .scaleEffect(focusedControl == .autoBest ? 1.05 : 1.0)
-                            .animation(.spring(response: 0.22, dampingFraction: 0.85), value: focusedControl)
+                            .scaleEffect(focusedControl == .autoBest ? 1.06 : 1.0)
+                            .animation(.easeOut(duration: 0.14), value: focusedControl)
                         }
                         .buttonStyle(AuraButtonStyle())
                         .focusEffectDisabled()
@@ -88,14 +88,17 @@ struct StreamPickerSheet: View {
                         .padding(.horizontal, 40)
                         .padding(.vertical, 15)
                         .background(focusedControl == .cancel ? Color.white : Color.auraCardSurface, in: Capsule())
-                        .scaleEffect(focusedControl == .cancel ? 1.05 : 1.0)
-                        .animation(.spring(response: 0.22, dampingFraction: 0.85), value: focusedControl)
+                        .scaleEffect(focusedControl == .cancel ? 1.06 : 1.0)
+                        .animation(.easeOut(duration: 0.14), value: focusedControl)
                 }
                 .buttonStyle(AuraButtonStyle())
                 .focusEffectDisabled()
                 .focused($focusedControl, equals: .cancel)
             }
             .padding(65)
+        }
+        .onExitCommand {
+            onDismiss()
         }
     }
 
@@ -128,7 +131,7 @@ struct StreamPickerSheet: View {
         } else {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 14) {
-                    ForEach(Array(streams.enumerated()), id: \.offset) { _, stream in
+                    ForEach(Array(streams.enumerated()), id: \.offset) { idx, stream in
                         StreamRowView(
                             stream: stream,
                             parsed: stream.parsedInfo,
@@ -136,6 +139,7 @@ struct StreamPickerSheet: View {
                             onSelect: { onSelect(stream) }
                         )
                         .equatable()
+                        .id("\(idx)_\(stream.id)")
                     }
                 }
             }
@@ -221,7 +225,7 @@ private struct StreamRowView: View, Equatable {
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2.5 : 1)
             )
             .scaleEffect(isFocused ? 1.02 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isFocused)
+            .animation(.easeOut(duration: 0.14), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()

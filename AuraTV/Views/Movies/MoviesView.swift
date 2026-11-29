@@ -193,8 +193,8 @@ private struct MovieCategoryPillButton: View {
                         .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2.5 : 1)
                 )
                 .contentShape(Capsule())
-                .scaleEffect(isFocused ? 1.05 : 1.0)
-                .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isFocused)
+                .scaleEffect(isFocused ? 1.06 : 1.0)
+                .animation(.easeOut(duration: 0.14), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -304,7 +304,7 @@ private struct MovieListRowView: View, Equatable {
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2.5 : 1)
             )
             .scaleEffect(isFocused ? 1.02 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isFocused)
+            .animation(.easeOut(duration: 0.14), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()

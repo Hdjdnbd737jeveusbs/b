@@ -121,20 +121,18 @@ final class AppThemeCoordinator {
             let trailer = await TrailerPreviewService.shared.fetchTrailer(mediaType: mediaType, tmdbId: tmdbId)
             guard !Task.isCancelled else { return }
 
-            withAnimation(.easeInOut(duration: 0.35)) {
-                HeroTrailerPreviewStore.shared.heroTrailerPreview = HomeFocusedTrailerPreview(
-                    mediaType: mediaType,
-                    tmdbId: tmdbId,
-                    title: title,
-                    overview: overview,
-                    backdropPath: backdropPath,
-                    posterPath: posterPath,
-                    releaseYear: releaseYear,
-                    voteAverage: voteAverage,
-                    trailerName: trailer?.videoName,
-                    trailerStreamURL: trailer?.playableStreamURL
-                )
-            }
+            HeroTrailerPreviewStore.shared.heroTrailerPreview = HomeFocusedTrailerPreview(
+                mediaType: mediaType,
+                tmdbId: tmdbId,
+                title: title,
+                overview: overview,
+                backdropPath: backdropPath,
+                posterPath: posterPath,
+                releaseYear: releaseYear,
+                voteAverage: voteAverage,
+                trailerName: trailer?.videoName,
+                trailerStreamURL: trailer?.playableStreamURL
+            )
         }
     }
 
@@ -142,9 +140,7 @@ final class AppThemeCoordinator {
         homeFocusDebounceTask?.cancel()
         if let active = HeroTrailerPreviewStore.shared.heroTrailerPreview,
            active.mediaType == mediaType && active.tmdbId == tmdbId {
-            withAnimation(.easeOut(duration: 0.25)) {
-                HeroTrailerPreviewStore.shared.heroTrailerPreview = nil
-            }
+            HeroTrailerPreviewStore.shared.heroTrailerPreview = nil
         }
     }
 

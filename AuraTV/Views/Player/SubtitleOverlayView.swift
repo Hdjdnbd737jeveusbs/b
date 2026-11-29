@@ -37,19 +37,17 @@ struct SubtitleOverlayView: View {
                                 .fill(Color.black.opacity(style.backgroundOpacity))
                         }
                     }
-                    .shadow(color: .black.opacity(0.92), radius: 3, x: 0, y: 2)
+                    .shadow(color: style.backgroundOpacity > 0.01 ? .clear : .black.opacity(0.92), radius: 1.5, x: 0, y: 1)
                     .padding(.horizontal, 80)
                     // Keep subtitles clearly above the scrubber bar whenever HUD is visible
-                    .padding(.bottom, isHUDVisible ? max(CGFloat(style.bottomOffset), 132) : CGFloat(style.bottomOffset))
-                    .transition(.opacity.animation(.easeInOut(duration: 0.15)))
+                    .padding(.bottom, isHUDVisible ? max(CGFloat(style.bottomOffset), 140) : CGFloat(style.bottomOffset))
             } else if !suppressPlainText, let cgImage = bitmapCue {
                 Image(decorative: cgImage, scale: 1.0)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(maxWidth: 1400, maxHeight: 260)
                     .padding(.horizontal, 80)
-                    .padding(.bottom, isHUDVisible ? max(CGFloat(style.bottomOffset), 132) : CGFloat(style.bottomOffset))
-                    .transition(.opacity.animation(.easeInOut(duration: 0.12)))
+                    .padding(.bottom, isHUDVisible ? max(CGFloat(style.bottomOffset), 140) : CGFloat(style.bottomOffset))
             }
         }
         .ignoresSafeArea()

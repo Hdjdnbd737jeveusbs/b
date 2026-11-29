@@ -1,38 +1,65 @@
 import Foundation
 import SwiftUI
 import UIKit
+import ImageIO
 import CoreImage
+import CryptoKit
 import Nuke
 
-// MARK: - Nuke Image Cache & Prefetch Service
+// MARK: - Nuke + CGImageSource Off-MainActor Downsampled Image Cache
 
 @MainActor
 final class AuraImageCache {
     static let shared = AuraImageCache()
 
     let pipeline: ImagePipeline
-    private let prefetcher: ImagePrefetcher
+    private let rawDataCacheDir: URL?
+    private let session: URLSession
+    private let memoryCache: NSCache<NSString, UIImage>
+    private var inFlightTasks: [String: Task<UIImage?, Never>] = [:]
+    private var prefetchTasks: [String: Task<Void, Never>] = [:]
     private var glowColorCache: [String: Color] = [:]
     private nonisolated static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
 
     private init() {
-        ImageCache.shared.countLimit = 450
-        ImageCache.shared.costLimit = 256 * 1024 * 1024
+        let memCache = NSCache<NSString, UIImage>()
+        memCache.countLimit = 450
+        memCache.totalCostLimit = 220 * 1024 * 1024
+        self.memoryCache = memCache
+
+        let urlConfig = URLSessionConfiguration.default
+        urlConfig.requestCachePolicy = .returnCacheDataElseLoad
+        urlConfig.urlCache = URLCache(memoryCapacity: 32 * 1024 * 1024, diskCapacity: 128 * 1024 * 1024)
+        urlConfig.httpMaximumConnectionsPerHost = 6
+        self.session = URLSession(configuration: urlConfig)
+
+        ImageCache.shared.countLimit = 120
+        ImageCache.shared.costLimit = 64 * 1024 * 1024
         var config = ImagePipeline.Configuration()
         config.imageCache = ImageCache.shared
         config.isUsingPrepareForDisplay = true
 
         if let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
-            let diskDir = cachesDir.appendingPathComponent("AuraNukeDiskCache", isDirectory: true)
-            if let diskCache = try? DataCache(path: diskDir) {
-                diskCache.sizeLimit = 512 * 1024 * 1024
-                config.dataCache = diskCache
+            let nukeDir = cachesDir.appendingPathComponent("AuraNukeDiskCache", isDirectory: true)
+            if let dc = try? DataCache(path: nukeDir) {
+                dc.sizeLimit = 256 * 1024 * 1024
+                config.dataCache = dc
             }
+            let rawDir = cachesDir.appendingPathComponent("AuraDownsampledDiskCache", isDirectory: true)
+            try? FileManager.default.createDirectory(at: rawDir, withIntermediateDirectories: true)
+            self.rawDataCacheDir = rawDir
+        } else {
+            self.rawDataCacheDir = nil
         }
+        self.pipeline = ImagePipeline(configuration: config)
+    }
 
-        let pipe = ImagePipeline(configuration: config)
-        self.pipeline = pipe
-        self.prefetcher = ImagePrefetcher(pipeline: pipe)
+    private func cacheKeyString(url: URL, targetSize: CGSize?, cropToFill: Bool) -> String {
+        let modeTag = cropToFill ? "fill" : "fit"
+        if let targetSize, targetSize.width > 0, targetSize.height > 0 {
+            return "\(url.absoluteString)|\(Int(targetSize.width))x\(Int(targetSize.height))|\(modeTag)"
+        }
+        return "\(url.absoluteString)|orig|\(modeTag)"
     }
 
     private func makeRequest(url: URL, targetSize: CGSize?, cropToFill: Bool = true) -> ImageRequest {
@@ -50,27 +77,154 @@ final class AuraImageCache {
     }
 
     func cachedUIImage(for url: URL, targetSize: CGSize? = nil, cropToFill: Bool = true) -> UIImage? {
-        pipeline.cache[makeRequest(url: url, targetSize: targetSize, cropToFill: cropToFill)]?.image
+        let key = cacheKeyString(url: url, targetSize: targetSize, cropToFill: cropToFill) as NSString
+        if let hit = memoryCache.object(forKey: key) {
+            return hit
+        }
+        return pipeline.cache[makeRequest(url: url, targetSize: targetSize, cropToFill: cropToFill)]?.image
     }
 
     func loadUIImage(for url: URL, targetSize: CGSize? = nil, cropToFill: Bool = true) async -> UIImage? {
-        let req = makeRequest(url: url, targetSize: targetSize, cropToFill: cropToFill)
-        if let hit = pipeline.cache[req]?.image {
+        let keyStr = cacheKeyString(url: url, targetSize: targetSize, cropToFill: cropToFill)
+        let nsKey = keyStr as NSString
+        if let hit = memoryCache.object(forKey: nsKey) {
             return hit
         }
-        return try? await pipeline.image(for: req)
+
+        if let existingTask = inFlightTasks[keyStr] {
+            return await existingTask.value
+        }
+
+        let cacheDir = self.rawDataCacheDir
+        let urlSession = self.session
+        let pipe = self.pipeline
+        let fallbackReq = makeRequest(url: url, targetSize: targetSize, cropToFill: cropToFill)
+
+        let task = Task<UIImage?, Never> { [weak self] in
+            defer {
+                self?.inFlightTasks.removeValue(forKey: keyStr)
+            }
+
+            if let targetSize, targetSize.width > 0, targetSize.height > 0 {
+                let diskFileURL: URL? = cacheDir.map { dir in
+                    let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
+                    let hex = digest.map { String(format: "%02x", $0) }.joined()
+                    return dir.appendingPathComponent("\(hex).img")
+                }
+
+                let imageData: Data? = await Task.detached(priority: .userInitiated) {
+                    if let diskFileURL, let cached = try? Data(contentsOf: diskFileURL), !cached.isEmpty {
+                        return cached
+                    }
+                    guard !Task.isCancelled else { return nil }
+                    guard let (data, resp) = try? await urlSession.data(from: url),
+                          !data.isEmpty else {
+                        return nil
+                    }
+                    if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                        return nil
+                    }
+                    if let diskFileURL {
+                        try? data.write(to: diskFileURL, options: .atomic)
+                    }
+                    return data
+                }.value
+
+                guard let imageData, !Task.isCancelled else { return nil }
+
+                if let downsampled = await Task.detached(priority: .userInitiated, operation: {
+                    Self.downsampleImage(data: imageData, targetSize: targetSize, scale: 1.0, cropToFill: cropToFill)
+                }).value {
+                    let cost = downsampled.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+                    self?.memoryCache.setObject(downsampled, forKey: nsKey, cost: cost)
+                    return downsampled
+                }
+            }
+
+            if let image = try? await pipe.image(for: fallbackReq) {
+                let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+                self?.memoryCache.setObject(image, forKey: nsKey, cost: cost)
+                return image
+            }
+            return nil
+        }
+
+        inFlightTasks[keyStr] = task
+        return await task.value
     }
 
     func prefetch(urls: [URL], targetSize: CGSize? = nil, cropToFill: Bool = true) {
         guard !urls.isEmpty else { return }
-        let requests = urls.map { makeRequest(url: $0, targetSize: targetSize, cropToFill: cropToFill) }
-        prefetcher.startPrefetching(with: requests)
+        for url in urls {
+            let key = cacheKeyString(url: url, targetSize: targetSize, cropToFill: cropToFill)
+            if memoryCache.object(forKey: key as NSString) != nil || prefetchTasks[key] != nil {
+                continue
+            }
+            prefetchTasks[key] = Task(priority: .utility) { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                _ = await self.loadUIImage(for: url, targetSize: targetSize, cropToFill: cropToFill)
+                self.prefetchTasks.removeValue(forKey: key)
+            }
+        }
     }
 
     func stopPrefetching(urls: [URL], targetSize: CGSize? = nil, cropToFill: Bool = true) {
         guard !urls.isEmpty else { return }
-        let requests = urls.map { makeRequest(url: $0, targetSize: targetSize, cropToFill: cropToFill) }
-        prefetcher.stopPrefetching(with: requests)
+        for url in urls {
+            let key = cacheKeyString(url: url, targetSize: targetSize, cropToFill: cropToFill)
+            prefetchTasks[key]?.cancel()
+            prefetchTasks.removeValue(forKey: key)
+        }
+    }
+
+    /// Downsamples encoded artwork bytes directly via ImageIO off the main thread so 4K bitmaps never hit main-thread UIKit.
+    private nonisolated static func downsampleImage(
+        data: Data,
+        targetSize: CGSize,
+        scale: CGFloat,
+        cropToFill: Bool
+    ) -> UIImage? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
+            return nil
+        }
+
+        let targetW = max(targetSize.width * scale, 1)
+        let targetH = max(targetSize.height * scale, 1)
+        let maxDimensionInPixels = max(targetW, targetH)
+
+        let downsampleOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxDimensionInPixels
+        ]
+
+        guard var cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, downsampleOptions as CFDictionary) else {
+            return nil
+        }
+
+        if cropToFill && targetW > 0 && targetH > 0 {
+            let srcW = CGFloat(cgImage.width)
+            let srcH = CGFloat(cgImage.height)
+            let targetRatio = targetW / targetH
+            let srcRatio = srcW / max(srcH, 1)
+            if abs(srcRatio - targetRatio) > 0.08 {
+                let cropRect: CGRect
+                if srcRatio > targetRatio {
+                    let croppedW = srcH * targetRatio
+                    cropRect = CGRect(x: (srcW - croppedW) * 0.5, y: 0, width: croppedW, height: srcH).integral
+                } else {
+                    let croppedH = srcW / targetRatio
+                    cropRect = CGRect(x: 0, y: (srcH - croppedH) * 0.5, width: srcW, height: croppedH).integral
+                }
+                if cropRect.width > 4, cropRect.height > 4, let cropped = cgImage.cropping(to: cropRect) {
+                    cgImage = cropped
+                }
+            }
+        }
+
+        return UIImage(cgImage: cgImage, scale: scale, orientation: .up)
     }
 
     /// Extracts an ambient highlight color off the main thread from a downsampled artwork image.

@@ -17,6 +17,7 @@ struct PlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @State var viewModel: PlayerViewModel
     @State private var didResolveEnginePreference: Bool = false
+    @State private var didPerformTeardown: Bool = false
 
     #if canImport(AetherEngine)
     @StateObject private var aetherCoordinator = AetherPlayerCoordinator()
@@ -74,7 +75,7 @@ struct PlayerView: View {
                 .transition(.opacity)
             }
 
-            // Player HUD (Title top-left, 5 icons + scrubber bottom; only mounted while visible so hidden buttons never trap remote focus)
+            // Player HUD (only mounted while visible so hidden buttons never stay in focus tree or steal remote events)
             if viewModel.hasStartedPlayback
                 && viewModel.isHUDVisible
                 && viewModel.playbackError == nil
@@ -82,7 +83,6 @@ struct PlayerView: View {
                 && !viewModel.showSubtitleStyleSheet
                 && !viewModel.showSyncToLineSheet {
                 PlayerHUDView(viewModel: viewModel)
-                    .transition(.opacity)
             } else if !viewModel.hasActiveModalOverlay && viewModel.playbackError == nil {
                 // Dedicated tvOS Siri Remote / D-pad responder when HUD is hidden
                 PlayerRemoteCatcherView(
@@ -116,11 +116,10 @@ struct PlayerView: View {
                         onDismiss: { viewModel.dismissUpNext() }
                     )
                     .focusSection()
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
 
-            // Live Subtitle Sync Popover (Right-Anchored, no full-screen dark dimmer)
+            // Live Subtitle Sync Popover (620pt 10-foot panel, right-anchored)
             if viewModel.showSubtitleSyncSheet {
                 SubtitleSyncSheet(
                     settings: $viewModel.subtitleSyncSettings,
@@ -132,26 +131,22 @@ struct PlayerView: View {
                         }
                     },
                     onDismiss: {
-                        viewModel.saveSubtitlePreferences()
-                        viewModel.showSubtitleSyncSheet = false
+                        dismissSubtitleSyncSheet()
                     }
                 )
-                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
 
-            // Live Subtitle Styling Overlay (Right-Anchored, no full-screen dark dimmer)
+            // Live Subtitle Styling Overlay (600pt 10-foot panel, right-anchored)
             if viewModel.showSubtitleStyleSheet {
                 SubtitleStyleSheet(
                     style: $viewModel.subtitleStyle,
                     onDismiss: {
-                        viewModel.saveSubtitlePreferences()
-                        viewModel.showSubtitleStyleSheet = false
+                        dismissSubtitleStyleSheet()
                     }
                 )
-                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
 
-            // Sync to a Line Overlay (Pick Spoken Line for Exact Offset)
+            // Sync to a Line Overlay (Snapshot time prevents per-frame cue recalculation)
             if viewModel.showSyncToLineSheet {
                 SyncToLineSheet(
                     cues: viewModel.syncableCueCandidates,
@@ -161,12 +156,12 @@ struct PlayerView: View {
                     fixReversedPunctuation: viewModel.subtitleSyncSettings.fixReversedPunctuation,
                     onSelectCue: { cue in
                         viewModel.applySyncToCue(cue)
+                        restoreFocusAfterModalDismiss(defaultControl: .subtitles)
                     },
                     onDismiss: {
-                        viewModel.showSyncToLineSheet = false
+                        dismissSyncToLineSheet()
                     }
                 )
-                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
 
             // Live Playback Stats Overlay (Top-Right Floating Telemetry HUD)
@@ -201,10 +196,21 @@ struct PlayerView: View {
         .ignoresSafeArea()
         .persistentSystemOverlays(.hidden)
         .onAppear {
+            didPerformTeardown = false
+            AuraAudioSessionHelper.configurePlaybackSessionIfNeeded()
             viewModel.loadSubtitleSettingsFromPreferences(context: modelContext)
             viewModel.startPeriodicSave(context: modelContext)
             #if canImport(AetherEngine) && canImport(SwiftAssRenderer)
             aetherCoordinator.assCoordinator = assCoordinator
+            #endif
+            #if canImport(SwiftAssRenderer)
+            viewModel.onASSClockTick = { [weak assCoordinator, weak viewModel] time in
+                guard let assCoordinator, let viewModel, viewModel.externalASSContent != nil else { return }
+                assCoordinator.updateExternalTimeOffset(
+                    currentTime: time,
+                    manualOffset: viewModel.subtitleSyncSettings.manualOffset
+                )
+            }
             #endif
             didResolveEnginePreference = true
         }
@@ -241,14 +247,6 @@ struct PlayerView: View {
                 #endif
             }
         }
-        .onChange(of: viewModel.currentTime) { _, newTime in
-            if viewModel.externalASSContent != nil {
-                assCoordinator.updateExternalTimeOffset(
-                    currentTime: newTime,
-                    manualOffset: viewModel.subtitleSyncSettings.manualOffset
-                )
-            }
-        }
         #endif
         .sheet(isPresented: $viewModel.showStreamPicker) {
             StreamPickerSheet(
@@ -258,28 +256,22 @@ struct PlayerView: View {
                 preferredQuality: viewModel.preferredQuality,
                 onSelect: { stream in
                     viewModel.switchStream(stream)
+                    restoreFocusAfterModalDismiss(defaultControl: .chapters)
                 },
-                onDismiss: { viewModel.showStreamPicker = false }
+                onDismiss: {
+                    viewModel.showStreamPicker = false
+                    restoreFocusAfterModalDismiss(defaultControl: .chapters)
+                }
             )
         }
-        .animation(.easeInOut(duration: 0.2), value: viewModel.isHUDVisible)
         .onDisappear {
-            #if canImport(AetherEngine)
-            if !viewModel.isPreviewMode {
-                aetherCoordinator.stop()
-            }
-            #endif
-            if !viewModel.isPreviewMode {
-                avCoordinator.stop()
-            }
-            #if canImport(SwiftAssRenderer)
-            assCoordinator.clearAll()
-            #endif
-            viewModel.cleanup()
+            performTeardown()
         }
         .onPlayPauseCommand {
             viewModel.togglePlayPause()
-            viewModel.showHUD()
+            if !viewModel.hasActiveModalOverlay {
+                viewModel.showHUD()
+            }
         }
         .onExitCommand {
             handleExit()
@@ -376,7 +368,7 @@ struct PlayerView: View {
                     }
 
                     PlayerErrorActionButton(title: "Close", isPrimary: false) {
-                        viewModel.cleanup()
+                        performTeardown()
                         dismiss()
                     }
                 }
@@ -384,7 +376,7 @@ struct PlayerView: View {
             }
             .padding(.horizontal, 48)
             .padding(.vertical, 36)
-            .background(Color.auraSurface.opacity(0.94))
+            .background(Color.auraPlayerSurface)
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -393,31 +385,103 @@ struct PlayerView: View {
         }
     }
 
-    // MARK: - Remote Handling
+    // MARK: - Layered Remote Exit & Deterministic Player Teardown
+
+    private func restoreFocusAfterModalDismiss(defaultControl: HUDFocusTarget) {
+        viewModel.requestedHUDFocusControl = viewModel.lastOpenedModalControl ?? defaultControl
+        viewModel.lastOpenedModalControl = nil
+        viewModel.showHUD()
+    }
+
+    private func dismissSubtitleSyncSheet() {
+        viewModel.saveSubtitlePreferences()
+        viewModel.showSubtitleSyncSheet = false
+        restoreFocusAfterModalDismiss(defaultControl: .subtitles)
+    }
+
+    private func dismissSubtitleStyleSheet() {
+        viewModel.saveSubtitlePreferences()
+        viewModel.showSubtitleStyleSheet = false
+        restoreFocusAfterModalDismiss(defaultControl: .subtitleStyle)
+    }
+
+    private func dismissSyncToLineSheet() {
+        viewModel.showSyncToLineSheet = false
+        restoreFocusAfterModalDismiss(defaultControl: .subtitles)
+    }
+
+    private func performTeardown() {
+        guard !didPerformTeardown else { return }
+        didPerformTeardown = true
+        #if canImport(AetherEngine)
+        if !viewModel.isPreviewMode {
+            aetherCoordinator.stop()
+        }
+        #endif
+        if !viewModel.isPreviewMode {
+            avCoordinator.stop()
+        }
+        #if canImport(SwiftAssRenderer)
+        assCoordinator.clearAll()
+        #endif
+        viewModel.cleanup()
+    }
 
     private func handleExit() {
+        // Layer 1: Close active in-player submenu/sheet & restore focus directly to opener button
         if viewModel.showSubtitleSyncSheet {
-            viewModel.saveSubtitlePreferences()
-            viewModel.showSubtitleSyncSheet = false
+            dismissSubtitleSyncSheet()
         } else if viewModel.showSubtitleStyleSheet {
-            viewModel.saveSubtitlePreferences()
-            viewModel.showSubtitleStyleSheet = false
+            dismissSubtitleStyleSheet()
         } else if viewModel.showSyncToLineSheet {
-            viewModel.showSyncToLineSheet = false
+            dismissSyncToLineSheet()
         } else if viewModel.showStreamPicker {
             viewModel.showStreamPicker = false
-        } else if viewModel.showAudioPicker || viewModel.showSubtitlePicker || viewModel.showOptionsMenu || viewModel.showInfoPanel {
+            restoreFocusAfterModalDismiss(defaultControl: .chapters)
+        } else if viewModel.showAudioPicker {
             viewModel.showAudioPicker = false
+            viewModel.requestedHUDFocusControl = .audio
+            viewModel.resetHUDTimer()
+        } else if viewModel.showSubtitlePicker {
             viewModel.showSubtitlePicker = false
+            viewModel.requestedHUDFocusControl = .subtitles
+            viewModel.resetHUDTimer()
+        } else if viewModel.showOptionsMenu {
             viewModel.showOptionsMenu = false
+            viewModel.requestedHUDFocusControl = .chapters
+            viewModel.resetHUDTimer()
+        } else if viewModel.showInfoPanel {
             viewModel.showInfoPanel = false
+            viewModel.requestedHUDFocusControl = .info
+            viewModel.resetHUDTimer()
+        // Layer 2: Hide HUD or Up Next pill cleanly
         } else if viewModel.showUpNextOverlay && !viewModel.isHUDVisible {
             viewModel.dismissUpNext()
         } else if viewModel.isHUDVisible && !viewModel.isPreviewMode {
             viewModel.hideHUD()
+        // Layer 3: Full teardown & return to Detail screen
         } else {
-            viewModel.cleanup()
+            performTeardown()
             dismiss()
+        }
+    }
+}
+
+// MARK: - Non-Blocking AVAudioSession Helper
+
+private enum AuraAudioSessionHelper {
+    @MainActor private static var didConfigurePlaybackSession = false
+
+    @MainActor
+    static func configurePlaybackSessionIfNeeded() {
+        guard !didConfigurePlaybackSession else { return }
+        didConfigurePlaybackSession = true
+        Task.detached(priority: .utility) {
+            let session = AVAudioSession.sharedInstance()
+            if session.category != .playback {
+                try? session.setCategory(.playback, mode: .moviePlayback, policy: .longFormAudio)
+            }
+            try? session.setActive(true)
         }
     }
 }
@@ -443,6 +507,8 @@ final class AetherPlayerCoordinator: ObservableObject {
     private var didNotifyReadyForCurrentLoad: Bool = false
     private var didAutoSelectAudioForCurrentLoad: Bool = false
     private var didAutoSelectEmbeddedSubtitleForCurrentLoad: Bool = false
+    private var lastStatsRefreshTime: CFAbsoluteTime = 0
+    private var lastEmbeddedSubRefreshTime: CFAbsoluteTime = 0
 
     func load(url: URL, viewModel: PlayerViewModel) {
         boundViewModel = viewModel
@@ -508,7 +574,7 @@ final class AetherPlayerCoordinator: ObservableObject {
                 )
                 guard !Task.isCancelled else { return }
                 if let viewModel, let probe, !self.didNotifyReadyForCurrentLoad, probe.durationSeconds > 0 {
-                    viewModel.totalDuration = probe.durationSeconds
+                    viewModel.updateTotalDuration(probe.durationSeconds)
                 }
             } catch is CancellationError {
                 // Superseded by a newer load or teardown; not a playback error.
@@ -693,14 +759,22 @@ final class AetherPlayerCoordinator: ObservableObject {
     func stop() {
         loadTask?.cancel()
         loadTask = nil
+        seekTask?.cancel()
+        seekTask = nil
         currentLoadedURL = nil
-        lastCues = []
+        didNotifyReadyForCurrentLoad = false
+        didAutoSelectAudioForCurrentLoad = false
+        didAutoSelectEmbeddedSubtitleForCurrentLoad = false
+        lastCues.removeAll()
         cancellables.removeAll()
         #if canImport(SwiftAssRenderer)
         assCoordinator?.clearAll()
         #endif
+        engine?.pause()
+        engine?.clearSubtitle()
         engine?.stop()
         engine = nil
+        boundViewModel = nil
     }
 
     private func ensureEngine() -> AetherEngine? {
@@ -725,7 +799,7 @@ final class AetherPlayerCoordinator: ObservableObject {
             .sink { [weak self, weak engine] time in
                 MainActor.assumeIsolated {
                     guard let self, let vm = self.boundViewModel, let engine else { return }
-                    vm.onTimeUpdate(current: time, total: engine.duration)
+                    vm.onTimeUpdate(current: time, total: engine.duration, bufferedTime: engine.clock.bufferedPosition)
                 }
             }
             .store(in: &cancellables)
@@ -734,8 +808,14 @@ final class AetherPlayerCoordinator: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] sourceTime in
                 MainActor.assumeIsolated {
-                    guard let self else { return }
+                    guard let self, let vm = self.boundViewModel else { return }
                     self.currentSourceTime = sourceTime
+                    guard vm.selectedExternalSubtitle == nil && vm.selectedSubtitleTrackId >= 0 else { return }
+                    let now = CFAbsoluteTimeGetCurrent()
+                    if !vm.isActiveEmbeddedASS && (now - self.lastEmbeddedSubRefreshTime) < 0.25 {
+                        return
+                    }
+                    self.lastEmbeddedSubRefreshTime = now
                     self.refreshEmbeddedSubtitleCue()
                 }
             }
@@ -746,7 +826,7 @@ final class AetherPlayerCoordinator: ObservableObject {
             .sink { [weak self] duration in
                 MainActor.assumeIsolated {
                     guard let vm = self?.boundViewModel, duration > 0 else { return }
-                    vm.totalDuration = duration
+                    vm.updateTotalDuration(duration)
                 }
             }
             .store(in: &cancellables)
@@ -951,7 +1031,11 @@ final class AetherPlayerCoordinator: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] telemetry in
                 MainActor.assumeIsolated {
-                    self?.refreshStats(telemetry: telemetry)
+                    guard let self, let vm = self.boundViewModel, vm.showLiveStatsHUD else { return }
+                    let now = CFAbsoluteTimeGetCurrent()
+                    guard (now - self.lastStatsRefreshTime) >= 1.0 else { return }
+                    self.lastStatsRefreshTime = now
+                    self.refreshStats(telemetry: telemetry)
                 }
             }
             .store(in: &cancellables)
@@ -1195,6 +1279,22 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
         selectTap.allowedPressTypes = [NSNumber(value: UIPress.PressType.select.rawValue)]
         view.addGestureRecognizer(selectTap)
 
+        let leftPress = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLeft))
+        leftPress.allowedPressTypes = [NSNumber(value: UIPress.PressType.leftArrow.rawValue)]
+        view.addGestureRecognizer(leftPress)
+
+        let rightPress = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleRight))
+        rightPress.allowedPressTypes = [NSNumber(value: UIPress.PressType.rightArrow.rawValue)]
+        view.addGestureRecognizer(rightPress)
+
+        let upPress = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleUpDown))
+        upPress.allowedPressTypes = [NSNumber(value: UIPress.PressType.upArrow.rawValue)]
+        view.addGestureRecognizer(upPress)
+
+        let downPress = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleUpDown))
+        downPress.allowedPressTypes = [NSNumber(value: UIPress.PressType.downArrow.rawValue)]
+        view.addGestureRecognizer(downPress)
+
         let swipeLeft = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLeft))
         swipeLeft.direction = .left
         view.addGestureRecognizer(swipeLeft)
@@ -1256,6 +1356,7 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
         var onSeekForward: () -> Void
         var onShowHUD: () -> Void
         var onMenuPressed: () -> Void
+        private var lastDirectionTimestamp: CFAbsoluteTime = 0
 
         init(
             onSelectOrPlayPause: @escaping () -> Void,
@@ -1271,10 +1372,19 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
             self.onMenuPressed = onMenuPressed
         }
 
+        private func consumeDirectionDebounce() -> Bool {
+            let now = CFAbsoluteTimeGetCurrent()
+            if (now - lastDirectionTimestamp) < 0.12 {
+                return false
+            }
+            lastDirectionTimestamp = now
+            return true
+        }
+
         @objc func handleSelect() { onSelectOrPlayPause() }
-        @objc func handleLeft() { onSeekBackward() }
-        @objc func handleRight() { onSeekForward() }
-        @objc func handleUpDown() { onShowHUD() }
+        @objc func handleLeft() { guard consumeDirectionDebounce() else { return }; onSeekBackward() }
+        @objc func handleRight() { guard consumeDirectionDebounce() else { return }; onSeekForward() }
+        @objc func handleUpDown() { guard consumeDirectionDebounce() else { return }; onShowHUD() }
         @objc func handleMenu() { onMenuPressed() }
     }
 }
@@ -1287,6 +1397,7 @@ final class AVPlayerCoordinator: ObservableObject {
     private var player: AVPlayer
     private var timeObserver: Any?
     private var cancellables = Set<AnyCancellable>()
+    private var trackSelectionTask: Task<Void, Never>?
     private var loadedURL: URL?
     private weak var boundViewModel: PlayerViewModel?
 
@@ -1329,7 +1440,7 @@ final class AVPlayerCoordinator: ObservableObject {
 
         player.replaceCurrentItem(with: playerItem)
 
-        let interval = CMTime(seconds: 0.5, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
+        let interval = CMTime(seconds: 0.25, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
                 guard let self, let vm = self.boundViewModel else { return }
@@ -1342,19 +1453,22 @@ final class AVPlayerCoordinator: ObservableObject {
                     .filter { current >= CMTimeGetSeconds($0.start) && current <= CMTimeGetSeconds($0.end) }
                     .map { CMTimeGetSeconds($0.end) - current }
                     .max() ?? 0
-                let accessEvent = self.player.currentItem?.accessLog()?.events.last
-                let droppedCount = accessEvent?.numberOfDroppedVideoFrames
-                let observedBitrate = accessEvent?.observedBitrate
 
-                vm.onTimeUpdate(current: current, total: total)
-                var stats = vm.playbackStats
-                stats.activeEngine = "AVPlayer"
-                stats.forwardBuffer = bufferedAhead > 0 ? String(format: "%.1f s", bufferedAhead) : "—"
-                if let droppedCount { stats.droppedFrames = droppedCount }
-                if let observedBitrate, observedBitrate > 0 {
-                    stats.throughput = String(format: "%.1f Mbps", observedBitrate / 1_000_000.0)
+                vm.onTimeUpdate(current: current, total: total, bufferedTime: current + max(0, bufferedAhead))
+
+                if vm.showLiveStatsHUD {
+                    let accessEvent = self.player.currentItem?.accessLog()?.events.last
+                    var stats = vm.playbackStats
+                    stats.activeEngine = "AVPlayer"
+                    stats.forwardBuffer = bufferedAhead > 0 ? String(format: "%.1f s", bufferedAhead) : "—"
+                    if let droppedCount = accessEvent?.numberOfDroppedVideoFrames {
+                        stats.droppedFrames = droppedCount
+                    }
+                    if let observedBitrate = accessEvent?.observedBitrate, observedBitrate > 0 {
+                        stats.throughput = String(format: "%.1f Mbps", observedBitrate / 1_000_000.0)
+                    }
+                    vm.playbackStats = stats
                 }
-                vm.playbackStats = stats
             }
         }
 
@@ -1435,8 +1549,10 @@ final class AVPlayerCoordinator: ObservableObject {
         let targetSubtitle = viewModel.preferredSubtitleLanguage.isEmpty ? "ar" : viewModel.preferredSubtitleLanguage
         let allowAutoSub = viewModel.subtitleAutoMode != "Off" && viewModel.selectedExternalSubtitle == nil
 
-        Task { @MainActor in
+        trackSelectionTask?.cancel()
+        trackSelectionTask = Task { @MainActor in
             if let audioGroup = try? await item.asset.loadMediaSelectionGroup(for: .audible) {
+                guard !Task.isCancelled else { return }
                 if let chosen = audioGroup.options.first(where: { opt in
                     let code = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
                     return SubtitleLanguageMatcher.matches(code: code, name: opt.displayName, preferred: targetAudio)
@@ -1444,7 +1560,8 @@ final class AVPlayerCoordinator: ObservableObject {
                     item.select(chosen, in: audioGroup)
                 }
             }
-            if allowAutoSub, let legGroup = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
+            if allowAutoSub, !Task.isCancelled, let legGroup = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
+                guard !Task.isCancelled else { return }
                 if let subOpt = legGroup.options.first(where: { opt in
                     let code = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
                     return SubtitleLanguageMatcher.matches(code: code, name: opt.displayName, preferred: targetSubtitle)
@@ -1459,13 +1576,19 @@ final class AVPlayerCoordinator: ObservableObject {
     }
 
     func stop() {
+        trackSelectionTask?.cancel()
+        trackSelectionTask = nil
         clearObservers()
         loadedURL = nil
+        player.rate = 0
         player.pause()
         player.replaceCurrentItem(with: nil)
+        boundViewModel = nil
     }
 
     private func clearObservers() {
+        trackSelectionTask?.cancel()
+        trackSelectionTask = nil
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
             self.timeObserver = nil
@@ -1529,8 +1652,8 @@ private struct PlayerErrorActionButton: View {
                     Capsule()
                         .stroke(isFocused ? Color.white : Color.auraGlassBorder, lineWidth: isFocused ? 2 : 1)
                 )
-                .scaleEffect(isFocused ? 1.05 : 1.0)
-                .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isFocused)
+                .scaleEffect(isFocused ? 1.06 : 1.0)
+                .animation(.easeOut(duration: 0.14), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
     }
@@ -1571,8 +1694,8 @@ private struct FloatingNextEpisodePill: View {
                             Capsule()
                                 .stroke(Color.white.opacity(isNextFocused ? 1.0 : 0.22), lineWidth: isNextFocused ? 2 : 1)
                         )
-                        .scaleEffect(isNextFocused ? 1.05 : 1.0)
-                        .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isNextFocused)
+                        .scaleEffect(isNextFocused ? 1.06 : 1.0)
+                        .animation(.easeOut(duration: 0.14), value: isNextFocused)
                     }
                     .buttonStyle(AuraButtonStyle())
                     .focusEffectDisabled()

@@ -8,6 +8,8 @@ struct EpisodeCardView: View, Equatable {
     var blurThumbnail: Bool = false
     var hideDescription: Bool = false
     var isSpoilerRevealed: Bool = false
+    var restoreFocusToken: String? = nil
+    var restoreFocusTick: Int = 0
     var onToggleWatched: (() -> Void)? = nil
     var onToggleSpoilerReveal: (() -> Void)? = nil
     var onPlay: (() -> Void)? = nil
@@ -20,7 +22,9 @@ struct EpisodeCardView: View, Equatable {
         lhs.isWatched == rhs.isWatched &&
         lhs.blurThumbnail == rhs.blurThumbnail &&
         lhs.hideDescription == rhs.hideDescription &&
-        lhs.isSpoilerRevealed == rhs.isSpoilerRevealed
+        lhs.isSpoilerRevealed == rhs.isSpoilerRevealed &&
+        lhs.restoreFocusTick == rhs.restoreFocusTick &&
+        lhs.restoreFocusToken == rhs.restoreFocusToken
     }
 
     init(
@@ -29,6 +33,8 @@ struct EpisodeCardView: View, Equatable {
         blurThumbnail: Bool = false,
         hideDescription: Bool = false,
         isSpoilerRevealed: Bool = false,
+        restoreFocusToken: String? = nil,
+        restoreFocusTick: Int = 0,
         onToggleWatched: (() -> Void)? = nil,
         onToggleSpoilerReveal: (() -> Void)? = nil,
         onPlay: (() -> Void)? = nil
@@ -38,6 +44,8 @@ struct EpisodeCardView: View, Equatable {
         self.blurThumbnail = blurThumbnail
         self.hideDescription = hideDescription
         self.isSpoilerRevealed = isSpoilerRevealed
+        self.restoreFocusToken = restoreFocusToken
+        self.restoreFocusTick = restoreFocusTick
         self.onToggleWatched = onToggleWatched
         self.onToggleSpoilerReveal = onToggleSpoilerReveal
         self.onPlay = onPlay
@@ -154,12 +162,20 @@ struct EpisodeCardView: View, Equatable {
                     .frame(width: 400, height: 225),
                 alignment: .top
             )
-            .scaleEffect(isFocused ? 1.05 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isFocused)
+            .scaleEffect(isFocused ? 1.06 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
+        .onChange(of: restoreFocusTick) { _, _ in
+            let token = "S\(episode.seasonNumber)E\(episode.episodeNumber)"
+            if restoreFocusToken == token {
+                DispatchQueue.main.async {
+                    isFocused = true
+                }
+            }
+        }
         .contextMenu {
             Button("Play Episode") {
                 onPlay?()

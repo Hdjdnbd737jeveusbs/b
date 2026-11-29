@@ -50,7 +50,7 @@ struct PlaybackStatsOverlay: View {
         }
         .padding(18)
         .frame(width: 390)
-        .background(Color.auraCardSurface, in: RoundedRectangle(cornerRadius: 16))
+        .background(Color.auraPlayerSurface, in: RoundedRectangle(cornerRadius: 16))
         .overlay(
             RoundedRectangle(cornerRadius: 16)
                 .stroke(Color.auraGlassBorder, lineWidth: 1)

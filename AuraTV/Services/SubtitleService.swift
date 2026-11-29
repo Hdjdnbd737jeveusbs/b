@@ -25,6 +25,13 @@ final class SubtitleService: @unchecked Sendable {
     private let session: URLSession
     private let cacheDirectory: URL
 
+    private nonisolated static let srtTimeRegex = try? NSRegularExpression(
+        pattern: #"(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})"#,
+        options: []
+    )
+    private nonisolated static let htmlTagRegex = try? NSRegularExpression(pattern: "<[^>]+>", options: [])
+    private nonisolated static let assTagRegex = try? NSRegularExpression(pattern: #"\{[^}]+\}"#, options: [])
+
     private init() {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 20
@@ -51,30 +58,23 @@ final class SubtitleService: @unchecked Sendable {
 
         defer { isLoading = false }
 
-        var results: [SubtitleTrackItem] = []
-
         // Clean IMDb ID (ensure "tt" prefix)
         let cleanImdb = imdbId.hasPrefix("tt") ? imdbId : "tt\(imdbId)"
 
-        // 1. Fetch from Wyzie (no key needed, fast)
-        let wyzieTracks = await fetchFromWyzie(imdbId: cleanImdb, season: season, episode: episode)
-        results.append(contentsOf: wyzieTracks)
+        // Fetch configured subtitle providers concurrently, then merge and sort off MainActor.
+        async let wyzieTask = fetchFromWyzie(imdbId: cleanImdb, season: season, episode: episode)
+        async let subdlTask: [SubtitleTrackItem] = subdlApiKey.isEmpty
+            ? []
+            : fetchFromSubDL(imdbId: cleanImdb, season: season, episode: episode)
+        async let openSubTask: [SubtitleTrackItem] = openSubtitlesApiKey.isEmpty
+            ? []
+            : fetchFromOpenSubtitles(imdbId: cleanImdb, season: season, episode: episode)
 
-        // 2. Fetch from SubDL (if key configured)
-        if !subdlApiKey.isEmpty {
-            let subdlTracks = await fetchFromSubDL(imdbId: cleanImdb, season: season, episode: episode)
-            results.append(contentsOf: subdlTracks)
-        }
-
-        // 3. Fetch from OpenSubtitles (if key configured)
-        if !openSubtitlesApiKey.isEmpty {
-            let openSubTracks = await fetchFromOpenSubtitles(imdbId: cleanImdb, season: season, episode: episode)
-            results.append(contentsOf: openSubTracks)
-        }
+        let combined = await wyzieTask + subdlTask + openSubTask
 
         // Sort off MainActor: Preferred language first (e.g. Arabic), then English, then others
         let sorted = await Task.detached(priority: .userInitiated) {
-            results.sorted { a, b in
+            combined.sorted { a, b in
                 let aPref = a.languageCode.lowercased() == preferredLanguage.lowercased()
                 let bPref = b.languageCode.lowercased() == preferredLanguage.lowercased()
                 if aPref != bPref { return aPref }
@@ -113,26 +113,26 @@ final class SubtitleService: @unchecked Sendable {
                 return []
             }
 
-            let items = try await Task.detached(priority: .userInitiated) {
-                try JSONDecoder().decode([WyzieSubtitleItem].self, from: data)
+            return try await Task.detached(priority: .userInitiated) {
+                let items = try JSONDecoder().decode([WyzieSubtitleItem].self, from: data)
+                return items.compactMap { item -> SubtitleTrackItem? in
+                    guard let dlUrlString = item.url, let dlUrl = URL(string: dlUrlString) else { return nil }
+                    let langCode = item.language?.lowercased() ?? "en"
+                    let langName = langCode == "ar" ? "Arabic" : "English"
+                    return SubtitleTrackItem(
+                        id: "wyzie_\(item.id ?? UUID().uuidString)",
+                        name: item.title ?? "\(langName) Subtitle",
+                        language: langName,
+                        languageCode: langCode,
+                        source: .wyzie,
+                        downloadURL: dlUrl,
+                        releaseInfo: item.title,
+                        hearingImpaired: false,
+                        isEmbedded: false,
+                        embeddedTrackId: nil
+                    )
+                }
             }.value
-            return items.compactMap { item -> SubtitleTrackItem? in
-                guard let dlUrlString = item.url, let dlUrl = URL(string: dlUrlString) else { return nil }
-                let langCode = item.language?.lowercased() ?? "en"
-                let langName = langCode == "ar" ? "Arabic" : "English"
-                return SubtitleTrackItem(
-                    id: "wyzie_\(item.id ?? UUID().uuidString)",
-                    name: item.title ?? "\(langName) Subtitle",
-                    language: langName,
-                    languageCode: langCode,
-                    source: .wyzie,
-                    downloadURL: dlUrl,
-                    releaseInfo: item.title,
-                    hearingImpaired: false,
-                    isEmbedded: false,
-                    embeddedTrackId: nil
-                )
-            }
         } catch {
             return []
         }
@@ -166,32 +166,32 @@ final class SubtitleService: @unchecked Sendable {
                 return []
             }
 
-            let responseObj = try await Task.detached(priority: .userInitiated) {
-                try JSONDecoder().decode(SubDLResponse.self, from: data)
+            return try await Task.detached(priority: .userInitiated) {
+                let responseObj = try JSONDecoder().decode(SubDLResponse.self, from: data)
+                let subList = responseObj.subtitles ?? responseObj.results?.first?.subtitles ?? []
+
+                return subList.compactMap { item -> SubtitleTrackItem? in
+                    guard let subUrlStr = item.url else { return nil }
+                    let fullUrlStr = subUrlStr.hasPrefix("http") ? subUrlStr : "https://dl.subdl.com\(subUrlStr)"
+                    guard let dlUrl = URL(string: fullUrlStr) else { return nil }
+
+                    let lang = item.lang ?? "Arabic"
+                    let langCode = lang.lowercased().contains("arab") ? "ar" : "en"
+
+                    return SubtitleTrackItem(
+                        id: "subdl_\(UUID().uuidString)",
+                        name: item.name ?? item.releaseName ?? "SubDL Subtitle",
+                        language: lang,
+                        languageCode: langCode,
+                        source: .subdl,
+                        downloadURL: dlUrl,
+                        releaseInfo: item.releaseName,
+                        hearingImpaired: item.hi ?? false,
+                        isEmbedded: false,
+                        embeddedTrackId: nil
+                    )
+                }
             }.value
-            let subList = responseObj.subtitles ?? responseObj.results?.first?.subtitles ?? []
-
-            return subList.compactMap { item -> SubtitleTrackItem? in
-                guard let subUrlStr = item.url else { return nil }
-                let fullUrlStr = subUrlStr.hasPrefix("http") ? subUrlStr : "https://dl.subdl.com\(subUrlStr)"
-                guard let dlUrl = URL(string: fullUrlStr) else { return nil }
-
-                let lang = item.lang ?? "Arabic"
-                let langCode = lang.lowercased().contains("arab") ? "ar" : "en"
-
-                return SubtitleTrackItem(
-                    id: "subdl_\(UUID().uuidString)",
-                    name: item.name ?? item.releaseName ?? "SubDL Subtitle",
-                    language: lang,
-                    languageCode: langCode,
-                    source: .subdl,
-                    downloadURL: dlUrl,
-                    releaseInfo: item.releaseName,
-                    hearingImpaired: item.hi ?? false,
-                    isEmbedded: false,
-                    embeddedTrackId: nil
-                )
-            }
         } catch {
             return []
         }
@@ -226,34 +226,32 @@ final class SubtitleService: @unchecked Sendable {
                 return []
             }
 
-            let result = try await Task.detached(priority: .userInitiated) {
-                try JSONDecoder().decode(OpenSubtitlesResponse.self, from: data)
+            return try await Task.detached(priority: .userInitiated) {
+                let result = try JSONDecoder().decode(OpenSubtitlesResponse.self, from: data)
+                guard let items = result.data else { return [] }
+
+                return items.compactMap { item -> SubtitleTrackItem? in
+                    guard let file = item.attributes?.files?.first, let fileId = file.fileId else { return nil }
+                    let langCode = item.attributes?.language?.lowercased() ?? "en"
+                    let langName = langCode == "ar" ? "Arabic" : "English"
+                    let release = item.attributes?.release ?? file.fileName
+                    let downloadUrl = URL(string: "https://api.opensubtitles.com/api/v1/download?file_id=\(fileId)")
+
+                    return SubtitleTrackItem(
+                        id: "opensub_\(item.id ?? "\(fileId)")",
+                        name: release ?? "\(langName) Subtitle",
+                        language: langName,
+                        languageCode: langCode,
+                        source: .openSubtitles,
+                        downloadURL: downloadUrl,
+                        releaseInfo: release,
+                        hearingImpaired: item.attributes?.hearingImpaired ?? false,
+                        isEmbedded: false,
+                        embeddedTrackId: nil,
+                        openSubtitlesFileId: fileId
+                    )
+                }
             }.value
-            guard let items = result.data else { return [] }
-
-            return items.compactMap { item -> SubtitleTrackItem? in
-                guard let file = item.attributes?.files?.first, let fileId = file.fileId else { return nil }
-                let langCode = item.attributes?.language?.lowercased() ?? "en"
-                let langName = langCode == "ar" ? "Arabic" : "English"
-                let release = item.attributes?.release ?? file.fileName
-
-                // Temporary download URL proxy or direct API download endpoint
-                let downloadUrl = URL(string: "https://api.opensubtitles.com/api/v1/download?file_id=\(fileId)")
-
-                return SubtitleTrackItem(
-                    id: "opensub_\(item.id ?? "\(fileId)")",
-                    name: release ?? "\(langName) Subtitle",
-                    language: langName,
-                    languageCode: langCode,
-                    source: .openSubtitles,
-                    downloadURL: downloadUrl,
-                    releaseInfo: release,
-                    hearingImpaired: item.attributes?.hearingImpaired ?? false,
-                    isEmbedded: false,
-                    embeddedTrackId: nil,
-                    openSubtitlesFileId: fileId
-                )
-            }
         } catch {
             return []
         }
@@ -466,11 +464,7 @@ final class SubtitleService: @unchecked Sendable {
         // Split by empty lines
         let blocks = normalized.components(separatedBy: "\n\n")
         var cueIndex = 1
-
-        let timeRegex = try? NSRegularExpression(
-            pattern: #"(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})"#,
-            options: []
-        )
+        let timeRegex = Self.srtTimeRegex
 
         for block in blocks {
             let lines = block.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
@@ -622,10 +616,14 @@ final class SubtitleService: @unchecked Sendable {
     /// Strip HTML and ASS/SSA tags
     private func cleanSubtitleFormatting(_ text: String) -> String {
         var str = text
-        // Strip HTML tags: <i>, </b>, <font color="...">
-        str = str.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        // Strip ASS styling tags: {\an8}, {y:i}
-        str = str.replacingOccurrences(of: "\\{[^\\}]+\\}", with: "", options: .regularExpression)
+        if let htmlRegex = Self.htmlTagRegex {
+            let range = NSRange(str.startIndex..., in: str)
+            str = htmlRegex.stringByReplacingMatches(in: str, options: [], range: range, withTemplate: "")
+        }
+        if let assRegex = Self.assTagRegex {
+            let range = NSRange(str.startIndex..., in: str)
+            str = assRegex.stringByReplacingMatches(in: str, options: [], range: range, withTemplate: "")
+        }
         return str.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

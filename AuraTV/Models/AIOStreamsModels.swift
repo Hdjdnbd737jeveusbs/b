@@ -106,12 +106,9 @@ struct StremioStream: Codable, Identifiable, Hashable, Sendable {
         url ?? infoHash ?? "\(name ?? "")_\(title ?? "")_\(description ?? "")"
     }
 
-    /// Clean combined description/title text shown in stream rows
+    /// Clean combined description/title text shown in stream rows (precomputed during off-MainActor decode)
     var displayDetails: String {
-        [title, description]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: " • ")
+        parsedInfo.displayDetails
     }
 
     /// Returns cached stream metadata (precomputed off MainActor during JSON decoding)
@@ -140,6 +137,8 @@ struct StreamBehaviorHints: Codable, Hashable, Sendable {
 // MARK: - Parsed Stream Info
 
 struct ParsedStreamInfo: Hashable, Sendable {
+    private static let fileSizeRegex = try? NSRegularExpression(pattern: #"(\d+\.?\d*)\s*(TB|GB|MB)"#, options: .caseInsensitive)
+
     let resolution: StreamResolution
     let hdrType: StreamHDR?
     let releaseType: String?
@@ -148,12 +147,18 @@ struct ParsedStreamInfo: Hashable, Sendable {
     let isCached: Bool
     let providerName: String?
     let qualitySortOrder: Int
+    let displayDetails: String
 
     init(name: String?, title: String?, description: String? = nil, behaviorHints: StreamBehaviorHints? = nil) {
         let combinedOriginal = [name, title, description, behaviorHints?.filename]
             .compactMap { $0 }
             .joined(separator: " ")
         let combined = combinedOriginal.uppercased()
+
+        self.displayDetails = [title, description]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " • ")
 
         // Resolution
         if combined.contains("2160") || combined.contains("4K") || combined.contains("UHD") {
@@ -217,8 +222,7 @@ struct ParsedStreamInfo: Hashable, Sendable {
         }
 
         // File size
-        let sizePattern = try? NSRegularExpression(pattern: #"(\d+\.?\d*)\s*(TB|GB|MB)"#, options: .caseInsensitive)
-        if let match = sizePattern?.firstMatch(
+        if let match = Self.fileSizeRegex?.firstMatch(
             in: combinedOriginal,
             range: NSRange(combinedOriginal.startIndex..., in: combinedOriginal)
         ),

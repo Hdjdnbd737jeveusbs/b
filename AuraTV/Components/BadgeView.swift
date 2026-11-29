@@ -108,7 +108,7 @@ struct DetailPlayPillButton: View {
     var progress: Double? = nil
     let action: () -> Void
 
-    @FocusState private var isFocused: Bool
+    @Environment(\.isFocused) private var isFocused
 
     var body: some View {
         Button(action: action) {
@@ -141,12 +141,11 @@ struct DetailPlayPillButton: View {
                     .stroke(isFocused ? Color.white : .clear, lineWidth: 3.5)
                     .padding(-4)
             )
-            .scaleEffect(isFocused ? 1.05 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isFocused)
+            .scaleEffect(isFocused ? 1.06 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
-        .focused($isFocused)
     }
 }
 
@@ -155,7 +154,7 @@ struct DetailSecondaryPillButton: View {
     let systemName: String
     let action: () -> Void
 
-    @FocusState private var isFocused: Bool
+    @Environment(\.isFocused) private var isFocused
 
     var body: some View {
         Button(action: action) {
@@ -174,12 +173,11 @@ struct DetailSecondaryPillButton: View {
                 Capsule()
                     .stroke(Color.white.opacity(isFocused ? 1.0 : 0.14), lineWidth: isFocused ? 2 : 1)
             )
-            .scaleEffect(isFocused ? 1.05 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isFocused)
+            .scaleEffect(isFocused ? 1.06 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
-        .focused($isFocused)
     }
 }
 
@@ -188,7 +186,7 @@ struct DetailCircleGlassButton: View {
     var isActive: Bool = false
     let action: () -> Void
 
-    @FocusState private var isFocused: Bool
+    @Environment(\.isFocused) private var isFocused
 
     var body: some View {
         Button(action: action) {
@@ -202,11 +200,10 @@ struct DetailCircleGlassButton: View {
                     Circle()
                         .stroke(Color.white.opacity(isFocused ? 1.0 : 0.14), lineWidth: isFocused ? 2 : 1)
                 )
-                .scaleEffect(isFocused ? 1.06 : 1.0)
-                .animation(.spring(response: 0.22, dampingFraction: 0.85), value: isFocused)
+                .scaleEffect(isFocused ? 1.07 : 1.0)
+                .animation(.easeOut(duration: 0.14), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
-        .focused($isFocused)
     }
 }

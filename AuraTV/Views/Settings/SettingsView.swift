@@ -675,12 +675,10 @@ struct SettingsView: View {
                             ))
                             .font(previewStyle.font)
                             .foregroundStyle(previewStyle.colorValue)
-                            .shadow(color: .black.opacity(0.92), radius: 3, x: 0, y: 2)
 
                             Text("Sharp cinema subtitles with zero Mini LED blooming.")
                                 .font(previewStyle.font)
                                 .foregroundStyle(previewStyle.colorValue)
-                                .shadow(color: .black.opacity(0.92), radius: 3, x: 0, y: 2)
                         }
                         .padding(.horizontal, 28)
                         .padding(.vertical, 16)
