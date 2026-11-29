@@ -681,7 +681,9 @@ private struct SubtitlePickerPopover: View {
                 isSearchFieldActive = false
                 searchFocusNonce &+= 1
             } else {
-                viewModel.dismissHUDPopover(defaultControl: .subtitles)
+                withAnimation(AuraFocusStyle.overlaySpring) {
+                    viewModel.dismissHUDPopover(defaultControl: .subtitles)
+                }
             }
         }
     }
@@ -737,7 +739,9 @@ private struct AudioPickerPopover: View {
                                 isSelected: true,
                                 autoFocusOnAppear: true
                             ) {
-                                viewModel.dismissHUDPopover(defaultControl: .audio)
+                                withAnimation(AuraFocusStyle.overlaySpring) {
+                                    viewModel.dismissHUDPopover(defaultControl: .audio)
+                                }
                             }
                         }
                     }
@@ -766,7 +770,9 @@ private struct AudioPickerPopover: View {
             viewModel.pauseHUDTimer()
         }
         .onExitCommand {
-            viewModel.dismissHUDPopover(defaultControl: .audio)
+            withAnimation(AuraFocusStyle.overlaySpring) {
+                viewModel.dismissHUDPopover(defaultControl: .audio)
+            }
         }
     }
 }
@@ -854,7 +860,9 @@ private struct OptionsMenuPopover: View {
             viewModel.pauseHUDTimer()
         }
         .onExitCommand {
-            viewModel.dismissHUDPopover(defaultControl: .chapters)
+            withAnimation(AuraFocusStyle.overlaySpring) {
+                viewModel.dismissHUDPopover(defaultControl: .chapters)
+            }
         }
     }
 }
@@ -960,7 +968,9 @@ private struct InfoPanelPopover: View {
             viewModel.pauseHUDTimer()
         }
         .onExitCommand {
-            viewModel.dismissHUDPopover(defaultControl: .info)
+            withAnimation(AuraFocusStyle.overlaySpring) {
+                viewModel.dismissHUDPopover(defaultControl: .info)
+            }
         }
     }
 

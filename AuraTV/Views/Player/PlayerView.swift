@@ -621,13 +621,13 @@ private struct PlayerChromeHostView: View {
             viewModel.showStreamPicker = false
             restoreFocusAfterModalDismiss(defaultControl: .chapters)
         } else if viewModel.showAudioPicker {
-            viewModel.dismissHUDPopover(defaultControl: .audio)
+            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .audio) }
         } else if viewModel.showSubtitlePicker {
-            viewModel.dismissHUDPopover(defaultControl: .subtitles)
+            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .subtitles) }
         } else if viewModel.showOptionsMenu {
-            viewModel.dismissHUDPopover(defaultControl: .chapters)
+            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .chapters) }
         } else if viewModel.showInfoPanel {
-            viewModel.dismissHUDPopover(defaultControl: .info)
+            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .info) }
         } else if viewModel.showUpNextOverlay && !viewModel.isHUDVisible {
             viewModel.dismissUpNext()
         } else if viewModel.isHUDVisible && !viewModel.isPreviewMode {
