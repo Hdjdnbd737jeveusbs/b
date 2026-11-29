@@ -6,6 +6,13 @@ import SwiftData
 struct MovieDetailView: View {
     let tmdbId: Int
     var autoPlayOnAppear: Bool = false
+    var initialTitle: String? = nil
+    var initialOverview: String? = nil
+    var initialPosterPath: String? = nil
+    var initialBackdropPath: String? = nil
+    var initialLogoPath: String? = nil
+    var initialYear: String? = nil
+    var initialVoteAverage: Double? = nil
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -36,15 +43,15 @@ struct MovieDetailView: View {
     }
 
     private var effectivePosterPath: String? {
-        customArtwork?.customPosterPath ?? viewModel.movieDetail?.posterPath
+        customArtwork?.customPosterPath ?? viewModel.movieDetail?.posterPath ?? initialPosterPath
     }
 
     private var effectiveBackdropPath: String? {
-        customArtwork?.customBackdropPath ?? viewModel.movieDetail?.backdropPath ?? effectivePosterPath
+        customArtwork?.customBackdropPath ?? viewModel.movieDetail?.backdropPath ?? initialBackdropPath ?? effectivePosterPath
     }
 
     private var effectiveLogoPath: String? {
-        customArtwork?.customLogoPath ?? viewModel.logoPath
+        customArtwork?.customLogoPath ?? viewModel.logoPath ?? initialLogoPath
     }
 
     private var preferredQuality: String {
@@ -316,7 +323,12 @@ struct MovieDetailView: View {
         ZStack(alignment: .top) {
             if let path = effectiveBackdropPath,
                let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
-                AuraCachedImage(url: url, targetSize: CGSize(width: 1920, height: 950)) { image in
+                AuraCachedImage(
+                    url: url,
+                    targetSize: CGSize(width: 1920, height: 950),
+                    keepPreviousWhileLoading: true,
+                    crossfadeDuration: 0.28
+                ) { image in
                     image
                         .resizable()
                         .scaledToFill()
@@ -376,6 +388,17 @@ struct MovieDetailView: View {
                 fallbackFontSize: 58,
                 alignment: .leading
             )
+        } else if let initialTitle, !initialTitle.isEmpty {
+            TitleLogoView(
+                title: initialTitle,
+                mediaType: "movie",
+                tmdbId: tmdbId,
+                preloadedLogoPath: effectiveLogoPath,
+                maxWidth: 580,
+                maxHeight: 140,
+                fallbackFontSize: 58,
+                alignment: .leading
+            )
         } else {
             ProgressView()
                 .tint(.white)
@@ -415,6 +438,11 @@ struct MovieDetailView: View {
                     }
                 }
             }
+        } else if let initialYear, !initialYear.isEmpty {
+            Text(initialYear)
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
+                .lineLimit(1)
         }
     }
 
@@ -444,7 +472,7 @@ struct MovieDetailView: View {
                     )
             }
 
-            if let vote = viewModel.movieDetail?.voteAverage, vote > 0 {
+            if let vote = (viewModel.movieDetail?.voteAverage ?? initialVoteAverage), vote > 0 {
                 HStack(spacing: 5) {
                     Image(systemName: "star.fill")
                         .font(.system(size: 17))
@@ -463,7 +491,7 @@ struct MovieDetailView: View {
     private var overviewSection: some View {
         let effectiveOverview = (viewModel.movieDetail?.overview?.isEmpty == false)
             ? viewModel.movieDetail?.overview
-            : viewModel.addonMeta?.description
+            : ((viewModel.addonMeta?.description?.isEmpty == false) ? viewModel.addonMeta?.description : initialOverview)
         if let overview = effectiveOverview, !overview.isEmpty {
             Text(overview)
                 .font(.system(size: 24, weight: .regular))
@@ -556,6 +584,7 @@ struct MovieDetailView: View {
                     .padding(.horizontal, 80)
                     .padding(.vertical, 12)
                 }
+                .scrollClipDisabled()
             }
         }
     }
@@ -652,7 +681,7 @@ struct MovieDetailView: View {
 
     private func startPlayback(url: URL, stream: StremioStream? = nil, resumeFrom: Double = 0) {
         let detail = viewModel.movieDetail
-        let movieTitle = detail?.title ?? "Movie"
+        let movieTitle = detail?.title ?? initialTitle ?? "Movie"
         let externalName = settingsList.first?.externalPlayer ?? "Built-in AetherEngine"
 
         ExternalPlayerService.openExternalPlayerIfConfigured(

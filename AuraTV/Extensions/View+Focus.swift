@@ -193,10 +193,13 @@ private struct FocusableCardModifier: ViewModifier {
         content
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius)
-                    .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 3.5 : 1)
+                    .stroke(
+                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                    )
             )
-            .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
     }
 }
 

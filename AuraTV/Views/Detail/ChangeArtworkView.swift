@@ -273,7 +273,7 @@ struct ChangeArtworkView: View {
                         .fill(isFocused ? Color.white : (isSelected ? Color.white.opacity(0.22) : Color.clear))
                 )
                 .scaleEffect(isFocused ? 1.04 : 1.0)
-                .animation(.easeOut(duration: 0.14), value: isFocused)
+                .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -302,7 +302,7 @@ struct ChangeArtworkView: View {
                     .fill(isFocused ? Color.white : (isSelected ? Color.white.opacity(0.16) : Color.clear))
             )
             .scaleEffect(isFocused ? 1.04 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -335,7 +335,7 @@ struct ChangeArtworkView: View {
                     .fill(isFocused ? Color.white : Color.clear)
             )
             .scaleEffect(isFocused ? 1.04 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -366,7 +366,7 @@ struct ChangeArtworkView: View {
                         .fill(isFocused ? Color.white : (isMultipleArtworkEnabled ? Color.white.opacity(0.24) : Color.clear))
                 )
                 .scaleEffect(isFocused ? 1.03 : 1.0)
-                .animation(.easeOut(duration: 0.14), value: isFocused)
+                .animation(AuraFocusStyle.spring, value: isFocused)
             }
             .buttonStyle(AuraButtonStyle())
             .focusEffectDisabled()
@@ -518,10 +518,13 @@ struct ChangeArtworkView: View {
             }
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
-                    .stroke(isFocused ? Color.white : Color.white.opacity(0.08), lineWidth: isFocused ? 3 : 0.8)
+                    .stroke(
+                        isFocused ? AuraFocusStyle.cardStrokeColor : Color.white.opacity(0.08),
+                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 0.8
+                    )
             )
             .scaleEffect(isFocused ? 1.04 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()

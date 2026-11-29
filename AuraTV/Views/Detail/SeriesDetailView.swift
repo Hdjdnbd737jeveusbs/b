@@ -6,6 +6,13 @@ import SwiftData
 struct SeriesDetailView: View {
     let tmdbId: Int
     var autoPlayOnAppear: Bool = false
+    var initialTitle: String? = nil
+    var initialOverview: String? = nil
+    var initialPosterPath: String? = nil
+    var initialBackdropPath: String? = nil
+    var initialLogoPath: String? = nil
+    var initialYear: String? = nil
+    var initialVoteAverage: Double? = nil
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -40,15 +47,15 @@ struct SeriesDetailView: View {
     }
 
     private var effectivePosterPath: String? {
-        customArtwork?.customPosterPath ?? viewModel.seriesDetail?.posterPath
+        customArtwork?.customPosterPath ?? viewModel.seriesDetail?.posterPath ?? initialPosterPath
     }
 
     private var effectiveBackdropPath: String? {
-        customArtwork?.customBackdropPath ?? viewModel.seriesDetail?.backdropPath ?? effectivePosterPath
+        customArtwork?.customBackdropPath ?? viewModel.seriesDetail?.backdropPath ?? initialBackdropPath ?? effectivePosterPath
     }
 
     private var effectiveLogoPath: String? {
-        customArtwork?.customLogoPath ?? viewModel.logoPath
+        customArtwork?.customLogoPath ?? viewModel.logoPath ?? initialLogoPath
     }
 
     private var preferredQuality: String {
@@ -350,7 +357,12 @@ struct SeriesDetailView: View {
         ZStack(alignment: .topTrailing) {
             if let path = effectiveBackdropPath,
                let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
-                AuraCachedImage(url: url, targetSize: CGSize(width: 1440, height: 840)) { image in
+                AuraCachedImage(
+                    url: url,
+                    targetSize: CGSize(width: 1440, height: 840),
+                    keepPreviousWhileLoading: true,
+                    crossfadeDuration: 0.28
+                ) { image in
                     image
                         .resizable()
                         .aspectRatio(contentMode: .fill)
@@ -410,6 +422,17 @@ struct SeriesDetailView: View {
                 fallbackFontSize: 58,
                 alignment: .leading
             )
+        } else if let initialTitle, !initialTitle.isEmpty {
+            TitleLogoView(
+                title: initialTitle,
+                mediaType: "tv",
+                tmdbId: tmdbId,
+                preloadedLogoPath: effectiveLogoPath,
+                maxWidth: 580,
+                maxHeight: 140,
+                fallbackFontSize: 58,
+                alignment: .leading
+            )
         } else {
             ProgressView()
                 .tint(.white)
@@ -457,6 +480,10 @@ struct SeriesDetailView: View {
             }
             .font(.system(size: 24, weight: .medium))
             .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
+        } else if let initialYear, !initialYear.isEmpty {
+            Text(initialYear)
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
         }
     }
 
@@ -472,7 +499,7 @@ struct SeriesDetailView: View {
             BadgeView(text: "SDH", style: .outlined, fontSize: 16)
             BadgeView(text: "AR", style: .outlined, fontSize: 16)
 
-            if let vote = viewModel.seriesDetail?.voteAverage, vote > 0 {
+            if let vote = (viewModel.seriesDetail?.voteAverage ?? initialVoteAverage), vote > 0 {
                 HStack(spacing: 5) {
                     Image(systemName: "star.fill")
                         .font(.system(size: 17))
@@ -491,7 +518,7 @@ struct SeriesDetailView: View {
     private var overviewSection: some View {
         let effectiveOverview = (viewModel.seriesDetail?.overview?.isEmpty == false)
             ? viewModel.seriesDetail?.overview
-            : viewModel.addonMeta?.description
+            : ((viewModel.addonMeta?.description?.isEmpty == false) ? viewModel.addonMeta?.description : initialOverview)
         if let overview = effectiveOverview, !overview.isEmpty {
             Text(overview)
                 .font(.system(size: 24, weight: .regular))
@@ -655,7 +682,7 @@ struct SeriesDetailView: View {
                                             .stroke(Color.white.opacity(seasonFocused ? 1.0 : 0.22), lineWidth: seasonFocused ? 2 : 1)
                                     )
                                     .scaleEffect(seasonFocused ? 1.06 : 1.0)
-                                    .animation(.easeOut(duration: 0.14), value: seasonFocused)
+                                    .animation(AuraFocusStyle.spring, value: seasonFocused)
                                 }
                                 .buttonStyle(AuraButtonStyle())
                                 .focusEffectDisabled()
@@ -682,7 +709,7 @@ struct SeriesDetailView: View {
                                             .stroke(Color.white.opacity(spoilerFocused ? 1.0 : 0.22), lineWidth: spoilerFocused ? 2 : 1)
                                     )
                                     .scaleEffect(spoilerFocused ? 1.06 : 1.0)
-                                    .animation(.easeOut(duration: 0.14), value: spoilerFocused)
+                                    .animation(AuraFocusStyle.spring, value: spoilerFocused)
                                 }
                                 .buttonStyle(AuraButtonStyle())
                                 .focusEffectDisabled()
@@ -695,9 +722,10 @@ struct SeriesDetailView: View {
                 .padding(.horizontal, 80)
 
                 if let episodes = viewModel.seasonDetail?.episodes, !episodes.isEmpty {
+                    let episodeURLs = episodes.compactMap { TMDBService.shared.imageURL(path: $0.stillPath, size: "w780") }
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: 32) {
-                            ForEach(episodes) { episode in
+                            ForEach(Array(episodes.enumerated()), id: \.element.id) { idx, episode in
                                 EpisodeCardView(
                                     episode: episode,
                                     isWatched: viewModel.isEpisodeWatched(
@@ -730,11 +758,20 @@ struct SeriesDetailView: View {
                                     playEpisode(episode: episode)
                                 }
                                 .equatable()
+                                .onAppear {
+                                    AuraImageCache.shared.prefetchWindow(
+                                        urls: episodeURLs,
+                                        currentIndex: idx,
+                                        lookahead: 6,
+                                        targetSize: CGSize(width: 400, height: 225)
+                                    )
+                                }
                             }
                         }
                         .padding(.horizontal, 80)
                         .padding(.vertical, 14)
                     }
+                    .scrollClipDisabled()
                     .focusSection()
                 }
             }
@@ -762,6 +799,7 @@ struct SeriesDetailView: View {
                     .padding(.horizontal, 80)
                     .padding(.vertical, 12)
                 }
+                .scrollClipDisabled()
             }
         }
     }

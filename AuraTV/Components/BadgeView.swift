@@ -142,7 +142,7 @@ struct DetailPlayPillButton: View {
                     .padding(-4)
             )
             .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -174,7 +174,7 @@ struct DetailSecondaryPillButton: View {
                     .stroke(Color.white.opacity(isFocused ? 1.0 : 0.14), lineWidth: isFocused ? 2 : 1)
             )
             .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -201,7 +201,7 @@ struct DetailCircleGlassButton: View {
                         .stroke(Color.white.opacity(isFocused ? 1.0 : 0.14), lineWidth: isFocused ? 2 : 1)
                 )
                 .scaleEffect(isFocused ? 1.07 : 1.0)
-                .animation(.easeOut(duration: 0.14), value: isFocused)
+                .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()

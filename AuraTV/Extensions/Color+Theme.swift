@@ -52,3 +52,15 @@ enum AppPalette {
     static let focusedInk = Color.black
     static let errorInk = Color(red: 0.94, green: 0.42, blue: 0.38)
 }
+
+// MARK: - Native tvOS Focus Physics & Transition Constants (60fps Locked)
+
+enum AuraFocusStyle {
+    static let spring: Animation = .spring(response: 0.22, dampingFraction: 0.82)
+    static let overlaySpring: Animation = .easeOut(duration: 0.18)
+    static let crossfade: Animation = .easeInOut(duration: 0.28)
+    static let cardStrokeColor = Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255) // #ECECEE
+    static let unfocusedStrokeColor = Color.white.opacity(0.14)
+    static let cardFocusedLineWidth: CGFloat = 2.5
+    static let cardScale: CGFloat = 1.06
+}

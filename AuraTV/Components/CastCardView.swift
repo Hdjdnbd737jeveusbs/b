@@ -36,7 +36,10 @@ struct CastCardView: View, Equatable {
                 }
                 .overlay(
                     Circle()
-                        .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 3.5 : 1)
+                        .stroke(
+                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                        )
                 )
 
                 // Actor Name
@@ -57,7 +60,7 @@ struct CastCardView: View, Equatable {
             }
             .padding(6)
             .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()

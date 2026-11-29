@@ -48,18 +48,22 @@ struct PlayerHUDView: View {
             // Right-anchored Enlarged Popovers (each manages row focus internally via leaf @FocusState)
             if viewModel.showSubtitlePicker {
                 SubtitlePickerPopover(viewModel: viewModel)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
             }
 
             if viewModel.showAudioPicker {
                 AudioPickerPopover(viewModel: viewModel)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
             }
 
             if viewModel.showOptionsMenu {
                 OptionsMenuPopover(viewModel: viewModel)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
             }
 
             if viewModel.showInfoPanel {
                 InfoPanelPopover(viewModel: viewModel)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
             }
         }
         .ignoresSafeArea()
@@ -257,7 +261,7 @@ private struct PlayerSkipStaticPillButton: View {
                     .stroke(Color.white.opacity(isFocused ? 1.0 : 0.28), lineWidth: isFocused ? 2 : 1)
             )
             .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(.easeOut(duration: 0.10), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(PlayerPlainButtonStyle())
         .focusEffectDisabled()
@@ -383,10 +387,12 @@ private struct PlayerHUDBottomBar: View {
                         ) {
                             viewModel.lastOpenedModalControl = .subtitles
                             viewModel.pauseHUDTimer()
-                            viewModel.showSubtitlePicker.toggle()
-                            viewModel.showAudioPicker = false
-                            viewModel.showOptionsMenu = false
-                            viewModel.showInfoPanel = false
+                            withAnimation(AuraFocusStyle.overlaySpring) {
+                                viewModel.showSubtitlePicker.toggle()
+                                viewModel.showAudioPicker = false
+                                viewModel.showOptionsMenu = false
+                                viewModel.showInfoPanel = false
+                            }
                         }
 
                         PlayerHUDIconButton(
@@ -397,11 +403,13 @@ private struct PlayerHUDBottomBar: View {
                         ) {
                             viewModel.lastOpenedModalControl = .subtitleStyle
                             viewModel.pauseHUDTimer()
-                            viewModel.showSubtitleStyleSheet = true
-                            viewModel.showSubtitlePicker = false
-                            viewModel.showAudioPicker = false
-                            viewModel.showOptionsMenu = false
-                            viewModel.showInfoPanel = false
+                            withAnimation(AuraFocusStyle.overlaySpring) {
+                                viewModel.showSubtitleStyleSheet = true
+                                viewModel.showSubtitlePicker = false
+                                viewModel.showAudioPicker = false
+                                viewModel.showOptionsMenu = false
+                                viewModel.showInfoPanel = false
+                            }
                             viewModel.refreshSubtitleHUDShift()
                         }
 
@@ -413,10 +421,12 @@ private struct PlayerHUDBottomBar: View {
                         ) {
                             viewModel.lastOpenedModalControl = .audio
                             viewModel.pauseHUDTimer()
-                            viewModel.showAudioPicker.toggle()
-                            viewModel.showSubtitlePicker = false
-                            viewModel.showOptionsMenu = false
-                            viewModel.showInfoPanel = false
+                            withAnimation(AuraFocusStyle.overlaySpring) {
+                                viewModel.showAudioPicker.toggle()
+                                viewModel.showSubtitlePicker = false
+                                viewModel.showOptionsMenu = false
+                                viewModel.showInfoPanel = false
+                            }
                         }
 
                         PlayerHUDIconButton(
@@ -427,10 +437,12 @@ private struct PlayerHUDBottomBar: View {
                         ) {
                             viewModel.lastOpenedModalControl = .chapters
                             viewModel.pauseHUDTimer()
-                            viewModel.showOptionsMenu.toggle()
-                            viewModel.showSubtitlePicker = false
-                            viewModel.showAudioPicker = false
-                            viewModel.showInfoPanel = false
+                            withAnimation(AuraFocusStyle.overlaySpring) {
+                                viewModel.showOptionsMenu.toggle()
+                                viewModel.showSubtitlePicker = false
+                                viewModel.showAudioPicker = false
+                                viewModel.showInfoPanel = false
+                            }
                         }
 
                         PlayerHUDIconButton(
@@ -441,10 +453,12 @@ private struct PlayerHUDBottomBar: View {
                         ) {
                             viewModel.lastOpenedModalControl = .info
                             viewModel.pauseHUDTimer()
-                            viewModel.showInfoPanel.toggle()
-                            viewModel.showSubtitlePicker = false
-                            viewModel.showAudioPicker = false
-                            viewModel.showOptionsMenu = false
+                            withAnimation(AuraFocusStyle.overlaySpring) {
+                                viewModel.showInfoPanel.toggle()
+                                viewModel.showSubtitlePicker = false
+                                viewModel.showAudioPicker = false
+                                viewModel.showOptionsMenu = false
+                            }
                         }
                     }
                     .focusSection()
@@ -496,7 +510,7 @@ private struct PlayerHUDIconButton: View {
                     .fill(isFocused ? Color.white : Color.clear)
             )
             .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(.easeOut(duration: 0.10), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(PlayerPlainButtonStyle())
         .focusEffectDisabled()

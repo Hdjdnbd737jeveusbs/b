@@ -37,7 +37,8 @@ struct HomeView: View {
     }
 
     private var customMovieBackdrops: [Int: String] {
-        Dictionary(
+        guard !artworkOverrides.isEmpty else { return [:] }
+        return Dictionary(
             artworkOverrides.filter { $0.mediaType == "movie" }.compactMap { item in
                 item.backdrop(at: artworkDate).map { (item.tmdbId, $0) }
             },
@@ -46,7 +47,8 @@ struct HomeView: View {
     }
 
     private var customSeriesBackdrops: [Int: String] {
-        Dictionary(
+        guard !artworkOverrides.isEmpty else { return [:] }
+        return Dictionary(
             artworkOverrides.filter { $0.mediaType == "series" }.compactMap { item in
                 item.backdrop(at: artworkDate).map { (item.tmdbId, $0) }
             },
@@ -55,7 +57,8 @@ struct HomeView: View {
     }
 
     private var customMovieLogos: [Int: String] {
-        Dictionary(
+        guard !artworkOverrides.isEmpty else { return [:] }
+        return Dictionary(
             artworkOverrides.filter { $0.mediaType == "movie" }.compactMap { item in
                 item.customLogoPath.map { (item.tmdbId, $0) }
             },
@@ -64,7 +67,8 @@ struct HomeView: View {
     }
 
     private var customSeriesLogos: [Int: String] {
-        Dictionary(
+        guard !artworkOverrides.isEmpty else { return [:] }
+        return Dictionary(
             artworkOverrides.filter { $0.mediaType == "series" }.compactMap { item in
                 item.customLogoPath.map { (item.tmdbId, $0) }
             },
@@ -73,7 +77,8 @@ struct HomeView: View {
     }
 
     private var customContinueBackdrops: [String: String] {
-        Dictionary(
+        guard !artworkOverrides.isEmpty else { return [:] }
+        return Dictionary(
             artworkOverrides.compactMap { item in
                 item.backdrop(at: artworkDate).map { (item.key, $0) }
             },
@@ -128,8 +133,12 @@ struct HomeView: View {
 
                             // TV Shows Shelf (16:9 400x225 horizontal landscape cards)
                             let firstSeriesId = viewModel.trendingSeries.first?.id
+                            let seriesURLs: [URL] = viewModel.trendingSeries.compactMap { series in
+                                let path = customSeriesBackdrops[series.id] ?? series.backdropPath ?? series.posterPath
+                                return TMDBService.shared.imageURL(path: path, size: "w780")
+                            }
                             MediaRowView(title: "TV Shows") {
-                                ForEach(viewModel.trendingSeries) { series in
+                                ForEach(Array(viewModel.trendingSeries.enumerated()), id: \.element.id) { idx, series in
                                     HomeLandscapeSeriesCard(
                                         series: series,
                                         overrideBackdropPath: customSeriesBackdrops[series.id],
@@ -142,13 +151,25 @@ struct HomeView: View {
                                     )
                                     .equatable()
                                     .id("home_series_\(series.id)")
+                                    .onAppear {
+                                        AuraImageCache.shared.prefetchWindow(
+                                            urls: seriesURLs,
+                                            currentIndex: idx,
+                                            lookahead: 6,
+                                            targetSize: CGSize(width: 415, height: 233)
+                                        )
+                                    }
                                 }
                             }
 
                             // Movies Shelf (16:9 400x225 horizontal landscape cards)
                             let firstMovieId = viewModel.trendingMovies.first?.id
+                            let movieURLs: [URL] = viewModel.trendingMovies.compactMap { movie in
+                                let path = customMovieBackdrops[movie.id] ?? movie.backdropPath ?? movie.posterPath
+                                return TMDBService.shared.imageURL(path: path, size: "w780")
+                            }
                             MediaRowView(title: "Movies") {
-                                ForEach(viewModel.trendingMovies) { movie in
+                                ForEach(Array(viewModel.trendingMovies.enumerated()), id: \.element.id) { idx, movie in
                                     HomeLandscapeMovieCard(
                                         movie: movie,
                                         overrideBackdropPath: customMovieBackdrops[movie.id],
@@ -161,6 +182,14 @@ struct HomeView: View {
                                     )
                                     .equatable()
                                     .id("home_movie_\(movie.id)")
+                                    .onAppear {
+                                        AuraImageCache.shared.prefetchWindow(
+                                            urls: movieURLs,
+                                            currentIndex: idx,
+                                            lookahead: 6,
+                                            targetSize: CGSize(width: 415, height: 233)
+                                        )
+                                    }
                                 }
                             }
 
@@ -252,7 +281,18 @@ private struct HomeLandscapeMovieCard: View, Equatable {
     }
 
     var body: some View {
-        NavigationLink(destination: MovieDetailView(tmdbId: movie.id)) {
+        NavigationLink(
+            destination: MovieDetailView(
+                tmdbId: movie.id,
+                initialTitle: movie.title,
+                initialOverview: movie.overview,
+                initialPosterPath: movie.posterPath,
+                initialBackdropPath: overrideBackdropPath ?? movie.backdropPath,
+                initialLogoPath: includeLogo ? overrideLogoPath : nil,
+                initialYear: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                initialVoteAverage: movie.voteAverage
+            )
+        ) {
             HomeLandscapeCardContent(
                 title: movie.title,
                 subtitle: subtitleLine,
@@ -339,7 +379,18 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
     }
 
     var body: some View {
-        NavigationLink(destination: SeriesDetailView(tmdbId: series.id)) {
+        NavigationLink(
+            destination: SeriesDetailView(
+                tmdbId: series.id,
+                initialTitle: series.name,
+                initialOverview: series.overview,
+                initialPosterPath: series.posterPath,
+                initialBackdropPath: overrideBackdropPath ?? series.backdropPath,
+                initialLogoPath: includeLogo ? overrideLogoPath : nil,
+                initialYear: series.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                initialVoteAverage: series.voteAverage
+            )
+        ) {
             HomeLandscapeCardContent(
                 title: series.name,
                 subtitle: subtitleLine,
@@ -410,7 +461,6 @@ private struct HomeLandscapeCardContent: View {
                             .resizable()
                             .scaledToFill()
                             .frame(width: 415, height: 233)
-                            .clipped()
                     } placeholder: {
                         cardPlaceholder
                     }
@@ -457,7 +507,10 @@ private struct HomeLandscapeCardContent: View {
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 3.5 : 1)
+                    .stroke(
+                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                    )
             )
 
             VStack(alignment: .leading, spacing: 4) {
@@ -473,8 +526,8 @@ private struct HomeLandscapeCardContent: View {
             }
             .frame(width: 415, alignment: .leading)
         }
-        .scaleEffect(isFocused ? 1.05 : 1.0)
-        .animation(.easeOut(duration: 0.14), value: isFocused)
+        .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
+        .animation(AuraFocusStyle.spring, value: isFocused)
     }
 
     private var cardPlaceholder: some View {
@@ -498,8 +551,9 @@ struct AddonCatalogShelfView: View {
 
     var body: some View {
         let firstItemId = catalog.items.first?.id
+        let itemURLs: [URL] = catalog.items.compactMap { URL(string: $0.background ?? $0.poster ?? "") }
         MediaRowView(title: catalog.catalogName) {
-            ForEach(catalog.items) { item in
+            ForEach(Array(catalog.items.enumerated()), id: \.element.id) { idx, item in
                 AddonCatalogMediaCard(
                     item: item,
                     catalogKey: catalog.id,
@@ -508,6 +562,14 @@ struct AddonCatalogShelfView: View {
                 )
                 .equatable()
                 .id("addon_\(catalog.id)_\(item.id)")
+                .onAppear {
+                    AuraImageCache.shared.prefetchWindow(
+                        urls: itemURLs,
+                        currentIndex: idx,
+                        lookahead: 6,
+                        targetSize: CGSize(width: 415, height: 233)
+                    )
+                }
             }
         }
     }
@@ -551,7 +613,6 @@ struct AddonCatalogMediaCard: View, Equatable {
                                 .resizable()
                                 .scaledToFill()
                                 .frame(width: 415, height: 233)
-                                .clipped()
                         } placeholder: {
                             cardPlaceholder
                         }
@@ -582,7 +643,10 @@ struct AddonCatalogMediaCard: View, Equatable {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 3.5 : 1)
+                        .stroke(
+                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                        )
                 )
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -598,8 +662,8 @@ struct AddonCatalogMediaCard: View, Equatable {
                 }
                 .frame(width: 415, alignment: .leading)
             }
-            .scaleEffect(isFocused ? 1.05 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -642,17 +706,54 @@ struct CatalogItemDestinationView: View {
     @State private var isResolving: Bool = true
 
     var body: some View {
+        let initPoster = item.poster
+        let initBackdrop = item.background ?? item.poster
+        let initYear = item.releaseInfo ?? item.year
+        let initVote = item.imdbRating.flatMap(Double.init)
+
         Group {
             if let directId = item.tmdbIdIfAvailable {
                 if item.normalizedMediaType == "series" {
-                    SeriesDetailView(tmdbId: directId)
+                    SeriesDetailView(
+                        tmdbId: directId,
+                        initialTitle: item.displayName,
+                        initialOverview: item.description,
+                        initialPosterPath: initPoster,
+                        initialBackdropPath: initBackdrop,
+                        initialYear: initYear,
+                        initialVoteAverage: initVote
+                    )
                 } else {
-                    MovieDetailView(tmdbId: directId)
+                    MovieDetailView(
+                        tmdbId: directId,
+                        initialTitle: item.displayName,
+                        initialOverview: item.description,
+                        initialPosterPath: initPoster,
+                        initialBackdropPath: initBackdrop,
+                        initialYear: initYear,
+                        initialVoteAverage: initVote
+                    )
                 }
             } else if let movieId = resolvedMovieId {
-                MovieDetailView(tmdbId: movieId)
+                MovieDetailView(
+                    tmdbId: movieId,
+                    initialTitle: item.displayName,
+                    initialOverview: item.description,
+                    initialPosterPath: initPoster,
+                    initialBackdropPath: initBackdrop,
+                    initialYear: initYear,
+                    initialVoteAverage: initVote
+                )
             } else if let seriesId = resolvedSeriesId {
-                SeriesDetailView(tmdbId: seriesId)
+                SeriesDetailView(
+                    tmdbId: seriesId,
+                    initialTitle: item.displayName,
+                    initialOverview: item.description,
+                    initialPosterPath: initPoster,
+                    initialBackdropPath: initBackdrop,
+                    initialYear: initYear,
+                    initialVoteAverage: initVote
+                )
             } else if isResolving {
                 ZStack {
                     Color.black.ignoresSafeArea()

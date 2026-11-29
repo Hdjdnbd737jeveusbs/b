@@ -456,6 +456,7 @@ private struct PlayerChromeHostView: View {
                         dismissSubtitleSyncSheet()
                     }
                 )
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
             }
 
             if viewModel.showSubtitleStyleSheet {
@@ -465,6 +466,7 @@ private struct PlayerChromeHostView: View {
                         dismissSubtitleStyleSheet()
                     }
                 )
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
             }
 
             if viewModel.showSyncToLineSheet {
@@ -482,6 +484,7 @@ private struct PlayerChromeHostView: View {
                         dismissSyncToLineSheet()
                     }
                 )
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
             }
 
             PlaybackStatsHostView(
@@ -586,18 +589,24 @@ private struct PlayerChromeHostView: View {
 
     private func dismissSubtitleSyncSheet() {
         viewModel.saveSubtitlePreferences()
-        viewModel.showSubtitleSyncSheet = false
+        withAnimation(AuraFocusStyle.overlaySpring) {
+            viewModel.showSubtitleSyncSheet = false
+        }
         restoreFocusAfterModalDismiss(defaultControl: .subtitles)
     }
 
     private func dismissSubtitleStyleSheet() {
         viewModel.saveSubtitlePreferences()
-        viewModel.showSubtitleStyleSheet = false
+        withAnimation(AuraFocusStyle.overlaySpring) {
+            viewModel.showSubtitleStyleSheet = false
+        }
         restoreFocusAfterModalDismiss(defaultControl: .subtitleStyle)
     }
 
     private func dismissSyncToLineSheet() {
-        viewModel.showSyncToLineSheet = false
+        withAnimation(AuraFocusStyle.overlaySpring) {
+            viewModel.showSyncToLineSheet = false
+        }
         restoreFocusAfterModalDismiss(defaultControl: .subtitles)
     }
 

@@ -15,10 +15,16 @@ struct ContinueWatchingRow: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
+                let cwURLs: [URL] = items.compactMap { item in
+                    let key = CustomArtwork.makeKey(tmdbId: item.tmdbId, mediaType: item.mediaType)
+                    let path = item.episodeStillPath ?? backdropOverrides[key] ?? item.backdropPath ?? item.posterPath
+                    return TMDBService.shared.imageURL(path: path, size: "w780")
+                }
+
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 32) {
                         let firstItemId = items.first?.id
-                        ForEach(items) { item in
+                        ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                             let key = CustomArtwork.makeKey(tmdbId: item.tmdbId, mediaType: item.mediaType)
                             ContinueWatchingCard(
                                 item: item,
@@ -28,11 +34,20 @@ struct ContinueWatchingRow: View {
                             )
                             .equatable()
                             .id("cw_\(item.mediaType)_\(item.tmdbId)")
+                            .onAppear {
+                                AuraImageCache.shared.prefetchWindow(
+                                    urls: cwURLs,
+                                    currentIndex: idx,
+                                    lookahead: 6,
+                                    targetSize: CGSize(width: 415, height: 233)
+                                )
+                            }
                         }
                     }
                     .padding(.horizontal, 80)
                     .padding(.vertical, 14)
                 }
+                .scrollClipDisabled()
                 .focusSection()
             }
         }
@@ -87,7 +102,10 @@ private struct ContinueWatchingCard: View, Equatable {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 3.5 : 1)
+                        .stroke(
+                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                        )
                 )
 
                 // Title & remaining time underneath (24pt Semibold / 20pt Regular)
@@ -104,8 +122,8 @@ private struct ContinueWatchingCard: View, Equatable {
                 }
                 .frame(width: 415, alignment: .leading)
             }
-            .scaleEffect(isFocused ? 1.05 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -163,10 +181,21 @@ private struct ContinueWatchingCard: View, Equatable {
 
     @ViewBuilder
     private var destinationView: some View {
+        let fallbackBackdrop = overrideBackdropPath ?? item.backdropPath ?? item.episodeStillPath
         if item.mediaType == "series" {
-            SeriesDetailView(tmdbId: item.tmdbId)
+            SeriesDetailView(
+                tmdbId: item.tmdbId,
+                initialTitle: item.title,
+                initialPosterPath: item.posterPath,
+                initialBackdropPath: fallbackBackdrop
+            )
         } else {
-            MovieDetailView(tmdbId: item.tmdbId)
+            MovieDetailView(
+                tmdbId: item.tmdbId,
+                initialTitle: item.title,
+                initialPosterPath: item.posterPath,
+                initialBackdropPath: fallbackBackdrop
+            )
         }
     }
 
@@ -180,7 +209,6 @@ private struct ContinueWatchingCard: View, Equatable {
                     .resizable()
                     .scaledToFill()
                     .frame(width: 415, height: 233)
-                    .clipped()
             } placeholder: {
                 placeholder
             }

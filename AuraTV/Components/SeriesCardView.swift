@@ -38,7 +38,17 @@ struct SeriesCardView: View, Equatable {
     }
 
     var body: some View {
-        NavigationLink(destination: SeriesDetailView(tmdbId: series.id)) {
+        NavigationLink(
+            destination: SeriesDetailView(
+                tmdbId: series.id,
+                initialTitle: series.name,
+                initialOverview: series.overview,
+                initialPosterPath: series.posterPath,
+                initialBackdropPath: overrideBackdropPath ?? series.backdropPath,
+                initialYear: series.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                initialVoteAverage: series.voteAverage
+            )
+        ) {
             VStack(alignment: .leading, spacing: 10) {
                 ZStack {
                     if let path = overrideBackdropPath ?? series.backdropPath ?? series.posterPath,
@@ -48,7 +58,6 @@ struct SeriesCardView: View, Equatable {
                                 .resizable()
                                 .aspectRatio(16/9, contentMode: .fill)
                                 .frame(width: cardWidth, height: cardHeight)
-                                .clipped()
                         } placeholder: {
                             backdropPlaceholder
                         }
@@ -60,7 +69,10 @@ struct SeriesCardView: View, Equatable {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 3.5 : 1)
+                        .stroke(
+                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                        )
                 )
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -76,8 +88,8 @@ struct SeriesCardView: View, Equatable {
                 }
                 .frame(width: cardWidth, alignment: .leading)
             }
-            .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()

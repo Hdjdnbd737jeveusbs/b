@@ -159,7 +159,10 @@ private struct WatchlistCard: View, Equatable {
                 }
                 .overlay(
                     RoundedRectangle(cornerRadius: 14)
-                        .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 3.5 : 1)
+                        .stroke(
+                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                        )
                 )
 
                 // Title
@@ -169,8 +172,8 @@ private struct WatchlistCard: View, Equatable {
                     .lineLimit(1)
                     .frame(width: 260, alignment: .leading)
             }
-            .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -201,9 +204,19 @@ private struct WatchlistCard: View, Equatable {
     @ViewBuilder
     private var destinationView: some View {
         if item.mediaType == "series" {
-            SeriesDetailView(tmdbId: item.tmdbId)
+            SeriesDetailView(
+                tmdbId: item.tmdbId,
+                initialTitle: item.title,
+                initialPosterPath: overridePosterPath ?? item.posterPath,
+                initialBackdropPath: item.backdropPath
+            )
         } else {
-            MovieDetailView(tmdbId: item.tmdbId)
+            MovieDetailView(
+                tmdbId: item.tmdbId,
+                initialTitle: item.title,
+                initialPosterPath: overridePosterPath ?? item.posterPath,
+                initialBackdropPath: item.backdropPath
+            )
         }
     }
 

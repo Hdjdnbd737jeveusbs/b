@@ -194,7 +194,12 @@ struct AuraDynamicBackgroundView: View {
                     .ignoresSafeArea()
 
                 if let url = coordinator.focusedBackdropURL ?? coordinator.focusedPosterURL ?? fallbackBackdropURL {
-                    AuraCachedImage(url: url, targetSize: CGSize(width: 480, height: 270)) { image in
+                    AuraCachedImage(
+                        url: url,
+                        targetSize: CGSize(width: 480, height: 270),
+                        keepPreviousWhileLoading: true,
+                        crossfadeDuration: 0.28
+                    ) { image in
                         image
                             .resizable()
                             .aspectRatio(contentMode: .fill)

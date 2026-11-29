@@ -135,16 +135,18 @@ final class AuraImageCache {
                 if let downsampled = await Task.detached(priority: .userInitiated, operation: {
                     Self.downsampleImage(data: imageData, targetSize: targetSize, scale: 1.0, cropToFill: cropToFill)
                 }).value {
-                    let cost = downsampled.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
-                    self?.memoryCache.setObject(downsampled, forKey: nsKey, cost: cost)
-                    return downsampled
+                    let prepared = await downsampled.byPreparingForDisplay() ?? downsampled
+                    let cost = prepared.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+                    self?.memoryCache.setObject(prepared, forKey: nsKey, cost: cost)
+                    return prepared
                 }
             }
 
             if let image = try? await pipe.image(for: fallbackReq) {
-                let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
-                self?.memoryCache.setObject(image, forKey: nsKey, cost: cost)
-                return image
+                let prepared = await image.byPreparingForDisplay() ?? image
+                let cost = prepared.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+                self?.memoryCache.setObject(prepared, forKey: nsKey, cost: cost)
+                return prepared
             }
             return nil
         }
@@ -166,6 +168,20 @@ final class AuraImageCache {
                 self.prefetchTasks.removeValue(forKey: key)
             }
         }
+    }
+
+    /// Prefetches a sliding lookahead window of upcoming row/grid artwork ahead of user focus.
+    func prefetchWindow(
+        urls: [URL],
+        currentIndex: Int,
+        lookahead: Int = 6,
+        targetSize: CGSize? = nil,
+        cropToFill: Bool = true
+    ) {
+        let start = max(0, currentIndex + 1)
+        let end = min(urls.count, start + max(lookahead, 1))
+        guard start < end else { return }
+        prefetch(urls: Array(urls[start..<end]), targetSize: targetSize, cropToFill: cropToFill)
     }
 
     func stopPrefetching(urls: [URL], targetSize: CGSize? = nil, cropToFill: Bool = true) {
@@ -297,12 +313,16 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
     let url: URL?
     var targetSize: CGSize? = nil
     var cropToFill: Bool = true
+    var keepPreviousWhileLoading: Bool = false
+    var crossfadeDuration: Double = 0
     var onImageLoaded: ((UIImage) -> Void)? = nil
     @ViewBuilder let content: (Image) -> Content
     @ViewBuilder let placeholder: () -> Placeholder
 
     @State private var loadedImage: UIImage?
     @State private var loadedKey: String?
+    @State private var previousImage: UIImage?
+    @State private var imageOpacity: Double = 1.0
 
     private var requestKey: String? {
         guard let url else { return nil }
@@ -317,6 +337,9 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
         if let loadedImage, loadedKey == requestKey {
             return loadedImage
         }
+        if keepPreviousWhileLoading, loadedKey != nil, let loadedImage {
+            return loadedImage
+        }
         if let url, let cached = AuraImageCache.shared.cachedUIImage(for: url, targetSize: targetSize, cropToFill: cropToFill) {
             return cached
         }
@@ -324,28 +347,73 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
+            if keepPreviousWhileLoading, let previousImage, (loadedKey != requestKey || imageOpacity < 1.0) {
+                content(Image(uiImage: previousImage))
+            }
+
             if let uiImage = activeImage {
                 content(Image(uiImage: uiImage))
-            } else {
+                    .opacity(crossfadeDuration > 0 && loadedKey == requestKey ? imageOpacity : 1.0)
+            } else if !keepPreviousWhileLoading || previousImage == nil {
                 placeholder()
             }
         }
         .task(id: requestKey) {
+            let oldImage = loadedImage ?? previousImage
             guard let targetURL = url, let currentKey = requestKey else {
                 loadedImage = nil
                 loadedKey = nil
+                if !keepPreviousWhileLoading {
+                    previousImage = nil
+                }
                 return
             }
+
+            if keepPreviousWhileLoading, let oldImage, loadedKey != currentKey {
+                previousImage = oldImage
+            }
+
             if let hit = AuraImageCache.shared.cachedUIImage(for: targetURL, targetSize: targetSize, cropToFill: cropToFill) {
-                loadedImage = hit
-                loadedKey = currentKey
+                if crossfadeDuration > 0, keepPreviousWhileLoading, loadedKey != nil, loadedKey != currentKey {
+                    imageOpacity = 0.0
+                    loadedImage = hit
+                    loadedKey = currentKey
+                    withAnimation(.easeInOut(duration: crossfadeDuration)) {
+                        imageOpacity = 1.0
+                    }
+                    try? await Task.sleep(for: .seconds(crossfadeDuration))
+                    if !Task.isCancelled && loadedKey == currentKey {
+                        previousImage = nil
+                    }
+                } else {
+                    loadedImage = hit
+                    loadedKey = currentKey
+                    imageOpacity = 1.0
+                    previousImage = nil
+                }
                 onImageLoaded?(hit)
                 return
             }
+
             if let fetched = await AuraImageCache.shared.loadUIImage(for: targetURL, targetSize: targetSize, cropToFill: cropToFill), !Task.isCancelled {
-                loadedImage = fetched
-                loadedKey = currentKey
+                if crossfadeDuration > 0, (keepPreviousWhileLoading || previousImage != nil) {
+                    imageOpacity = 0.0
+                    loadedImage = fetched
+                    loadedKey = currentKey
+                    withAnimation(.easeInOut(duration: crossfadeDuration)) {
+                        imageOpacity = 1.0
+                    }
+                    try? await Task.sleep(for: .seconds(crossfadeDuration))
+                    if !Task.isCancelled && loadedKey == currentKey {
+                        previousImage = nil
+                    }
+                } else {
+                    loadedImage = fetched
+                    loadedKey = currentKey
+                    imageOpacity = 1.0
+                    previousImage = nil
+                }
                 onImageLoaded?(fetched)
             }
         }

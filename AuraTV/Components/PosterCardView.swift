@@ -30,7 +30,17 @@ struct PosterCardView: View, Equatable {
     private var focusId: String { "movie_\(movie.id)" }
 
     var body: some View {
-        NavigationLink(destination: MovieDetailView(tmdbId: movie.id)) {
+        NavigationLink(
+            destination: MovieDetailView(
+                tmdbId: movie.id,
+                initialTitle: movie.title,
+                initialOverview: movie.overview,
+                initialPosterPath: overridePosterPath ?? movie.posterPath,
+                initialBackdropPath: movie.backdropPath,
+                initialYear: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                initialVoteAverage: movie.voteAverage
+            )
+        ) {
             ZStack(alignment: .topTrailing) {
                 if let path = overridePosterPath ?? movie.posterPath,
                    let url = TMDBService.shared.imageURL(path: path, size: "w500") {
@@ -39,7 +49,6 @@ struct PosterCardView: View, Equatable {
                             .resizable()
                             .aspectRatio(2 / 3, contentMode: .fill)
                             .frame(width: posterWidth, height: posterWidth * 1.5)
-                            .clipped()
                     } placeholder: {
                         posterPlaceholder
                     }
@@ -82,11 +91,14 @@ struct PosterCardView: View, Equatable {
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(
                 RoundedRectangle(cornerRadius: 14)
-                    .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 3.5 : 1)
+                    .stroke(
+                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                    )
             )
-            .scaleEffect(isTrailerExpanded ? 1.08 : (isFocused ? 1.06 : 1.0))
-            .animation(.easeOut(duration: 0.14), value: isFocused)
-            .animation(.easeOut(duration: 0.14), value: isTrailerExpanded)
+            .scaleEffect(isTrailerExpanded ? 1.08 : (isFocused ? AuraFocusStyle.cardScale : 1.0))
+            .animation(AuraFocusStyle.spring, value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isTrailerExpanded)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()

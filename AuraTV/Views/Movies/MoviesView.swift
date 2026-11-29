@@ -71,9 +71,13 @@ struct MoviesView: View {
 
                     ScrollViewReader { scrollProxy in
                         ScrollView(.vertical, showsIndicators: false) {
+                            let currentURLs: [URL] = currentMovies.compactMap {
+                                let path = customPosters[$0.id] ?? $0.posterPath
+                                return TMDBService.shared.imageURL(path: path, size: "w500")
+                            }
                             if useListLayout {
                                 LazyVStack(spacing: 18) {
-                                    ForEach(currentMovies) { movie in
+                                    ForEach(Array(currentMovies.enumerated()), id: \.element.id) { index, movie in
                                         MovieListRowView(
                                             movie: movie,
                                             overridePosterPath: customPosters[movie.id],
@@ -83,6 +87,14 @@ struct MoviesView: View {
                                         )
                                         .equatable()
                                         .id("movie_\(movie.id)")
+                                        .onAppear {
+                                            AuraImageCache.shared.prefetchWindow(
+                                                urls: currentURLs,
+                                                currentIndex: index,
+                                                lookahead: 6,
+                                                targetSize: CGSize(width: 96, height: 144)
+                                            )
+                                        }
                                     }
                                 }
                                 .padding(.horizontal, horizontalInset)
@@ -102,6 +114,14 @@ struct MoviesView: View {
                                         )
                                         .equatable()
                                         .id("movie_\(movie.id)")
+                                        .onAppear {
+                                            AuraImageCache.shared.prefetchWindow(
+                                                urls: currentURLs,
+                                                currentIndex: index,
+                                                lookahead: 8,
+                                                targetSize: CGSize(width: cardWidth, height: cardWidth * 1.5)
+                                            )
+                                        }
                                     }
                                 }
                                 .padding(.horizontal, horizontalInset)
@@ -210,7 +230,7 @@ private struct MovieCategoryPillButton: View {
                 )
                 .contentShape(Capsule())
                 .scaleEffect(isFocused ? 1.06 : 1.0)
-                .animation(.easeOut(duration: 0.14), value: isFocused)
+                .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -252,7 +272,17 @@ private struct MovieListRowView: View, Equatable {
     }
 
     var body: some View {
-        NavigationLink(destination: MovieDetailView(tmdbId: movie.id)) {
+        NavigationLink(
+            destination: MovieDetailView(
+                tmdbId: movie.id,
+                initialTitle: movie.title,
+                initialOverview: movie.overview,
+                initialPosterPath: overridePosterPath ?? movie.posterPath,
+                initialBackdropPath: overrideBackdropPath ?? movie.backdropPath,
+                initialYear: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                initialVoteAverage: movie.voteAverage
+            )
+        ) {
             HStack(spacing: 24) {
                 if let path = overridePosterPath ?? movie.posterPath ?? movie.backdropPath,
                    let url = TMDBService.shared.imageURL(path: path, size: "w342") {
@@ -320,7 +350,7 @@ private struct MovieListRowView: View, Equatable {
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2.5 : 1)
             )
             .scaleEffect(isFocused ? 1.02 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()

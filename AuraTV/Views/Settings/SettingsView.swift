@@ -228,7 +228,7 @@ struct SettingsView: View {
                         .focused($focusedCategory, equals: category)
                         .auraLeftEdgeSidebarTrigger()
                         .scaleEffect(focusedCategory == category ? 1.02 : 1.0)
-                        .animation(.easeOut(duration: 0.14), value: focusedCategory)
+                        .animation(AuraFocusStyle.spring, value: focusedCategory)
                     }
                 }
                 .padding(.vertical, 4)
@@ -412,7 +412,7 @@ struct SettingsView: View {
                                 .stroke(isFocused ? Color.white : Color.white.opacity(0.08), lineWidth: isFocused ? 2.5 : 1)
                         )
                         .scaleEffect(isFocused ? 1.02 : 1.0)
-                        .animation(.easeOut(duration: 0.14), value: focusedRightTarget)
+                        .animation(AuraFocusStyle.spring, value: focusedRightTarget)
                     }
                     .buttonStyle(AuraButtonStyle())
                     .focusEffectDisabled()
@@ -449,7 +449,7 @@ struct SettingsView: View {
                             .stroke(isFocused ? Color.white : Color.white.opacity(0.08), lineWidth: isFocused ? 2.5 : 1)
                     )
                     .scaleEffect(isFocused ? 1.02 : 1.0)
-                    .animation(.easeOut(duration: 0.14), value: focusedRightTarget)
+                    .animation(AuraFocusStyle.spring, value: focusedRightTarget)
                 }
                 .buttonStyle(AuraButtonStyle())
                 .focusEffectDisabled()
@@ -1637,7 +1637,7 @@ private struct SettingsCycleRowButton: View {
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.08), lineWidth: isFocused ? 2.5 : 1)
             )
             .scaleEffect(isFocused ? 1.015 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -1682,7 +1682,7 @@ private struct SettingsActionRowButton: View {
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.08), lineWidth: isFocused ? 2.5 : 1)
             )
             .scaleEffect(isFocused ? 1.015 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -1733,7 +1733,7 @@ private struct SettingsPresetRowButton: View {
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.08), lineWidth: isFocused ? 2.5 : 1)
             )
             .scaleEffect(isFocused ? 1.015 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -1779,7 +1779,7 @@ private struct SettingsFontRowButton: View {
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.08), lineWidth: isFocused ? 2.5 : 1)
             )
             .scaleEffect(isFocused ? 1.015 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -1821,7 +1821,7 @@ private struct SettingsLanguageRowButton: View {
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.08), lineWidth: isFocused ? 2.5 : 1)
             )
             .scaleEffect(isFocused ? 1.015 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -1842,7 +1842,7 @@ private struct SettingsFocusableRowModifier: ViewModifier {
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.08), lineWidth: isFocused ? 2.5 : 1)
             )
             .scaleEffect(isFocused ? 1.015 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
     }
 }
 
@@ -1856,7 +1856,7 @@ private struct SettingsFocusablePillModifier: ViewModifier {
             .padding(.vertical, 12)
             .background(isFocused ? Color.white : Color.white.opacity(0.14), in: Capsule())
             .scaleEffect(isFocused ? 1.05 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
     }
 }
 
@@ -1875,7 +1875,7 @@ private struct SettingsPrimaryPillModifier: ViewModifier {
                     .padding(-4)
             )
             .scaleEffect(isFocused ? 1.05 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
     }
 }
 
@@ -1903,7 +1903,7 @@ private struct LibraryNeutralAddButton: View {
                         .stroke(isFocused ? AppPalette.borderFocused : AppPalette.badgeBorder, lineWidth: isFocused ? 2 : 1)
                 )
                 .scaleEffect(isFocused ? 1.03 : 1.0)
-                .animation(.easeOut(duration: 0.14), value: isFocused)
+                .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -2014,7 +2014,7 @@ private struct LibraryAddonNeutralToggleButton: View {
                     .stroke(isFocused ? AppPalette.borderFocused : AppPalette.border, lineWidth: isFocused ? 2 : 1)
             )
             .scaleEffect(isFocused ? 1.04 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()

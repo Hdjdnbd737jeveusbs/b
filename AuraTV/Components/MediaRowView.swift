@@ -22,6 +22,7 @@ struct MediaRowView<Content: View>: View {
                 .padding(.horizontal, 80)
                 .padding(.vertical, 14)
             }
+            .scrollClipDisabled()
             .focusSection()
         }
     }

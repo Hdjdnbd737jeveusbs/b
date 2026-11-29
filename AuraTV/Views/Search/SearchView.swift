@@ -139,6 +139,7 @@ struct SearchView: View {
                 }
                 .padding(.vertical, 6)
             }
+            .scrollClipDisabled()
         }
     }
 
@@ -245,7 +246,7 @@ private struct SearchHistoryActionButton: View {
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2 : 1)
             )
             .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -311,27 +312,30 @@ private struct SearchResultCard: View, Equatable {
                 }
                 .frame(width: cardWidth, height: cardHeight)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 3.5 : 1)
-                )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(
+                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                    )
+            )
 
-                // Title & Subtitle/Rating underneath (22pt Semibold / 18pt Regular)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(result.displayTitle)
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
+            // Title & Subtitle/Rating underneath (22pt Semibold / 18pt Regular)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(result.displayTitle)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
 
-                    Text(subtitleLine)
-                        .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(Color(red: 142 / 255, green: 142 / 255, blue: 147 / 255))
-                        .lineLimit(1)
-                }
-                .frame(width: cardWidth, alignment: .leading)
+                Text(subtitleLine)
+                    .font(.system(size: 18, weight: .regular))
+                    .foregroundStyle(Color(red: 142 / 255, green: 142 / 255, blue: 147 / 255))
+                    .lineLimit(1)
             }
-            .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
+            .frame(width: cardWidth, alignment: .leading)
+        }
+        .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
+        .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -369,10 +373,27 @@ private struct SearchResultCard: View, Equatable {
 
     @ViewBuilder
     private var destinationView: some View {
+        let year = result.displayDate.count >= 4 ? String(result.displayDate.prefix(4)) : nil
         if result.isMovie {
-            MovieDetailView(tmdbId: result.id)
+            MovieDetailView(
+                tmdbId: result.id,
+                initialTitle: result.displayTitle,
+                initialOverview: result.overview,
+                initialPosterPath: result.posterPath,
+                initialBackdropPath: result.backdropPath,
+                initialYear: year,
+                initialVoteAverage: result.voteAverage
+            )
         } else {
-            SeriesDetailView(tmdbId: result.id)
+            SeriesDetailView(
+                tmdbId: result.id,
+                initialTitle: result.displayTitle,
+                initialOverview: result.overview,
+                initialPosterPath: result.posterPath,
+                initialBackdropPath: result.backdropPath,
+                initialYear: year,
+                initialVoteAverage: result.voteAverage
+            )
         }
     }
 

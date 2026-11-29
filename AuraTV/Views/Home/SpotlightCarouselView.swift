@@ -52,11 +52,28 @@ struct SpotlightCarouselView: View {
             }
             .onReceive(timer) { _ in
                 guard !isHeroFocused, trailerPreview == nil, items.count > 1 else { return }
-                withAnimation(.easeInOut(duration: 0.55)) {
-                    currentIndex = (currentIndex + 1) % items.count
+                let nextIdx = (currentIndex + 1) % items.count
+                withAnimation(AuraFocusStyle.crossfade) {
+                    currentIndex = nextIdx
                 }
+                prefetchUpcomingSlides(from: nextIdx)
+            }
+            .onAppear {
+                prefetchUpcomingSlides(from: currentIndex)
             }
         }
+    }
+
+    private func prefetchUpcomingSlides(from index: Int) {
+        guard items.count > 1 else { return }
+        let upcomingIndices = [1, 2].map { (index + $0) % items.count }
+        let urls: [URL] = upcomingIndices.compactMap { idx in
+            let item = items[idx]
+            let path = customBackdrops[item.id] ?? item.backdropPath ?? item.posterPath
+            return TMDBService.shared.imageURL(path: path, size: "w1280")
+        }
+        let targetHeight: CGFloat = style == .ambient ? 690 : 490
+        AuraImageCache.shared.prefetch(urls: urls, targetSize: CGSize(width: 1920, height: targetHeight))
     }
 
     private var currentItem: TMDBMovie {
@@ -131,7 +148,7 @@ struct SpotlightCarouselView: View {
             .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
             .clipped()
             .scaleEffect(isHeroFocused ? 1.006 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isHeroFocused)
+            .animation(AuraFocusStyle.spring, value: isHeroFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -218,10 +235,13 @@ struct SpotlightCarouselView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 22))
                         .overlay(
                             RoundedRectangle(cornerRadius: 22)
-                                .stroke(isHeroFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isHeroFocused ? 3.5 : 1)
+                                .stroke(
+                                    isHeroFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                                    lineWidth: isHeroFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                                )
                         )
                         .scaleEffect(isHeroFocused ? 1.015 : 1.0)
-                        .animation(.easeOut(duration: 0.14), value: isHeroFocused)
+                        .animation(AuraFocusStyle.spring, value: isHeroFocused)
                     }
                     .buttonStyle(AuraButtonStyle())
                     .focusEffectDisabled()
@@ -302,12 +322,38 @@ struct SpotlightCarouselView: View {
     private var activeHeroDestination: some View {
         if let preview = trailerPreview {
             if preview.mediaType == "series" {
-                SeriesDetailView(tmdbId: preview.tmdbId)
+                SeriesDetailView(
+                    tmdbId: preview.tmdbId,
+                    initialTitle: preview.title,
+                    initialOverview: preview.overview,
+                    initialPosterPath: preview.posterPath,
+                    initialBackdropPath: preview.backdropPath,
+                    initialYear: preview.releaseYear,
+                    initialVoteAverage: preview.voteAverage
+                )
             } else {
-                MovieDetailView(tmdbId: preview.tmdbId)
+                MovieDetailView(
+                    tmdbId: preview.tmdbId,
+                    initialTitle: preview.title,
+                    initialOverview: preview.overview,
+                    initialPosterPath: preview.posterPath,
+                    initialBackdropPath: preview.backdropPath,
+                    initialLogoPath: showLogos ? logos[preview.tmdbId] : nil,
+                    initialYear: preview.releaseYear,
+                    initialVoteAverage: preview.voteAverage
+                )
             }
         } else {
-            MovieDetailView(tmdbId: currentItem.id)
+            MovieDetailView(
+                tmdbId: currentItem.id,
+                initialTitle: currentItem.title,
+                initialOverview: currentItem.overview,
+                initialPosterPath: currentItem.posterPath,
+                initialBackdropPath: customBackdrops[currentItem.id] ?? currentItem.backdropPath,
+                initialLogoPath: showLogos ? logos[currentItem.id] : nil,
+                initialYear: currentItem.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                initialVoteAverage: currentItem.voteAverage
+            )
         }
     }
 
@@ -458,7 +504,12 @@ struct SpotlightCarouselView: View {
     private func backdropPathImage(path: String?, width: CGFloat?, height: CGFloat) -> some View {
         if let path,
            let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
-            AuraCachedImage(url: url, targetSize: CGSize(width: width ?? 1920, height: height)) { image in
+            AuraCachedImage(
+                url: url,
+                targetSize: CGSize(width: width ?? 1920, height: height),
+                keepPreviousWhileLoading: true,
+                crossfadeDuration: 0.28
+            ) { image in
                 image
                     .resizable()
                     .scaledToFill()

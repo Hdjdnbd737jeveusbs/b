@@ -397,10 +397,12 @@ final class PlayerViewModel {
     func dismissHUDPopover(defaultControl: HUDFocusTarget) {
         let target = lastOpenedModalControl ?? defaultControl
         lastOpenedModalControl = nil
-        if showAudioPicker { showAudioPicker = false }
-        if showSubtitlePicker { showSubtitlePicker = false }
-        if showOptionsMenu { showOptionsMenu = false }
-        if showInfoPanel { showInfoPanel = false }
+        withAnimation(AuraFocusStyle.overlaySpring) {
+            if showAudioPicker { showAudioPicker = false }
+            if showSubtitlePicker { showSubtitlePicker = false }
+            if showOptionsMenu { showOptionsMenu = false }
+            if showInfoPanel { showInfoPanel = false }
+        }
         requestedHUDFocusControl = target
         focusRestoreNonce &+= 1
         resetHUDTimer()

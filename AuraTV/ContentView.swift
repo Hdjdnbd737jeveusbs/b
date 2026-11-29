@@ -225,13 +225,13 @@ struct ContentView: View {
 
     private func openSidebar() {
         guard !isSidebarExpanded else { return }
-        withAnimation(.easeOut(duration: 0.14)) {
+        withAnimation(AuraFocusStyle.overlaySpring) {
             isSidebarExpanded = true
         }
     }
 
     private func closeSidebarReturningFocus() {
-        withAnimation(.easeOut(duration: 0.14)) {
+        withAnimation(AuraFocusStyle.overlaySpring) {
             isSidebarExpanded = false
         }
         Task { @MainActor in
@@ -306,7 +306,7 @@ private struct FloatingSidebarOverlay: View {
                             selectedTab = tab
                             isCollapsedPillFocused = false
                             focusedSidebarTab = nil
-                            withAnimation(.easeOut(duration: 0.14)) {
+                            withAnimation(AuraFocusStyle.overlaySpring) {
                                 isSidebarExpanded = false
                             }
                         } label: {
@@ -401,7 +401,7 @@ private struct FloatingSidebarOverlay: View {
                         )
                     }
                     .scaleEffect(isCollapsedPillFocused ? 1.04 : 1.0)
-                    .animation(.easeOut(duration: 0.12), value: isCollapsedPillFocused)
+                    .animation(AuraFocusStyle.spring, value: isCollapsedPillFocused)
                 }
                 .buttonStyle(AuraButtonStyle())
                 .focusEffectDisabled()

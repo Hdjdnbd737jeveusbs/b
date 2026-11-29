@@ -47,6 +47,10 @@ struct SeriesView: View {
                         .focusSection()
 
                     ScrollViewReader { scrollProxy in
+                        let seriesURLs: [URL] = currentSeries.compactMap {
+                            let path = customBackdrops[$0.id] ?? $0.backdropPath ?? $0.posterPath
+                            return TMDBService.shared.imageURL(path: path, size: "w780")
+                        }
                         ScrollView(.vertical, showsIndicators: false) {
                             LazyVGrid(columns: gridColumns, spacing: 36) {
                                 ForEach(Array(currentSeries.enumerated()), id: \.element.id) { index, series in
@@ -59,6 +63,14 @@ struct SeriesView: View {
                                     )
                                     .equatable()
                                     .id("series_\(series.id)")
+                                    .onAppear {
+                                        AuraImageCache.shared.prefetchWindow(
+                                            urls: seriesURLs,
+                                            currentIndex: index,
+                                            lookahead: 6,
+                                            targetSize: CGSize(width: cardWidth, height: (cardWidth * 9.0 / 16.0).rounded())
+                                        )
+                                    }
                                 }
                             }
                             .padding(.horizontal, horizontalInset)
@@ -167,7 +179,7 @@ private struct SeriesCategoryPillButton: View {
                 )
                 .contentShape(Capsule())
                 .scaleEffect(isFocused ? 1.06 : 1.0)
-                .animation(.easeOut(duration: 0.14), value: isFocused)
+                .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
