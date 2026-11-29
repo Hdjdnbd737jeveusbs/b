@@ -42,16 +42,18 @@ struct MediaTrack: Identifiable, Hashable {
     }
 }
 
-// MARK: - Isolated Playback Clock State (Throttled 4Hz, Leaf-Only Updates)
+// MARK: - Isolated Timeline State (Observed ONLY by Leaf Timeline Scrubber & Countdown Badges)
 
 @Observable
 @MainActor
-final class PlaybackClockState {
+final class TimelineState {
     var currentTime: Double = 0
     var totalDuration: Double = 0
     var bufferedTime: Double = 0
     var isSeekingActive: Bool = false
     var seekTargetTime: Double?
+    var skipIntroCountdownRemaining: Int? = nil
+    var upNextCountdownRemaining: Int = 10
 
     var progress: Double {
         guard totalDuration > 0 else { return 0 }
@@ -89,7 +91,7 @@ final class PlaybackClockState {
         if abs(self.totalDuration - totalDuration) >= 0.1 {
             self.totalDuration = totalDuration
         }
-        if abs(self.bufferedTime - bufferedTime) >= 0.25 || bufferedTime == 0 {
+        if abs(self.bufferedTime - bufferedTime) >= 0.25 || (bufferedTime == 0 && self.bufferedTime != 0) {
             self.bufferedTime = bufferedTime
         }
         if self.isSeekingActive != isSeekingActive {
@@ -100,12 +102,23 @@ final class PlaybackClockState {
         }
     }
 
+    func updateCountdowns(skipIntro: Int?, upNext: Int) {
+        if skipIntroCountdownRemaining != skipIntro {
+            skipIntroCountdownRemaining = skipIntro
+        }
+        if upNextCountdownRemaining != upNext {
+            upNextCountdownRemaining = upNext
+        }
+    }
+
     func reset() {
-        currentTime = 0
-        totalDuration = 0
-        bufferedTime = 0
-        isSeekingActive = false
-        seekTargetTime = nil
+        if currentTime != 0 { currentTime = 0 }
+        if totalDuration != 0 { totalDuration = 0 }
+        if bufferedTime != 0 { bufferedTime = 0 }
+        if isSeekingActive { isSeekingActive = false }
+        if seekTargetTime != nil { seekTargetTime = nil }
+        if skipIntroCountdownRemaining != nil { skipIntroCountdownRemaining = nil }
+        if upNextCountdownRemaining != 10 { upNextCountdownRemaining = 10 }
     }
 
     static func formatTime(_ seconds: Double) -> String {
@@ -118,6 +131,69 @@ final class PlaybackClockState {
         } else {
             return String(format: "%d:%02d", minutes, secs)
         }
+    }
+}
+
+// MARK: - Isolated Subtitle Render State (Observed ONLY by Subtitle Layer Host)
+
+@Observable
+@MainActor
+final class SubtitleRenderState {
+    var currentCue: AuraSubtitleCue?
+    var currentBitmap: CGImage?
+    var isHUDShifted: Bool = false
+
+    func updateCue(_ cue: AuraSubtitleCue?) {
+        if currentCue != cue {
+            currentCue = cue
+        }
+    }
+
+    func updateBitmap(_ bitmap: CGImage?) {
+        let changed: Bool
+        switch (currentBitmap, bitmap) {
+        case (nil, nil):
+            changed = false
+        case let (lhs?, rhs?):
+            changed = lhs !== rhs
+        default:
+            changed = true
+        }
+        if changed {
+            currentBitmap = bitmap
+        }
+    }
+
+    func updateHUDShifted(_ shifted: Bool) {
+        if isHUDShifted != shifted {
+            isHUDShifted = shifted
+        }
+    }
+
+    func reset() {
+        updateCue(nil)
+        updateBitmap(nil)
+        updateHUDShifted(false)
+    }
+}
+
+// MARK: - Isolated Playback Telemetry State (Observed ONLY by Live Stats Overlay)
+
+@Observable
+@MainActor
+final class PlaybackTelemetryState {
+    var stats = PlaybackStats()
+
+    func update(_ newStats: PlaybackStats) {
+        if stats != newStats {
+            stats = newStats
+        }
+    }
+
+    func reset(activeEngine: String = "AetherEngine") {
+        var initial = PlaybackStats()
+        initial.activeEngine = activeEngine
+        update(initial)
     }
 }
 
@@ -141,17 +217,23 @@ enum HUDFocusTarget: Hashable {
 @Observable
 final class PlayerViewModel {
 
-    // MARK: - Isolated Clock State (Observed ONLY by Leaf Timeline Scrubber)
+    // MARK: - Isolated Sub-States (Zero Observation Blast Radius)
 
-    let clock = PlaybackClockState()
+    let timeline = TimelineState()
+    let subtitleState = SubtitleRenderState()
+    let telemetry = PlaybackTelemetryState()
 
-    // Non-reactive internal clock backing store (tick updates NEVER re-render PlayerView / buttons / popovers)
+    // Non-reactive internal clock & tracking backing store (tick updates NEVER re-render PlayerView / buttons / popovers)
     @ObservationIgnored private var rawCurrentTime: Double = 0
     @ObservationIgnored private var rawTotalDuration: Double = 0
     @ObservationIgnored private var rawBufferedTime: Double = 0
     @ObservationIgnored private var rawIsSeekingActive: Bool = false
     @ObservationIgnored private var rawSeekTargetTime: Double?
     @ObservationIgnored private var lastClockPublishTime: CFAbsoluteTime = 0
+    @ObservationIgnored private var lastSubtitleEvalTime: Double = -1
+    @ObservationIgnored private var lastTranslationWindowCheckTime: Double = -10
+    @ObservationIgnored private var lastEmbeddedRawText: String?
+    @ObservationIgnored private var lastEmbeddedCueId: Int?
     @ObservationIgnored var onASSClockTick: ((Double) -> Void)?
 
     // MARK: - Playback State
@@ -163,6 +245,7 @@ final class PlayerViewModel {
     var seekTrigger: Double?
     var hasPlaybackEverStarted: Bool = false
     var isPreviewMode: Bool = false
+    var isEnginePreferenceResolved: Bool = false
     var playerEngineName: String = "AetherEngine"
     var audioOutputMode: String = "Dolby Digital Plus 5.1"
     var dolbyVisionEnabled: Bool = true
@@ -177,16 +260,20 @@ final class PlayerViewModel {
     var playbackError: String?
     var videoDynamicRangeBadge: String?
 
+    // Static stream summary labels (mutated ONLY on stream/format changes, never on stats ticks)
+    var streamEngineLabel: String = "AetherEngine"
+    var streamDynamicRangeLabel: String = "SDR"
+    var streamResolutionLabel: String = "—"
+
     // MARK: - Live Stats & Quick Controls
 
     var showLiveStatsHUD: Bool = false
-    var playbackStats = PlaybackStats()
     var aspectRatioMode: AspectRatioMode = .fit
     static let speedOptions: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
     static let sleepTimerOptions: [Int] = [0, 15, 30, 45, 60, -1] // -1 = End of Episode
     var sleepTimerOption: Int = 0
     var sleepTimerRemainingSeconds: Int?
-    private var sleepTimerCountdown: Timer?
+    @ObservationIgnored private var sleepTimerCountdown: Timer?
 
     var speedDisplayText: String {
         playbackRate == 1.0 ? "1.0x" : String(format: "%gx", playbackRate)
@@ -235,11 +322,9 @@ final class PlayerViewModel {
 
     var externalSubtitleTracks: [SubtitleTrackItem] = []
     var selectedExternalSubtitle: SubtitleTrackItem?
-    var activeCues: [AuraSubtitleCue] = []
-    var currentSubtitleCue: AuraSubtitleCue?
-    var activeEmbeddedTextCue: AuraSubtitleCue?
-    var currentBitmapSubtitle: CGImage?
-    var referenceEmbeddedCues: [AuraSubtitleCue] = []
+    @ObservationIgnored private var activeCues: [AuraSubtitleCue] = []
+    @ObservationIgnored private var activeEmbeddedTextCue: AuraSubtitleCue?
+    @ObservationIgnored private var referenceEmbeddedCues: [AuraSubtitleCue] = []
     var subtitleSyncSettings: SubtitleSyncSettings = .defaultSettings
     var subtitleStyle: SubtitleStyle = .defaultStyle
     var isFetchingSubtitles: Bool = false
@@ -250,16 +335,16 @@ final class PlayerViewModel {
     var showSyncToLineSheet: Bool = false
     var externalASSContent: String?
     var isActiveEmbeddedASS: Bool = false
-    var embeddedPlainCuesForSync: [AuraSubtitleCue] = []
+    @ObservationIgnored var embeddedPlainCuesForSync: [AuraSubtitleCue] = []
     var aiTranslationConfig: SubtitleTranslationConfig = .disabled
-    var translatedCueTexts: [Int: String] = [:]
-    private var translationTask: Task<Void, Never>?
-    private var nextEpisodePrefetchTask: Task<Void, Never>?
+    @ObservationIgnored private var translatedCueTexts: [Int: String] = [:]
+    @ObservationIgnored private var translationTask: Task<Void, Never>?
+    @ObservationIgnored private var nextEpisodePrefetchTask: Task<Void, Never>?
     @ObservationIgnored private var subtitleFetchTask: Task<Void, Never>?
-    private var didStartSubtitleFetchForCurrentLoad: Bool = false
-    private var isPreferencesLoaded: Bool = false
-    private var inFlightTranslationIds: Set<Int> = []
-    private var activeEmbeddedTrackLanguageCode: String?
+    @ObservationIgnored private var didStartSubtitleFetchForCurrentLoad: Bool = false
+    @ObservationIgnored private var isPreferencesLoaded: Bool = false
+    @ObservationIgnored private var inFlightTranslationIds: Set<Int> = []
+    @ObservationIgnored private var activeEmbeddedTrackLanguageCode: String?
     var subtitleSearchText: String = ""
     var imdbId: String = ""
     var preferredSubtitleLanguage: String = "ar"
@@ -291,10 +376,36 @@ final class PlayerViewModel {
     var showOptionsMenu: Bool = false
     var showInfoPanel: Bool = false
     var requestedHUDFocusControl: HUDFocusTarget?
+    var focusRestoreNonce: UInt = 0
     @ObservationIgnored var lastOpenedModalControl: HUDFocusTarget?
 
     var hasActiveModalOverlay: Bool {
         showAudioPicker || showSubtitlePicker || showOptionsMenu || showInfoPanel || showSubtitleSyncSheet || showSubtitleStyleSheet || showSyncToLineSheet || showStreamPicker
+    }
+
+    @MainActor
+    func refreshSubtitleHUDShift() {
+        let shifted = hasStartedPlayback
+            && isHUDVisible
+            && !showSubtitleSyncSheet
+            && !showSubtitleStyleSheet
+            && !showSyncToLineSheet
+        subtitleState.updateHUDShifted(shifted)
+    }
+
+    @MainActor
+    func dismissHUDPopover(defaultControl: HUDFocusTarget) {
+        let target = lastOpenedModalControl ?? defaultControl
+        lastOpenedModalControl = nil
+        if showAudioPicker { showAudioPicker = false }
+        if showSubtitlePicker { showSubtitlePicker = false }
+        if showOptionsMenu { showOptionsMenu = false }
+        if showInfoPanel { showInfoPanel = false }
+        requestedHUDFocusControl = target
+        focusRestoreNonce &+= 1
+        resetHUDTimer()
+        syncClockSnapshot(force: true)
+        refreshSubtitleHUDShift()
     }
 
     // MARK: - Skip Intro / Credits & Up Next (Updated ONLY on State Transitions)
@@ -309,16 +420,14 @@ final class PlayerViewModel {
     var skipCreditsDismissed: Bool = false
     var upNextDismissed: Bool = false
     var nextEpisode: TMDBEpisode?
-    var onPlayNextEpisode: ((TMDBEpisode) -> Void)?
+    @ObservationIgnored var onPlayNextEpisode: ((TMDBEpisode) -> Void)?
 
     var showSkipIntroPill: Bool = false
-    var skipIntroCountdownRemaining: Int? = nil
     var showSkipCreditsPill: Bool = false
     var showUpNextOverlay: Bool = false
-    var upNextCountdownRemaining: Int = 10
 
-    private var didAutoSkipIntro: Bool = false
-    private var upNextTriggered: Bool = false
+    @ObservationIgnored private var didAutoSkipIntro: Bool = false
+    @ObservationIgnored private var upNextTriggered: Bool = false
 
     private func updateDiscreteOverlayStates() {
         let introVisible = mediaType == "series"
@@ -351,10 +460,9 @@ final class PlayerViewModel {
             && !upNextVisible
 
         if showSkipIntroPill != introVisible { showSkipIntroPill = introVisible }
-        if skipIntroCountdownRemaining != introCountdown { skipIntroCountdownRemaining = introCountdown }
         if showUpNextOverlay != upNextVisible { showUpNextOverlay = upNextVisible }
-        if upNextCountdownRemaining != upNextCountdown { upNextCountdownRemaining = upNextCountdown }
         if showSkipCreditsPill != creditsVisible { showSkipCreditsPill = creditsVisible }
+        timeline.updateCountdowns(skipIntro: introCountdown, upNext: upNextCountdown)
     }
 
     // MARK: - Media Info
@@ -376,11 +484,11 @@ final class PlayerViewModel {
 
     // MARK: - Non-Reactive Clock Accessors & Timers
 
-    private var hudHideTimer: Timer?
-    private var progressSaveTimer: Timer?
-    private var seekCommitTask: Task<Void, Never>?
-    private var ignoreClockUpdatesUntil: Date?
-    private var saveContext: ModelContext?
+    @ObservationIgnored private var hudHideTimer: Timer?
+    @ObservationIgnored private var progressSaveTimer: Timer?
+    @ObservationIgnored private var seekCommitTask: Task<Void, Never>?
+    @ObservationIgnored private var ignoreClockUpdatesUntil: Date?
+    @ObservationIgnored private var saveContext: ModelContext?
 
     var currentTime: Double { rawCurrentTime }
     var totalDuration: Double { rawTotalDuration }
@@ -403,13 +511,13 @@ final class PlayerViewModel {
 
     @MainActor
     func syncClockSnapshot(force: Bool = false) {
-        guard force || isHUDVisible || rawIsSeekingActive else { return }
+        guard force || (isHUDVisible && !hasActiveModalOverlay) || rawIsSeekingActive else { return }
         let now = CFAbsoluteTimeGetCurrent()
         if !force && (now - lastClockPublishTime) < 0.25 {
             return
         }
         lastClockPublishTime = now
-        clock.update(
+        timeline.update(
             currentTime: rawCurrentTime,
             totalDuration: rawTotalDuration,
             bufferedTime: rawBufferedTime,
@@ -440,6 +548,7 @@ final class PlayerViewModel {
         onPlayNextEpisode: ((TMDBEpisode) -> Void)? = nil
     ) {
         self.isPreviewMode = false
+        self.isEnginePreferenceResolved = false
         self.streamURL = url
         self.title = title
         self.overview = overview
@@ -463,6 +572,10 @@ final class PlayerViewModel {
         self.rawSeekTargetTime = nil
         self.rawBufferedTime = 0
         self.rawTotalDuration = 0
+        self.lastSubtitleEvalTime = -1
+        self.lastTranslationWindowCheckTime = -10
+        self.lastEmbeddedRawText = nil
+        self.lastEmbeddedCueId = nil
         self.seekCommitTask?.cancel()
         self.seekCommitTask = nil
         self.ignoreClockUpdatesUntil = nil
@@ -470,7 +583,11 @@ final class PlayerViewModel {
         self.playbackError = nil
         self.videoDynamicRangeBadge = nil
         self.activeEmbeddedTextCue = nil
-        self.currentBitmapSubtitle = nil
+        self.subtitleState.reset()
+        self.telemetry.reset(activeEngine: playerEngineName)
+        self.streamEngineLabel = playerEngineName
+        self.streamDynamicRangeLabel = "SDR"
+        self.streamResolutionLabel = selectedStream?.parsedInfo.resolution.displayName ?? "—"
         self.externalASSContent = nil
         self.isActiveEmbeddedASS = false
         self.embeddedPlainCuesForSync = []
@@ -497,6 +614,7 @@ final class PlayerViewModel {
         self.lastOpenedModalControl = nil
         self.updateDiscreteOverlayStates()
         self.syncClockSnapshot(force: true)
+        self.refreshSubtitleHUDShift()
 
         if mediaType == "series", let seriesPref = SeriesPlaybackPreferencesStore.load(seriesId: tmdbId) {
             if let audioLang = seriesPref.audioLanguage, !audioLang.isEmpty {
@@ -595,15 +713,16 @@ final class PlayerViewModel {
             fixRTL: false,
             fixReversedPunctuation: false
         )
-        self.currentSubtitleCue = AuraSubtitleCue(
+        self.syncStatusMessage = "Matches the video's English subtitle: offset, frame rate and cuts"
+        self.subtitleState.updateCue(AuraSubtitleCue(
             id: 1,
             startTime: 2340,
             endTime: 2358,
             text: "يا (007) أنا ضابط الإعاشة\nالجديد المكلف بكَ",
             processedText: nil,
             isArabic: true
-        )
-        self.syncStatusMessage = "Matches the video's English subtitle: offset, frame rate and cuts"
+        ))
+        self.refreshSubtitleHUDShift()
         self.showSubtitlePicker = (mode == .subtitlesMenu)
         self.showSubtitleSyncSheet = (mode == .subtitleSync)
     }
@@ -612,13 +731,17 @@ final class PlayerViewModel {
 
     @MainActor
     func play() {
-        isPlaying = true
+        if !isPlaying {
+            isPlaying = true
+        }
         resetHUDTimer()
     }
 
     @MainActor
     func pause() {
-        isPlaying = false
+        if isPlaying {
+            isPlaying = false
+        }
         saveProgress()
         showHUD()
     }
@@ -681,11 +804,16 @@ final class PlayerViewModel {
         rawIsSeekingActive = false
         rawSeekTargetTime = nil
         rawBufferedTime = 0
+        lastSubtitleEvalTime = -1
+        lastTranslationWindowCheckTime = -10
+        lastEmbeddedRawText = nil
+        lastEmbeddedCueId = nil
         seekCommitTask?.cancel()
         seekCommitTask = nil
         ignoreClockUpdatesUntil = nil
         activeEmbeddedTextCue = nil
-        currentBitmapSubtitle = nil
+        subtitleState.reset()
+        streamResolutionLabel = stream.parsedInfo.resolution.displayName
         externalASSContent = nil
         isActiveEmbeddedASS = false
         embeddedPlainCuesForSync = []
@@ -700,6 +828,7 @@ final class PlayerViewModel {
         isBuffering = true
         showStreamPicker = false
         syncClockSnapshot(force: true)
+        refreshSubtitleHUDShift()
     }
 
     // MARK: - Skip Intro / Up Next
@@ -799,19 +928,23 @@ final class PlayerViewModel {
     }
 
     func selectSubtitleTrack(_ trackId: Int) {
-        selectedSubtitleTrackId = trackId
+        if selectedSubtitleTrackId != trackId {
+            selectedSubtitleTrackId = trackId
+        }
         translatedCueTexts = [:]
         inFlightTranslationIds = []
         translationTask?.cancel()
         translationTask = nil
+        lastEmbeddedRawText = nil
+        lastEmbeddedCueId = nil
         if trackId < 0 {
             activeEmbeddedTextCue = nil
-            currentBitmapSubtitle = nil
-            isActiveEmbeddedASS = false
+            subtitleState.updateBitmap(nil)
+            if isActiveEmbeddedASS { isActiveEmbeddedASS = false }
             embeddedPlainCuesForSync = []
             activeEmbeddedTrackLanguageCode = nil
             if selectedExternalSubtitle == nil && !isPreviewMode {
-                currentSubtitleCue = nil
+                subtitleState.updateCue(nil)
             }
         }
     }
@@ -826,16 +959,29 @@ final class PlayerViewModel {
         activeEmbeddedTrackLanguageCode = languageCode?.lowercased()
         guard selectedExternalSubtitle == nil, selectedSubtitleTrackId >= 0 else {
             activeEmbeddedTextCue = nil
-            currentBitmapSubtitle = nil
+            lastEmbeddedRawText = nil
+            lastEmbeddedCueId = nil
+            subtitleState.updateBitmap(nil)
             return
         }
 
-        currentBitmapSubtitle = bitmap
+        subtitleState.updateBitmap(bitmap)
 
         if let text, !text.isEmpty, !isActiveEmbeddedASS {
+            let resolvedId = cueId ?? (-selectedSubtitleTrackId - 1)
+            if lastEmbeddedRawText == text,
+               lastEmbeddedCueId == resolvedId,
+               let existing = activeEmbeddedTextCue {
+                let translated = applyTranslationIfAvailable(to: existing)
+                subtitleState.updateCue(translated)
+                return
+            }
+
+            lastEmbeddedRawText = text
+            lastEmbeddedCueId = resolvedId
             let isArabic = SubtitleProcessor.containsArabicCharacters(text)
             let cue = AuraSubtitleCue(
-                id: cueId ?? (-selectedSubtitleTrackId - 1),
+                id: resolvedId,
                 startTime: currentTime,
                 endTime: currentTime + 1.0,
                 text: text,
@@ -843,14 +989,22 @@ final class PlayerViewModel {
                 isArabic: isArabic
             )
             activeEmbeddedTextCue = cue
-            currentSubtitleCue = applyTranslationIfAvailable(to: cue)
+            subtitleState.updateCue(applyTranslationIfAvailable(to: cue))
             scheduleUpcomingTranslationIfNeeded(at: currentTime)
         } else {
             activeEmbeddedTextCue = nil
+            lastEmbeddedRawText = nil
+            lastEmbeddedCueId = nil
             if activeCues.isEmpty && !isPreviewMode {
-                currentSubtitleCue = nil
+                subtitleState.updateCue(nil)
             }
         }
+    }
+
+    @MainActor
+    func refreshActiveSubtitleAtCurrentTime() {
+        lastSubtitleEvalTime = -1
+        onTimeUpdate(current: currentTime, total: totalDuration)
     }
 
     @MainActor
@@ -861,7 +1015,7 @@ final class PlayerViewModel {
         syncStatusMessage = "Synced to line (\(SubtitleSyncEngine.formatOffset(rounded)))"
         showSyncToLineSheet = false
         saveSubtitlePreferences()
-        onTimeUpdate(current: currentTime, total: totalDuration)
+        refreshActiveSubtitleAtCurrentTime()
     }
 
     @MainActor
@@ -883,6 +1037,7 @@ final class PlayerViewModel {
         if !isHUDVisible {
             isHUDVisible = true
         }
+        refreshSubtitleHUDShift()
         syncClockSnapshot(force: true)
         if hasActiveModalOverlay {
             pauseHUDTimer()
@@ -895,11 +1050,14 @@ final class PlayerViewModel {
     func hideHUD() {
         guard !hasActiveModalOverlay && !isPreviewMode else { return }
         pauseHUDTimer()
-        isHUDVisible = false
-        showAudioPicker = false
-        showSubtitlePicker = false
-        showOptionsMenu = false
-        showInfoPanel = false
+        if isHUDVisible {
+            isHUDVisible = false
+        }
+        if showAudioPicker { showAudioPicker = false }
+        if showSubtitlePicker { showSubtitlePicker = false }
+        if showOptionsMenu { showOptionsMenu = false }
+        if showInfoPanel { showInfoPanel = false }
+        refreshSubtitleHUDShift()
     }
 
     @MainActor
@@ -912,7 +1070,8 @@ final class PlayerViewModel {
     func resetHUDTimer() {
         hudHideTimer?.invalidate()
         hudHideTimer = nil
-        guard !isPreviewMode && isPlaying && !hasActiveModalOverlay && isHUDVisible else { return }
+        guard !hasActiveModalOverlay else { return }
+        guard !isPreviewMode && isPlaying && isHUDVisible else { return }
         hudHideTimer = Timer.scheduledTimer(withTimeInterval: 6.0, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.isPlaying, self.isHUDVisible, !self.hasActiveModalOverlay else { return }
@@ -988,11 +1147,15 @@ final class PlayerViewModel {
     // MARK: - Buffering
 
     func onBufferingStarted() {
-        isBuffering = true
+        if !isBuffering {
+            isBuffering = true
+        }
     }
 
     func onBufferingEnded() {
-        isBuffering = false
+        if isBuffering {
+            isBuffering = false
+        }
     }
 
     @MainActor
@@ -1000,8 +1163,13 @@ final class PlayerViewModel {
         if duration.isFinite, duration > 0, duration < Double(Int.max) {
             rawTotalDuration = duration
         }
-        hasPlaybackEverStarted = true
-        isBuffering = false
+        if !hasPlaybackEverStarted {
+            hasPlaybackEverStarted = true
+        }
+        if isBuffering {
+            isBuffering = false
+        }
+        refreshSubtitleHUDShift()
         syncClockSnapshot(force: true)
         updateDiscreteOverlayStates()
 
@@ -1013,7 +1181,7 @@ final class PlayerViewModel {
         play()
     }
 
-    // MARK: - Time Updates (4Hz Throttled Leaf Clock + Paused When HUD Hidden)
+    // MARK: - Time Updates (4Hz Throttled Leaf Timeline + Zero Blast Radius)
 
     @MainActor
     func onTimeUpdate(current: Double, total: Double, bufferedTime: Double = 0) {
@@ -1024,8 +1192,9 @@ final class PlayerViewModel {
         if bufferedTime.isFinite, bufferedTime >= 0, bufferedTime < Double(Int.max) {
             rawBufferedTime = bufferedTime
         }
-        if current > 0.25 && rawTotalDuration > 0 {
+        if !hasPlaybackEverStarted && current > 0.25 && rawTotalDuration > 0 {
             hasPlaybackEverStarted = true
+            refreshSubtitleHUDShift()
         }
 
         let effectiveTime: Double
@@ -1042,30 +1211,31 @@ final class PlayerViewModel {
             }
         }
 
-        // Throttled 4Hz UI progress updates (paused completely while HUD is hidden)
+        // Throttled 4Hz UI timeline updates (paused completely while HUD is hidden OR a modal menu is open)
         syncClockSnapshot(force: false)
         onASSClockTick?(effectiveTime)
 
-        // Update active subtitle cue only when cue ID/text actually transitions
-        if !activeCues.isEmpty {
-            let offset = subtitleSyncSettings.manualOffset
-            let resolvedCue: AuraSubtitleCue? = findActiveCue(in: activeCues, at: effectiveTime, offset: offset)
-                .flatMap { externalASSContent == nil ? applyTranslationIfAvailable(to: $0) : nil }
-            if currentSubtitleCue != resolvedCue {
-                currentSubtitleCue = resolvedCue
+        let shouldEvaluateSubtitles = lastSubtitleEvalTime < 0
+            || rawIsSeekingActive
+            || abs(effectiveTime - lastSubtitleEvalTime) >= 0.08
+
+        if shouldEvaluateSubtitles {
+            lastSubtitleEvalTime = effectiveTime
+
+            if !activeCues.isEmpty {
+                let offset = subtitleSyncSettings.manualOffset
+                let resolvedCue: AuraSubtitleCue? = findActiveCue(in: activeCues, at: effectiveTime, offset: offset)
+                    .flatMap { externalASSContent == nil ? applyTranslationIfAvailable(to: $0) : nil }
+                subtitleState.updateCue(resolvedCue)
+                scheduleUpcomingTranslationIfNeeded(at: effectiveTime)
+            } else if let embeddedCue = activeEmbeddedTextCue {
+                let resolvedCue = isActiveEmbeddedASS ? nil : applyTranslationIfAvailable(to: embeddedCue)
+                subtitleState.updateCue(resolvedCue)
+                scheduleUpcomingTranslationIfNeeded(at: effectiveTime)
+            } else if !isPreviewMode {
+                subtitleState.updateCue(nil)
+                scheduleUpcomingTranslationIfNeeded(at: effectiveTime)
             }
-            scheduleUpcomingTranslationIfNeeded(at: effectiveTime)
-        } else if let embeddedCue = activeEmbeddedTextCue {
-            let resolvedCue = isActiveEmbeddedASS ? nil : applyTranslationIfAvailable(to: embeddedCue)
-            if currentSubtitleCue != resolvedCue {
-                currentSubtitleCue = resolvedCue
-            }
-            scheduleUpcomingTranslationIfNeeded(at: effectiveTime)
-        } else if !isPreviewMode {
-            if currentSubtitleCue != nil {
-                currentSubtitleCue = nil
-            }
-            scheduleUpcomingTranslationIfNeeded(at: effectiveTime)
         }
 
         updateDiscreteOverlayStates()
@@ -1073,7 +1243,7 @@ final class PlayerViewModel {
         // Auto-skip intro if configured in Settings
         if skipIntroMode == "Skip After Delay",
            !didAutoSkipIntro,
-           let remaining = skipIntroCountdownRemaining,
+           let remaining = timeline.skipIntroCountdownRemaining,
            remaining == 0 {
             skipIntro()
         }
@@ -1082,7 +1252,7 @@ final class PlayerViewModel {
         if showUpNextOverlay,
            !upNextTriggered,
            sleepTimerOption != -1,
-           upNextCountdownRemaining == 0,
+           timeline.upNextCountdownRemaining == 0,
            (rawTotalDuration - rawCurrentTime) <= 2 {
             playNextEpisodeNow()
         }
@@ -1183,15 +1353,21 @@ final class PlayerViewModel {
 
         guard let track else {
             activeCues = []
-            if !isPreviewMode && activeEmbeddedTextCue == nil { currentSubtitleCue = nil }
+            lastSubtitleEvalTime = -1
+            if !isPreviewMode && activeEmbeddedTextCue == nil {
+                subtitleState.updateCue(nil)
+            }
             selectedSubtitleTrackId = -1
             return
         }
 
         selectedSubtitleTrackId = -1
         activeEmbeddedTextCue = nil
-        currentBitmapSubtitle = nil
-        isActiveEmbeddedASS = false
+        lastEmbeddedRawText = nil
+        lastEmbeddedCueId = nil
+        lastSubtitleEvalTime = -1
+        subtitleState.updateBitmap(nil)
+        if isActiveEmbeddedASS { isActiveEmbeddedASS = false }
 
         do {
             let loaded = try await SubtitleService.shared.loadSubtitleTrack(for: track)
@@ -1199,7 +1375,7 @@ final class PlayerViewModel {
             self.externalASSContent = loaded.rawASSContent
 
             if loaded.rawASSContent != nil {
-                self.currentSubtitleCue = nil
+                self.subtitleState.updateCue(nil)
                 self.syncStatusMessage = "\(loaded.cues.count) ASS cues loaded (\(track.source.badgeName))"
             } else {
                 self.syncStatusMessage = "\(loaded.cues.count) cues loaded (\(track.source.badgeName))"
@@ -1236,7 +1412,7 @@ final class PlayerViewModel {
         guard !isPreviewMode,
               aiTranslationConfig.isConfigured,
               !isASSTrackActive,
-              currentBitmapSubtitle == nil else {
+              subtitleState.currentBitmap == nil else {
             return false
         }
 
@@ -1251,6 +1427,11 @@ final class PlayerViewModel {
 
     @MainActor
     private func scheduleUpcomingTranslationIfNeeded(at playbackTime: Double) {
+        if lastTranslationWindowCheckTime >= 0 && abs(playbackTime - lastTranslationWindowCheckTime) < 1.5 {
+            return
+        }
+        lastTranslationWindowCheckTime = playbackTime
+
         let trackLang = selectedExternalSubtitle?.languageCode ?? activeEmbeddedTrackLanguageCode
         guard shouldTranslateCurrentTrack(trackLanguageCode: trackLang) else { return }
 
@@ -1302,15 +1483,15 @@ final class PlayerViewModel {
             }
 
             // Immediately update visible subtitle if the current cue just got translated.
-            if let current = self.currentSubtitleCue, let freshText = results[current.id] {
+            if let current = self.subtitleState.currentCue, let freshText = results[current.id] {
                 var refreshed = current
                 refreshed.text = freshText
                 refreshed.isArabic = SubtitleProcessor.containsArabicCharacters(freshText)
-                self.currentSubtitleCue = refreshed
+                self.subtitleState.updateCue(refreshed)
             } else if !self.activeCues.isEmpty {
                 let offset = self.subtitleSyncSettings.manualOffset
                 if let match = self.activeCues.first(where: { $0.isActive(at: self.currentTime, offset: offset) }) {
-                    self.currentSubtitleCue = self.applyTranslationIfAvailable(to: match)
+                    self.subtitleState.updateCue(self.applyTranslationIfAvailable(to: match))
                 }
             }
         }
@@ -1349,7 +1530,7 @@ final class PlayerViewModel {
             subtitleSyncSettings.manualOffset = offset
             syncStatusMessage = "Auto-aligned by \(SubtitleSyncEngine.formatOffset(offset))"
             saveSubtitlePreferences()
-            onTimeUpdate(current: currentTime, total: totalDuration)
+            refreshActiveSubtitleAtCurrentTime()
         } else {
             syncStatusMessage = "Could not correlate timestamps automatically."
         }
@@ -1357,7 +1538,10 @@ final class PlayerViewModel {
 
     func loadSubtitleSettingsFromPreferences(context: ModelContext) {
         self.saveContext = context
-        guard !isPreviewMode else { return }
+        guard !isPreviewMode else {
+            if !isEnginePreferenceResolved { isEnginePreferenceResolved = true }
+            return
+        }
         let descriptor = FetchDescriptor<AppSettings>()
         if let settings = try? context.fetch(descriptor).first {
             subtitleStyle.fontSize = settings.subtitleFontSize
@@ -1396,7 +1580,8 @@ final class PlayerViewModel {
             seekCacheEnabled = settings.seekCacheEnabled
             bufferAheadMode = SettingsViewModel.bufferAheadOptions.contains(settings.bufferAheadMode) ? settings.bufferAheadMode : "Standard"
             audioSyncOffsetMs = max(-2000, min(2000, settings.audioSyncOffsetMs))
-            playbackStats.activeEngine = playerEngineName
+            telemetry.stats.activeEngine = playerEngineName
+            streamEngineLabel = playerEngineName
 
             SubtitleService.shared.subdlApiKey = settings.subdlApiKey
             SubtitleService.shared.openSubtitlesApiKey = settings.openSubtitlesApiKey
@@ -1414,6 +1599,9 @@ final class PlayerViewModel {
             )
         }
         isPreferencesLoaded = true
+        if !isEnginePreferenceResolved {
+            isEnginePreferenceResolved = true
+        }
         if !didStartSubtitleFetchForCurrentLoad, streamURL != nil {
             didStartSubtitleFetchForCurrentLoad = true
             subtitleFetchTask?.cancel()
@@ -1570,9 +1758,12 @@ final class PlayerViewModel {
         referenceEmbeddedCues.removeAll()
         translatedCueTexts.removeAll()
         inFlightTranslationIds.removeAll()
-        currentSubtitleCue = nil
+        subtitleState.reset()
         activeEmbeddedTextCue = nil
-        currentBitmapSubtitle = nil
+        lastEmbeddedRawText = nil
+        lastEmbeddedCueId = nil
+        lastSubtitleEvalTime = -1
+        lastTranslationWindowCheckTime = -10
         externalSubtitleTracks.removeAll()
         availableStreams.removeAll()
         availableAudioTracks.removeAll()
@@ -1580,6 +1771,6 @@ final class PlayerViewModel {
         streamURL = nil
         rawTotalDuration = 0
         rawBufferedTime = 0
-        clock.reset()
+        timeline.reset()
     }
 }

@@ -117,6 +117,14 @@ struct AuraButtonStyle: ButtonStyle {
     }
 }
 
+/// Lightweight platter-free player button style (.plain equivalent: zero card parallax, drop shadows, or blur).
+struct PlayerPlainButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.85 : 1.0)
+    }
+}
+
 // MARK: - tvOS Focus Helpers
 
 extension View {

@@ -11,31 +11,16 @@ struct SyncToLineSheet: View {
     let onSelectCue: (AuraSubtitleCue) -> Void
     let onDismiss: () -> Void
 
-    @FocusState private var focusedItem: LineFocusTarget?
-
-    enum LineFocusTarget: Hashable {
-        case cue(Int)
-        case cancel
+    private struct PreparedCueItem: Identifiable {
+        let cue: AuraSubtitleCue
+        let displayLine: String
+        let timestampLabel: String
+        let isCurrentlyActive: Bool
+        var id: Int { cue.id }
     }
 
-    private var nearbyCues: [AuraSubtitleCue] {
-        guard !cues.isEmpty else { return [] }
-        let adjustedNow = currentTime - currentOffset
-        let closestIndex = cues.enumerated().min(by: { lhs, rhs in
-            abs(lhs.element.startTime - adjustedNow) < abs(rhs.element.startTime - adjustedNow)
-        })?.offset ?? 0
-
-        let start = max(0, closestIndex - 6)
-        let end = min(cues.count - 1, closestIndex + 7)
-        return Array(cues[start...end])
-    }
-
-    private var defaultCueId: Int? {
-        let adjustedNow = currentTime - currentOffset
-        return nearbyCues.min(by: {
-            abs($0.startTime - adjustedNow) < abs($1.startTime - adjustedNow)
-        })?.id
-    }
+    @State private var preparedItems: [PreparedCueItem] = []
+    @State private var defaultCueId: Int? = nil
 
     var body: some View {
         VStack(alignment: .trailing) {
@@ -49,7 +34,7 @@ struct SyncToLineSheet: View {
 
                     Spacer()
 
-                    Text(formatTimestamp(currentTime))
+                    Text(Self.formatTimestamp(currentTime))
                         .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
                         .foregroundStyle(.white.opacity(0.9))
                         .padding(.horizontal, 14)
@@ -59,7 +44,7 @@ struct SyncToLineSheet: View {
 
                 Divider().background(Color.white.opacity(0.16))
 
-                if nearbyCues.isEmpty {
+                if preparedItems.isEmpty {
                     Text("No subtitle lines loaded for this track yet.")
                         .font(.system(size: 26, weight: .medium))
                         .foregroundStyle(.white.opacity(0.68))
@@ -68,9 +53,17 @@ struct SyncToLineSheet: View {
                     ScrollViewReader { proxy in
                         ScrollView(.vertical, showsIndicators: false) {
                             LazyVStack(spacing: 6) {
-                                ForEach(nearbyCues) { cue in
-                                    cueRow(for: cue)
-                                        .id(cue.id)
+                                ForEach(preparedItems) { item in
+                                    SyncToLineCueRow(
+                                        timestampLabel: item.timestampLabel,
+                                        displayLine: item.displayLine,
+                                        isArabic: item.cue.isArabic,
+                                        isCurrentlyActive: item.isCurrentlyActive,
+                                        autoFocusOnAppear: item.id == defaultCueId
+                                    ) {
+                                        onSelectCue(item.cue)
+                                    }
+                                    .id(item.id)
                                 }
                             }
                             .padding(.vertical, 4)
@@ -87,21 +80,10 @@ struct SyncToLineSheet: View {
                 Divider().background(Color.white.opacity(0.14))
 
                 HStack {
-                    Button(action: onDismiss) {
-                        Text("Cancel")
-                            .font(.system(size: 28, weight: .semibold))
-                            .foregroundStyle(focusedItem == .cancel ? Color.black : Color.white)
-                            .padding(.horizontal, 28)
-                            .frame(height: 68)
-                            .background(
-                                Capsule().fill(focusedItem == .cancel ? Color.white : Color.white.opacity(0.14))
-                            )
-                            .scaleEffect(focusedItem == .cancel ? 1.04 : 1.0)
-                            .animation(.easeOut(duration: 0.14), value: focusedItem)
-                    }
-                    .buttonStyle(AuraButtonStyle())
-                    .focusEffectDisabled()
-                    .focused($focusedItem, equals: .cancel)
+                    SyncToLineCancelButton(
+                        autoFocusOnAppear: preparedItems.isEmpty,
+                        onDismiss: onDismiss
+                    )
 
                     Spacer()
 
@@ -123,61 +105,44 @@ struct SyncToLineSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .focusSection()
         .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                if let targetId = defaultCueId {
-                    focusedItem = .cue(targetId)
-                } else {
-                    focusedItem = .cancel
-                }
-            }
+            prepareSnapshotIfNeeded()
         }
         .onExitCommand {
             onDismiss()
         }
     }
 
-    @ViewBuilder
-    private func cueRow(for cue: AuraSubtitleCue) -> some View {
-        let isFocused = focusedItem == .cue(cue.id)
-        let isCurrentlyActive = cue.isActive(at: currentTime, offset: currentOffset)
-        let displayLine = SubtitleProcessor.process(
-            text: cue.text.replacingOccurrences(of: "\n", with: " "),
-            isArabic: cue.isArabic,
-            fixRTL: fixRTL,
-            fixReversedPunctuation: fixReversedPunctuation
-        )
+    private func prepareSnapshotIfNeeded() {
+        guard preparedItems.isEmpty, !cues.isEmpty else { return }
+        let adjustedNow = currentTime - currentOffset
+        let closestIndex = cues.enumerated().min(by: { lhs, rhs in
+            abs(lhs.element.startTime - adjustedNow) < abs(rhs.element.startTime - adjustedNow)
+        })?.offset ?? 0
 
-        Button {
-            onSelectCue(cue)
-        } label: {
-            HStack(alignment: .center, spacing: 14) {
-                Text(formatTimestamp(cue.startTime))
-                    .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(isFocused ? Color.black.opacity(0.75) : Color.white.opacity(0.68))
-                    .frame(width: 82, alignment: .leading)
+        let start = max(0, closestIndex - 6)
+        let end = min(cues.count - 1, closestIndex + 7)
+        let slice = cues[start...end]
 
-                Text(displayLine)
-                    .font(.system(size: 28, weight: .medium))
-                    .foregroundStyle(isFocused ? Color.black : .white)
-                    .lineLimit(1)
-                    .multilineTextAlignment(cue.isArabic ? .trailing : .leading)
-                    .frame(maxWidth: .infinity, alignment: cue.isArabic ? .trailing : .leading)
-            }
-            .padding(.horizontal, 18)
-            .frame(minHeight: 74)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(isFocused ? Color.white : (isCurrentlyActive ? Color.white.opacity(0.14) : Color.clear))
+        defaultCueId = slice.min(by: {
+            abs($0.startTime - adjustedNow) < abs($1.startTime - adjustedNow)
+        })?.id
+
+        preparedItems = slice.map { cue in
+            PreparedCueItem(
+                cue: cue,
+                displayLine: SubtitleProcessor.process(
+                    text: cue.text.replacingOccurrences(of: "\n", with: " "),
+                    isArabic: cue.isArabic,
+                    fixRTL: fixRTL,
+                    fixReversedPunctuation: fixReversedPunctuation
+                ),
+                timestampLabel: Self.formatTimestamp(cue.startTime),
+                isCurrentlyActive: cue.isActive(at: currentTime, offset: currentOffset)
             )
-            .scaleEffect(isFocused ? 1.02 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
-        .focused($focusedItem, equals: .cue(cue.id))
     }
 
-    private func formatTimestamp(_ seconds: Double) -> String {
+    private static func formatTimestamp(_ seconds: Double) -> String {
         let total = Int(max(0, seconds))
         let h = total / 3600
         let m = (total % 3600) / 60
@@ -186,5 +151,80 @@ struct SyncToLineSheet: View {
             return String(format: "%d:%02d:%02d", h, m, s)
         }
         return String(format: "%d:%02d", m, s)
+    }
+}
+
+private struct SyncToLineCueRow: View {
+    let timestampLabel: String
+    let displayLine: String
+    let isArabic: Bool
+    let isCurrentlyActive: Bool
+    var autoFocusOnAppear: Bool = false
+    let action: () -> Void
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 14) {
+                Text(timestampLabel)
+                    .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(isFocused ? Color.black.opacity(0.75) : Color.white.opacity(0.68))
+                    .frame(width: 82, alignment: .leading)
+
+                Text(displayLine)
+                    .font(.system(size: 28, weight: .medium))
+                    .foregroundStyle(isFocused ? Color.black : .white)
+                    .lineLimit(1)
+                    .multilineTextAlignment(isArabic ? .trailing : .leading)
+                    .frame(maxWidth: .infinity, alignment: isArabic ? .trailing : .leading)
+            }
+            .padding(.horizontal, 18)
+            .frame(minHeight: 74)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isFocused ? Color.white : (isCurrentlyActive ? Color.white.opacity(0.14) : Color.clear))
+            )
+        }
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
+        .focused($isFocused)
+        .onAppear {
+            if autoFocusOnAppear {
+                DispatchQueue.main.async {
+                    isFocused = true
+                }
+            }
+        }
+    }
+}
+
+private struct SyncToLineCancelButton: View {
+    var autoFocusOnAppear: Bool = false
+    let onDismiss: () -> Void
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        Button(action: onDismiss) {
+            Text("Cancel")
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(isFocused ? Color.black : Color.white)
+                .padding(.horizontal, 28)
+                .frame(height: 68)
+                .background(
+                    Capsule().fill(isFocused ? Color.white : Color.white.opacity(0.14))
+                )
+        }
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
+        .focused($isFocused)
+        .onAppear {
+            if autoFocusOnAppear {
+                DispatchQueue.main.async {
+                    isFocused = true
+                }
+            }
+        }
     }
 }

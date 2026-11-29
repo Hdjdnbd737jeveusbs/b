@@ -9,27 +9,11 @@ struct SubtitleSyncSheet: View {
     let onSyncNow: () -> Void
     let onDismiss: () -> Void
 
-    @FocusState private var focusedItem: SyncControl?
-
-    enum SyncControl: Hashable {
-        case earlierSmall
-        case laterSmall
-        case earlierLarge
-        case laterLarge
-        case reset
-        case autoSync
-        case syncNow
-        case fixRTL
-        case fixPunctuation
-        case done
-    }
-
     var body: some View {
         VStack(alignment: .trailing) {
             Spacer()
 
             VStack(alignment: .leading, spacing: 16) {
-                // Header + Large Offset Readout
                 HStack(alignment: .center) {
                     Text("Subtitle Sync")
                         .font(.system(size: 32, weight: .bold))
@@ -55,22 +39,22 @@ struct SubtitleSyncSheet: View {
                 // Stepper Pills (2 clean 10-foot rows inside 620pt panel)
                 VStack(spacing: 10) {
                     HStack(spacing: 10) {
-                        syncPill(title: "− 0.1 s", control: .earlierSmall) {
+                        SubtitleSyncPillButton(title: "− 0.1 s", autoFocusOnAppear: true) {
                             settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: -0.1)
                         }
-                        syncPill(title: "+ 0.1 s", control: .laterSmall) {
+                        SubtitleSyncPillButton(title: "+ 0.1 s") {
                             settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: 0.1)
                         }
-                        syncPill(title: "↺ Reset", control: .reset) {
+                        SubtitleSyncPillButton(title: "↺ Reset") {
                             settings.manualOffset = SubtitleSyncEngine.resetOffset()
                         }
                     }
 
                     HStack(spacing: 10) {
-                        syncPill(title: "− 1.0 s", control: .earlierLarge) {
+                        SubtitleSyncPillButton(title: "− 1.0 s") {
                             settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: -1.0)
                         }
-                        syncPill(title: "+ 1.0 s", control: .laterLarge) {
+                        SubtitleSyncPillButton(title: "+ 1.0 s") {
                             settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: 1.0)
                         }
                     }
@@ -80,51 +64,36 @@ struct SubtitleSyncSheet: View {
 
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 6) {
-                        compactToggleRow(
+                        SubtitleSyncToggleRow(
                             title: "Auto Sync",
                             icon: "sparkles",
-                            isOn: $settings.autoSyncEnabled,
-                            control: .autoSync
+                            isOn: $settings.autoSyncEnabled
                         )
 
-                        compactActionRow(
+                        SubtitleSyncActionRow(
                             title: isSyncing ? "Syncing..." : "Sync Now",
                             icon: "waveform.and.magnifyingglass",
                             isBusy: isSyncing,
-                            control: .syncNow,
                             action: onSyncNow
                         )
 
-                        compactToggleRow(
+                        SubtitleSyncToggleRow(
                             title: "Fix RTL",
                             icon: "text.alignright",
-                            isOn: $settings.fixRTL,
-                            control: .fixRTL
+                            isOn: $settings.fixRTL
                         )
 
-                        compactToggleRow(
+                        SubtitleSyncToggleRow(
                             title: "Fix Punctuation",
                             icon: "arrow.left.arrow.right",
-                            isOn: $settings.fixReversedPunctuation,
-                            control: .fixPunctuation
+                            isOn: $settings.fixReversedPunctuation
                         )
                     }
                     .padding(.vertical, 4)
                 }
                 .frame(maxHeight: 330)
 
-                Button(action: onDismiss) {
-                    Text("Done")
-                        .font(.system(size: 28, weight: .semibold))
-                        .foregroundStyle(focusedItem == .done ? .black : .white)
-                        .frame(maxWidth: .infinity, minHeight: 70)
-                        .background(focusedItem == .done ? Color.white : Color.white.opacity(0.14), in: Capsule())
-                        .scaleEffect(focusedItem == .done ? 1.03 : 1.0)
-                        .animation(.easeOut(duration: 0.14), value: focusedItem)
-                }
-                .buttonStyle(AuraButtonStyle())
-                .focusEffectDisabled()
-                .focused($focusedItem, equals: .done)
+                SubtitleSyncDoneButton(onDismiss: onDismiss)
             }
             .padding(26)
             .frame(width: 620)
@@ -138,50 +107,53 @@ struct SubtitleSyncSheet: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .focusSection()
-        .defaultFocus($focusedItem, .earlierSmall)
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                focusedItem = .earlierSmall
-            }
-        }
         .onExitCommand {
             onDismiss()
         }
     }
+}
 
-    // MARK: - 10-Foot Sync Pill
+private struct SubtitleSyncPillButton: View {
+    let title: String
+    var autoFocusOnAppear: Bool = false
+    let action: () -> Void
 
-    @ViewBuilder
-    private func syncPill(title: String, control: SyncControl, action: @escaping () -> Void) -> some View {
-        let isFocused = focusedItem == control
+    @FocusState private var isFocused: Bool
 
+    var body: some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 26, weight: .semibold))
                 .foregroundStyle(isFocused ? Color.black : Color.white)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, minHeight: 68)
-                .background(isFocused ? Color.white : Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .scaleEffect(isFocused ? 1.04 : 1.0)
-                .animation(.easeOut(duration: 0.14), value: isFocused)
+                .background(
+                    isFocused ? Color.white : Color.white.opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
         }
-        .buttonStyle(AuraButtonStyle())
+        .buttonStyle(PlayerPlainButtonStyle())
         .focusEffectDisabled()
-        .focused($focusedItem, equals: control)
+        .focused($isFocused)
+        .onAppear {
+            if autoFocusOnAppear {
+                DispatchQueue.main.async {
+                    isFocused = true
+                }
+            }
+        }
     }
+}
 
-    // MARK: - Enlarged 72pt Toggle & Action Rows
+private struct SubtitleSyncToggleRow: View {
+    let title: String
+    let icon: String
+    @Binding var isOn: Bool
 
-    @ViewBuilder
-    private func compactToggleRow(
-        title: String,
-        icon: String,
-        isOn: Binding<Bool>,
-        control: SyncControl
-    ) -> some View {
-        let isFocused = focusedItem == control
+    @FocusState private var isFocused: Bool
 
-        Button { isOn.wrappedValue.toggle() } label: {
+    var body: some View {
+        Button { isOn.toggle() } label: {
             HStack(spacing: 14) {
                 Image(systemName: icon)
                     .font(.system(size: 24, weight: .medium))
@@ -195,7 +167,7 @@ struct SubtitleSyncSheet: View {
 
                 Spacer(minLength: 10)
 
-                Text(isOn.wrappedValue ? "On" : "Off")
+                Text(isOn ? "On" : "Off")
                     .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(isFocused ? Color.black.opacity(0.75) : Color.white.opacity(0.68))
             }
@@ -205,24 +177,22 @@ struct SubtitleSyncSheet: View {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(isFocused ? Color.white : Color.clear)
             )
-            .scaleEffect(isFocused ? 1.02 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
         }
-        .buttonStyle(AuraButtonStyle())
+        .buttonStyle(PlayerPlainButtonStyle())
         .focusEffectDisabled()
-        .focused($focusedItem, equals: control)
+        .focused($isFocused)
     }
+}
 
-    @ViewBuilder
-    private func compactActionRow(
-        title: String,
-        icon: String,
-        isBusy: Bool,
-        control: SyncControl,
-        action: @escaping () -> Void
-    ) -> some View {
-        let isFocused = focusedItem == control
+private struct SubtitleSyncActionRow: View {
+    let title: String
+    let icon: String
+    let isBusy: Bool
+    let action: () -> Void
 
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
         Button(action: action) {
             HStack(spacing: 14) {
                 if isBusy {
@@ -253,11 +223,27 @@ struct SubtitleSyncSheet: View {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(isFocused ? Color.white : Color.clear)
             )
-            .scaleEffect(isFocused ? 1.02 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
         }
-        .buttonStyle(AuraButtonStyle())
+        .buttonStyle(PlayerPlainButtonStyle())
         .focusEffectDisabled()
-        .focused($focusedItem, equals: control)
+        .focused($isFocused)
+    }
+}
+
+private struct SubtitleSyncDoneButton: View {
+    let onDismiss: () -> Void
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        Button(action: onDismiss) {
+            Text("Done")
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(isFocused ? .black : .white)
+                .frame(maxWidth: .infinity, minHeight: 70)
+                .background(isFocused ? Color.white : Color.white.opacity(0.14), in: Capsule())
+        }
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
+        .focused($isFocused)
     }
 }

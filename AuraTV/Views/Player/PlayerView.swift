@@ -10,22 +10,27 @@ import AetherEngine
 import SwiftAssRenderer
 #endif
 
+// MARK: - Persistent Session Coordinator Holder (Zero @Published Properties -> Never Triggers PlayerView Re-render)
+
+@MainActor
+private final class PlayerSessionCoordinators: ObservableObject {
+    #if canImport(AetherEngine)
+    let aetherCoordinator = AetherPlayerCoordinator()
+    #endif
+    let avCoordinator = AVPlayerCoordinator()
+    #if canImport(SwiftAssRenderer)
+    let assCoordinator = ASSRenderCoordinator()
+    #endif
+}
+
 // MARK: - Player View
 
 struct PlayerView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @State var viewModel: PlayerViewModel
-    @State private var didResolveEnginePreference: Bool = false
+    @StateObject private var session = PlayerSessionCoordinators()
     @State private var didPerformTeardown: Bool = false
-
-    #if canImport(AetherEngine)
-    @StateObject private var aetherCoordinator = AetherPlayerCoordinator()
-    #endif
-    @StateObject private var avCoordinator = AVPlayerCoordinator()
-    #if canImport(SwiftAssRenderer)
-    @StateObject private var assCoordinator = ASSRenderCoordinator()
-    #endif
 
     // MARK: - Init
 
@@ -34,164 +39,53 @@ struct PlayerView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = Self._printChanges()
+        #endif
+
         ZStack {
             Color.black.ignoresSafeArea()
 
-            // Persistent Video Player Layer (or backdrop frame when in CI Preview Mode)
-            if viewModel.isPreviewMode {
-                previewBackdropLayer
-            } else {
-                videoPlayerLayer
-            }
-
-            #if canImport(SwiftAssRenderer)
-            // Styled ASS/SSA Subtitle Overlay (HarfBuzz + FriBidi Arabic shaping)
-            if assCoordinator.isRenderingASS, let assRenderer = assCoordinator.renderer, viewModel.isASSTrackActive {
-                AssSubtitles(renderer: assRenderer)
-                    .allowsHitTesting(false)
-                    .ignoresSafeArea()
-            }
-            #endif
-
-            // Live Subtitle Overlay Layer (SRT/VTT text + PGS bitmaps; shifted above scrubber when HUD is visible)
-            SubtitleOverlayView(
-                currentCue: viewModel.currentSubtitleCue,
-                bitmapCue: viewModel.currentBitmapSubtitle,
-                style: viewModel.subtitleStyle,
-                fixRTL: viewModel.subtitleSyncSettings.fixRTL,
-                fixReversedPunctuation: viewModel.subtitleSyncSettings.fixReversedPunctuation,
-                isHUDVisible: viewModel.hasStartedPlayback && viewModel.isHUDVisible && !viewModel.showSubtitleSyncSheet && !viewModel.showSubtitleStyleSheet && !viewModel.showSyncToLineSheet,
-                suppressPlainText: isASSOverlayActive
+            PlayerVideoHostView(
+                viewModel: viewModel,
+                session: session
             )
 
-            // Loading Overlay (shown while buffering & no playback yet)
-            if viewModel.isBuffering && !viewModel.hasStartedPlayback && viewModel.playbackError == nil {
-                LoadingOverlayView(
-                    title: viewModel.title,
-                    backdropPath: viewModel.backdropPath,
-                    tmdbId: viewModel.tmdbId,
-                    mediaType: viewModel.mediaType
-                )
-                .transition(.opacity)
-            }
+            PlayerVideoCommandBridgeView(
+                viewModel: viewModel,
+                session: session
+            )
 
-            // Player HUD (only mounted while visible so hidden buttons never stay in focus tree or steal remote events)
-            if viewModel.hasStartedPlayback
-                && viewModel.isHUDVisible
-                && viewModel.playbackError == nil
-                && !viewModel.showSubtitleSyncSheet
-                && !viewModel.showSubtitleStyleSheet
-                && !viewModel.showSyncToLineSheet {
-                PlayerHUDView(viewModel: viewModel)
-            } else if !viewModel.hasActiveModalOverlay && viewModel.playbackError == nil {
-                // Dedicated tvOS Siri Remote / D-pad responder when HUD is hidden
-                PlayerRemoteCatcherView(
-                    onSelectOrPlayPause: {
-                        viewModel.togglePlayPause()
-                        viewModel.showHUD()
-                    },
-                    onSeekBackward: {
-                        viewModel.seekBackward(seconds: 15)
-                    },
-                    onSeekForward: {
-                        viewModel.seekForward(seconds: 15)
-                    },
-                    onShowHUD: {
-                        viewModel.showHUD()
-                    },
-                    onMenuPressed: {
-                        handleExit()
-                    }
-                )
-                .ignoresSafeArea()
-
-                // Sleek floating Next Episode button near end of episode even while HUD is hidden
-                if viewModel.hasStartedPlayback,
-                   viewModel.showUpNextOverlay,
-                   let nextEp = viewModel.nextEpisode {
-                    FloatingNextEpisodePill(
-                        episode: nextEp,
-                        countdown: viewModel.upNextCountdownRemaining,
-                        onPlayNext: { viewModel.playNextEpisodeNow() },
-                        onDismiss: { viewModel.dismissUpNext() }
-                    )
-                    .focusSection()
+            #if canImport(SwiftAssRenderer)
+            SubtitleLayerHostView(
+                viewModel: viewModel,
+                subtitleState: viewModel.subtitleState,
+                assCoordinator: session.assCoordinator,
+                onRefreshEmbeddedSubtitles: {
+                    #if canImport(AetherEngine)
+                    session.aetherCoordinator.refreshEmbeddedSubtitleCue()
+                    #endif
                 }
-            }
-
-            // Live Subtitle Sync Popover (620pt 10-foot panel, right-anchored)
-            if viewModel.showSubtitleSyncSheet {
-                SubtitleSyncSheet(
-                    settings: $viewModel.subtitleSyncSettings,
-                    isSyncing: viewModel.isSyncingSubtitles,
-                    statusMessage: viewModel.syncStatusMessage,
-                    onSyncNow: {
-                        Task {
-                            await viewModel.performSyncNow()
-                        }
-                    },
-                    onDismiss: {
-                        dismissSubtitleSyncSheet()
-                    }
-                )
-            }
-
-            // Live Subtitle Styling Overlay (600pt 10-foot panel, right-anchored)
-            if viewModel.showSubtitleStyleSheet {
-                SubtitleStyleSheet(
-                    style: $viewModel.subtitleStyle,
-                    onDismiss: {
-                        dismissSubtitleStyleSheet()
-                    }
-                )
-            }
-
-            // Sync to a Line Overlay (Snapshot time prevents per-frame cue recalculation)
-            if viewModel.showSyncToLineSheet {
-                SyncToLineSheet(
-                    cues: viewModel.syncableCueCandidates,
-                    currentTime: viewModel.currentTime,
-                    currentOffset: viewModel.subtitleSyncSettings.manualOffset,
-                    fixRTL: viewModel.subtitleSyncSettings.fixRTL,
-                    fixReversedPunctuation: viewModel.subtitleSyncSettings.fixReversedPunctuation,
-                    onSelectCue: { cue in
-                        viewModel.applySyncToCue(cue)
-                        restoreFocusAfterModalDismiss(defaultControl: .subtitles)
-                    },
-                    onDismiss: {
-                        dismissSyncToLineSheet()
-                    }
-                )
-            }
-
-            // Live Playback Stats Overlay (Top-Right Floating Telemetry HUD)
-            if viewModel.showLiveStatsHUD && !viewModel.isPreviewMode {
-                VStack {
-                    HStack {
-                        Spacer()
-                        PlaybackStatsOverlay(stats: viewModel.playbackStats) {
-                            viewModel.showLiveStatsHUD = false
-                        }
-                    }
-                    Spacer()
+            )
+            #else
+            SubtitleLayerHostView(
+                viewModel: viewModel,
+                subtitleState: viewModel.subtitleState,
+                onRefreshEmbeddedSubtitles: {
+                    #if canImport(AetherEngine)
+                    session.aetherCoordinator.refreshEmbeddedSubtitleCue()
+                    #endif
                 }
-                .padding(.top, 52)
-                .padding(.trailing, 70)
-                .transition(.opacity)
-            }
+            )
+            #endif
 
-            // Buffering indicator during active playback
-            if viewModel.isBuffering && viewModel.hasStartedPlayback && !viewModel.isPreviewMode && viewModel.playbackError == nil {
-                ProgressView()
-                    .scaleEffect(1.5)
-                    .tint(.white)
-            }
-
-            // Playback failure overlay with AVPlayer fallback switch
-            if let errorMessage = viewModel.playbackError, !viewModel.isPreviewMode {
-                playbackErrorOverlay(message: errorMessage)
-                    .transition(.opacity)
-            }
+            PlayerChromeHostView(
+                viewModel: viewModel,
+                telemetry: viewModel.telemetry,
+                session: session,
+                performTeardown: { performTeardown() },
+                dismiss: { dismiss() }
+            )
         }
         .ignoresSafeArea()
         .persistentSystemOverlays(.hidden)
@@ -201,10 +95,10 @@ struct PlayerView: View {
             viewModel.loadSubtitleSettingsFromPreferences(context: modelContext)
             viewModel.startPeriodicSave(context: modelContext)
             #if canImport(AetherEngine) && canImport(SwiftAssRenderer)
-            aetherCoordinator.assCoordinator = assCoordinator
+            session.aetherCoordinator.assCoordinator = session.assCoordinator
             #endif
             #if canImport(SwiftAssRenderer)
-            let assRef = assCoordinator
+            let assRef = session.assCoordinator
             let vmRef = viewModel
             viewModel.onASSClockTick = { [weak assRef, weak vmRef] time in
                 guard let assRef, let vmRef, vmRef.externalASSContent != nil else { return }
@@ -214,13 +108,248 @@ struct PlayerView: View {
                 )
             }
             #endif
-            didResolveEnginePreference = true
         }
+        .onDisappear {
+            performTeardown()
+        }
+    }
+
+    private func performTeardown() {
+        guard !didPerformTeardown else { return }
+        didPerformTeardown = true
+        #if canImport(AetherEngine)
+        if !viewModel.isPreviewMode {
+            session.aetherCoordinator.stop()
+        }
+        #endif
+        if !viewModel.isPreviewMode {
+            session.avCoordinator.stop()
+        }
+        #if canImport(SwiftAssRenderer)
+        session.assCoordinator.clearAll()
+        #endif
+        viewModel.cleanup()
+    }
+}
+
+// MARK: - Isolated Persistent Video Host (Immune to Playback Ticks, Subtitles, Stats & Menu Focus)
+
+private struct PlayerVideoHostView: View {
+    let viewModel: PlayerViewModel
+    let session: PlayerSessionCoordinators
+
+    var body: some View {
+        #if DEBUG
+        let _ = Self._printChanges()
+        #endif
+
+        if viewModel.isPreviewMode {
+            previewBackdropLayer
+        } else if viewModel.isEnginePreferenceResolved {
+            #if canImport(AetherEngine)
+            PersistentAetherOrAVHostView(
+                viewModel: viewModel,
+                useAetherPreference: viewModel.playerEngineName != "AVPlayer",
+                aetherCoordinator: session.aetherCoordinator,
+                avCoordinator: session.avCoordinator
+            )
+            .ignoresSafeArea()
+            #else
+            PersistentPlayerContainerView(
+                viewModel: viewModel,
+                useAether: false,
+                avCoordinator: session.avCoordinator
+            )
+            .ignoresSafeArea()
+            #endif
+        } else {
+            Color.black.ignoresSafeArea()
+        }
+    }
+
+    @ViewBuilder
+    private var previewBackdropLayer: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let path = viewModel.backdropPath,
+               let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
+                AuraCachedImage(url: url, targetSize: CGSize(width: 1920, height: 1080)) { image in
+                    image
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .ignoresSafeArea()
+                } placeholder: {
+                    Color.black.ignoresSafeArea()
+                }
+            }
+            Color.black.opacity(0.28).ignoresSafeArea()
+        }
+    }
+}
+
+#if canImport(AetherEngine)
+private struct PersistentAetherOrAVHostView: View {
+    let viewModel: PlayerViewModel
+    let useAetherPreference: Bool
+    @ObservedObject var aetherCoordinator: AetherPlayerCoordinator
+    let avCoordinator: AVPlayerCoordinator
+
+    var body: some View {
+        PersistentPlayerContainerView(
+            viewModel: viewModel,
+            useAether: useAetherPreference && !aetherCoordinator.didFailInitialization,
+            aetherCoordinator: aetherCoordinator,
+            avCoordinator: avCoordinator
+        )
+    }
+}
+#endif
+
+// MARK: - Command Bridge (Invisible Zero-Size View Observing Engine Control Triggers Only)
+
+private struct PlayerVideoCommandBridgeView: View {
+    let viewModel: PlayerViewModel
+    let session: PlayerSessionCoordinators
+
+    private var useAether: Bool {
+        #if canImport(AetherEngine)
+        return viewModel.playerEngineName != "AVPlayer" && !session.aetherCoordinator.didFailInitialization
+        #else
+        return false
+        #endif
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                loadActiveEngine()
+            }
+            .onChange(of: viewModel.isEnginePreferenceResolved) { _, resolved in
+                if resolved {
+                    loadActiveEngine()
+                }
+            }
+            .onChange(of: viewModel.streamURL) { _, _ in
+                loadActiveEngine()
+            }
+            .onChange(of: viewModel.playerEngineName) { _, _ in
+                loadActiveEngine()
+            }
+            .onChange(of: viewModel.isPlaying) { _, shouldPlay in
+                #if canImport(AetherEngine)
+                if useAether {
+                    session.aetherCoordinator.syncPlayState(shouldPlay: shouldPlay)
+                    return
+                }
+                #endif
+                session.avCoordinator.syncPlayState(shouldPlay: shouldPlay, rate: Float(viewModel.playbackRate))
+            }
+            .onChange(of: viewModel.seekTrigger) { _, targetTime in
+                guard let targetTime else { return }
+                viewModel.seekTrigger = nil
+                #if canImport(AetherEngine)
+                if useAether {
+                    session.aetherCoordinator.seek(to: targetTime)
+                    return
+                }
+                #endif
+                session.avCoordinator.seek(to: targetTime)
+            }
+            .onChange(of: viewModel.playbackRate) { _, newRate in
+                #if canImport(AetherEngine)
+                if useAether {
+                    session.aetherCoordinator.setPlaybackRate(Float(newRate))
+                    return
+                }
+                #endif
+                session.avCoordinator.setPlaybackRate(Float(newRate), isPlaying: viewModel.isPlaying)
+            }
+            .onChange(of: viewModel.aspectRatioMode) { _, mode in
+                #if canImport(AetherEngine)
+                if useAether {
+                    session.aetherCoordinator.setAspectRatio(mode)
+                    return
+                }
+                #endif
+                session.avCoordinator.setAspectRatio(mode)
+            }
+            .onChange(of: viewModel.selectedAudioTrackId) { _, trackId in
+                #if canImport(AetherEngine)
+                if useAether { session.aetherCoordinator.selectAudioTrack(trackId) }
+                #endif
+            }
+            .onChange(of: viewModel.selectedSubtitleTrackId) { _, trackId in
+                #if canImport(AetherEngine)
+                if useAether { session.aetherCoordinator.selectSubtitleTrack(trackId) }
+                #endif
+            }
+            .onChange(of: viewModel.audioSyncOffsetMs) { _, offsetMs in
+                #if canImport(AetherEngine)
+                if useAether { session.aetherCoordinator.setAudioDelayMs(offsetMs) }
+                #endif
+            }
+    }
+
+    private func loadActiveEngine() {
+        guard viewModel.isEnginePreferenceResolved, !viewModel.isPreviewMode, let url = viewModel.streamURL else { return }
+        #if canImport(AetherEngine)
+        if useAether {
+            session.avCoordinator.stop()
+            session.aetherCoordinator.load(url: url, viewModel: viewModel)
+            return
+        }
+        session.aetherCoordinator.stop()
+        #endif
+        session.avCoordinator.load(url: url, viewModel: viewModel)
+    }
+}
+
+// MARK: - Isolated Subtitle Layer Host (Subscribes ONLY to SubtitleRenderState & ASS State)
+
+private struct SubtitleLayerHostView: View {
+    let viewModel: PlayerViewModel
+    @Bindable var subtitleState: SubtitleRenderState
+    #if canImport(SwiftAssRenderer)
+    @ObservedObject var assCoordinator: ASSRenderCoordinator
+    #endif
+    let onRefreshEmbeddedSubtitles: () -> Void
+
+    private var isASSOverlayActive: Bool {
+        #if canImport(SwiftAssRenderer)
+        return assCoordinator.isRenderingASS && viewModel.isASSTrackActive
+        #else
+        return false
+        #endif
+    }
+
+    var body: some View {
+        ZStack {
+            #if canImport(SwiftAssRenderer)
+            if assCoordinator.isRenderingASS, let assRenderer = assCoordinator.renderer, viewModel.isASSTrackActive {
+                AssSubtitles(renderer: assRenderer)
+                    .allowsHitTesting(false)
+                    .ignoresSafeArea()
+            }
+            #endif
+
+            SubtitleOverlayView(
+                currentCue: subtitleState.currentCue,
+                bitmapCue: subtitleState.currentBitmap,
+                style: viewModel.subtitleStyle,
+                fixRTL: viewModel.subtitleSyncSettings.fixRTL,
+                fixReversedPunctuation: viewModel.subtitleSyncSettings.fixReversedPunctuation,
+                isHUDVisible: subtitleState.isHUDShifted,
+                suppressPlainText: isASSOverlayActive
+            )
+        }
+        .allowsHitTesting(false)
         .onChange(of: viewModel.subtitleSyncSettings) { _, _ in
             viewModel.saveSubtitlePreferences()
-            #if canImport(AetherEngine)
-            aetherCoordinator.refreshEmbeddedSubtitleCue()
-            #endif
+            viewModel.refreshActiveSubtitleAtCurrentTime()
+            onRefreshEmbeddedSubtitles()
             #if canImport(SwiftAssRenderer)
             if viewModel.externalASSContent != nil {
                 assCoordinator.updateExternalTimeOffset(
@@ -244,12 +373,133 @@ struct PlayerView: View {
                 )
             } else {
                 assCoordinator.clearExternalASS()
-                #if canImport(AetherEngine)
-                aetherCoordinator.refreshEmbeddedSubtitleCue()
-                #endif
+                onRefreshEmbeddedSubtitles()
             }
         }
         #endif
+    }
+}
+
+// MARK: - Isolated Chrome, HUD & Overlays Host
+
+private struct PlayerChromeHostView: View {
+    @Bindable var viewModel: PlayerViewModel
+    let telemetry: PlaybackTelemetryState
+    let session: PlayerSessionCoordinators
+    let performTeardown: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        ZStack {
+            if viewModel.isBuffering && !viewModel.hasStartedPlayback && viewModel.playbackError == nil {
+                LoadingOverlayView(
+                    title: viewModel.title,
+                    backdropPath: viewModel.backdropPath,
+                    tmdbId: viewModel.tmdbId,
+                    mediaType: viewModel.mediaType
+                )
+            }
+
+            // Player HUD (only mounted while visible so hidden buttons never stay in focus tree)
+            if viewModel.hasStartedPlayback
+                && viewModel.isHUDVisible
+                && viewModel.playbackError == nil
+                && !viewModel.showSubtitleSyncSheet
+                && !viewModel.showSubtitleStyleSheet
+                && !viewModel.showSyncToLineSheet {
+                PlayerHUDView(viewModel: viewModel)
+            } else if !viewModel.hasActiveModalOverlay && viewModel.playbackError == nil {
+                PlayerRemoteCatcherView(
+                    onSelectOrPlayPause: {
+                        viewModel.togglePlayPause()
+                        viewModel.showHUD()
+                    },
+                    onSeekBackward: {
+                        viewModel.seekBackward(seconds: 15)
+                    },
+                    onSeekForward: {
+                        viewModel.seekForward(seconds: 15)
+                    },
+                    onShowHUD: {
+                        viewModel.showHUD()
+                    },
+                    onMenuPressed: {
+                        handleExit()
+                    }
+                )
+                .ignoresSafeArea()
+
+                if viewModel.hasStartedPlayback,
+                   viewModel.showUpNextOverlay,
+                   let nextEp = viewModel.nextEpisode {
+                    FloatingNextEpisodePill(
+                        episode: nextEp,
+                        timeline: viewModel.timeline,
+                        onPlayNext: { viewModel.playNextEpisodeNow() },
+                        onDismiss: { viewModel.dismissUpNext() }
+                    )
+                    .focusSection()
+                }
+            }
+
+            if viewModel.showSubtitleSyncSheet {
+                SubtitleSyncSheet(
+                    settings: $viewModel.subtitleSyncSettings,
+                    isSyncing: viewModel.isSyncingSubtitles,
+                    statusMessage: viewModel.syncStatusMessage,
+                    onSyncNow: {
+                        Task {
+                            await viewModel.performSyncNow()
+                        }
+                    },
+                    onDismiss: {
+                        dismissSubtitleSyncSheet()
+                    }
+                )
+            }
+
+            if viewModel.showSubtitleStyleSheet {
+                SubtitleStyleSheet(
+                    style: $viewModel.subtitleStyle,
+                    onDismiss: {
+                        dismissSubtitleStyleSheet()
+                    }
+                )
+            }
+
+            if viewModel.showSyncToLineSheet {
+                SyncToLineSheet(
+                    cues: viewModel.syncableCueCandidates,
+                    currentTime: viewModel.currentTime,
+                    currentOffset: viewModel.subtitleSyncSettings.manualOffset,
+                    fixRTL: viewModel.subtitleSyncSettings.fixRTL,
+                    fixReversedPunctuation: viewModel.subtitleSyncSettings.fixReversedPunctuation,
+                    onSelectCue: { cue in
+                        viewModel.applySyncToCue(cue)
+                        restoreFocusAfterModalDismiss(defaultControl: .subtitles)
+                    },
+                    onDismiss: {
+                        dismissSyncToLineSheet()
+                    }
+                )
+            }
+
+            PlaybackStatsHostView(
+                showLiveStatsHUD: viewModel.showLiveStatsHUD && !viewModel.isPreviewMode,
+                telemetry: telemetry,
+                onDismiss: { viewModel.showLiveStatsHUD = false }
+            )
+
+            if viewModel.isBuffering && viewModel.hasStartedPlayback && !viewModel.isPreviewMode && viewModel.playbackError == nil {
+                ProgressView()
+                    .scaleEffect(1.5)
+                    .tint(.white)
+            }
+
+            if let errorMessage = viewModel.playbackError, !viewModel.isPreviewMode {
+                playbackErrorOverlay(message: errorMessage)
+            }
+        }
         .sheet(isPresented: $viewModel.showStreamPicker) {
             StreamPickerSheet(
                 title: viewModel.title,
@@ -266,9 +516,6 @@ struct PlayerView: View {
                 }
             )
         }
-        .onDisappear {
-            performTeardown()
-        }
         .onPlayPauseCommand {
             viewModel.togglePlayPause()
             if !viewModel.hasActiveModalOverlay {
@@ -279,63 +526,6 @@ struct PlayerView: View {
             handleExit()
         }
     }
-
-    private var isASSOverlayActive: Bool {
-        #if canImport(SwiftAssRenderer)
-        return assCoordinator.isRenderingASS && viewModel.isASSTrackActive
-        #else
-        return false
-        #endif
-    }
-
-    // MARK: - Preview Still Backdrop Layer
-
-    @ViewBuilder
-    private var previewBackdropLayer: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            if let path = viewModel.backdropPath,
-               let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
-                AuraCachedImage(url: url, targetSize: CGSize(width: 1920, height: 1080)) { image in
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .ignoresSafeArea()
-                } placeholder: {
-                    Color.black.ignoresSafeArea()
-                }
-            }
-            Color.black.opacity(0.28).ignoresSafeArea()
-        }
-    }
-
-    // MARK: - Persistent Video Player Layer
-
-    @ViewBuilder
-    private var videoPlayerLayer: some View {
-        if didResolveEnginePreference {
-            #if canImport(AetherEngine)
-            PersistentPlayerContainerView(
-                viewModel: viewModel,
-                useAether: viewModel.playerEngineName != "AVPlayer" && !aetherCoordinator.didFailInitialization,
-                aetherCoordinator: aetherCoordinator,
-                avCoordinator: avCoordinator
-            )
-            .ignoresSafeArea()
-            #else
-            PersistentPlayerContainerView(
-                viewModel: viewModel,
-                useAether: false,
-                avCoordinator: avCoordinator
-            )
-            .ignoresSafeArea()
-            #endif
-        } else {
-            Color.black.ignoresSafeArea()
-        }
-    }
-
-    // MARK: - Playback Error Overlay
 
     private func playbackErrorOverlay(message: String) -> some View {
         ZStack {
@@ -361,7 +551,7 @@ struct PlayerView: View {
                     if viewModel.playerEngineName != "AVPlayer" {
                         PlayerErrorActionButton(title: "Try AVPlayer Fallback", isPrimary: true) {
                             #if canImport(AetherEngine)
-                            aetherCoordinator.stop()
+                            session.aetherCoordinator.stop()
                             #endif
                             viewModel.playbackError = nil
                             viewModel.isBuffering = true
@@ -387,11 +577,10 @@ struct PlayerView: View {
         }
     }
 
-    // MARK: - Layered Remote Exit & Deterministic Player Teardown
-
     private func restoreFocusAfterModalDismiss(defaultControl: HUDFocusTarget) {
         viewModel.requestedHUDFocusControl = viewModel.lastOpenedModalControl ?? defaultControl
         viewModel.lastOpenedModalControl = nil
+        viewModel.focusRestoreNonce &+= 1
         viewModel.showHUD()
     }
 
@@ -412,25 +601,7 @@ struct PlayerView: View {
         restoreFocusAfterModalDismiss(defaultControl: .subtitles)
     }
 
-    private func performTeardown() {
-        guard !didPerformTeardown else { return }
-        didPerformTeardown = true
-        #if canImport(AetherEngine)
-        if !viewModel.isPreviewMode {
-            aetherCoordinator.stop()
-        }
-        #endif
-        if !viewModel.isPreviewMode {
-            avCoordinator.stop()
-        }
-        #if canImport(SwiftAssRenderer)
-        assCoordinator.clearAll()
-        #endif
-        viewModel.cleanup()
-    }
-
     private func handleExit() {
-        // Layer 1: Close active in-player submenu/sheet & restore focus directly to opener button
         if viewModel.showSubtitleSyncSheet {
             dismissSubtitleSyncSheet()
         } else if viewModel.showSubtitleStyleSheet {
@@ -441,30 +612,40 @@ struct PlayerView: View {
             viewModel.showStreamPicker = false
             restoreFocusAfterModalDismiss(defaultControl: .chapters)
         } else if viewModel.showAudioPicker {
-            viewModel.showAudioPicker = false
-            viewModel.requestedHUDFocusControl = .audio
-            viewModel.resetHUDTimer()
+            viewModel.dismissHUDPopover(defaultControl: .audio)
         } else if viewModel.showSubtitlePicker {
-            viewModel.showSubtitlePicker = false
-            viewModel.requestedHUDFocusControl = .subtitles
-            viewModel.resetHUDTimer()
+            viewModel.dismissHUDPopover(defaultControl: .subtitles)
         } else if viewModel.showOptionsMenu {
-            viewModel.showOptionsMenu = false
-            viewModel.requestedHUDFocusControl = .chapters
-            viewModel.resetHUDTimer()
+            viewModel.dismissHUDPopover(defaultControl: .chapters)
         } else if viewModel.showInfoPanel {
-            viewModel.showInfoPanel = false
-            viewModel.requestedHUDFocusControl = .info
-            viewModel.resetHUDTimer()
-        // Layer 2: Hide HUD or Up Next pill cleanly
+            viewModel.dismissHUDPopover(defaultControl: .info)
         } else if viewModel.showUpNextOverlay && !viewModel.isHUDVisible {
             viewModel.dismissUpNext()
         } else if viewModel.isHUDVisible && !viewModel.isPreviewMode {
             viewModel.hideHUD()
-        // Layer 3: Full teardown & return to Detail screen
         } else {
             performTeardown()
             dismiss()
+        }
+    }
+}
+
+private struct PlaybackStatsHostView: View {
+    let showLiveStatsHUD: Bool
+    @Bindable var telemetry: PlaybackTelemetryState
+    let onDismiss: () -> Void
+
+    var body: some View {
+        if showLiveStatsHUD {
+            VStack {
+                HStack {
+                    Spacer()
+                    PlaybackStatsOverlay(stats: telemetry.stats, onDismiss: onDismiss)
+                }
+                Spacer()
+            }
+            .padding(.top, 52)
+            .padding(.trailing, 70)
         }
     }
 }
@@ -511,6 +692,7 @@ final class AetherPlayerCoordinator: ObservableObject {
     private var didAutoSelectEmbeddedSubtitleForCurrentLoad: Bool = false
     private var lastStatsRefreshTime: CFAbsoluteTime = 0
     private var lastEmbeddedSubRefreshTime: CFAbsoluteTime = 0
+    private var lastPlainCuesSignature: String?
 
     func load(url: URL, viewModel: PlayerViewModel) {
         boundViewModel = viewModel
@@ -528,6 +710,7 @@ final class AetherPlayerCoordinator: ObservableObject {
         didNotifyReadyForCurrentLoad = false
         didAutoSelectAudioForCurrentLoad = false
         didAutoSelectEmbeddedSubtitleForCurrentLoad = false
+        lastPlainCuesSignature = nil
         lastCues = []
         viewModel.playbackError = nil
         viewModel.onBufferingStarted()
@@ -564,7 +747,10 @@ final class AetherPlayerCoordinator: ObservableObject {
         options.audioDelaySeconds = Double(viewModel.audioSyncOffsetMs) / 1000.0
 
         engine.videoGravity = Self.videoGravity(for: viewModel.aspectRatioMode)
-        viewModel.playbackStats.activeEngine = "AetherEngine"
+        viewModel.telemetry.stats.activeEngine = "AetherEngine"
+        if viewModel.streamEngineLabel != "AetherEngine" {
+            viewModel.streamEngineLabel = "AetherEngine"
+        }
 
         loadTask = Task { @MainActor [weak self, weak viewModel] in
             guard let self else { return }
@@ -651,8 +837,9 @@ final class AetherPlayerCoordinator: ObservableObject {
     func refreshEmbeddedSubtitleCue() {
         guard let vm = boundViewModel else { return }
         guard vm.selectedExternalSubtitle == nil, vm.selectedSubtitleTrackId >= 0 else {
-            vm.isActiveEmbeddedASS = false
-            vm.embeddedPlainCuesForSync = []
+            if vm.isActiveEmbeddedASS { vm.isActiveEmbeddedASS = false }
+            if !vm.embeddedPlainCuesForSync.isEmpty { vm.embeddedPlainCuesForSync = [] }
+            lastPlainCuesSignature = nil
             #if canImport(SwiftAssRenderer)
             assCoordinator?.clearEmbeddedASS()
             #endif
@@ -664,10 +851,14 @@ final class AetherPlayerCoordinator: ObservableObject {
         let codecLower = activeTrack?.codec.lowercased() ?? ""
         let isASSTrack = (codecLower == "ass" || codecLower == "ssa") && (activeTrack?.assHeader?.isEmpty == false)
 
-        let plainCues = buildPlainEmbeddedCues(from: lastCues, stripASSFields: isASSTrack)
-        vm.embeddedPlainCuesForSync = plainCues
-        if activeTrack?.language?.lowercased().hasPrefix("en") == true {
-            vm.appendReferenceEmbeddedCues(plainCues)
+        let cueSig = "\(vm.selectedSubtitleTrackId)_\(lastCues.count)_\(isASSTrack)"
+        if lastPlainCuesSignature != cueSig {
+            lastPlainCuesSignature = cueSig
+            let plainCues = buildPlainEmbeddedCues(from: lastCues, stripASSFields: isASSTrack)
+            vm.embeddedPlainCuesForSync = plainCues
+            if activeTrack?.language?.lowercased().hasPrefix("en") == true {
+                vm.appendReferenceEmbeddedCues(plainCues)
+            }
         }
 
         #if canImport(SwiftAssRenderer)
@@ -854,7 +1045,7 @@ final class AetherPlayerCoordinator: ObservableObject {
                             self.refreshStats(telemetry: engine.liveTelemetry)
                         } else {
                             vm.onBufferingEnded()
-                            vm.isPlaying = true
+                            if !vm.isPlaying { vm.isPlaying = true }
                         }
                     case .paused:
                         if !self.didNotifyReadyForCurrentLoad, engine.duration > 0 {
@@ -863,17 +1054,17 @@ final class AetherPlayerCoordinator: ObservableObject {
                         } else {
                             vm.onBufferingEnded()
                         }
-                        vm.isPlaying = false
+                        if vm.isPlaying { vm.isPlaying = false }
                     case .ended:
                         vm.onBufferingEnded()
-                        vm.isPlaying = false
+                        if vm.isPlaying { vm.isPlaying = false }
                         if vm.sleepTimerOption == -1 {
                             vm.sleepTimerOption = 0
                         }
                         vm.saveProgress()
                     case .error(let message):
                         vm.onBufferingEnded()
-                        vm.isPlaying = false
+                        if vm.isPlaying { vm.isPlaying = false }
                         vm.playbackError = message
                     }
                 }
@@ -885,12 +1076,30 @@ final class AetherPlayerCoordinator: ObservableObject {
             .sink { [weak self] format in
                 MainActor.assumeIsolated {
                     guard let vm = self?.boundViewModel else { return }
+                    let newBadge: String?
+                    let rangeLabel: String
                     switch format {
-                    case .dolbyVision: vm.videoDynamicRangeBadge = "Dolby Vision"
-                    case .hdr10Plus:   vm.videoDynamicRangeBadge = "HDR10+"
-                    case .hdr10:       vm.videoDynamicRangeBadge = "HDR10"
-                    case .hlg:         vm.videoDynamicRangeBadge = "HLG"
-                    case .sdr:         vm.videoDynamicRangeBadge = nil
+                    case .dolbyVision:
+                        newBadge = "Dolby Vision"
+                        rangeLabel = "Dolby Vision"
+                    case .hdr10Plus:
+                        newBadge = "HDR10+"
+                        rangeLabel = "HDR10+"
+                    case .hdr10:
+                        newBadge = "HDR10"
+                        rangeLabel = "HDR10"
+                    case .hlg:
+                        newBadge = "HLG"
+                        rangeLabel = "HLG"
+                    case .sdr:
+                        newBadge = nil
+                        rangeLabel = "SDR"
+                    }
+                    if vm.videoDynamicRangeBadge != newBadge {
+                        vm.videoDynamicRangeBadge = newBadge
+                    }
+                    if vm.streamDynamicRangeLabel != rangeLabel {
+                        vm.streamDynamicRangeLabel = rangeLabel
                     }
                 }
             }
@@ -1126,12 +1335,21 @@ final class AetherPlayerCoordinator: ObservableObject {
             stats.avSyncGap = "0.0 ms"
         }
 
-        vm.playbackStats = stats
+        if vm.streamEngineLabel != stats.activeEngine {
+            vm.streamEngineLabel = stats.activeEngine
+        }
+        if vm.streamResolutionLabel != stats.resolution && stats.resolution != "—" {
+            vm.streamResolutionLabel = stats.resolution
+        }
+        if vm.streamDynamicRangeLabel != stats.dynamicRange {
+            vm.streamDynamicRangeLabel = stats.dynamicRange
+        }
+        vm.telemetry.update(stats)
     }
 }
 #endif
 
-// MARK: - Isolated Persistent Player Surface (Immune to Timer & Subtitle Re-renders)
+// MARK: - Isolated Persistent Player Surface (Immune to Timer, Subtitles, Stats & Menu Focus)
 
 private struct PersistentPlayerContainerView: View {
     let viewModel: PlayerViewModel
@@ -1142,6 +1360,10 @@ private struct PersistentPlayerContainerView: View {
     @ObservedObject var avCoordinator: AVPlayerCoordinator
 
     var body: some View {
+        #if DEBUG
+        let _ = Self._printChanges()
+        #endif
+
         ZStack {
             // Permanent opaque black UIViewController backing so UIKit transitions never flash white.
             BlackBackdropControllerView()
@@ -1169,81 +1391,6 @@ private struct PersistentPlayerContainerView: View {
             #endif
         }
         .background(Color.black.ignoresSafeArea())
-        .onAppear {
-            loadActiveEngine()
-        }
-        .onChange(of: viewModel.streamURL) { _, _ in
-            loadActiveEngine()
-        }
-        .onChange(of: useAether) { _, _ in
-            loadActiveEngine()
-        }
-        .onChange(of: viewModel.isPlaying) { _, shouldPlay in
-            #if canImport(AetherEngine)
-            if useAether {
-                aetherCoordinator.syncPlayState(shouldPlay: shouldPlay)
-                return
-            }
-            #endif
-            avCoordinator.syncPlayState(shouldPlay: shouldPlay, rate: Float(viewModel.playbackRate))
-        }
-        .onChange(of: viewModel.seekTrigger) { _, targetTime in
-            guard let targetTime else { return }
-            viewModel.seekTrigger = nil
-            #if canImport(AetherEngine)
-            if useAether {
-                aetherCoordinator.seek(to: targetTime)
-                return
-            }
-            #endif
-            avCoordinator.seek(to: targetTime)
-        }
-        .onChange(of: viewModel.playbackRate) { _, newRate in
-            #if canImport(AetherEngine)
-            if useAether {
-                aetherCoordinator.setPlaybackRate(Float(newRate))
-                return
-            }
-            #endif
-            avCoordinator.setPlaybackRate(Float(newRate), isPlaying: viewModel.isPlaying)
-        }
-        .onChange(of: viewModel.aspectRatioMode) { _, mode in
-            #if canImport(AetherEngine)
-            if useAether {
-                aetherCoordinator.setAspectRatio(mode)
-                return
-            }
-            #endif
-            avCoordinator.setAspectRatio(mode)
-        }
-        .onChange(of: viewModel.selectedAudioTrackId) { _, trackId in
-            #if canImport(AetherEngine)
-            if useAether { aetherCoordinator.selectAudioTrack(trackId) }
-            #endif
-        }
-        .onChange(of: viewModel.selectedSubtitleTrackId) { _, trackId in
-            #if canImport(AetherEngine)
-            if useAether { aetherCoordinator.selectSubtitleTrack(trackId) }
-            #endif
-        }
-        .onChange(of: viewModel.audioSyncOffsetMs) { _, offsetMs in
-            #if canImport(AetherEngine)
-            if useAether { aetherCoordinator.setAudioDelayMs(offsetMs) }
-            #endif
-        }
-    }
-
-    private func loadActiveEngine() {
-        guard let url = viewModel.streamURL else { return }
-        #if canImport(AetherEngine)
-        if useAether {
-            avCoordinator.stop()
-            aetherCoordinator.load(url: url, viewModel: viewModel)
-            return
-        }
-        aetherCoordinator.stop()
-        #endif
-        avCoordinator.load(url: url, viewModel: viewModel)
     }
 }
 
@@ -1460,7 +1607,7 @@ final class AVPlayerCoordinator: ObservableObject {
 
                 if vm.showLiveStatsHUD {
                     let accessEvent = self.player.currentItem?.accessLog()?.events.last
-                    var stats = vm.playbackStats
+                    var stats = vm.telemetry.stats
                     stats.activeEngine = "AVPlayer"
                     stats.forwardBuffer = bufferedAhead > 0 ? String(format: "%.1f s", bufferedAhead) : "—"
                     if let droppedCount = accessEvent?.numberOfDroppedVideoFrames {
@@ -1469,7 +1616,7 @@ final class AVPlayerCoordinator: ObservableObject {
                     if let observedBitrate = accessEvent?.observedBitrate, observedBitrate > 0 {
                         stats.throughput = String(format: "%.1f Mbps", observedBitrate / 1_000_000.0)
                     }
-                    vm.playbackStats = stats
+                    vm.telemetry.update(stats)
                 }
             }
         }
@@ -1655,15 +1802,16 @@ private struct PlayerErrorActionButton: View {
                         .stroke(isFocused ? Color.white : Color.auraGlassBorder, lineWidth: isFocused ? 2 : 1)
                 )
                 .scaleEffect(isFocused ? 1.06 : 1.0)
-                .animation(.easeOut(duration: 0.14), value: isFocused)
+                .animation(.easeOut(duration: 0.10), value: isFocused)
         }
-        .buttonStyle(AuraButtonStyle())
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
     }
 }
 
 private struct FloatingNextEpisodePill: View {
     let episode: TMDBEpisode
-    let countdown: Int
+    let timeline: TimelineState
     let onPlayNext: () -> Void
     let onDismiss: () -> Void
 
@@ -1682,10 +1830,7 @@ private struct FloatingNextEpisodePill: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Next Episode · S\(episode.seasonNumber) · E\(episode.episodeNumber)")
                                     .font(.system(size: 22, weight: .bold))
-                                Text("\(episode.name) · Starting in \(countdown)s")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .opacity(0.75)
-                                    .lineLimit(1)
+                                FloatingNextEpisodeCountdownText(episodeName: episode.name, timeline: timeline)
                             }
                         }
                         .foregroundStyle(isNextFocused ? Color.black : Color.white)
@@ -1697,9 +1842,9 @@ private struct FloatingNextEpisodePill: View {
                                 .stroke(Color.white.opacity(isNextFocused ? 1.0 : 0.22), lineWidth: isNextFocused ? 2 : 1)
                         )
                         .scaleEffect(isNextFocused ? 1.06 : 1.0)
-                        .animation(.easeOut(duration: 0.14), value: isNextFocused)
+                        .animation(.easeOut(duration: 0.10), value: isNextFocused)
                     }
-                    .buttonStyle(AuraButtonStyle())
+                    .buttonStyle(PlayerPlainButtonStyle())
                     .focusEffectDisabled()
                     .focused($isNextFocused)
 
@@ -1713,7 +1858,7 @@ private struct FloatingNextEpisodePill: View {
                                 Circle().stroke(Color.white.opacity(0.18), lineWidth: 1)
                             )
                     }
-                    .buttonStyle(AuraButtonStyle())
+                    .buttonStyle(PlayerPlainButtonStyle())
                     .focusEffectDisabled()
                 }
             }
@@ -1725,5 +1870,17 @@ private struct FloatingNextEpisodePill: View {
                 isNextFocused = true
             }
         }
+    }
+}
+
+private struct FloatingNextEpisodeCountdownText: View {
+    let episodeName: String
+    @Bindable var timeline: TimelineState
+
+    var body: some View {
+        Text("\(episodeName) · Starting in \(timeline.upNextCountdownRemaining)s")
+            .font(.system(size: 16, weight: .medium))
+            .opacity(0.75)
+            .lineLimit(1)
     }
 }

@@ -6,19 +6,6 @@ struct SubtitleStyleSheet: View {
     @Binding var style: SubtitleStyle
     let onDismiss: () -> Void
 
-    @FocusState private var focusedField: StyleField?
-
-    enum StyleField: Hashable {
-        case fontFamily
-        case fontSize
-        case fontWeight
-        case textColor
-        case textOpacity
-        case backgroundOpacity
-        case verticalPosition
-        case done
-    }
-
     private let sizeOptions: [Double] = [34, 44, 54, 58, 64]
     private let weightOptions = ["Regular", "Medium", "Semibold", "Bold"]
     private let colorOptions = SubtitleStyle.allColorNames
@@ -41,57 +28,51 @@ struct SubtitleStyleSheet: View {
                         .foregroundStyle(.white.opacity(0.78))
                 }
 
-                // Compact Live Arabic & English Mini LED Preview (Zero Heavy Shadow Blur)
-                VStack(spacing: 6) {
-                    Text(SubtitleProcessor.process(
-                        text: "هذه ترجمة عربية متناسقة!",
-                        isArabic: true
-                    ))
-                    .font(style.font)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.55)
-                    .foregroundStyle(style.colorValue)
-
-                    Text("The dark knight rises in 4K HDR.")
-                        .font(.system(size: 26, weight: .medium))
-                        .lineLimit(1)
-                        .foregroundStyle(style.colorValue)
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity)
-                .background(Color.black.opacity(max(style.backgroundOpacity, 0.35)), in: RoundedRectangle(cornerRadius: 14))
+                SubtitleStylePreviewBox(style: style)
 
                 Divider().background(Color.white.opacity(0.16))
 
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(spacing: 6) {
-                        cycleRow(title: "Font", value: style.fontName, field: .fontFamily) {
+                        SubtitleStyleCycleRow(title: "Font", value: style.fontName) {
                             style.fontName = nextValue(after: style.fontName, in: SubtitleProcessor.availableFonts)
                         }
 
-                        cycleRow(title: "Size", value: "\(Int(style.fontSize)) pt", field: .fontSize) {
+                        SubtitleStyleCycleRow(title: "Size", value: "\(Int(style.fontSize)) pt") {
                             style.fontSize = nextValue(after: style.fontSize, in: sizeOptions)
                         }
 
-                        cycleRow(title: "Weight", value: style.fontWeight, field: .fontWeight) {
+                        SubtitleStyleCycleRow(title: "Weight", value: style.fontWeight) {
                             style.fontWeight = nextValue(after: style.fontWeight, in: weightOptions)
                         }
 
-                        cycleRow(title: "Color", value: style.textColor, swatchColor: style.baseColor, field: .textColor) {
+                        SubtitleStyleCycleRow(
+                            title: "Color",
+                            value: style.textColor,
+                            swatchColor: style.baseColor,
+                            autoFocusOnAppear: true
+                        ) {
                             style.textColor = nextValue(after: style.textColor, in: colorOptions)
                         }
 
-                        cycleRow(title: "Opacity", value: "\(Int((style.textOpacity * 100).rounded()))%", field: .textOpacity) {
-                            let currentIdx = textOpacityOptions.enumerated().min(by: { abs($0.element - style.textOpacity) < abs($1.element - style.textOpacity) })?.offset ?? 3
+                        SubtitleStyleCycleRow(
+                            title: "Opacity",
+                            value: "\(Int((style.textOpacity * 100).rounded()))%"
+                        ) {
+                            let currentIdx = textOpacityOptions.enumerated().min(by: {
+                                abs($0.element - style.textOpacity) < abs($1.element - style.textOpacity)
+                            })?.offset ?? 3
                             style.textOpacity = textOpacityOptions[(currentIdx + 1) % textOpacityOptions.count]
                         }
 
-                        cycleRow(title: "Box Opacity", value: "\(Int(style.backgroundOpacity * 100))%", field: .backgroundOpacity) {
+                        SubtitleStyleCycleRow(
+                            title: "Box Opacity",
+                            value: "\(Int(style.backgroundOpacity * 100))%"
+                        ) {
                             style.backgroundOpacity = nextValue(after: style.backgroundOpacity, in: opacityOptions)
                         }
 
-                        cycleRow(title: "Position", value: "\(Int(style.bottomOffset)) pt", field: .verticalPosition) {
+                        SubtitleStyleCycleRow(title: "Position", value: "\(Int(style.bottomOffset)) pt") {
                             style.bottomOffset = nextValue(after: style.bottomOffset, in: bottomOffsetOptions)
                         }
                     }
@@ -99,18 +80,7 @@ struct SubtitleStyleSheet: View {
                 }
                 .frame(maxHeight: 500)
 
-                Button(action: onDismiss) {
-                    Text("Done")
-                        .font(.system(size: 28, weight: .semibold))
-                        .foregroundStyle(focusedField == .done ? .black : .white)
-                        .frame(maxWidth: .infinity, minHeight: 70)
-                        .background(focusedField == .done ? Color.white : Color.white.opacity(0.14), in: Capsule())
-                        .scaleEffect(focusedField == .done ? 1.03 : 1.0)
-                        .animation(.easeOut(duration: 0.14), value: focusedField)
-                }
-                .buttonStyle(AuraButtonStyle())
-                .focusEffectDisabled()
-                .focused($focusedField, equals: .done)
+                SubtitleStyleDoneButton(onDismiss: onDismiss)
             }
             .padding(26)
             .frame(width: 600)
@@ -124,21 +94,54 @@ struct SubtitleStyleSheet: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .focusSection()
-        .defaultFocus($focusedField, .textColor)
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                focusedField = .textColor
-            }
-        }
         .onExitCommand {
             onDismiss()
         }
     }
 
-    @ViewBuilder
-    private func cycleRow(title: String, value: String, swatchColor: Color? = nil, field: StyleField, action: @escaping () -> Void) -> some View {
-        let isFocused = focusedField == field
+    private func nextValue<T: Equatable>(after current: T, in list: [T]) -> T {
+        guard let idx = list.firstIndex(of: current) else { return list.first ?? current }
+        return list[(idx + 1) % list.count]
+    }
+}
 
+private struct SubtitleStylePreviewBox: View {
+    let style: SubtitleStyle
+    private static let arabicSample = SubtitleProcessor.process(
+        text: "هذه ترجمة عربية متناسقة!",
+        isArabic: true
+    )
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Text(Self.arabicSample)
+                .font(style.font)
+                .lineLimit(1)
+                .minimumScaleFactor(0.55)
+                .foregroundStyle(style.colorValue)
+
+            Text("The dark knight rises in 4K HDR.")
+                .font(.system(size: 26, weight: .medium))
+                .lineLimit(1)
+                .foregroundStyle(style.colorValue)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity)
+        .background(Color.black.opacity(max(style.backgroundOpacity, 0.35)), in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+private struct SubtitleStyleCycleRow: View {
+    let title: String
+    let value: String
+    var swatchColor: Color? = nil
+    var autoFocusOnAppear: Bool = false
+    let action: () -> Void
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Text(title)
@@ -153,7 +156,12 @@ struct SubtitleStyleSheet: View {
                         Circle()
                             .fill(swatchColor)
                             .frame(width: 22, height: 22)
-                            .overlay(Circle().stroke(isFocused ? Color.black.opacity(0.28) : Color.white.opacity(0.45), lineWidth: 1.5))
+                            .overlay(
+                                Circle().stroke(
+                                    isFocused ? Color.black.opacity(0.28) : Color.white.opacity(0.45),
+                                    lineWidth: 1.5
+                                )
+                            )
                     }
                     Text(value)
                         .font(.system(size: 24, weight: .semibold))
@@ -170,16 +178,34 @@ struct SubtitleStyleSheet: View {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(isFocused ? Color.white : Color.clear)
             )
-            .scaleEffect(isFocused ? 1.02 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
         }
-        .buttonStyle(AuraButtonStyle())
+        .buttonStyle(PlayerPlainButtonStyle())
         .focusEffectDisabled()
-        .focused($focusedField, equals: field)
+        .focused($isFocused)
+        .onAppear {
+            if autoFocusOnAppear {
+                DispatchQueue.main.async {
+                    isFocused = true
+                }
+            }
+        }
     }
+}
 
-    private func nextValue<T: Equatable>(after current: T, in list: [T]) -> T {
-        guard let idx = list.firstIndex(of: current) else { return list.first ?? current }
-        return list[(idx + 1) % list.count]
+private struct SubtitleStyleDoneButton: View {
+    let onDismiss: () -> Void
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        Button(action: onDismiss) {
+            Text("Done")
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(isFocused ? .black : .white)
+                .frame(maxWidth: .infinity, minHeight: 70)
+                .background(isFocused ? Color.white : Color.white.opacity(0.14), in: Capsule())
+        }
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
+        .focused($isFocused)
     }
 }

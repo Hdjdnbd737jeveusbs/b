@@ -11,7 +11,7 @@ extension Color {
     static let auraCardSurface = Color(red: 22 / 255, green: 24 / 255, blue: 31 / 255).opacity(0.90)
 
     /// Lightweight translucent dark overlay surface for video player HUD popovers/sheets (zero real-time blur).
-    static let auraPlayerSurface = Color.black.opacity(0.82)
+    static let auraPlayerSurface = Color(red: 0.10, green: 0.10, blue: 0.11).opacity(0.95)
 
     /// Subtle frosted glass card fill.
     static let auraGlassFill = Color.white.opacity(0.06)

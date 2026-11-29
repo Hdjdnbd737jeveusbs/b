@@ -67,10 +67,10 @@ struct StreamPickerSheet: View {
                             .padding(.horizontal, 28)
                             .padding(.vertical, 16)
                             .background(Color.white, in: Capsule())
-                            .scaleEffect(focusedControl == .autoBest ? 1.06 : 1.0)
-                            .animation(.easeOut(duration: 0.14), value: focusedControl)
+                            .scaleEffect(focusedControl == .autoBest ? 1.04 : 1.0)
+                            .animation(.easeOut(duration: 0.10), value: focusedControl)
                         }
-                        .buttonStyle(AuraButtonStyle())
+                        .buttonStyle(PlayerPlainButtonStyle())
                         .focusEffectDisabled()
                         .focused($focusedControl, equals: .autoBest)
                     }
@@ -88,10 +88,10 @@ struct StreamPickerSheet: View {
                         .padding(.horizontal, 40)
                         .padding(.vertical, 15)
                         .background(focusedControl == .cancel ? Color.white : Color.auraCardSurface, in: Capsule())
-                        .scaleEffect(focusedControl == .cancel ? 1.06 : 1.0)
-                        .animation(.easeOut(duration: 0.14), value: focusedControl)
+                        .scaleEffect(focusedControl == .cancel ? 1.04 : 1.0)
+                        .animation(.easeOut(duration: 0.10), value: focusedControl)
                 }
-                .buttonStyle(AuraButtonStyle())
+                .buttonStyle(PlayerPlainButtonStyle())
                 .focusEffectDisabled()
                 .focused($focusedControl, equals: .cancel)
             }
@@ -224,10 +224,8 @@ private struct StreamRowView: View, Equatable {
                 RoundedRectangle(cornerRadius: 16)
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2.5 : 1)
             )
-            .scaleEffect(isFocused ? 1.02 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: isFocused)
         }
-        .buttonStyle(AuraButtonStyle())
+        .buttonStyle(PlayerPlainButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
     }
