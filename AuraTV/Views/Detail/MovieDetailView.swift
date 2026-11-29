@@ -173,6 +173,9 @@ struct MovieDetailView: View {
             }
 
             await viewModel.loadMovieDetail(id: tmdbId, context: modelContext)
+            if movieImdbId == nil, let imdb = viewModel.resolvedImdbId {
+                movieImdbId = imdb
+            }
             AppThemeCoordinator.shared.updateFocusedArtwork(
                 posterPath: effectivePosterPath,
                 backdropPath: effectiveBackdropPath
@@ -387,17 +390,30 @@ struct MovieDetailView: View {
             let year = detail.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
             let cert = viewModel.certification.flatMap { $0.isEmpty ? nil : $0 }
             let runtime = detail.runtime.flatMap { $0 > 0 ? formatRuntime($0) : nil }
-            let genres = detail.genres.flatMap {
-                let joined = $0.map(\.name).prefix(2).joined(separator: ", ")
+            let rawGenres = detail.genres?.map(\.name) ?? viewModel.addonMeta?.genres ?? []
+            let genres: String? = {
+                let joined = rawGenres.prefix(2).joined(separator: ", ")
                 return joined.isEmpty ? nil : joined
-            }
+            }()
             let text = [year, cert, runtime, genres].compactMap { $0 }.joined(separator: " · ")
 
             if !text.isEmpty {
-                Text(text)
-                    .font(.system(size: 24, weight: .medium))
-                    .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
-                    .lineLimit(1)
+                HStack(spacing: 12) {
+                    Text(text)
+                        .font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
+                        .lineLimit(1)
+
+                    if let metaSource = viewModel.addonMetaSourceName, !metaSource.isEmpty {
+                        Text(metaSource)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.84))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(AppPalette.badgeFill, in: Capsule())
+                            .overlay(Capsule().stroke(AppPalette.badgeBorder, lineWidth: 1))
+                    }
+                }
             }
         }
     }
@@ -445,7 +461,10 @@ struct MovieDetailView: View {
 
     @ViewBuilder
     private var overviewSection: some View {
-        if let overview = viewModel.movieDetail?.overview, !overview.isEmpty {
+        let effectiveOverview = (viewModel.movieDetail?.overview?.isEmpty == false)
+            ? viewModel.movieDetail?.overview
+            : viewModel.addonMeta?.description
+        if let overview = effectiveOverview, !overview.isEmpty {
             Text(overview)
                 .font(.system(size: 24, weight: .regular))
                 .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))

@@ -108,6 +108,17 @@ struct MoviesView: View {
                                 .padding(.top, 8)
                                 .padding(.bottom, 60)
                             }
+                            if !viewModel.addonMovieCatalogs.isEmpty {
+                                VStack(alignment: .leading, spacing: 26) {
+                                    ForEach(viewModel.addonMovieCatalogs) { catalog in
+                                        AddonCatalogShelfView(
+                                            catalog: catalog,
+                                            memoryTabKey: "Movies"
+                                        )
+                                    }
+                                }
+                                .padding(.bottom, 60)
+                            }
                         }
                         .focusSection()
                         .onChange(of: navMemory.restoreTick(for: "Movies")) { _, _ in
@@ -126,6 +137,11 @@ struct MoviesView: View {
                     posterPath: customPosters[first.id] ?? first.posterPath,
                     backdropPath: customBackdrops[first.id] ?? first.backdropPath
                 )
+            }
+        }
+        .onChange(of: AIOStreamsService.shared.addonsRevision) { _, _ in
+            Task {
+                await viewModel.refreshAddonCatalogs(force: true)
             }
         }
         .onChange(of: viewModel.selectedCategory) { _, newCategory in

@@ -90,7 +90,7 @@ struct SearchView: View {
                         ProgressView()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .tint(.white)
-                    } else if viewModel.searchResults.isEmpty {
+                    } else if viewModel.searchResults.isEmpty && viewModel.addonSearchResults.isEmpty {
                         emptyStateView
                     } else {
                         resultsGrid(
@@ -171,7 +171,22 @@ struct SearchView: View {
                     }
                 }
                 .padding(.horizontal, horizontalInset)
-                .padding(.bottom, 60)
+                .padding(.bottom, viewModel.addonSearchResults.isEmpty ? 60 : 24)
+
+                if !viewModel.addonSearchResults.isEmpty {
+                    AddonCatalogShelfView(
+                        catalog: LoadedAddonCatalog(
+                            addonName: "Addon Catalogs",
+                            addonURL: "search",
+                            catalogId: "search",
+                            catalogName: "From Installed Addons",
+                            mediaType: "mixed",
+                            items: viewModel.addonSearchResults
+                        ),
+                        memoryTabKey: "Search"
+                    )
+                    .padding(.bottom, 60)
+                }
             }
             .onChange(of: navMemory.restoreTick(for: "Search")) { _, _ in
                 if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Search") {

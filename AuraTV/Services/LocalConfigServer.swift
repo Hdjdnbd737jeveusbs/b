@@ -240,6 +240,9 @@ final class LocalConfigServer {
         if !settings.tmdbApiKey.isEmpty { TMDBService.shared.apiKey = settings.tmdbApiKey }
         AIOStreamsService.shared.manifestURL = settings.aioStreamsUrl
         AIOStreamsService.shared.additionalManifestURLs = settings.aioStreamsAdditionalUrls
+        Task {
+            await AIOStreamsService.shared.syncFromPhoneSetup(urls: manifestLines)
+        }
         MDBListService.shared.apiKey = settings.mdblistApiKey
 
         savedSubmissionsCount += 1

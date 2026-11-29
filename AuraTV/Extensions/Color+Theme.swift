@@ -31,3 +31,24 @@ extension Color {
     /// Secondary text color — muted gray for metadata, subtitles, and counts.
     static let auraSecondaryText = Color(white: 0.56)
 }
+
+// MARK: - Neutral Cinema Palette (Black / Charcoal / White — Zero Blue/Navy)
+
+enum AppPalette {
+    static let background = Color.black
+    static let charcoalDeep = Color(white: 0.08)
+    static let charcoal = Color(white: 0.11)
+    static let charcoalElevated = Color(white: 0.16)
+    static let rowSurface = Color.white.opacity(0.06)
+    static let fieldSurface = Color.black.opacity(0.45)
+    static let badgeFill = Color(white: 0.16)
+    static let badgeBorder = Color.white.opacity(0.20)
+    static let border = Color.white.opacity(0.12)
+    static let borderFocused = Color.white
+    static let textPrimary = Color.white
+    static let textSecondary = Color.white.opacity(0.70)
+    static let textMuted = Color.white.opacity(0.48)
+    static let focusedFill = Color.white
+    static let focusedInk = Color.black
+    static let errorInk = Color(red: 0.94, green: 0.42, blue: 0.38)
+}

@@ -58,19 +58,43 @@ final class SubtitleService: @unchecked Sendable {
 
         defer { isLoading = false }
 
-        // Clean IMDb ID (ensure "tt" prefix)
-        let cleanImdb = imdbId.hasPrefix("tt") ? imdbId : "tt\(imdbId)"
+        // Normalize query IDs: avoid corrupting numeric/tmdb IDs into fake "tt" IMDb IDs.
+        let trimmedId = imdbId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isTMDBPrefixed = trimmedId.lowercased().hasPrefix("tmdb:")
+        let hasImdbPrefix = trimmedId.lowercased().hasPrefix("tt")
+        let cleanImdb: String? = {
+            if hasImdbPrefix { return trimmedId }
+            if !isTMDBPrefixed, trimmedId.allSatisfy(\.isNumber), !trimmedId.isEmpty {
+                return "tt\(trimmedId)"
+            }
+            return nil
+        }()
+        let addonStremioId = trimmedId
+        let addonMediaType = (season != nil && episode != nil) ? "series" : "movie"
 
-        // Fetch configured subtitle providers concurrently, then merge and sort off MainActor.
-        async let wyzieTask = fetchFromWyzie(imdbId: cleanImdb, season: season, episode: episode)
-        async let subdlTask: [SubtitleTrackItem] = subdlApiKey.isEmpty
+        // Fetch configured subtitle providers & installed JSON subtitle addons concurrently.
+        async let addonTask: [SubtitleTrackItem] = addonStremioId.isEmpty
             ? []
-            : fetchFromSubDL(imdbId: cleanImdb, season: season, episode: episode)
-        async let openSubTask: [SubtitleTrackItem] = openSubtitlesApiKey.isEmpty
-            ? []
-            : fetchFromOpenSubtitles(imdbId: cleanImdb, season: season, episode: episode)
+            : AIOStreamsService.shared.fetchAddonSubtitles(
+                type: addonMediaType,
+                stremioId: addonStremioId,
+                season: season,
+                episode: episode
+            )
+        async let wyzieTask: [SubtitleTrackItem] = {
+            guard let cleanImdb else { return [] }
+            return await fetchFromWyzie(imdbId: cleanImdb, season: season, episode: episode)
+        }()
+        async let subdlTask: [SubtitleTrackItem] = {
+            guard let cleanImdb, !subdlApiKey.isEmpty else { return [] }
+            return await fetchFromSubDL(imdbId: cleanImdb, season: season, episode: episode)
+        }()
+        async let openSubTask: [SubtitleTrackItem] = {
+            guard let cleanImdb, !openSubtitlesApiKey.isEmpty else { return [] }
+            return await fetchFromOpenSubtitles(imdbId: cleanImdb, season: season, episode: episode)
+        }()
 
-        let combined = await wyzieTask + subdlTask + openSubTask
+        let combined = await addonTask + wyzieTask + subdlTask + openSubTask
 
         // Sort off MainActor: Preferred language first (e.g. Arabic), then English, then others
         let sorted = await Task.detached(priority: .userInitiated) {

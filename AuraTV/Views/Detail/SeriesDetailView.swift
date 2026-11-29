@@ -190,6 +190,9 @@ struct SeriesDetailView: View {
         }
         .task {
             await viewModel.loadSeriesDetail(id: tmdbId, context: modelContext)
+            if seriesImdbId == nil, let imdb = viewModel.resolvedImdbId {
+                seriesImdbId = imdb
+            }
             AppThemeCoordinator.shared.updateFocusedArtwork(
                 posterPath: effectivePosterPath,
                 backdropPath: effectiveBackdropPath
@@ -435,11 +438,21 @@ struct SeriesDetailView: View {
                     Text("\(numSeasons) Season\(numSeasons == 1 ? "" : "s")")
                 }
 
-                if let genres = detail.genres, !genres.isEmpty {
+                let rawGenres = detail.genres?.map(\.name) ?? viewModel.addonMeta?.genres ?? []
+                if !rawGenres.isEmpty {
                     Text("·")
                         .foregroundStyle(.white.opacity(0.5))
-                    Text(genres.map(\.name).prefix(2).joined(separator: ", "))
+                    Text(rawGenres.prefix(2).joined(separator: ", "))
                         .lineLimit(1)
+                }
+                if let metaSource = viewModel.addonMetaSourceName, !metaSource.isEmpty {
+                    Text(metaSource)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.84))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(AppPalette.badgeFill, in: Capsule())
+                        .overlay(Capsule().stroke(AppPalette.badgeBorder, lineWidth: 1))
                 }
             }
             .font(.system(size: 24, weight: .medium))
@@ -476,7 +489,10 @@ struct SeriesDetailView: View {
 
     @ViewBuilder
     private var overviewSection: some View {
-        if let overview = viewModel.seriesDetail?.overview, !overview.isEmpty {
+        let effectiveOverview = (viewModel.seriesDetail?.overview?.isEmpty == false)
+            ? viewModel.seriesDetail?.overview
+            : viewModel.addonMeta?.description
+        if let overview = effectiveOverview, !overview.isEmpty {
             Text(overview)
                 .font(.system(size: 24, weight: .regular))
                 .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))

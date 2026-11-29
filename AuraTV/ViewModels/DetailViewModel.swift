@@ -15,6 +15,9 @@ final class DetailViewModel {
     var cast: [TMDBCastMember] = []
     var certification: String?
     var mdblistRatings: MDBListRatingsSummary?
+    var addonMeta: StremioMeta?
+    var addonMetaSourceName: String?
+    var resolvedImdbId: String?
     var episodeWatchedVersion: Int = 0
     var revealedEpisodeTokens: Set<String> = []
     var showAllSpoilers: Bool = false
@@ -52,6 +55,9 @@ final class DetailViewModel {
         cast = []
         certification = nil
         mdblistRatings = nil
+        addonMeta = nil
+        addonMetaSourceName = nil
+        resolvedImdbId = nil
 
         if let context {
             checkWatchlistStatus(tmdbId: id, mediaType: "movie", context: context)
@@ -64,16 +70,28 @@ final class DetailViewModel {
 
             do {
                 let svc = self.service
+                let hasMetaAddons = !AIOStreamsService.shared.enabledMetaAddons.isEmpty
                 let resolved = try await Task.detached(priority: .userInitiated) {
                     async let detailFetch = svc.fetchMovieDetails(id: id)
                     async let logoFetch = svc.fetchBestLogoPath(mediaType: "movie", id: id)
                     async let ratingsFetch = MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "movie")
+                    async let extFetch: TMDBExternalIds? = try? svc.fetchMovieExternalIds(id: id)
 
                     let detail = try await detailFetch
                     let resolvedLogo = await logoFetch
                     let resolvedRatings = await ratingsFetch
+                    let extIds = await extFetch
                     let cert = Self.extractMovieCertification(from: detail)
-                    return (detail, resolvedLogo, resolvedRatings, cert)
+
+                    var resolvedAddonMeta: (addonName: String, meta: StremioMeta)? = nil
+                    if hasMetaAddons {
+                        let stremioId = (extIds?.imdbId?.isEmpty == false) ? extIds!.imdbId! : "tmdb:\(id)"
+                        resolvedAddonMeta = await AIOStreamsService.shared.fetchMetaFromEnabledAddons(
+                            type: "movie",
+                            stremioId: stremioId
+                        )
+                    }
+                    return (detail, resolvedLogo, resolvedRatings, cert, extIds?.imdbId, resolvedAddonMeta)
                 }.value
 
                 self.movieDetail = resolved.0
@@ -81,6 +99,9 @@ final class DetailViewModel {
                 self.mdblistRatings = resolved.2
                 self.cast = resolved.0.credits?.cast ?? []
                 self.certification = resolved.3
+                self.resolvedImdbId = resolved.4
+                self.addonMeta = resolved.5?.meta
+                self.addonMetaSourceName = resolved.5?.addonName
                 self.prefetchDetailAssets(
                     backdropPath: resolved.0.backdropPath,
                     posterPath: resolved.0.posterPath,
@@ -110,6 +131,9 @@ final class DetailViewModel {
         cast = []
         certification = nil
         mdblistRatings = nil
+        addonMeta = nil
+        addonMetaSourceName = nil
+        resolvedImdbId = nil
 
         if let context {
             checkWatchlistStatus(tmdbId: id, mediaType: "series", context: context)
@@ -122,16 +146,28 @@ final class DetailViewModel {
 
             do {
                 let svc = self.service
+                let hasMetaAddons = !AIOStreamsService.shared.enabledMetaAddons.isEmpty
                 let resolved = try await Task.detached(priority: .userInitiated) {
                     async let detailFetch = svc.fetchSeriesDetails(id: id)
                     async let logoFetch = svc.fetchBestLogoPath(mediaType: "tv", id: id)
                     async let ratingsFetch = MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "series")
+                    async let extFetch: TMDBExternalIds? = try? svc.fetchSeriesExternalIds(id: id)
 
                     let detail = try await detailFetch
                     let resolvedLogo = await logoFetch
                     let resolvedRatings = await ratingsFetch
+                    let extIds = await extFetch
                     let cert = Self.extractSeriesCertification(from: detail)
-                    return (detail, resolvedLogo, resolvedRatings, cert)
+
+                    var resolvedAddonMeta: (addonName: String, meta: StremioMeta)? = nil
+                    if hasMetaAddons {
+                        let stremioId = (extIds?.imdbId?.isEmpty == false) ? extIds!.imdbId! : "tmdb:\(id)"
+                        resolvedAddonMeta = await AIOStreamsService.shared.fetchMetaFromEnabledAddons(
+                            type: "series",
+                            stremioId: stremioId
+                        )
+                    }
+                    return (detail, resolvedLogo, resolvedRatings, cert, extIds?.imdbId, resolvedAddonMeta)
                 }.value
 
                 self.seriesDetail = resolved.0
@@ -139,6 +175,9 @@ final class DetailViewModel {
                 self.mdblistRatings = resolved.2
                 self.cast = resolved.0.credits?.cast ?? []
                 self.certification = resolved.3
+                self.resolvedImdbId = resolved.4
+                self.addonMeta = resolved.5?.meta
+                self.addonMetaSourceName = resolved.5?.addonName
 
                 if let seasons = resolved.0.seasons, !seasons.isEmpty {
                     let targetSeason = self.watchProgress?.seasonNumber

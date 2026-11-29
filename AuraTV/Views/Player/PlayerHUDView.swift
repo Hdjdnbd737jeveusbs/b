@@ -538,6 +538,13 @@ private struct SubtitlePickerPopover: View {
                             TextField("Search Subtitles...", text: $viewModel.subtitleSearchText)
                                 .font(.system(size: 25, weight: .medium))
                                 .foregroundStyle(.white)
+                                .onSubmit {
+                                    isSearchFieldActive = false
+                                    if viewModel.externalSubtitleTracks.isEmpty {
+                                        Task { await viewModel.fetchSubtitles() }
+                                    }
+                                    searchFocusNonce &+= 1
+                                }
                         }
                         .padding(.horizontal, 20)
                         .frame(minHeight: 62, maxHeight: 62)

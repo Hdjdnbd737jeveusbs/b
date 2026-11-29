@@ -185,6 +185,11 @@ struct TMDBSearchResponse: Codable {
     let totalResults: Int
 }
 
+struct TMDBFindResponse: Codable {
+    let movieResults: [TMDBMovie]?
+    let tvResults: [TMDBSeries]?
+}
+
 struct TMDBSearchResult: Codable, Identifiable, Hashable {
     let id: Int
     let mediaType: String?

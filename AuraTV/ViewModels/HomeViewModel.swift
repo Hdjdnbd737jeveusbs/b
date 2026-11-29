@@ -17,6 +17,7 @@ final class HomeViewModel {
     var continueWatching: [WatchHistory] = []
     var trendingMovies: [TMDBMovie] = []
     var trendingSeries: [TMDBSeries] = []
+    var addonCatalogs: [LoadedAddonCatalog] = []
 
     var watchedMovieIds: Set<Int> = []
     var watchedSeriesIds: Set<Int> = []
@@ -38,6 +39,7 @@ final class HomeViewModel {
         loadWatchedState(context: context)
 
         if !force && !trendingMovies.isEmpty && !trendingSeries.isEmpty {
+            await refreshAddonCatalogs(force: false)
             return
         }
 
@@ -60,6 +62,7 @@ final class HomeViewModel {
             }
 
             Self.logger.notice("Fetching TMDB trending movies and series...")
+            async let addonCatalogsTask: Void = self.refreshAddonCatalogs(force: force)
             do {
                 async let moviesResponse = self.service.fetchTrendingMovies(page: 1)
                 async let seriesResponse = self.service.fetchTrendingSeries(page: 1)
@@ -91,10 +94,21 @@ final class HomeViewModel {
                 Self.logger.error("TMDB fetch failed: \(error.localizedDescription, privacy: .public)")
                 print("[HomeViewModel] TMDB fetch failed: \(error)")
             }
+            _ = await addonCatalogsTask
         }
 
         activeLoadTask = task
         await task.value
+    }
+
+    @MainActor
+    func refreshAddonCatalogs(force: Bool = false) async {
+        let fetched = await AIOStreamsService.shared.fetchAllEnabledCatalogs(forceRefresh: force)
+        self.addonCatalogs = fetched
+        let urls = fetched.flatMap { catalog in
+            catalog.items.prefix(10).compactMap { URL(string: $0.background ?? $0.poster ?? "") }
+        }
+        AuraImageCache.shared.prefetch(urls: urls, targetSize: CGSize(width: 415, height: 233))
     }
 
     // MARK: - Spotlight Enrichment (Off-MainActor + Single Batch Commit)

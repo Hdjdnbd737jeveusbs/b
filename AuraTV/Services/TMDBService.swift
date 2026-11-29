@@ -297,6 +297,14 @@ final class TMDBService {
         #endif
     }
 
+    func findByIMDbId(_ imdbId: String) async throws -> TMDBFindResponse {
+        let clean = imdbId.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await request(
+            endpoint: "find/\(clean)",
+            queryItems: [.init(name: "external_source", value: "imdb_id")]
+        )
+    }
+
     // MARK: - Search
 
     func searchMulti(query: String, page: Int = 1) async throws -> TMDBSearchResponse {

@@ -20,6 +20,7 @@ final class SeriesViewModel {
     var topRatedSeries: [TMDBSeries] = []
     var airingTodaySeries: [TMDBSeries] = []
     var onTheAirSeries: [TMDBSeries] = []
+    var addonSeriesCatalogs: [LoadedAddonCatalog] = []
     var selectedCategory: SeriesCategory = .popular
     var isLoading: Bool = false
     var error: String?
@@ -50,6 +51,7 @@ final class SeriesViewModel {
     @MainActor
     func loadSeries(force: Bool = false) async {
         if !force && !popularSeries.isEmpty {
+            await refreshAddonCatalogs(force: false)
             return
         }
 
@@ -69,6 +71,7 @@ final class SeriesViewModel {
             }
 
             Self.logger.notice("Fetching TMDB series categories...")
+            async let addonCatalogTask: Void = self.refreshAddonCatalogs(force: force)
             do {
                 let svc = self.service
                 let (popularRes, topRatedRes, airingTodayRes, onTheAirRes) = try await Task.detached(priority: .userInitiated) {
@@ -104,6 +107,7 @@ final class SeriesViewModel {
                 Self.logger.error("TMDB series fetch failed: \(error.localizedDescription, privacy: .public)")
                 print("[SeriesViewModel] TMDB fetch failed: \(error)")
             }
+            _ = await addonCatalogTask
         }
 
         activeLoadTask = task
@@ -168,6 +172,15 @@ final class SeriesViewModel {
         }
 
         isLoadingMore = false
+    }
+
+    @MainActor
+    func refreshAddonCatalogs(force: Bool = false) async {
+        let all = await AIOStreamsService.shared.fetchAllEnabledCatalogs(forceRefresh: force)
+        self.addonSeriesCatalogs = all.filter {
+            let t = $0.mediaType.lowercased()
+            return t == "series" || t == "tv" || t == "anime"
+        }
     }
 
     @MainActor

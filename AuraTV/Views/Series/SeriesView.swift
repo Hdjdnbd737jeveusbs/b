@@ -64,6 +64,18 @@ struct SeriesView: View {
                             .padding(.horizontal, horizontalInset)
                             .padding(.top, 8)
                             .padding(.bottom, 60)
+
+                            if !viewModel.addonSeriesCatalogs.isEmpty {
+                                VStack(alignment: .leading, spacing: 26) {
+                                    ForEach(viewModel.addonSeriesCatalogs) { catalog in
+                                        AddonCatalogShelfView(
+                                            catalog: catalog,
+                                            memoryTabKey: "Series"
+                                        )
+                                    }
+                                }
+                                .padding(.bottom, 60)
+                            }
                         }
                         .focusSection()
                         .onChange(of: navMemory.restoreTick(for: "Series")) { _, _ in
@@ -82,6 +94,11 @@ struct SeriesView: View {
                     posterPath: first.posterPath,
                     backdropPath: customBackdrops[first.id] ?? first.backdropPath
                 )
+            }
+        }
+        .onChange(of: AIOStreamsService.shared.addonsRevision) { _, _ in
+            Task {
+                await viewModel.refreshAddonCatalogs(force: true)
             }
         }
         .onChange(of: viewModel.selectedCategory) { _, newCategory in

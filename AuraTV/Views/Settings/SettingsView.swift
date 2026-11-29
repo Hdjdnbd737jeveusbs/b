@@ -43,7 +43,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .appearance:
             return "Interface language, Home layout, Movies layout, and spoiler protection."
         case .library:
-            return "Preferred quality, local watch history backup, and watchlist cleanup."
+            return "Preferred quality, JSON addons (Catalog, Subtitles, Stream, Meta), and watch history."
         case .serversAccounts:
             return "TMDB, AIOStreams, Stremio, Nuvio addons, MDBList ratings, and subtitle keys."
         case .trakt:
@@ -74,6 +74,7 @@ private enum RightFocusTarget: Hashable {
     case summaryCard(Int)
     case openAllButton
     case detailFirstControl
+    case secondaryAddonInput
 }
 
 private struct SummaryCardDescriptor: Identifiable {
@@ -115,7 +116,7 @@ struct SettingsView: View {
     @FocusState private var focusedCategory: SettingsCategory?
     @FocusState private var focusedRightTarget: RightFocusTarget?
 
-    private let summarySurfaceColor = Color(red: 22 / 255, green: 24 / 255, blue: 31 / 255)
+    private let summarySurfaceColor = AppPalette.charcoalDeep
 
     var body: some View {
         ZStack {
@@ -318,7 +319,7 @@ struct SettingsView: View {
                     }
                 } else {
                     LinearGradient(
-                        colors: [Color.auraAccent.opacity(0.24), Color.clear],
+                        colors: [AppPalette.charcoalElevated, Color.clear],
                         startPoint: .top,
                         endPoint: .bottom
                     )
@@ -509,15 +510,19 @@ struct SettingsView: View {
         case .library:
             return [
                 SummaryCardDescriptor(index: 0, label: "Preferred quality", value: viewModel.preferredQuality),
-                SummaryCardDescriptor(index: 1, label: "Watch history", value: "Local SwiftData"),
-                SummaryCardDescriptor(index: 2, label: "Backup format", value: "JSON Export"),
-                SummaryCardDescriptor(index: 3, label: "Metadata source", value: "TMDB v3")
+                SummaryCardDescriptor(
+                    index: 1,
+                    label: "JSON addons",
+                    value: viewModel.installedAddons.isEmpty ? "None" : "\(viewModel.installedAddons.count) Installed"
+                ),
+                SummaryCardDescriptor(index: 2, label: "Watch history", value: "Local SwiftData"),
+                SummaryCardDescriptor(index: 3, label: "Metadata source", value: "TMDB + Addons")
             ]
         case .serversAccounts:
             return [
                 SummaryCardDescriptor(index: 0, label: "TMDB API key", value: viewModel.tmdbApiKey.isEmpty ? "Not Set" : "Configured"),
-                SummaryCardDescriptor(index: 1, label: "AIOStreams / Stremio", value: viewModel.aioStreamsUrl.isEmpty ? "Not Set" : "Connected"),
-                SummaryCardDescriptor(index: 2, label: "Nuvio / Addons", value: viewModel.configuredManifestURLs.count > 1 ? "\(viewModel.configuredManifestURLs.count) Addons" : "Add Optional"),
+                SummaryCardDescriptor(index: 1, label: "JSON Addons", value: viewModel.installedAddons.isEmpty ? "Not Set" : "\(viewModel.installedAddons.filter(\.isEnabled).count) Enabled"),
+                SummaryCardDescriptor(index: 2, label: "Catalog & Meta", value: viewModel.installedAddons.contains(where: { $0.isEnabled && ($0.supports(.catalog) || $0.supports(.meta)) }) ? "Active" : "Optional"),
                 SummaryCardDescriptor(index: 3, label: "MDBList & Subtitles", value: viewModel.mdblistApiKey.isEmpty ? "Optional" : "Configured")
             ]
         case .trakt:
@@ -1178,14 +1183,9 @@ struct SettingsView: View {
             }
 
         case .library:
+            libraryJSONAddonSection(focusFirstControl: true)
             actionSettingRow(title: "Export Watch History (JSON)", icon: "square.and.arrow.up") {
                 _ = viewModel.exportWatchHistory(context: modelContext)
-            }
-            .focused($focusedRightTarget, equals: .detailFirstControl)
-            actionSettingRow(title: "Import Watch History (JSON)", icon: "square.and.arrow.down") {
-                if let data = viewModel.exportData {
-                    viewModel.importWatchHistory(data: data, context: modelContext)
-                }
             }
             actionSettingRow(title: "Clear Watch History", icon: "trash") {
                 viewModel.clearWatchHistory(context: modelContext)
@@ -1375,106 +1375,10 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var addonManifestManagerSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Add Stremio / AIOStreams / Nuvio Manifest URL")
-                .font(.system(size: 23, weight: .semibold))
-                .foregroundStyle(.white)
-
-            HStack(spacing: 14) {
-                TextField("https://.../manifest.json (use iPhone Remote keyboard)", text: $viewModel.quickManifestInput)
-                    .font(.system(size: 21))
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.done)
-                    .onSubmit {
-                        Task {
-                            await viewModel.addAndValidateManifestURL(viewModel.quickManifestInput, context: modelContext)
-                        }
-                    }
-                    .padding(16)
-                    .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 12))
-
-                Button {
-                    Task {
-                        await viewModel.addAndValidateManifestURL(viewModel.quickManifestInput, context: modelContext)
-                    }
-                } label: {
-                    Text(viewModel.isTestingConnection ? "Validating..." : "Add / Save")
-                        .font(.system(size: 20, weight: .bold))
-                        .modifier(SettingsPrimaryPillModifier())
-                }
-                .buttonStyle(AuraButtonStyle())
-                .focusEffectDisabled()
-                .disabled(viewModel.isTestingConnection)
-            }
-        }
-        .padding(.horizontal, 26)
-        .padding(.vertical, 18)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
-        )
-
-        textFieldSettingRow(
-            title: "AIOStreams / Stremio URLs",
-            placeholder: "https://aiostreams.example.com/manifest.json",
-            text: $viewModel.aioStreamsUrl,
-            isSecure: false
-        )
-
-        textFieldSettingRow(
-            title: "Nuvio / Addon URLs",
-            placeholder: "Comma or newline separated extra manifest.json URLs",
-            text: $viewModel.aioStreamsAdditionalUrls,
-            isSecure: false
-        )
-
-        if !viewModel.configuredManifestURLs.isEmpty {
-            ForEach(Array(viewModel.configuredManifestURLs.enumerated()), id: \.element) { idx, manifestURL in
-                HStack(spacing: 14) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(idx == 0 ? "Primary Addon" : "Addon \(idx + 1)")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(idx == 0 ? Color.green : Color.white.opacity(0.62))
-                        Text(manifestURL)
-                            .font(.system(size: 19, weight: .medium))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                    }
-
-                    Spacer()
-
-                    if idx > 0 {
-                        Button("Set Primary") {
-                            viewModel.makePrimaryManifestURL(manifestURL, context: modelContext)
-                        }
-                        .font(.system(size: 18, weight: .semibold))
-                        .modifier(SettingsFocusablePillModifier())
-                        .buttonStyle(AuraButtonStyle())
-                        .focusEffectDisabled()
-                    }
-
-                    Button("Remove") {
-                        viewModel.removeManifestURL(manifestURL, context: modelContext)
-                    }
-                    .font(.system(size: 18, weight: .semibold))
-                    .modifier(SettingsFocusablePillModifier())
-                    .buttonStyle(AuraButtonStyle())
-                    .focusEffectDisabled()
-                }
-                .padding(.horizontal, 26)
-                .padding(.vertical, 16)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16)
-                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                )
-            }
-        }
+        libraryJSONAddonSection(focusFirstControl: false)
 
         actionSettingRow(
-            title: viewModel.isTestingConnection ? "Validating Manifests..." : "Validate & Save All Addons",
+            title: viewModel.isTestingConnection ? "Validating Addons..." : "Validate Enabled JSON Addons",
             icon: "checkmark.seal"
         ) {
             viewModel.saveSettings(context: modelContext)
@@ -1486,9 +1390,139 @@ struct SettingsView: View {
         if let connectionStatus = viewModel.connectionTestStatus {
             Text(connectionStatus)
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(connectionStatus.hasPrefix("Connected") ? Color.green : Color.orange)
+                .foregroundStyle(AppPalette.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 8)
+        }
+    }
+
+    // MARK: - Library Strict JSON Addon Installer & List (AppPalette Neutral Charcoal / White)
+
+    @ViewBuilder
+    private func libraryJSONAddonSection(focusFirstControl: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("JSON Addons")
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(AppPalette.textPrimary)
+
+                Text("Enter any valid http:// or https:// .json addon URL (Catalog, Subtitles, Stream, or Meta).")
+                    .font(.system(size: 20))
+                    .foregroundStyle(AppPalette.textSecondary)
+            }
+
+            HStack(spacing: 14) {
+                TextField("https://.../manifest.json", text: $viewModel.libraryAddonURLInput)
+                    .font(.system(size: 21))
+                    .foregroundStyle(AppPalette.textPrimary)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .focused($focusedRightTarget, equals: focusFirstControl ? .detailFirstControl : .secondaryAddonInput)
+                    .onSubmit {
+                        Task {
+                            await viewModel.addStrictJSONAddon(viewModel.libraryAddonURLInput, context: modelContext)
+                        }
+                    }
+                    .padding(16)
+                    .background(AppPalette.fieldSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(AppPalette.border, lineWidth: 1)
+                    )
+
+                LibraryNeutralAddButton(isLoading: viewModel.isAddingJSONAddon) {
+                    Task {
+                        await viewModel.addStrictJSONAddon(viewModel.libraryAddonURLInput, context: modelContext)
+                    }
+                }
+            }
+
+            if viewModel.isAddingJSONAddon {
+                HStack(spacing: 12) {
+                    ProgressView()
+                        .tint(AppPalette.textPrimary)
+                    Text("Validating and fetching JSON...")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(AppPalette.textSecondary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppPalette.charcoal, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(AppPalette.border, lineWidth: 1)
+                )
+            } else if let errorMsg = viewModel.jsonAddonErrorMessage, !errorMsg.isEmpty {
+                HStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(AppPalette.errorInk)
+                    Text(errorMsg)
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(AppPalette.errorInk)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppPalette.charcoal, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(AppPalette.errorInk.opacity(0.45), lineWidth: 1)
+                )
+            } else if let okMsg = viewModel.jsonAddonStatusMessage, !okMsg.isEmpty {
+                HStack(spacing: 12) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(AppPalette.textPrimary)
+                    Text(okMsg)
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(AppPalette.textPrimary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppPalette.charcoalElevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(AppPalette.border, lineWidth: 1)
+                )
+            }
+
+            libraryJSONAddonsListView
+        }
+        .padding(.horizontal, 26)
+        .padding(.vertical, 22)
+        .background(AppPalette.charcoalDeep, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(AppPalette.border, lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
+    private var libraryJSONAddonsListView: some View {
+        if viewModel.installedAddons.isEmpty {
+            Text("No JSON addons installed yet.")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(AppPalette.textMuted)
+                .padding(.top, 4)
+        } else {
+            VStack(spacing: 12) {
+                ForEach(viewModel.installedAddons) { addon in
+                    InstalledJSONAddonRow(
+                        addon: addon,
+                        onToggle: {
+                            viewModel.toggleJSONAddon(addon, context: modelContext)
+                        },
+                        onRemove: {
+                            viewModel.removeJSONAddon(addon, context: modelContext)
+                        }
+                    )
+                }
+            }
+            .padding(.top, 4)
         }
     }
 
@@ -1842,5 +1876,174 @@ private struct SettingsPrimaryPillModifier: ViewModifier {
             )
             .scaleEffect(isFocused ? 1.05 : 1.0)
             .animation(.easeOut(duration: 0.14), value: isFocused)
+    }
+}
+
+
+// MARK: - Library JSON Addon Controls (Strict Neutral Black / Charcoal / White — AppPalette)
+
+private struct LibraryNeutralAddButton: View {
+    let isLoading: Bool
+    let action: () -> Void
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        Button(action: action) {
+            Text(isLoading ? "Adding..." : "Add")
+                .font(.system(size: 21, weight: .semibold))
+                .foregroundStyle(isFocused ? AppPalette.focusedInk : AppPalette.textPrimary)
+                .padding(.horizontal, 28)
+                .padding(.vertical, 16)
+                .background(
+                    isFocused ? AppPalette.focusedFill : AppPalette.charcoalElevated,
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(isFocused ? AppPalette.borderFocused : AppPalette.badgeBorder, lineWidth: isFocused ? 2 : 1)
+                )
+                .scaleEffect(isFocused ? 1.03 : 1.0)
+                .animation(.easeOut(duration: 0.14), value: isFocused)
+        }
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
+        .disabled(isLoading)
+    }
+}
+
+private struct InstalledJSONAddonRow: View {
+    let addon: InstalledJSONAddon
+    let onToggle: () -> Void
+    let onRemove: () -> Void
+
+    private var displayedCapabilities: [String] {
+        let caps = addon.capabilities.map(\.rawValue)
+        return caps.isEmpty ? ["JSON"] : caps
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(addon.name)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(addon.isEnabled ? AppPalette.textPrimary : AppPalette.textMuted)
+                    .lineLimit(1)
+
+                Text(addon.url)
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundStyle(AppPalette.textMuted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+
+                HStack(spacing: 8) {
+                    ForEach(displayedCapabilities, id: \.self) { cap in
+                        Text(cap)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(addon.isEnabled ? AppPalette.textPrimary : AppPalette.textMuted)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 4)
+                            .background(AppPalette.badgeFill, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(AppPalette.badgeBorder, lineWidth: 1)
+                            )
+                    }
+                }
+            }
+
+            Spacer(minLength: 12)
+
+            HStack(spacing: 12) {
+                LibraryAddonNeutralToggleButton(isOn: addon.isEnabled, action: onToggle)
+                LibraryAddonRemoveButton(action: onRemove)
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 18)
+        .background(AppPalette.rowSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(AppPalette.border, lineWidth: 1)
+        )
+    }
+}
+
+private struct LibraryAddonNeutralToggleButton: View {
+    let isOn: Bool
+    let action: () -> Void
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                ZStack(alignment: isOn ? .trailing : .leading) {
+                    Capsule()
+                        .fill(
+                            isFocused
+                            ? (isOn ? AppPalette.charcoal : AppPalette.charcoalElevated.opacity(0.45))
+                            : (isOn ? AppPalette.focusedFill : AppPalette.charcoalElevated)
+                        )
+                        .frame(width: 44, height: 24)
+                        .overlay(
+                            Capsule()
+                                .stroke(isFocused ? AppPalette.focusedInk.opacity(0.35) : AppPalette.badgeBorder, lineWidth: 1)
+                        )
+
+                    Circle()
+                        .fill(
+                            isFocused
+                            ? AppPalette.focusedFill
+                            : (isOn ? AppPalette.focusedInk : AppPalette.textSecondary)
+                        )
+                        .frame(width: 18, height: 18)
+                        .padding(3)
+                }
+
+                Text(isOn ? "On" : "Off")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(isFocused ? AppPalette.focusedInk : (isOn ? AppPalette.textPrimary : AppPalette.textMuted))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 11)
+            .background(
+                isFocused ? AppPalette.focusedFill : AppPalette.charcoal,
+                in: Capsule()
+            )
+            .overlay(
+                Capsule()
+                    .stroke(isFocused ? AppPalette.borderFocused : AppPalette.border, lineWidth: isFocused ? 2 : 1)
+            )
+            .scaleEffect(isFocused ? 1.04 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: isFocused)
+        }
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
+    }
+}
+
+private struct LibraryAddonRemoveButton: View {
+    let action: () -> Void
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        Button(action: action) {
+            Text("Remove")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(isFocused ? AppPalette.focusedInk : AppPalette.textSecondary)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(
+                    isFocused ? AppPalette.focusedFill : AppPalette.charcoal,
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule()
+                        .stroke(isFocused ? AppPalette.borderFocused : AppPalette.border, lineWidth: isFocused ? 2 : 1)
+                )
+                .scaleEffect(isFocused ? 1.04 : 1.0)
+                .animation(.easeOut(duration: 0.14), value: isFocused)
+        }
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
     }
 }

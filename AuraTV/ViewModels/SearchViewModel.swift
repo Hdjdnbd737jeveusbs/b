@@ -12,6 +12,7 @@ final class SearchViewModel {
         }
     }
     var searchResults: [TMDBSearchResult] = []
+    var addonSearchResults: [StremioMetaPreview] = []
     var recentSearches: [String] = RecentSearchStore.load()
     var isSearching: Bool = false
     var error: String?
@@ -34,6 +35,7 @@ final class SearchViewModel {
 
         guard !trimmed.isEmpty else {
             searchResults = []
+            addonSearchResults = []
             isSearching = false
             return
         }
@@ -43,16 +45,21 @@ final class SearchViewModel {
 
         do {
             let svc = self.service
-            let filtered = try await Task.detached(priority: .userInitiated) {
+            async let tmdbTask: [TMDBSearchResult] = Task.detached(priority: .userInitiated) {
                 let response = try await svc.searchMulti(query: trimmed, page: 1)
                 return response.results.filter { result in
                     result.mediaType == "movie" || result.mediaType == "tv"
                 }
             }.value
+            async let addonTask: [StremioMetaPreview] = AIOStreamsService.shared.searchEnabledCatalogs(query: trimmed)
+
+            let filtered = try await tmdbTask
+            let addonMatches = await addonTask
             guard query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
             searchResults = filtered
+            addonSearchResults = addonMatches
             prefetchResults(filtered)
-            if !filtered.isEmpty && trimmed.count >= 2 {
+            if (!filtered.isEmpty || !addonMatches.isEmpty) && trimmed.count >= 2 {
                 recentSearches = RecentSearchStore.add(trimmed)
             }
         } catch {
@@ -85,6 +92,7 @@ final class SearchViewModel {
         searchTask?.cancel()
         query = ""
         searchResults = []
+        addonSearchResults = []
         isSearching = false
         error = nil
     }
@@ -114,6 +122,7 @@ final class SearchViewModel {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             searchResults = []
+            addonSearchResults = []
             isSearching = false
             error = nil
             return

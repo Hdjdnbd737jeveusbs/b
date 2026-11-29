@@ -20,6 +20,7 @@ final class MoviesViewModel {
     var topRatedMovies: [TMDBMovie] = []
     var nowPlayingMovies: [TMDBMovie] = []
     var upcomingMovies: [TMDBMovie] = []
+    var addonMovieCatalogs: [LoadedAddonCatalog] = []
     var selectedCategory: MovieCategory = .popular
     var isLoading: Bool = false
     var error: String?
@@ -50,6 +51,7 @@ final class MoviesViewModel {
     @MainActor
     func loadMovies(force: Bool = false) async {
         if !force && !popularMovies.isEmpty {
+            await refreshAddonCatalogs(force: false)
             return
         }
 
@@ -69,6 +71,7 @@ final class MoviesViewModel {
             }
 
             Self.logger.notice("Fetching TMDB movies categories...")
+            async let addonCatalogTask: Void = self.refreshAddonCatalogs(force: force)
             do {
                 let svc = self.service
                 let (popularRes, topRatedRes, nowPlayingRes, upcomingRes) = try await Task.detached(priority: .userInitiated) {
@@ -104,6 +107,7 @@ final class MoviesViewModel {
                 Self.logger.error("TMDB movies fetch failed: \(error.localizedDescription, privacy: .public)")
                 print("[MoviesViewModel] TMDB fetch failed: \(error)")
             }
+            _ = await addonCatalogTask
         }
 
         activeLoadTask = task
@@ -168,6 +172,12 @@ final class MoviesViewModel {
         }
 
         isLoadingMore = false
+    }
+
+    @MainActor
+    func refreshAddonCatalogs(force: Bool = false) async {
+        let all = await AIOStreamsService.shared.fetchAllEnabledCatalogs(forceRefresh: force)
+        self.addonMovieCatalogs = all.filter { $0.mediaType.lowercased() == "movie" }
     }
 
     @MainActor

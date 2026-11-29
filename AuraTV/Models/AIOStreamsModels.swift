@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Stremio Manifest
 
-struct StremioManifest: Codable {
+struct StremioManifest: Codable, Sendable {
     let id: String?
     let name: String?
     let description: String?
@@ -10,15 +10,136 @@ struct StremioManifest: Codable {
     let catalogs: [StremioCatalog]?
     let resources: [StremioResource]?
     let types: [String]?
+    let idPrefixes: [String]?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, description, version, catalogs, resources, types, idPrefixes
+    }
+
+    init(
+        id: String? = nil,
+        name: String? = nil,
+        description: String? = nil,
+        version: String? = nil,
+        catalogs: [StremioCatalog]? = nil,
+        resources: [StremioResource]? = nil,
+        types: [String]? = nil,
+        idPrefixes: [String]? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.version = version
+        self.catalogs = catalogs
+        self.resources = resources
+        self.types = types
+        self.idPrefixes = idPrefixes
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(String.self, forKey: .id)
+        self.name = try container.decodeIfPresent(String.self, forKey: .name)
+        self.description = try container.decodeIfPresent(String.self, forKey: .description)
+        self.version = try container.decodeIfPresent(String.self, forKey: .version)
+        self.catalogs = Self.decodeLossyArray(StremioCatalog.self, from: container, forKey: .catalogs)
+        self.resources = Self.decodeLossyArray(StremioResource.self, from: container, forKey: .resources)
+        self.types = try? container.decodeIfPresent([String].self, forKey: .types)
+        self.idPrefixes = try? container.decodeIfPresent([String].self, forKey: .idPrefixes)
+    }
+
+    private static func decodeLossyArray<T: Decodable>(
+        _ type: T.Type,
+        from container: KeyedDecodingContainer<CodingKeys>,
+        forKey key: CodingKeys
+    ) -> [T]? {
+        guard var arrayContainer = try? container.nestedUnkeyedContainer(forKey: key) else {
+            return nil
+        }
+        var items: [T] = []
+        while !arrayContainer.isAtEnd {
+            if let decoded = try? arrayContainer.decode(T.self) {
+                items.append(decoded)
+            } else {
+                _ = try? arrayContainer.decode(JSONSkipValue.self)
+            }
+        }
+        return items
+    }
 }
 
-struct StremioCatalog: Codable {
+private struct JSONSkipValue: Decodable {}
+
+struct StremioCatalogExtra: Codable, Hashable, Sendable {
+    let name: String?
+    let isRequired: Bool?
+    let options: [String]?
+
+    private enum CodingKeys: String, CodingKey {
+        case name, isRequired, options
+    }
+
+    init(name: String? = nil, isRequired: Bool? = nil, options: [String]? = nil) {
+        self.name = name
+        self.isRequired = isRequired
+        self.options = options
+    }
+
+    init(from decoder: Decoder) throws {
+        if let single = try? decoder.singleValueContainer(),
+           let nameStr = try? single.decode(String.self) {
+            self.name = nameStr
+            self.isRequired = nil
+            self.options = nil
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.name = try? container.decodeIfPresent(String.self, forKey: .name)
+        self.isRequired = try? container.decodeIfPresent(Bool.self, forKey: .isRequired)
+        self.options = try? container.decodeIfPresent([String].self, forKey: .options)
+    }
+}
+
+struct StremioCatalog: Codable, Hashable, Sendable {
     let type: String?
     let id: String?
     let name: String?
+    let extra: [StremioCatalogExtra]?
+    let extraSupported: [String]?
+    let extraRequired: [String]?
+
+    private enum CodingKeys: String, CodingKey {
+        case type, id, name, extra, extraSupported, extraRequired
+    }
+
+    init(
+        type: String? = nil,
+        id: String? = nil,
+        name: String? = nil,
+        extra: [StremioCatalogExtra]? = nil,
+        extraSupported: [String]? = nil,
+        extraRequired: [String]? = nil
+    ) {
+        self.type = type
+        self.id = id
+        self.name = name
+        self.extra = extra
+        self.extraSupported = extraSupported
+        self.extraRequired = extraRequired
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.type = try? container.decodeIfPresent(String.self, forKey: .type)
+        self.id = try? container.decodeIfPresent(String.self, forKey: .id)
+        self.name = try? container.decodeIfPresent(String.self, forKey: .name)
+        self.extra = try? container.decodeIfPresent([StremioCatalogExtra].self, forKey: .extra)
+        self.extraSupported = try? container.decodeIfPresent([String].self, forKey: .extraSupported)
+        self.extraRequired = try? container.decodeIfPresent([String].self, forKey: .extraRequired)
+    }
 }
 
-struct StremioResource: Codable {
+struct StremioResource: Codable, Sendable {
     let name: String?
     let types: [String]?
     let idPrefixes: [String]?
@@ -45,9 +166,9 @@ struct StremioResource: Codable {
         }
 
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = try container.decodeIfPresent(String.self, forKey: .name)
-        self.types = try container.decodeIfPresent([String].self, forKey: .types)
-        self.idPrefixes = try container.decodeIfPresent([String].self, forKey: .idPrefixes)
+        self.name = try? container.decodeIfPresent(String.self, forKey: .name)
+        self.types = try? container.decodeIfPresent([String].self, forKey: .types)
+        self.idPrefixes = try? container.decodeIfPresent([String].self, forKey: .idPrefixes)
     }
 }
 
@@ -281,4 +402,340 @@ enum StreamHDR: String, Hashable, Sendable {
     case dolbyVision = "Dolby Vision"
 
     var displayName: String { rawValue }
+}
+
+
+// MARK: - Installed JSON Addons (Catalog, Subtitles, Stream, Meta)
+
+enum JSONAddonCapability: String, Codable, CaseIterable, Hashable, Sendable {
+    case catalog = "Catalog"
+    case subtitles = "Subtitles"
+    case stream = "Stream"
+    case meta = "Meta"
+
+    var sortOrder: Int {
+        switch self {
+        case .catalog: return 0
+        case .subtitles: return 1
+        case .stream: return 2
+        case .meta: return 3
+        }
+    }
+}
+
+struct InstalledJSONAddon: Codable, Identifiable, Hashable, Sendable {
+    var id: String { url }
+    let url: String
+    var name: String
+    var addonId: String?
+    var version: String?
+    var description: String?
+    var capabilities: [JSONAddonCapability]
+    var catalogs: [StremioCatalog]
+    var types: [String]
+    var idPrefixes: [String]
+    var isDirectFeed: Bool
+    var isEnabled: Bool
+    var addedAt: Date
+
+    init(
+        url: String,
+        name: String,
+        addonId: String? = nil,
+        version: String? = nil,
+        description: String? = nil,
+        capabilities: [JSONAddonCapability],
+        catalogs: [StremioCatalog] = [],
+        types: [String] = [],
+        idPrefixes: [String] = [],
+        isDirectFeed: Bool = false,
+        isEnabled: Bool = true,
+        addedAt: Date = Date()
+    ) {
+        self.url = url
+        self.name = name
+        self.addonId = addonId
+        self.version = version
+        self.description = description
+        self.capabilities = capabilities
+        self.catalogs = catalogs
+        self.types = types
+        self.idPrefixes = idPrefixes
+        self.isDirectFeed = isDirectFeed
+        self.isEnabled = isEnabled
+        self.addedAt = addedAt
+    }
+
+    func supports(_ capability: JSONAddonCapability) -> Bool {
+        capabilities.contains(capability)
+    }
+}
+
+extension StremioManifest {
+    var resolvedCapabilities: [JSONAddonCapability] {
+        var set: Set<JSONAddonCapability> = []
+
+        for resource in resources ?? [] {
+            switch (resource.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "catalog":
+                set.insert(.catalog)
+            case "subtitles", "subtitle":
+                set.insert(.subtitles)
+            case "stream":
+                set.insert(.stream)
+            case "meta":
+                set.insert(.meta)
+            default:
+                break
+            }
+        }
+
+        if let catalogs, !catalogs.isEmpty {
+            set.insert(.catalog)
+        }
+
+        return set.sorted { $0.sortOrder < $1.sortOrder }
+    }
+
+    var resolvedIdPrefixes: [String] {
+        var prefixes: [String] = idPrefixes ?? []
+        for resource in resources ?? [] {
+            if let rPrefixes = resource.idPrefixes {
+                for p in rPrefixes where !prefixes.contains(p) {
+                    prefixes.append(p)
+                }
+            }
+        }
+        return prefixes
+    }
+}
+
+// MARK: - Stremio Catalog & Meta Responses
+
+private enum FlexibleStringDecoding {
+    static func decodeStringOrNumber<K: CodingKey>(
+        from container: KeyedDecodingContainer<K>,
+        forKey key: K
+    ) -> String? {
+        if let str = try? container.decodeIfPresent(String.self, forKey: key) {
+            return str
+        }
+        if let intVal = try? container.decodeIfPresent(Int.self, forKey: key) {
+            return "\(intVal)"
+        }
+        if let doubleVal = try? container.decodeIfPresent(Double.self, forKey: key) {
+            return String(format: "%.1f", doubleVal)
+        }
+        return nil
+    }
+}
+
+struct StremioMetaPreview: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let type: String?
+    let name: String?
+    let title: String?
+    let poster: String?
+    let posterShape: String?
+    let background: String?
+    let logo: String?
+    let description: String?
+    let releaseInfo: String?
+    let imdbRating: String?
+    let genres: [String]?
+    let year: String?
+
+    var displayName: String {
+        let candidate = (name?.isEmpty == false ? name : title) ?? ""
+        return candidate.isEmpty ? id : candidate
+    }
+
+    var normalizedMediaType: String {
+        let lower = (type ?? "movie").lowercased()
+        if lower == "series" || lower == "tv" || lower == "anime" {
+            return "series"
+        }
+        return "movie"
+    }
+
+    var imdbIdIfAvailable: String? {
+        if id.lowercased().hasPrefix("tt") {
+            return id
+        }
+        return nil
+    }
+
+    var tmdbIdIfAvailable: Int? {
+        let lower = id.lowercased()
+        if lower.hasPrefix("tmdb:") {
+            return Int(lower.replacingOccurrences(of: "tmdb:", with: "").split(separator: ":").first ?? "")
+        }
+        return Int(id)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, type, name, title, poster, posterShape, background, logo, description, releaseInfo, imdbRating, genres, year
+    }
+
+    init(
+        id: String,
+        type: String? = nil,
+        name: String? = nil,
+        title: String? = nil,
+        poster: String? = nil,
+        posterShape: String? = nil,
+        background: String? = nil,
+        logo: String? = nil,
+        description: String? = nil,
+        releaseInfo: String? = nil,
+        imdbRating: String? = nil,
+        genres: [String]? = nil,
+        year: String? = nil
+    ) {
+        self.id = id
+        self.type = type
+        self.name = name
+        self.title = title
+        self.poster = poster
+        self.posterShape = posterShape
+        self.background = background
+        self.logo = logo
+        self.description = description
+        self.releaseInfo = releaseInfo
+        self.imdbRating = imdbRating
+        self.genres = genres
+        self.year = year
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? container.decode(String.self, forKey: .id)) ?? UUID().uuidString
+        self.type = try? container.decodeIfPresent(String.self, forKey: .type)
+        self.name = try? container.decodeIfPresent(String.self, forKey: .name)
+        self.title = try? container.decodeIfPresent(String.self, forKey: .title)
+        self.poster = try? container.decodeIfPresent(String.self, forKey: .poster)
+        self.posterShape = try? container.decodeIfPresent(String.self, forKey: .posterShape)
+        self.background = try? container.decodeIfPresent(String.self, forKey: .background)
+        self.logo = try? container.decodeIfPresent(String.self, forKey: .logo)
+        self.description = try? container.decodeIfPresent(String.self, forKey: .description)
+        self.releaseInfo = FlexibleStringDecoding.decodeStringOrNumber(from: container, forKey: .releaseInfo)
+        self.imdbRating = FlexibleStringDecoding.decodeStringOrNumber(from: container, forKey: .imdbRating)
+        self.genres = try? container.decodeIfPresent([String].self, forKey: .genres)
+        self.year = FlexibleStringDecoding.decodeStringOrNumber(from: container, forKey: .year)
+    }
+}
+
+struct StremioCatalogResponse: Codable, Sendable {
+    let metas: [StremioMetaPreview]?
+}
+
+struct StremioMetaVideo: Codable, Identifiable, Hashable, Sendable {
+    var id: String { rawId ?? "\(season ?? 0):\(episode ?? 0):\(displayTitle)" }
+    let rawId: String?
+    let title: String?
+    let name: String?
+    let season: Int?
+    let episode: Int?
+    let overview: String?
+    let thumbnail: String?
+    let released: String?
+
+    var displayTitle: String {
+        (title?.isEmpty == false ? title : name) ?? "Episode \(episode ?? 0)"
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case rawId = "id"
+        case title, name, season, episode, overview, thumbnail, released
+    }
+}
+
+struct StremioMeta: Codable, Hashable, Sendable {
+    let id: String?
+    let type: String?
+    let name: String?
+    let poster: String?
+    let background: String?
+    let logo: String?
+    let description: String?
+    let releaseInfo: String?
+    let runtime: String?
+    let imdbRating: String?
+    let genres: [String]?
+    let cast: [String]?
+    let director: [String]?
+    let videos: [StremioMetaVideo]?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, type, name, poster, background, logo, description, releaseInfo, runtime, imdbRating, genres, cast, director, videos
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try? container.decodeIfPresent(String.self, forKey: .id)
+        self.type = try? container.decodeIfPresent(String.self, forKey: .type)
+        self.name = try? container.decodeIfPresent(String.self, forKey: .name)
+        self.poster = try? container.decodeIfPresent(String.self, forKey: .poster)
+        self.background = try? container.decodeIfPresent(String.self, forKey: .background)
+        self.logo = try? container.decodeIfPresent(String.self, forKey: .logo)
+        self.description = try? container.decodeIfPresent(String.self, forKey: .description)
+        self.releaseInfo = FlexibleStringDecoding.decodeStringOrNumber(from: container, forKey: .releaseInfo)
+        self.runtime = FlexibleStringDecoding.decodeStringOrNumber(from: container, forKey: .runtime)
+        self.imdbRating = FlexibleStringDecoding.decodeStringOrNumber(from: container, forKey: .imdbRating)
+        self.genres = try? container.decodeIfPresent([String].self, forKey: .genres)
+        self.cast = try? container.decodeIfPresent([String].self, forKey: .cast)
+        self.director = try? container.decodeIfPresent([String].self, forKey: .director)
+        self.videos = try? container.decodeIfPresent([StremioMetaVideo].self, forKey: .videos)
+    }
+}
+
+struct StremioMetaResponse: Codable, Sendable {
+    let meta: StremioMeta?
+}
+
+struct LoadedAddonCatalog: Identifiable, Hashable, Sendable {
+    var id: String { "\(addonURL)::\(mediaType)::\(catalogId)" }
+    let addonName: String
+    let addonURL: String
+    let catalogId: String
+    let catalogName: String
+    let mediaType: String
+    let items: [StremioMetaPreview]
+}
+
+// MARK: - Stremio Subtitles Response
+
+struct StremioSubtitleItem: Codable, Hashable, Sendable {
+    let id: String?
+    let url: String?
+    let lang: String?
+    let title: String?
+    let name: String?
+    let releaseInfo: String?
+    let author: String?
+    let subFileName: String?
+    let format: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, url, lang, title, name, releaseInfo, author
+        case subFileName = "SubFileName"
+        case format
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = FlexibleStringDecoding.decodeStringOrNumber(from: container, forKey: .id)
+        self.url = try? container.decodeIfPresent(String.self, forKey: .url)
+        self.lang = try? container.decodeIfPresent(String.self, forKey: .lang)
+        self.title = try? container.decodeIfPresent(String.self, forKey: .title)
+        self.name = try? container.decodeIfPresent(String.self, forKey: .name)
+        self.releaseInfo = try? container.decodeIfPresent(String.self, forKey: .releaseInfo)
+        self.author = try? container.decodeIfPresent(String.self, forKey: .author)
+        self.subFileName = try? container.decodeIfPresent(String.self, forKey: .subFileName)
+        self.format = try? container.decodeIfPresent(String.self, forKey: .format)
+    }
+}
+
+struct StremioSubtitleResponse: Codable, Sendable {
+    let subtitles: [StremioSubtitleItem]?
 }

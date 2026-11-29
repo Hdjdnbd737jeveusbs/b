@@ -164,6 +164,14 @@ struct HomeView: View {
                                 }
                             }
 
+                            // Enabled JSON Catalog Addons
+                            ForEach(viewModel.addonCatalogs) { catalog in
+                                AddonCatalogShelfView(
+                                    catalog: catalog,
+                                    memoryTabKey: "Home"
+                                )
+                            }
+
                             Spacer().frame(height: 60)
                         }
                     }
@@ -184,6 +192,11 @@ struct HomeView: View {
         }
         .task {
             await viewModel.loadAll(context: modelContext)
+        }
+        .onChange(of: AIOStreamsService.shared.addonsRevision) { _, _ in
+            Task {
+                await viewModel.refreshAddonCatalogs(force: true)
+            }
         }
         .task(id: artworkOverrides.contains(where: { $0.multipleArtworkEnabled })) {
             guard artworkOverrides.contains(where: { $0.multipleArtworkEnabled }) else { return }
@@ -473,5 +486,455 @@ private struct HomeLandscapeCardContent: View {
                     .font(.system(size: 38))
                     .foregroundStyle(.white.opacity(0.25))
             }
+    }
+}
+
+
+// MARK: - Shared Catalog JSON Addon Shelf & Destination Resolver
+
+struct AddonCatalogShelfView: View {
+    let catalog: LoadedAddonCatalog
+    var memoryTabKey: String = "Home"
+
+    var body: some View {
+        let firstItemId = catalog.items.first?.id
+        MediaRowView(title: catalog.catalogName) {
+            ForEach(catalog.items) { item in
+                AddonCatalogMediaCard(
+                    item: item,
+                    catalogKey: catalog.id,
+                    memoryTabKey: memoryTabKey,
+                    isFirstInRow: item.id == firstItemId
+                )
+                .equatable()
+                .id("addon_\(catalog.id)_\(item.id)")
+            }
+        }
+    }
+}
+
+struct AddonCatalogMediaCard: View, Equatable {
+    let item: StremioMetaPreview
+    let catalogKey: String
+    var memoryTabKey: String = "Home"
+    var isFirstInRow: Bool = false
+
+    @FocusState private var isFocused: Bool
+    @State private var navMemory = AuraNavigationMemory.shared
+
+    private var focusId: String { "addon_\(catalogKey)_\(item.id)" }
+
+    static func == (lhs: AddonCatalogMediaCard, rhs: AddonCatalogMediaCard) -> Bool {
+        lhs.item == rhs.item &&
+        lhs.catalogKey == rhs.catalogKey &&
+        lhs.memoryTabKey == rhs.memoryTabKey &&
+        lhs.isFirstInRow == rhs.isFirstInRow
+    }
+
+    private var subtitleLine: String {
+        let year = item.releaseInfo ?? item.year
+        let rating = item.imdbRating.flatMap { !$0.isEmpty ? "★ \($0)" : nil }
+        let genre = item.genres?.first
+        let typeLabel = item.normalizedMediaType == "series" ? "Series" : "Movie"
+        let parts = [year, rating, genre].compactMap { $0?.isEmpty == false ? $0 : nil }
+        return parts.isEmpty ? typeLabel : parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        NavigationLink(destination: CatalogItemDestinationView(item: item)) {
+            VStack(alignment: .leading, spacing: 12) {
+                ZStack(alignment: .bottomLeading) {
+                    if let imageString = item.background ?? item.poster,
+                       let imageURL = URL(string: imageString) {
+                        AuraCachedImage(url: imageURL, targetSize: CGSize(width: 415, height: 233)) { image in
+                            image
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 415, height: 233)
+                                .clipped()
+                        } placeholder: {
+                            cardPlaceholder
+                        }
+                    } else {
+                        cardPlaceholder
+                    }
+
+                    if let logoString = item.logo,
+                       let logoURL = URL(string: logoString) {
+                        LinearGradient(
+                            colors: [Color.black.opacity(0.65), .clear],
+                            startPoint: .bottom,
+                            endPoint: .center
+                        )
+
+                        AuraCachedImage(url: logoURL, targetSize: CGSize(width: 220, height: 58), cropToFill: false) { image in
+                            image
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(maxWidth: 220, maxHeight: 58, alignment: .bottomLeading)
+                        } placeholder: {
+                            EmptyView()
+                        }
+                        .padding(16)
+                    }
+                }
+                .frame(width: 415, height: 233)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 3.5 : 1)
+                )
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.displayName)
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+
+                    Text(subtitleLine)
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(Color.white.opacity(0.55))
+                        .lineLimit(1)
+                }
+                .frame(width: 415, alignment: .leading)
+            }
+            .scaleEffect(isFocused ? 1.05 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: isFocused)
+        }
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
+        .focused($isFocused)
+        .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .onChange(of: isFocused) { _, focused in
+            if focused {
+                AuraNavigationMemory.shared.recordFocus(tab: memoryTabKey, itemId: focusId)
+                if memoryTabKey == "Home" {
+                    AuraNavigationMemory.shared.setHomeScrolledPastHero(true)
+                }
+            }
+        }
+        .onChange(of: navMemory.restoreTick(for: memoryTabKey)) { _, _ in
+            if AuraNavigationMemory.shared.lastFocusedId(for: memoryTabKey) == focusId {
+                DispatchQueue.main.async {
+                    isFocused = true
+                }
+            }
+        }
+    }
+
+    private var cardPlaceholder: some View {
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .fill(AppPalette.charcoal)
+            .frame(width: 415, height: 233)
+            .overlay {
+                Image(systemName: item.normalizedMediaType == "series" ? "tv" : "film")
+                    .font(.system(size: 38))
+                    .foregroundStyle(.white.opacity(0.25))
+            }
+    }
+}
+
+struct CatalogItemDestinationView: View {
+    let item: StremioMetaPreview
+
+    @State private var resolvedMovieId: Int?
+    @State private var resolvedSeriesId: Int?
+    @State private var isResolving: Bool = true
+
+    var body: some View {
+        Group {
+            if let directId = item.tmdbIdIfAvailable {
+                if item.normalizedMediaType == "series" {
+                    SeriesDetailView(tmdbId: directId)
+                } else {
+                    MovieDetailView(tmdbId: directId)
+                }
+            } else if let movieId = resolvedMovieId {
+                MovieDetailView(tmdbId: movieId)
+            } else if let seriesId = resolvedSeriesId {
+                SeriesDetailView(tmdbId: seriesId)
+            } else if isResolving {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    VStack(spacing: 18) {
+                        ProgressView().tint(.white)
+                        Text("Loading \(item.displayName)...")
+                            .font(.system(size: 24, weight: .medium))
+                            .foregroundStyle(AppPalette.textSecondary)
+                    }
+                }
+            } else {
+                AddonCustomMetaDetailView(item: item)
+            }
+        }
+        .task(id: item.id) {
+            if item.tmdbIdIfAvailable != nil {
+                isResolving = false
+                return
+            }
+
+            if let imdb = item.imdbIdIfAvailable,
+               let found = try? await TMDBService.shared.findByIMDbId(imdb) {
+                if item.normalizedMediaType == "series" {
+                    if let tvId = found.tvResults?.first?.id {
+                        resolvedSeriesId = tvId
+                        isResolving = false
+                        return
+                    }
+                    if let mvId = found.movieResults?.first?.id {
+                        resolvedMovieId = mvId
+                        isResolving = false
+                        return
+                    }
+                } else {
+                    if let mvId = found.movieResults?.first?.id {
+                        resolvedMovieId = mvId
+                        isResolving = false
+                        return
+                    }
+                    if let tvId = found.tvResults?.first?.id {
+                        resolvedSeriesId = tvId
+                        isResolving = false
+                        return
+                    }
+                }
+            }
+
+            if let searchResp = try? await TMDBService.shared.searchMulti(query: item.displayName, page: 1) {
+                let targetType = item.normalizedMediaType == "series" ? "tv" : "movie"
+                if let match = searchResp.results.first(where: { $0.mediaType == targetType })
+                    ?? searchResp.results.first(where: { $0.mediaType == "movie" || $0.mediaType == "tv" }) {
+                    if match.mediaType == "tv" {
+                        resolvedSeriesId = match.id
+                    } else {
+                        resolvedMovieId = match.id
+                    }
+                }
+            }
+
+            isResolving = false
+        }
+    }
+}
+
+struct AddonCustomMetaDetailView: View {
+    let item: StremioMetaPreview
+
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+    @Query private var settingsList: [AppSettings]
+
+    @State private var meta: StremioMeta?
+    @State private var metaSourceName: String?
+    @State private var availableStreams: [StremioStream] = []
+    @State private var selectedStream: StremioStream?
+    @State private var isLoadingStreams = false
+    @State private var isLoadingMoreStreams = false
+    @State private var showStreamPicker = false
+    @State private var showPlayer = false
+    @State private var streamError: String?
+    @State private var playerViewModel = PlayerViewModel()
+    @FocusState private var playFocused: Bool
+
+    private var displayTitle: String {
+        meta?.name ?? item.displayName
+    }
+
+    private var effectiveBackdrop: String? {
+        meta?.background ?? item.background ?? meta?.poster ?? item.poster
+    }
+
+    private var effectiveOverview: String {
+        meta?.description ?? item.description ?? ""
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            Color.black.ignoresSafeArea()
+
+            if let backdropStr = effectiveBackdrop,
+               let backdropURL = URL(string: backdropStr) {
+                AuraCachedImage(url: backdropURL, targetSize: CGSize(width: 1920, height: 1080)) { image in
+                    image
+                        .resizable()
+                        .scaledToFill()
+                        .ignoresSafeArea()
+                } placeholder: {
+                    AppPalette.charcoalDeep.ignoresSafeArea()
+                }
+                .overlay(
+                    LinearGradient(
+                        colors: [Color.black.opacity(0.92), Color.black.opacity(0.55), Color.black.opacity(0.25)],
+                        startPoint: .bottomLeading,
+                        endPoint: .topTrailing
+                    )
+                    .ignoresSafeArea()
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 22) {
+                Spacer()
+
+                Text(displayTitle)
+                    .font(.system(size: 56, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+
+                let metadataParts = [
+                    meta?.releaseInfo ?? item.releaseInfo ?? item.year,
+                    meta?.runtime,
+                    (meta?.genres ?? item.genres)?.prefix(3).joined(separator: ", "),
+                    metaSourceName
+                ].compactMap { $0?.isEmpty == false ? $0 : nil }
+
+                if !metadataParts.isEmpty {
+                    Text(metadataParts.joined(separator: " · "))
+                        .font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(AppPalette.textSecondary)
+                }
+
+                if !effectiveOverview.isEmpty {
+                    Text(effectiveOverview)
+                        .font(.system(size: 24))
+                        .foregroundStyle(.white.opacity(0.86))
+                        .lineLimit(4)
+                        .frame(maxWidth: 860, alignment: .leading)
+                }
+
+                HStack(spacing: 18) {
+                    Button {
+                        fetchStreams(forcePicker: false)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "play.fill")
+                            Text(isLoadingStreams ? "Loading Streams..." : "Play")
+                        }
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundStyle(playFocused ? AppPalette.focusedInk : .white)
+                        .padding(.horizontal, 36)
+                        .frame(height: 70)
+                        .background(playFocused ? AppPalette.focusedFill : AppPalette.charcoalElevated, in: Capsule())
+                    }
+                    .buttonStyle(AuraButtonStyle())
+                    .focusEffectDisabled()
+                    .focused($playFocused)
+
+                    Button {
+                        fetchStreams(forcePicker: true)
+                    } label: {
+                        Text("Streams")
+                            .font(.system(size: 24, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 30)
+                            .frame(height: 70)
+                            .background(AppPalette.charcoal, in: Capsule())
+                    }
+                    .buttonStyle(AuraButtonStyle())
+                    .focusEffectDisabled()
+                }
+            }
+            .padding(.horizontal, 80)
+            .padding(.bottom, 84)
+        }
+        .onExitCommand {
+            if !showPlayer && !showStreamPicker {
+                dismiss()
+            }
+        }
+        .task {
+            playFocused = true
+            let type = item.type ?? item.normalizedMediaType
+            if let fetched = await AIOStreamsService.shared.fetchMetaFromEnabledAddons(type: type, stremioId: item.id) {
+                self.meta = fetched.meta
+                self.metaSourceName = fetched.addonName
+            }
+        }
+        .sheet(isPresented: $showStreamPicker) {
+            StreamPickerSheet(
+                title: displayTitle,
+                streams: availableStreams,
+                selectedStream: selectedStream,
+                preferredQuality: settingsList.first?.preferredQuality ?? "4K",
+                isLoadingMore: isLoadingMoreStreams,
+                onSelect: { stream in
+                    isLoadingMoreStreams = false
+                    selectedStream = stream
+                    if let urlString = stream.url, let url = URL(string: urlString) {
+                        launchPlayer(url: url, stream: stream)
+                    }
+                },
+                onDismiss: {
+                    isLoadingStreams = false
+                    isLoadingMoreStreams = false
+                    showStreamPicker = false
+                }
+            )
+        }
+        .fullScreenCover(isPresented: $showPlayer) {
+            PlayerView(viewModel: playerViewModel)
+        }
+        .alert("Streams", isPresented: Binding(get: { streamError != nil }, set: { if !$0 { streamError = nil } })) {
+            Button("OK", role: .cancel) { streamError = nil }
+        } message: {
+            Text(streamError ?? "")
+        }
+    }
+
+    private func fetchStreams(forcePicker: Bool) {
+        let stremioType = item.type ?? item.normalizedMediaType
+        Task {
+            isLoadingStreams = true
+            isLoadingMoreStreams = true
+            streamError = nil
+            do {
+                let streams = try await AIOStreamsService.shared.fetchStreamsProgressive(
+                    type: stremioType,
+                    stremioId: item.id
+                ) { partial, stillLoading in
+                    availableStreams = partial
+                    isLoadingMoreStreams = stillLoading
+                }
+                isLoadingStreams = false
+                isLoadingMoreStreams = false
+                availableStreams = streams
+                if streams.isEmpty {
+                    streamError = "No streams found for \(displayTitle)."
+                } else if !forcePicker,
+                          streams.count == 1,
+                          let chosen = streams.first,
+                          let urlString = chosen.url,
+                          let url = URL(string: urlString) {
+                    selectedStream = chosen
+                    launchPlayer(url: url, stream: chosen)
+                } else {
+                    selectedStream = streams.first
+                    showStreamPicker = true
+                }
+            } catch {
+                isLoadingStreams = false
+                isLoadingMoreStreams = false
+                streamError = error.localizedDescription
+            }
+        }
+    }
+
+    private func launchPlayer(url: URL, stream: StremioStream) {
+        let playerVM = PlayerViewModel()
+        playerVM.loadSubtitleSettingsFromPreferences(context: modelContext)
+        playerVM.configure(
+            url: url,
+            title: displayTitle,
+            overview: effectiveOverview,
+            backdropPath: effectiveBackdrop,
+            posterPath: meta?.poster ?? item.poster,
+            tmdbId: abs(item.id.hashValue),
+            mediaType: item.normalizedMediaType,
+            imdbId: item.id,
+            availableStreams: availableStreams,
+            selectedStream: stream
+        )
+        playerViewModel = playerVM
+        showStreamPicker = false
+        showPlayer = true
     }
 }

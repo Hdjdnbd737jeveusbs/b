@@ -8,6 +8,7 @@ enum SubtitleSource: String, Codable, CaseIterable {
     case subdl = "SubDL"
     case openSubtitles = "OpenSubtitles"
     case wyzie = "Wyzie"
+    case addon = "Addon"
 
     var badgeName: String {
         switch self {
@@ -15,6 +16,7 @@ enum SubtitleSource: String, Codable, CaseIterable {
         case .subdl: return "SubDL"
         case .openSubtitles: return "OpenSub"
         case .wyzie: return "Wyzie"
+        case .addon: return "Addon"
         }
     }
 }

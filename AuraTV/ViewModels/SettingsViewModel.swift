@@ -29,6 +29,7 @@ final class SettingsViewModel {
     var aioStreamsUrl: String = ""
     var aioStreamsAdditionalUrls: String = ""
     var quickManifestInput: String = ""
+    var libraryAddonURLInput: String = ""
     var mdblistApiKey: String = ""
     var preferredQuality: String = "4K"
     var preferredLanguage: String = "en"
@@ -101,11 +102,18 @@ final class SettingsViewModel {
     var ambientBannerBackdropPath: String?
 
     var isSaving: Bool = false
+    var isAddingJSONAddon: Bool = false
+    var jsonAddonStatusMessage: String?
+    var jsonAddonErrorMessage: String?
     var exportData: Data?
     var statusMessage: String?
     var error: String?
     var connectionTestStatus: String?
     var isTestingConnection: Bool = false
+
+    var installedAddons: [InstalledJSONAddon] {
+        AIOStreamsService.shared.installedAddons
+    }
 
     // MARK: - Static Option Lists
 
@@ -192,8 +200,12 @@ final class SettingsViewModel {
             let results = try context.fetch(descriptor)
             if let settings = results.first {
                 tmdbApiKey = settings.tmdbApiKey
-                aioStreamsUrl = settings.aioStreamsUrl
-                aioStreamsAdditionalUrls = settings.aioStreamsAdditionalUrls
+                AIOStreamsService.shared.migrateLegacyManifestsIfNeeded(
+                    primary: settings.aioStreamsUrl,
+                    additional: settings.aioStreamsAdditionalUrls
+                )
+                aioStreamsUrl = AIOStreamsService.shared.manifestURL
+                aioStreamsAdditionalUrls = AIOStreamsService.shared.additionalManifestURLs
                 mdblistApiKey = settings.mdblistApiKey
                 preferredQuality = settings.preferredQuality
                 preferredLanguage = settings.preferredLanguage
@@ -301,9 +313,12 @@ final class SettingsViewModel {
                 context.insert(settings)
             }
 
+            let enabledUrls = AIOStreamsService.shared.enabledAddons.map(\.url)
+            aioStreamsUrl = enabledUrls.first ?? ""
+            aioStreamsAdditionalUrls = enabledUrls.dropFirst().joined(separator: "\n")
             settings.tmdbApiKey = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            settings.aioStreamsUrl = aioStreamsUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-            settings.aioStreamsAdditionalUrls = Self.splitManifestEntries(aioStreamsAdditionalUrls).joined(separator: "\n")
+            settings.aioStreamsUrl = aioStreamsUrl
+            settings.aioStreamsAdditionalUrls = aioStreamsAdditionalUrls
             settings.mdblistApiKey = mdblistApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             settings.preferredQuality = preferredQuality
             settings.preferredLanguage = preferredLanguage
@@ -370,8 +385,8 @@ final class SettingsViewModel {
             try context.save()
 
             TMDBService.shared.apiKey = settings.tmdbApiKey
-            AIOStreamsService.shared.manifestURL = aioStreamsUrl
-            AIOStreamsService.shared.additionalManifestURLs = aioStreamsAdditionalUrls
+            AIOStreamsService.shared.manifestURL = settings.aioStreamsUrl
+            AIOStreamsService.shared.additionalManifestURLs = settings.aioStreamsAdditionalUrls
             MDBListService.shared.apiKey = mdblistApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             SubtitleService.shared.subdlApiKey = subdlApiKey
             SubtitleService.shared.openSubtitlesApiKey = openSubtitlesApiKey
@@ -434,55 +449,6 @@ final class SettingsViewModel {
     }
 
     @MainActor
-    func importWatchHistory(data: Data, context: ModelContext) {
-        error = nil
-
-        do {
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-
-            let importedItems = try decoder.decode([WatchHistoryExport].self, from: data)
-            for imported in importedItems {
-                let tmdbId = imported.tmdbId
-                let mediaType = imported.mediaType
-                let descriptor = FetchDescriptor<WatchHistory>(
-                    predicate: #Predicate<WatchHistory> { item in
-                        item.tmdbId == tmdbId && item.mediaType == mediaType
-                    }
-                )
-                let existing = try context.fetch(descriptor)
-                let history: WatchHistory
-                if let found = existing.first {
-                    guard imported.lastWatched > found.lastWatched else { continue }
-                    history = found
-                } else {
-                    history = WatchHistory()
-                    context.insert(history)
-                }
-
-                history.tmdbId = imported.tmdbId
-                history.mediaType = imported.mediaType
-                history.title = imported.title
-                history.posterPath = imported.posterPath
-                history.backdropPath = imported.backdropPath
-                history.currentTime = imported.currentTime
-                history.totalDuration = imported.totalDuration
-                history.seasonNumber = imported.seasonNumber
-                history.episodeNumber = imported.episodeNumber
-                history.episodeTitle = imported.episodeTitle
-                history.episodeStillPath = imported.episodeStillPath
-                history.lastWatched = imported.lastWatched
-                history.isCompleted = imported.isCompleted
-            }
-
-            try context.save()
-            statusMessage = "Imported \(importedItems.count) items from backup."
-        } catch {
-            self.error = "Failed to import watch history: \(error.localizedDescription)"
-        }
-    }
-
-    @MainActor
     func clearWatchHistory(context: ModelContext) {
         let descriptor = FetchDescriptor<WatchHistory>()
         do {
@@ -522,13 +488,7 @@ final class SettingsViewModel {
     }
 
     var configuredManifestURLs: [String] {
-        Self.splitManifestEntries("\(aioStreamsUrl)\n\(aioStreamsAdditionalUrls)")
-    }
-
-    private static func cleanedManifestEntry(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
-        return AIOStreamsService.normalizedManifestURL(from: trimmed)
+        installedAddons.map(\.url)
     }
 
     private static func splitManifestEntries(_ raw: String) -> [String] {
@@ -546,88 +506,101 @@ final class SettingsViewModel {
     }
 
     @MainActor
-    func addAndValidateManifestURL(_ rawInput: String, context: ModelContext) async {
-        let candidates = Self.splitManifestEntries(rawInput)
-        guard !candidates.isEmpty else {
-            connectionTestStatus = "Paste a Stremio, AIOStreams, or Nuvio manifest.json URL first."
+    func addStrictJSONAddon(_ rawInput: String, context: ModelContext) async {
+        jsonAddonStatusMessage = nil
+        jsonAddonErrorMessage = nil
+
+        guard AIOStreamsService.validatedStrictJSONURL(from: rawInput) != nil else {
+            jsonAddonErrorMessage = AIOStreamsService.invalidJSONURLErrorMessage
             return
         }
 
-        isTestingConnection = true
-        connectionTestStatus = nil
-        defer { isTestingConnection = false }
+        isAddingJSONAddon = true
+        defer { isAddingJSONAddon = false }
 
-        var validatedNames: [String] = []
-        var merged = configuredManifestURLs
-
-        for rawCandidate in candidates {
-            do {
-                let (normalized, manifest) = try await AIOStreamsService.shared.validateManifest(at: rawCandidate)
-                if !merged.contains(normalized) {
-                    merged.append(normalized)
-                }
-                let addonTitle = manifest.name ?? URL(string: normalized)?.host ?? "Addon"
-                let addonVer = manifest.version.map { " v\($0)" } ?? ""
-                validatedNames.append("\(addonTitle)\(addonVer)")
-            } catch {
-                connectionTestStatus = "Validation failed: \(error.localizedDescription)"
-                return
+        do {
+            let installed = try await AIOStreamsService.shared.installJSONAddon(from: rawInput)
+            libraryAddonURLInput = ""
+            saveSettings(context: context)
+            let capsSummary = installed.capabilities.map(\.rawValue).joined(separator: ", ")
+            if capsSummary.isEmpty {
+                jsonAddonStatusMessage = "Added \"\(installed.name)\""
+            } else {
+                jsonAddonStatusMessage = "Added \"\(installed.name)\" (\(capsSummary))"
             }
+            statusMessage = jsonAddonStatusMessage
+        } catch {
+            jsonAddonErrorMessage = error.localizedDescription
         }
+    }
 
-        aioStreamsUrl = merged.first ?? ""
-        aioStreamsAdditionalUrls = merged.dropFirst().joined(separator: "\n")
-        quickManifestInput = ""
+    @MainActor
+    func toggleJSONAddon(_ addon: InstalledJSONAddon, context: ModelContext) {
+        AIOStreamsService.shared.setAddonEnabled(addon.url, isEnabled: !addon.isEnabled)
         saveSettings(context: context)
+        let stateLabel = !addon.isEnabled ? "Enabled" : "Disabled"
+        jsonAddonStatusMessage = "\(stateLabel) \"\(addon.name)\""
+        jsonAddonErrorMessage = nil
+    }
 
-        let summary = validatedNames.joined(separator: ", ")
-        connectionTestStatus = "Connected & Saved: \(summary) (\(merged.count) active)"
-        statusMessage = "Saved \(summary)."
+    @MainActor
+    func removeJSONAddon(_ addon: InstalledJSONAddon, context: ModelContext) {
+        AIOStreamsService.shared.removeInstalledAddon(addon.url)
+        saveSettings(context: context)
+        jsonAddonStatusMessage = "Removed \"\(addon.name)\""
+        jsonAddonErrorMessage = nil
+    }
+
+    @MainActor
+    func addAndValidateManifestURL(_ rawInput: String, context: ModelContext) async {
+        await addStrictJSONAddon(rawInput, context: context)
+        connectionTestStatus = jsonAddonErrorMessage ?? jsonAddonStatusMessage
     }
 
     @MainActor
     func removeManifestURL(_ targetURL: String, context: ModelContext) {
-        let remaining = configuredManifestURLs.filter { $0 != targetURL }
-        aioStreamsUrl = remaining.first ?? ""
-        aioStreamsAdditionalUrls = remaining.dropFirst().joined(separator: "\n")
+        AIOStreamsService.shared.removeInstalledAddon(targetURL)
         saveSettings(context: context)
-        connectionTestStatus = remaining.isEmpty
-            ? "Removed manifest URL."
-            : "Removed manifest. \(remaining.count) addon(s) remaining."
-    }
-
-    @MainActor
-    func makePrimaryManifestURL(_ targetURL: String, context: ModelContext) {
-        let others = configuredManifestURLs.filter { $0 != targetURL }
-        aioStreamsUrl = targetURL
-        aioStreamsAdditionalUrls = others.joined(separator: "\n")
-        saveSettings(context: context)
-        connectionTestStatus = "Set primary manifest: \(targetURL)"
+        let remaining = installedAddons.count
+        connectionTestStatus = remaining == 0
+            ? "Removed addon URL."
+            : "Removed addon. \(remaining) addon(s) remaining."
     }
 
     @MainActor
     func testAIOStreamsConnection() async {
         isTestingConnection = true
         connectionTestStatus = nil
-        AIOStreamsService.shared.manifestURL = aioStreamsUrl
-        AIOStreamsService.shared.additionalManifestURLs = aioStreamsAdditionalUrls
-
-        let urls = AIOStreamsService.shared.allManifestURLs
-        guard let primary = urls.first else {
-            connectionTestStatus = AIOStreamsError.missingManifestURL.localizedDescription
+        let targets = installedAddons.filter(\.isEnabled)
+        guard !targets.isEmpty else {
+            connectionTestStatus = "No enabled JSON addons configured."
             isTestingConnection = false
             return
         }
 
-        do {
-            let (_, manifest) = try await AIOStreamsService.shared.validateManifest(at: primary)
-            let addonName = manifest.name ?? "AIOStreams"
-            let addonVersion = manifest.version ?? "1.0"
-            let extraCount = max(urls.count - 1, 0)
-            let extraSuffix = extraCount > 0 ? " + \(extraCount) extra addon(s)" : ""
-            connectionTestStatus = "Connected to \(addonName) (v\(addonVersion))\(extraSuffix)"
-        } catch {
-            connectionTestStatus = error.localizedDescription
+        var passedNames: [String] = []
+        var firstError: String?
+
+        for addon in targets {
+            do {
+                let refreshed = try await AIOStreamsService.shared.installJSONAddon(
+                    from: addon.url,
+                    preserveExistingOrderAndEnablement: true
+                )
+                passedNames.append(refreshed.name)
+            } catch {
+                if firstError == nil {
+                    firstError = "\(addon.name): \(error.localizedDescription)"
+                }
+            }
+        }
+
+        if let firstError, passedNames.isEmpty {
+            connectionTestStatus = firstError
+        } else if let firstError {
+            connectionTestStatus = "Verified \(passedNames.joined(separator: ", ")) · Failed: \(firstError)"
+        } else {
+            connectionTestStatus = "Connected to \(passedNames.count) JSON addon(s): \(passedNames.joined(separator: ", "))"
         }
 
         isTestingConnection = false

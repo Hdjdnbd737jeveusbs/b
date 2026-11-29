@@ -60,6 +60,10 @@ struct AuraTVApp: App {
                 }
                 AIOStreamsService.shared.manifestURL = settings.aioStreamsUrl
                 AIOStreamsService.shared.additionalManifestURLs = settings.aioStreamsAdditionalUrls
+                AIOStreamsService.shared.migrateLegacyManifestsIfNeeded(
+                    primary: settings.aioStreamsUrl,
+                    additional: settings.aioStreamsAdditionalUrls
+                )
                 MDBListService.shared.apiKey = settings.mdblistApiKey
                 SubtitleService.shared.subdlApiKey = settings.subdlApiKey
                 SubtitleService.shared.openSubtitlesApiKey = settings.openSubtitlesApiKey
