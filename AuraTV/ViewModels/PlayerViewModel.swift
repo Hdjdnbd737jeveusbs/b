@@ -33,6 +33,7 @@ struct MediaTrack: Identifiable, Hashable {
     let name: String
     let language: String?
     let isDefault: Bool
+    var codec: String? = nil
 
     var displayName: String {
         if let lang = language, !lang.isEmpty {
@@ -591,6 +592,9 @@ final class PlayerViewModel {
         self.externalASSContent = nil
         self.isActiveEmbeddedASS = false
         self.embeddedPlainCuesForSync = []
+        self.referenceEmbeddedCues = []
+        self.syncStatusMessage = nil
+        self.subtitleSyncSettings.manualOffset = 0.0
         self.translatedCueTexts = [:]
         self.inFlightTranslationIds = []
         self.translationTask?.cancel()
@@ -817,6 +821,9 @@ final class PlayerViewModel {
         externalASSContent = nil
         isActiveEmbeddedASS = false
         embeddedPlainCuesForSync = []
+        referenceEmbeddedCues = []
+        syncStatusMessage = nil
+        subtitleSyncSettings.manualOffset = 0.0
         translatedCueTexts = [:]
         inFlightTranslationIds = []
         translationTask?.cancel()
@@ -928,7 +935,8 @@ final class PlayerViewModel {
     }
 
     func selectSubtitleTrack(_ trackId: Int) {
-        if selectedSubtitleTrackId != trackId {
+        let didChangeTrack = selectedSubtitleTrackId != trackId
+        if didChangeTrack {
             selectedSubtitleTrackId = trackId
         }
         translatedCueTexts = [:]
@@ -943,8 +951,23 @@ final class PlayerViewModel {
             if isActiveEmbeddedASS { isActiveEmbeddedASS = false }
             embeddedPlainCuesForSync = []
             activeEmbeddedTrackLanguageCode = nil
-            if selectedExternalSubtitle == nil && !isPreviewMode {
-                subtitleState.updateCue(nil)
+            if selectedExternalSubtitle == nil {
+                subtitleSyncSettings.manualOffset = 0.0
+                syncStatusMessage = nil
+                if !isPreviewMode {
+                    subtitleState.updateCue(nil)
+                }
+            }
+        } else if selectedExternalSubtitle == nil && didChangeTrack {
+            let savedOffset = currentSyncSubtitleKey.flatMap {
+                SubtitleSyncOffsetStore.load(fileKey: currentSyncFileKey, subtitleKey: $0)
+            }
+            if let savedOffset {
+                subtitleSyncSettings.manualOffset = savedOffset
+                syncStatusMessage = "Saved offset (\(SubtitleSyncEngine.formatOffset(savedOffset)))"
+            } else {
+                subtitleSyncSettings.manualOffset = 0.0
+                syncStatusMessage = nil
             }
         }
     }
@@ -1367,6 +1390,8 @@ final class PlayerViewModel {
         guard let track else {
             activeCues = []
             lastSubtitleEvalTime = -1
+            subtitleSyncSettings.manualOffset = 0.0
+            syncStatusMessage = nil
             if !isPreviewMode && activeEmbeddedTextCue == nil {
                 subtitleState.updateCue(nil)
             }
@@ -1387,14 +1412,26 @@ final class PlayerViewModel {
             self.activeCues = loaded.cues
             self.externalASSContent = loaded.rawASSContent
 
-            if loaded.rawASSContent != nil {
-                self.subtitleState.updateCue(nil)
-                self.syncStatusMessage = "\(loaded.cues.count) ASS cues loaded (\(track.source.badgeName))"
+            let savedOffset = currentSyncSubtitleKey.flatMap {
+                SubtitleSyncOffsetStore.load(fileKey: currentSyncFileKey, subtitleKey: $0)
+            }
+            if let savedOffset {
+                self.subtitleSyncSettings.manualOffset = savedOffset
             } else {
-                self.syncStatusMessage = "\(loaded.cues.count) cues loaded (\(track.source.badgeName))"
+                self.subtitleSyncSettings.manualOffset = 0.0
             }
 
-            if subtitleSyncSettings.autoSyncEnabled {
+            let cueSummary = loaded.rawASSContent != nil
+                ? "\(loaded.cues.count) ASS cues loaded (\(track.source.badgeName))"
+                : "\(loaded.cues.count) cues loaded (\(track.source.badgeName))"
+
+            if let savedOffset, abs(savedOffset) >= 0.005 {
+                self.syncStatusMessage = "\(cueSummary) · Saved \(SubtitleSyncEngine.formatOffset(savedOffset))"
+            } else {
+                self.syncStatusMessage = cueSummary
+            }
+
+            if subtitleSyncSettings.autoSyncEnabled && savedOffset == nil {
                 await performSyncNow()
             }
 
@@ -1510,43 +1547,163 @@ final class PlayerViewModel {
         }
     }
 
+    private var currentSyncFileKey: String {
+        let mediaBase: String = {
+            let idPart = !imdbId.isEmpty ? imdbId : (tmdbId > 0 ? "tmdb_\(tmdbId)" : "media_\(title.lowercased())")
+            if mediaType == "series", let s = seasonNumber, let e = episodeNumber {
+                return "\(idPart):S\(s)E\(e)"
+            }
+            return idPart
+        }()
+        let rawFile = selectedStream?.infoHash
+            ?? selectedStream?.title
+            ?? selectedStream?.name
+            ?? streamURL?.lastPathComponent
+            ?? ""
+        let cleanFile = rawFile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return cleanFile.isEmpty ? mediaBase : "\(mediaBase)|\(cleanFile)"
+    }
+
+    private var currentSyncSubtitleKey: String? {
+        if let ext = selectedExternalSubtitle {
+            return "ext|\(ext.syncPersistenceKey)"
+        }
+        if selectedSubtitleTrackId >= 0 {
+            let track = availableSubtitleTracks.first(where: { $0.id == selectedSubtitleTrackId })
+            let trackName = track?.name.lowercased() ?? "track"
+            let lang = track?.language?.lowercased() ?? ""
+            return "emb|\(selectedSubtitleTrackId)|\(lang)|\(trackName)"
+        }
+        return nil
+    }
+
     @MainActor
     func performSyncNow() async {
+        guard !isSyncingSubtitles else { return }
         isSyncingSubtitles = true
         syncStatusMessage = "Analyzing timing offset..."
         defer { isSyncingSubtitles = false }
 
-        guard !activeCues.isEmpty else {
-            syncStatusMessage = isPreviewMode
-                ? "Aligned preview offset (\(SubtitleSyncEngine.formatOffset(subtitleSyncSettings.manualOffset)))"
-                : "Select an external subtitle track first."
+        if isPreviewMode {
+            syncStatusMessage = "Synced (\(SubtitleSyncEngine.formatOffset(subtitleSyncSettings.manualOffset)))"
             return
         }
 
-        if referenceEmbeddedCues.isEmpty {
-            if let englishTrack = externalSubtitleTracks.first(where: { $0.languageCode == "en" && $0.id != selectedExternalSubtitle?.id }) {
-                if let refCues = try? await SubtitleService.shared.loadAndParseCues(for: englishTrack) {
-                    self.referenceEmbeddedCues = refCues
+        let targetCues: [AuraSubtitleCue]
+        let targetExternalId = selectedExternalSubtitle?.id
+        let targetEmbeddedId = selectedExternalSubtitle == nil ? selectedSubtitleTrackId : -1
+
+        if !activeCues.isEmpty {
+            targetCues = activeCues
+        } else if selectedExternalSubtitle == nil && selectedSubtitleTrackId >= 0 {
+            let activeEmbedded = availableSubtitleTracks.first(where: { $0.id == selectedSubtitleTrackId })
+            if SubtitleLanguageMatcher.isBitmapCodec(activeEmbedded?.codec) {
+                syncStatusMessage = "Bitmap subtitles (PGS/VobSub) cannot be auto-aligned."
+                return
+            }
+            guard embeddedPlainCuesForSync.count >= 6 else {
+                syncStatusMessage = "Waiting for embedded dialogue cues to buffer..."
+                return
+            }
+            targetCues = embeddedPlainCuesForSync
+        } else {
+            syncStatusMessage = "Select a subtitle track first."
+            return
+        }
+
+        var referenceCues: [AuraSubtitleCue] = []
+
+        // Step 1: Check if an embedded text-based English subtitle track exposes readable cue timestamps in memory.
+        // Skip PGS/VobSub bitmap tracks and tracks whose cues have not been extracted from the stream.
+        let hasReadableEmbeddedEnglish = availableSubtitleTracks.contains { track in
+            track.id != targetEmbeddedId
+                && !SubtitleLanguageMatcher.isBitmapCodec(track.codec)
+                && SubtitleLanguageMatcher.isEnglish(code: track.language, name: track.name)
+        }
+        if hasReadableEmbeddedEnglish && referenceEmbeddedCues.count >= 12 {
+            referenceCues = referenceEmbeddedCues
+        }
+
+        // Step 2: Otherwise fetch best external English text (.srt / .vtt) reference in background off MainActor.
+        if referenceCues.count < 12 {
+            syncStatusMessage = "Fetching English reference..."
+
+            if imdbId.isEmpty && tmdbId > 0 {
+                let resolvedId = await Task.detached(priority: .userInitiated) { [mediaType = self.mediaType, tmdbId = self.tmdbId] () -> String? in
+                    if mediaType == "series" {
+                        return (try? await TMDBService.shared.fetchSeriesExternalIds(id: tmdbId))?.imdbId
+                    } else {
+                        return (try? await TMDBService.shared.fetchMovieExternalIds(id: tmdbId))?.imdbId
+                    }
+                }.value
+                if let resolvedId, !resolvedId.isEmpty {
+                    imdbId = resolvedId
+                }
+            }
+
+            let queryId = !imdbId.isEmpty ? imdbId : (tmdbId > 0 ? "tmdb:\(tmdbId)" : "")
+            var candidates: [SubtitleTrackItem] = externalSubtitleTracks.filter { track in
+                track.id != targetExternalId
+                    && SubtitleLanguageMatcher.isEnglish(code: track.languageCode, name: track.language)
+                    && !SubtitleLanguageMatcher.isBitmapExternalURL(track.downloadURL)
+            }
+
+            if !queryId.isEmpty {
+                let fetchedEnglish = await SubtitleService.shared.fetchEnglishReferenceTracks(
+                    imdbId: queryId,
+                    season: seasonNumber,
+                    episode: episodeNumber
+                )
+                var seenKeys = Set(candidates.map(\.syncPersistenceKey))
+                for track in fetchedEnglish where track.id != targetExternalId {
+                    if seenKeys.insert(track.syncPersistenceKey).inserted {
+                        candidates.append(track)
+                    }
+                }
+            }
+
+            candidates.sort {
+                SubtitleLanguageMatcher.textSubtitlePriorityScore(url: $0.downloadURL, hearingImpaired: $0.hearingImpaired, source: $0.source)
+                > SubtitleLanguageMatcher.textSubtitlePriorityScore(url: $1.downloadURL, hearingImpaired: $1.hearingImpaired, source: $1.source)
+            }
+
+            for candidate in candidates.prefix(5) {
+                if let cues = try? await SubtitleService.shared.loadAndParseCues(for: candidate),
+                   cues.count >= 10 {
+                    referenceCues = cues
+                    break
                 }
             }
         }
 
-        guard !referenceEmbeddedCues.isEmpty else {
-            syncStatusMessage = "No English reference track found for auto-alignment."
+        guard referenceCues.count >= 6 else {
+            syncStatusMessage = (imdbId.isEmpty && tmdbId == 0)
+                ? "No IMDb ID available to fetch an English reference."
+                : "No English reference track found (check SubDL, OpenSubtitles, or addons)."
             return
         }
 
-        if let offset = SubtitleSyncEngine.calculateAutoSyncOffset(
-            targetCues: activeCues,
-            referenceCues: referenceEmbeddedCues
-        ) {
-            subtitleSyncSettings.manualOffset = offset
-            syncStatusMessage = "Auto-aligned by \(SubtitleSyncEngine.formatOffset(offset))"
-            saveSubtitlePreferences()
-            refreshActiveSubtitleAtCurrentTime()
-        } else {
-            syncStatusMessage = "Could not correlate timestamps automatically."
+        // Step 3: Language-independent timing cadence correlation off MainActor.
+        syncStatusMessage = "Aligning timing..."
+        let playbackAnchor = self.currentTime
+        let result = await Task.detached(priority: .userInitiated) {
+            SubtitleSyncEngine.calculateAlignmentResult(
+                targetCues: targetCues,
+                referenceCues: referenceCues,
+                anchorPlaybackTime: playbackAnchor
+            )
+        }.value
+
+        guard let result else {
+            syncStatusMessage = "Could not correlate dialogue timing automatically."
+            return
         }
+
+        subtitleSyncSettings.manualOffset = result.offset
+        let formatted = SubtitleSyncEngine.formatOffset(result.offset)
+        syncStatusMessage = "Synced (\(formatted))"
+        saveSubtitlePreferences()
+        refreshActiveSubtitleAtCurrentTime()
     }
 
     func loadSubtitleSettingsFromPreferences(context: ModelContext) {
@@ -1625,7 +1782,31 @@ final class PlayerViewModel {
     }
 
     @MainActor
+    func syncEngineSelectedEmbeddedTrack(_ resolvedId: Int) {
+        if selectedSubtitleTrackId != resolvedId {
+            selectedSubtitleTrackId = resolvedId
+        }
+        guard selectedExternalSubtitle == nil else { return }
+        if resolvedId < 0 {
+            subtitleSyncSettings.manualOffset = 0.0
+            syncStatusMessage = nil
+        } else if let subKey = currentSyncSubtitleKey,
+                  let savedOffset = SubtitleSyncOffsetStore.load(fileKey: currentSyncFileKey, subtitleKey: subKey) {
+            subtitleSyncSettings.manualOffset = savedOffset
+            syncStatusMessage = "Saved offset (\(SubtitleSyncEngine.formatOffset(savedOffset)))"
+        }
+    }
+
+    @MainActor
     func saveSubtitlePreferences() {
+        if !isPreviewMode, let subKey = currentSyncSubtitleKey {
+            SubtitleSyncOffsetStore.save(
+                offset: subtitleSyncSettings.manualOffset,
+                fileKey: currentSyncFileKey,
+                subtitleKey: subKey
+            )
+        }
+
         guard let context = saveContext else { return }
         let descriptor = FetchDescriptor<AppSettings>()
         let settings: AppSettings

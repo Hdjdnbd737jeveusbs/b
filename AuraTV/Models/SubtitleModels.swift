@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - Subtitle Source
 
-enum SubtitleSource: String, Codable, CaseIterable {
+enum SubtitleSource: String, Codable, CaseIterable, Sendable {
     case embedded = "Embedded"
     case subdl = "SubDL"
     case openSubtitles = "OpenSubtitles"
@@ -23,7 +23,7 @@ enum SubtitleSource: String, Codable, CaseIterable {
 
 // MARK: - Subtitle Track Item
 
-struct SubtitleTrackItem: Identifiable, Hashable {
+struct SubtitleTrackItem: Identifiable, Hashable, Sendable {
     let id: String
     let name: String
     let language: String
@@ -73,11 +73,29 @@ struct SubtitleTrackItem: Identifiable, Hashable {
         parts.append("[\(source.badgeName)]")
         return parts.joined(separator: " · ")
     }
+
+    /// Deterministic identifier across app restarts (independent of random UUIDs or Swift Hasher seeds).
+    var syncPersistenceKey: String {
+        if let fileId = openSubtitlesFileId {
+            return "opensub_\(fileId)"
+        }
+        if let url = downloadURL {
+            let path = url.path.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !path.isEmpty && path != "/" {
+                return "\(source.rawValue)|\(languageCode.lowercased())|\(path.lowercased())"
+            }
+            return "\(source.rawValue)|\(languageCode.lowercased())|\(url.absoluteString.lowercased())"
+        }
+        let descriptor = (releaseInfo?.isEmpty == false ? releaseInfo! : name)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return "\(source.rawValue)|\(languageCode.lowercased())|\(descriptor)"
+    }
 }
 
 // MARK: - Subtitle Cue
 
-struct AuraSubtitleCue: Identifiable, Hashable {
+struct AuraSubtitleCue: Identifiable, Hashable, Sendable {
     let id: Int
     let startTime: TimeInterval
     let endTime: TimeInterval
@@ -299,6 +317,51 @@ enum SubtitleLanguageMatcher {
     static func isArabic(code: String?, name: String? = nil) -> Bool {
         matches(code: code, name: name, preferred: "ar")
     }
+
+    static func isEnglish(code: String?, name: String? = nil) -> Bool {
+        matches(code: code, name: name, preferred: "en")
+    }
+
+    static func isBitmapCodec(_ codec: String?) -> Bool {
+        guard let raw = codec?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return false
+        }
+        return raw.contains("pgs")
+            || raw.contains("hdmv")
+            || raw.contains("dvd")
+            || raw.contains("vob")
+            || raw.contains("dvb")
+            || raw.contains("xsub")
+            || raw.contains("bitmap")
+            || raw.contains("image")
+    }
+
+    static func isBitmapExternalURL(_ url: URL?) -> Bool {
+        guard let ext = url?.pathExtension.lowercased(), !ext.isEmpty else { return false }
+        return ["sup", "idx", "pgs", "vob"].contains(ext)
+    }
+
+    static func textSubtitlePriorityScore(url: URL?, hearingImpaired: Bool, source: SubtitleSource) -> Int {
+        var score = 0
+        let ext = url?.pathExtension.lowercased() ?? ""
+        switch ext {
+        case "srt": score += 120
+        case "vtt": score += 110
+        case "ass", "ssa": score += 45
+        case "sup", "idx", "pgs": score -= 500
+        default: score += 70 // e.g. SubDL .zip or OpenSubtitles endpoint containing .srt/.vtt
+        }
+        if !hearingImpaired { score += 15 }
+        switch source {
+        case .addon: score += 10
+        case .subdl: score += 8
+        case .openSubtitles: score += 6
+        case .wyzie: score += 4
+        case .embedded: break
+        }
+        return score
+    }
 }
 
 // MARK: - Subtitle Sync Settings
@@ -310,6 +373,56 @@ struct SubtitleSyncSettings: Codable, Hashable {
     var fixReversedPunctuation: Bool = true
 
     static let defaultSettings = SubtitleSyncSettings()
+}
+
+// MARK: - Per-File + Subtitle Offset Persistence
+
+struct StoredSyncOffsetEntry: Codable, Sendable {
+    let offset: Double
+    let updatedAt: TimeInterval
+}
+
+enum SubtitleSyncOffsetStore {
+    private static let defaultsKey = "com.auratv.subtitleSyncOffsets.v1"
+    private static let maxEntries = 200
+
+    static func load(fileKey: String, subtitleKey: String) -> Double? {
+        guard !fileKey.isEmpty, !subtitleKey.isEmpty else { return nil }
+        let storage = loadAll()
+        return storage["\(fileKey)||\(subtitleKey)"]?.offset
+    }
+
+    static func save(offset: Double, fileKey: String, subtitleKey: String) {
+        guard !fileKey.isEmpty, !subtitleKey.isEmpty else { return }
+        var storage = loadAll()
+        let compositeKey = "\(fileKey)||\(subtitleKey)"
+
+        if abs(offset) < 0.005 {
+            storage.removeValue(forKey: compositeKey)
+        } else {
+            let rounded = (offset * 100.0).rounded() / 100.0
+            storage[compositeKey] = StoredSyncOffsetEntry(
+                offset: rounded,
+                updatedAt: Date().timeIntervalSince1970
+            )
+            if storage.count > maxEntries {
+                let pruned = storage.sorted { $0.value.updatedAt > $1.value.updatedAt }.prefix(maxEntries)
+                storage = Dictionary(uniqueKeysWithValues: pruned.map { ($0.key, $0.value) })
+            }
+        }
+
+        if let data = try? JSONEncoder().encode(storage) {
+            UserDefaults.standard.set(data, forKey: defaultsKey)
+        }
+    }
+
+    private static func loadAll() -> [String: StoredSyncOffsetEntry] {
+        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+              let decoded = try? JSONDecoder().decode([String: StoredSyncOffsetEntry].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
 }
 
 // MARK: - SubDL API Response Models

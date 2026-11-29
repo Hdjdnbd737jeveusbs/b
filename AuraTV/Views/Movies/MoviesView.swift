@@ -323,7 +323,7 @@ private struct MovieListRowView: View, Equatable {
                         }
                         if let vote = movie.voteAverage, vote > 0 {
                             Label(String(format: "%.1f", vote), systemImage: "star.fill")
-                                .foregroundStyle(.yellow)
+                                .foregroundStyle(Color(red: 174 / 255, green: 174 / 255, blue: 178 / 255))
                         }
                     }
                     .font(.system(size: 16, weight: .medium))

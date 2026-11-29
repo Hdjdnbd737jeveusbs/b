@@ -150,14 +150,18 @@ final class MDBListService: @unchecked Sendable {
 
     // MARK: - Local Caching
 
+    private func memoryCachedRecord(for key: String) -> CachedMDBListRecord? {
+        lock.withLock { memoryCache[key] }
+    }
+
+    private func storeMemoryCachedRecord(_ record: CachedMDBListRecord, for key: String) {
+        lock.withLock { memoryCache[key] = record }
+    }
+
     private func readCachedSummaryOffMain(for key: String) async -> MDBListRatingsSummary? {
         let now = Date()
 
-        lock.lock()
-        let inMem = memoryCache[key]
-        lock.unlock()
-
-        if let inMem, now.timeIntervalSince(inMem.timestamp) < cacheTTL {
+        if let inMem = memoryCachedRecord(for: key), now.timeIntervalSince(inMem.timestamp) < cacheTTL {
             return inMem.summary
         }
 
@@ -172,9 +176,7 @@ final class MDBListService: @unchecked Sendable {
         }.value
 
         if let disk {
-            lock.lock()
-            memoryCache[key] = disk
-            lock.unlock()
+            storeMemoryCachedRecord(disk, for: key)
             return disk.summary
         }
 
@@ -183,10 +185,7 @@ final class MDBListService: @unchecked Sendable {
 
     private func writeCachedSummary(_ summary: MDBListRatingsSummary, for key: String) {
         let record = CachedMDBListRecord(timestamp: Date(), summary: summary)
-
-        lock.lock()
-        memoryCache[key] = record
-        lock.unlock()
+        storeMemoryCachedRecord(record, for: key)
 
         let fileURL = cacheDirectory.appendingPathComponent("\(key).json")
         if let data = try? JSONEncoder().encode(record) {

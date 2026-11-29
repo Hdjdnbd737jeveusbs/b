@@ -132,10 +132,6 @@ struct SeriesDetailView: View {
 
                             technicalBadgesRow
 
-                            if let ratings = viewModel.mdblistRatings, !ratings.isEmpty {
-                                MDBListRatingsRow(ratings: ratings)
-                            }
-
                             overviewSection
 
                             currentEpisodeSubtitle
@@ -499,17 +495,33 @@ struct SeriesDetailView: View {
             BadgeView(text: "SDH", style: .outlined, fontSize: 16)
             BadgeView(text: "AR", style: .outlined, fontSize: 16)
 
-            if let vote = (viewModel.seriesDetail?.voteAverage ?? initialVoteAverage), vote > 0 {
+            if let rating = preferredSeriesRating, rating > 0 {
                 HStack(spacing: 5) {
                     Image(systemName: "star.fill")
                         .font(.system(size: 17))
-                    Text(String(format: "%.1f", vote))
+                        .foregroundStyle(Color(red: 174 / 255, green: 174 / 255, blue: 178 / 255))
+                    Text(String(format: "%.1f", rating))
                         .font(.system(size: 21, weight: .semibold))
+                        .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
                 }
-                .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
                 .padding(.leading, 4)
             }
         }
+    }
+
+    /// Series prioritize IMDb rating via MDBList (or addon IMDb fallback), falling back to TMDB only if unavailable.
+    private var preferredSeriesRating: Double? {
+        if let imdb = viewModel.mdblistRatings?.imdb, imdb > 0 {
+            return imdb
+        }
+        if let addonStr = viewModel.addonMeta?.imdbRating?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let addonImdb = Double(addonStr), addonImdb > 0 {
+            return addonImdb
+        }
+        if let vote = viewModel.seriesDetail?.voteAverage ?? initialVoteAverage, vote > 0 {
+            return vote
+        }
+        return nil
     }
 
     // MARK: - 3-Line Synopsis

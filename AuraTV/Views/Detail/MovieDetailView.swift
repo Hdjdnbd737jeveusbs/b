@@ -103,10 +103,6 @@ struct MovieDetailView: View {
 
                             technicalBadgesRow
 
-                            if let ratings = viewModel.mdblistRatings, !ratings.isEmpty {
-                                MDBListRatingsRow(ratings: ratings)
-                            }
-
                             overviewSection
 
                             actionButtons
@@ -472,17 +468,36 @@ struct MovieDetailView: View {
                     )
             }
 
-            if let vote = (viewModel.movieDetail?.voteAverage ?? initialVoteAverage), vote > 0 {
+            if let rating = preferredMovieRating, rating > 0 {
                 HStack(spacing: 5) {
                     Image(systemName: "star.fill")
                         .font(.system(size: 17))
-                    Text(String(format: "%.1f", vote))
+                        .foregroundStyle(Color(red: 174 / 255, green: 174 / 255, blue: 178 / 255))
+                    Text(String(format: "%.1f", rating))
+                        .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
                 }
                 .font(.system(size: 21, weight: .semibold))
-                .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
                 .padding(.leading, 4)
             }
         }
+    }
+
+    /// Movies prioritize Letterboxd 5-star score via MDBList, falling back cleanly if unavailable.
+    private var preferredMovieRating: Double? {
+        if let letterboxd = viewModel.mdblistRatings?.letterboxd, letterboxd > 0 {
+            return letterboxd
+        }
+        if let imdb = viewModel.mdblistRatings?.imdb, imdb > 0 {
+            return imdb
+        }
+        if let addonStr = viewModel.addonMeta?.imdbRating?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let addonImdb = Double(addonStr), addonImdb > 0 {
+            return addonImdb
+        }
+        if let vote = viewModel.movieDetail?.voteAverage ?? initialVoteAverage, vote > 0 {
+            return vote
+        }
+        return nil
     }
 
     // MARK: - 3-Line Synopsis

@@ -12,6 +12,7 @@ final class HomeViewModel {
     var spotlightLogos: [Int: String] = [:]
     var spotlightRuntimes: [Int: Int] = [:]
     var spotlightCertifications: [Int: String] = [:]
+    var spotlightRatings: [Int: Double] = [:]
     var rowLogos: [String: String] = [:]
 
     var continueWatching: [WatchHistory] = []
@@ -120,32 +121,41 @@ final class HomeViewModel {
             var logos: [Int: String] = [:]
             var runtimes: [Int: Int] = [:]
             var certs: [Int: String] = [:]
+            var ratings: [Int: Double] = [:]
 
-            await withTaskGroup(of: (Int, String?, Int?, String?).self) { group in
+            await withTaskGroup(of: (Int, String?, Int?, String?, Double?).self) { group in
                 for item in items {
                     group.addTask {
                         async let logo = tmdbService.fetchBestLogoPath(mediaType: "movie", id: item.id)
                         async let detail = try? tmdbService.fetchMovieDetails(id: item.id)
+                        async let mdblist = MDBListService.shared.fetchRatings(tmdbId: item.id, mediaType: "movie")
 
-                        let (resolvedLogo, resolvedDetail) = await (logo, detail)
+                        let (resolvedLogo, resolvedDetail, resolvedRatings) = await (logo, detail, mdblist)
                         let runtime = resolvedDetail?.runtime
                         let cert = Self.extractUSCertification(from: resolvedDetail)
-                        return (item.id, resolvedLogo, runtime, cert)
+                        let movieRating: Double? = {
+                            if let lb = resolvedRatings?.letterboxd, lb > 0 { return lb }
+                            if let imdb = resolvedRatings?.imdb, imdb > 0 { return imdb }
+                            return nil
+                        }()
+                        return (item.id, resolvedLogo, runtime, cert, movieRating)
                     }
                 }
 
-                for await (id, logo, runtime, cert) in group {
+                for await (id, logo, runtime, cert, movieRating) in group {
                     if let logo { logos[id] = logo }
                     if let runtime, runtime > 0 { runtimes[id] = runtime }
                     if let cert, !cert.isEmpty { certs[id] = cert }
+                    if let movieRating { ratings[id] = movieRating }
                 }
             }
-            return (logos, runtimes, certs)
+            return (logos, runtimes, certs, ratings)
         }.value
 
         if !batch.0.isEmpty { spotlightLogos.merge(batch.0) { _, new in new } }
         if !batch.1.isEmpty { spotlightRuntimes.merge(batch.1) { _, new in new } }
         if !batch.2.isEmpty { spotlightCertifications.merge(batch.2) { _, new in new } }
+        if !batch.3.isEmpty { spotlightRatings.merge(batch.3) { _, new in new } }
     }
 
     @MainActor

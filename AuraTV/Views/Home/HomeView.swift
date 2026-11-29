@@ -108,6 +108,7 @@ struct HomeView: View {
                                 logos: viewModel.spotlightLogos.merging(customMovieLogos) { _, custom in custom },
                                 runtimes: viewModel.spotlightRuntimes,
                                 certifications: viewModel.spotlightCertifications,
+                                ratings: viewModel.spotlightRatings,
                                 customBackdrops: customMovieBackdrops,
                                 showLogos: includeLogos,
                                 autoPlayTrailersOnFocus: autoPlayTrailersOnFocus

@@ -1,90 +1,321 @@
 import Foundation
 
-// MARK: - Subtitle Sync Engine
+// MARK: - Subtitle Sync & Alignment Engine
 
-final class SubtitleSyncEngine {
+struct SubtitleSyncEngine: Sendable {
 
-    // MARK: - Manual Offset Adjustment
-
-    static func adjustOffset(current: Double, delta: Double) -> Double {
-        let newOffset = current + delta
-        // Round to 2 decimal places to avoid floating point errors
-        return (newOffset * 100).rounded() / 100
+    struct AlignmentResult: Sendable {
+        let offset: Double
+        let confidence: Double
+        let matchedCueCount: Int
     }
 
+    private struct TimingCue: Sendable {
+        let start: Double
+        let end: Double
+
+        var duration: Double { max(0.05, end - start) }
+        var mid: Double { 0.5 * (start + end) }
+    }
+
+    /// Manually shift subtitles earlier (negative) or later (positive), rounded to 0.01s
+    static func adjustOffset(current: Double, delta: Double) -> Double {
+        let next = current + delta
+        let clamped = max(-180.0, min(180.0, next))
+        let rounded = (clamped * 100.0).rounded() / 100.0
+        return abs(rounded) < 0.005 ? 0.0 : rounded
+    }
+
+    /// Reset subtitle offset back to original track timestamps
     static func resetOffset() -> Double {
         return 0.0
     }
 
-    // MARK: - Auto Sync Engine (Timestamp Correlation)
-
-    /// Aligns external target cues against a reference subtitle track (e.g. embedded English track).
-    /// Uses timestamp correlation and median clustering to determine the optimal timing offset in seconds.
+    /// Language-independent dialogue timing alignment.
+    /// Computes `offset = referenceTime - targetTime` purely from cue start/end cadence
+    /// (zero text comparison, works across languages such as English reference vs Arabic target).
     static func calculateAutoSyncOffset(
         targetCues: [AuraSubtitleCue],
         referenceCues: [AuraSubtitleCue],
-        searchWindowSeconds: TimeInterval = 15.0
+        anchorPlaybackTime: Double? = nil
     ) -> Double? {
-        guard !targetCues.isEmpty, !referenceCues.isEmpty else { return nil }
-
-        var deltas: [TimeInterval] = []
-
-        // Compare first 80 dialogue events for fast and reliable correlation
-        let targetSample = Array(targetCues.prefix(80))
-
-        for target in targetSample {
-            // Find closest reference cue within the search window
-            var closestDelta: TimeInterval?
-            var smallestDistance = searchWindowSeconds
-
-            for reference in referenceCues {
-                let diff = reference.startTime - target.startTime
-                let distance = abs(diff)
-
-                if distance < smallestDistance {
-                    smallestDistance = distance
-                    closestDelta = diff
-                }
-            }
-
-            if let delta = closestDelta {
-                deltas.append(delta)
-            }
-        }
-
-        guard !deltas.isEmpty else { return nil }
-
-        // Find the mode / dense cluster of deltas within 0.25 second buckets
-        let bucketSize = 0.25
-        var bucketCounts: [Int: [TimeInterval]] = [:]
-
-        for delta in deltas {
-            let bucketIndex = Int((delta / bucketSize).rounded())
-            bucketCounts[bucketIndex, default: []].append(delta)
-        }
-
-        // Find bucket with highest number of matching cues
-        guard let bestBucket = bucketCounts.max(by: { $0.value.count < $1.value.count }),
-              bestBucket.value.count >= 3 else {
-            // Fallback to median
-            let sorted = deltas.sorted()
-            let median = sorted[sorted.count / 2]
-            return (median * 100).rounded() / 100
-        }
-
-        // Average of the best cluster
-        let clusterAverage = bestBucket.value.reduce(0, +) / Double(bestBucket.value.count)
-        return (clusterAverage * 100).rounded() / 100
+        calculateAlignmentResult(
+            targetCues: targetCues,
+            referenceCues: referenceCues,
+            anchorPlaybackTime: anchorPlaybackTime
+        )?.offset
     }
 
-    // MARK: - Format Offset Display
+    /// Detailed timing alignment result for diagnostics and status reporting.
+    static func calculateAlignmentResult(
+        targetCues: [AuraSubtitleCue],
+        referenceCues: [AuraSubtitleCue],
+        anchorPlaybackTime: Double? = nil
+    ) -> AlignmentResult? {
+        let target = normalizeTimingCues(targetCues)
+        let reference = normalizeTimingCues(referenceCues)
 
-    /// Formats offset as "+0.00 s" or "-1.20 s"
-    static func formatOffset(_ offset: Double) -> String {
-        if offset >= 0 {
-            return String(format: "+%.2f s", offset)
-        } else {
-            return String(format: "-%.2f s", abs(offset))
+        guard target.count >= 6, reference.count >= 6 else { return nil }
+
+        // 1. Global full-timeline alignment across +/- 180s window
+        if let global = findBestAlignment(target: target, reference: reference, maxOffset: 180.0) {
+            return global
         }
+
+        // 2. Fallback around active playback window (handles FPS drift or mid-stream commercial/recap cuts)
+        if let anchor = anchorPlaybackTime, anchor > 20 {
+            let localTarget = target.filter { abs($0.start - anchor) <= 600.0 }
+            let localReference = reference.filter { abs($0.start - anchor) <= 800.0 }
+            if localTarget.count >= 6, localReference.count >= 6 {
+                return findBestAlignment(target: localTarget, reference: localReference, maxOffset: 180.0)
+            }
+        }
+
+        return nil
+    }
+
+    private static func normalizeTimingCues(_ cues: [AuraSubtitleCue]) -> [TimingCue] {
+        var result: [TimingCue] = []
+        result.reserveCapacity(cues.count)
+        for cue in cues {
+            let start = cue.startTime
+            let end = cue.endTime
+            let duration = end - start
+            guard start >= 0, duration >= 0.20, duration <= 14.0 else { continue }
+            result.append(TimingCue(start: start, end: end))
+        }
+        result.sort { $0.start < $1.start }
+        return result
+    }
+
+    private static func findBestAlignment(
+        target: [TimingCue],
+        reference: [TimingCue],
+        maxOffset: Double
+    ) -> AlignmentResult? {
+        let sampleTarget = sampleEvenly(target, maxCount: 360)
+        guard !sampleTarget.isEmpty else { return nil }
+
+        // Stage 1: Coarse histogram voting (0.5s bins across [-maxOffset, +maxOffset])
+        let coarseBinSize = 0.5
+        let binCount = Int((maxOffset * 2.0 / coarseBinSize).rounded()) + 1
+        var histogram = [Double](repeating: 0, count: binCount)
+
+        for t in sampleTarget {
+            let minRefStart = t.start - maxOffset - coarseBinSize
+            let maxRefStart = t.start + maxOffset + coarseBinSize
+            var j = lowerBound(in: reference, startAtOrAfter: minRefStart)
+
+            while j < reference.count && reference[j].start <= maxRefStart {
+                let r = reference[j]
+                let delta = r.start - t.start
+                if abs(delta) <= maxOffset {
+                    let durRatio = min(t.duration, r.duration) / max(t.duration, r.duration)
+                    let midAgreement = abs((r.mid - t.mid) - delta)
+                    let midWeight = midAgreement < 0.8 ? 1.0 : 0.65
+                    let weight = (0.35 + 0.65 * durRatio) * midWeight
+
+                    let exactBin = (delta + maxOffset) / coarseBinSize
+                    let bin = Int(exactBin.rounded())
+                    if bin >= 0 && bin < binCount {
+                        histogram[bin] += weight
+                        if bin > 0 { histogram[bin - 1] += weight * 0.45 }
+                        if bin + 1 < binCount { histogram[bin + 1] += weight * 0.45 }
+                    }
+                }
+                j += 1
+            }
+        }
+
+        // Extract top 5 separated coarse peaks (>= 2.0s apart)
+        let sortedBins = histogram.indices.sorted { histogram[$0] > histogram[$1] }
+        var coarsePeaks: [Double] = []
+        for idx in sortedBins {
+            guard histogram[idx] > 0 else { break }
+            let candidate = (Double(idx) * coarseBinSize) - maxOffset
+            if coarsePeaks.allSatisfy({ abs($0 - candidate) >= 2.0 }) {
+                coarsePeaks.append(candidate)
+                if coarsePeaks.count >= 5 { break }
+            }
+        }
+        guard !coarsePeaks.isEmpty else { return nil }
+
+        // Stage 2: Fine 0.05s kernel sweep around top coarse peaks
+        var fineCandidates: [Double] = []
+        let kernelHalfWidth = 0.35
+        for peak in coarsePeaks {
+            var bestLocalScore = -1.0
+            var bestLocalOffset = peak
+            var offset = peak - 2.0
+            let limit = peak + 2.0
+            while offset <= limit {
+                var score = 0.0
+                for t in sampleTarget {
+                    let expectedStart = t.start + offset
+                    var j = lowerBound(in: reference, startAtOrAfter: expectedStart - kernelHalfWidth)
+                    while j < reference.count && reference[j].start <= expectedStart + kernelHalfWidth {
+                        let err = abs(reference[j].start - expectedStart)
+                        if err < kernelHalfWidth {
+                            let durRatio = min(t.duration, reference[j].duration) / max(t.duration, reference[j].duration)
+                            score += (1.0 - err / kernelHalfWidth) * (0.4 + 0.6 * durRatio)
+                        }
+                        j += 1
+                    }
+                }
+                if score > bestLocalScore {
+                    bestLocalScore = score
+                    bestLocalOffset = offset
+                }
+                offset += 0.05
+            }
+            if fineCandidates.allSatisfy({ abs($0 - bestLocalOffset) >= 0.75 }) {
+                fineCandidates.append(bestLocalOffset)
+            }
+        }
+
+        // Stage 3: Full-timeline O(N + M) two-pointer dialogue-interval verification & trimmed-mean refinement
+        var bestResult: AlignmentResult?
+        let minStreamCount = min(target.count, reference.count)
+
+        for candidate in fineCandidates {
+            let pass1 = evaluateOverlap(offset: candidate, target: target, reference: reference)
+            guard !pass1.inlierDeltas.isEmpty else { continue }
+
+            let refinedRaw = robustTrimmedMedian(pass1.inlierDeltas)
+            let clamped = max(-maxOffset, min(maxOffset, refinedRaw))
+            let rounded = (clamped * 100.0).rounded() / 100.0
+            let finalOffset = abs(rounded) < 0.005 ? 0.0 : rounded
+
+            let pass2 = evaluateOverlap(offset: finalOffset, target: target, reference: reference)
+            let coverage = Double(pass2.matchedCount) / Double(max(1, minStreamCount))
+            let minMatches = max(5, min(14, minStreamCount / 8))
+
+            guard pass2.matchedCount >= minMatches,
+                  pass2.totalScore >= 3.8,
+                  (coverage >= 0.06 || pass2.matchedCount >= 16) else {
+                continue
+            }
+
+            let candidateResult = AlignmentResult(
+                offset: finalOffset,
+                confidence: pass2.totalScore,
+                matchedCueCount: pass2.matchedCount
+            )
+            if bestResult == nil || candidateResult.confidence > bestResult!.confidence {
+                bestResult = candidateResult
+            }
+        }
+
+        return bestResult
+    }
+
+    private struct OverlapEvaluation {
+        let totalScore: Double
+        let matchedCount: Int
+        let inlierDeltas: [Double]
+    }
+
+    private static func evaluateOverlap(
+        offset: Double,
+        target: [TimingCue],
+        reference: [TimingCue]
+    ) -> OverlapEvaluation {
+        var totalScore = 0.0
+        var matchedCount = 0
+        var inlierDeltas: [Double] = []
+        inlierDeltas.reserveCapacity(min(target.count, reference.count))
+
+        var refPtr = 0
+        let tolerance = 0.60
+
+        for t in target {
+            let tStart = t.start + offset
+            let tEnd = t.end + offset
+
+            while refPtr < reference.count && reference[refPtr].end < tStart - tolerance {
+                refPtr += 1
+            }
+
+            var bestCueScore = 0.0
+            var bestDelta: Double?
+            var isStrongMatch = false
+
+            var k = refPtr
+            while k < reference.count && reference[k].start <= tEnd + tolerance {
+                let r = reference[k]
+                let inter = max(0.0, min(tEnd, r.end) - max(tStart, r.start))
+                let union = max(tEnd, r.end) - min(tStart, r.start)
+                let iou = union > 0 ? inter / union : 0.0
+                let startErr = abs(r.start - tStart)
+                let startScore = max(0.0, 1.0 - startErr / tolerance)
+
+                let pairScore = (0.60 * iou) + (0.40 * startScore)
+                if pairScore > bestCueScore {
+                    bestCueScore = pairScore
+                    if startErr <= 0.50 || iou >= 0.30 {
+                        bestDelta = r.start - t.start
+                        isStrongMatch = (startErr <= 0.45 || iou >= 0.35)
+                    }
+                }
+                k += 1
+            }
+
+            if bestCueScore > 0.25 {
+                totalScore += bestCueScore
+            }
+            if isStrongMatch, let bestDelta {
+                matchedCount += 1
+                inlierDeltas.append(bestDelta)
+            }
+        }
+
+        return OverlapEvaluation(
+            totalScore: totalScore,
+            matchedCount: matchedCount,
+            inlierDeltas: inlierDeltas
+        )
+    }
+
+    private static func robustTrimmedMedian(_ values: [Double]) -> Double {
+        let sorted = values.sorted()
+        guard sorted.count >= 4 else {
+            return sorted[sorted.count / 2]
+        }
+        let lowerIdx = sorted.count / 4
+        let upperIdx = (sorted.count * 3) / 4
+        let slice = sorted[lowerIdx...min(upperIdx, sorted.count - 1)]
+        return slice.reduce(0.0, +) / Double(slice.count)
+    }
+
+    private static func sampleEvenly(_ cues: [TimingCue], maxCount: Int) -> [TimingCue] {
+        guard cues.count > maxCount, maxCount > 0 else { return cues }
+        var sampled: [TimingCue] = []
+        sampled.reserveCapacity(maxCount)
+        let step = Double(cues.count - 1) / Double(maxCount - 1)
+        for i in 0..<maxCount {
+            let idx = min(cues.count - 1, Int((Double(i) * step).rounded()))
+            sampled.append(cues[idx])
+        }
+        return sampled
+    }
+
+    private static func lowerBound(in cues: [TimingCue], startAtOrAfter targetTime: Double) -> Int {
+        var low = 0
+        var high = cues.count
+        while low < high {
+            let mid = (low + high) / 2
+            if cues[mid].start < targetTime {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low
+    }
+
+    /// Formatted string representation of offset (e.g. "+1.50 s", "-0.40 s", "+0.00 s")
+    static func formatOffset(_ offset: Double) -> String {
+        let normalized = abs(offset) < 0.005 ? 0.0 : offset
+        return String(format: "%+.2f s", normalized)
     }
 }

@@ -115,6 +115,79 @@ final class SubtitleService: @unchecked Sendable {
         return sorted
     }
 
+    /// Background-only English `.srt`/`.vtt` reference discovery for subtitle sync alignment.
+    /// Does not mutate `availableTracks` or `isLoading` so the active subtitle menu never flickers.
+    func fetchEnglishReferenceTracks(
+        imdbId: String,
+        season: Int? = nil,
+        episode: Int? = nil
+    ) async -> [SubtitleTrackItem] {
+        let trimmedId = imdbId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedId.isEmpty else { return [] }
+
+        let isTMDBPrefixed = trimmedId.lowercased().hasPrefix("tmdb:")
+        let hasImdbPrefix = trimmedId.lowercased().hasPrefix("tt")
+        let cleanImdb: String? = {
+            if hasImdbPrefix { return trimmedId }
+            if !isTMDBPrefixed, trimmedId.allSatisfy(\.isNumber), !trimmedId.isEmpty {
+                return "tt\(trimmedId)"
+            }
+            return nil
+        }()
+        let addonMediaType = (season != nil && episode != nil) ? "series" : "movie"
+
+        async let addonTask: [SubtitleTrackItem] = AIOStreamsService.shared.fetchAddonSubtitles(
+            type: addonMediaType,
+            stremioId: trimmedId,
+            season: season,
+            episode: episode
+        )
+        async let subdlTask: [SubtitleTrackItem] = {
+            guard let cleanImdb, !subdlApiKey.isEmpty else { return [] }
+            return await fetchFromSubDL(imdbId: cleanImdb, season: season, episode: episode)
+        }()
+        async let openSubTask: [SubtitleTrackItem] = {
+            guard let cleanImdb, !openSubtitlesApiKey.isEmpty else { return [] }
+            return await fetchFromOpenSubtitles(imdbId: cleanImdb, season: season, episode: episode)
+        }()
+        async let wyzieTask: [SubtitleTrackItem] = {
+            guard let cleanImdb else { return [] }
+            return await fetchFromWyzie(imdbId: cleanImdb, season: season, episode: episode)
+        }()
+
+        let combined = await addonTask + subdlTask + openSubTask + wyzieTask
+        return await Task.detached(priority: .userInitiated) {
+            combined
+                .filter {
+                    SubtitleLanguageMatcher.isEnglish(code: $0.languageCode, name: $0.language)
+                        && !SubtitleLanguageMatcher.isBitmapExternalURL($0.downloadURL)
+                }
+                .sorted { a, b in
+                    let scoreA = SubtitleLanguageMatcher.textSubtitlePriorityScore(
+                        url: a.downloadURL,
+                        hearingImpaired: a.hearingImpaired,
+                        source: a.source
+                    )
+                    let scoreB = SubtitleLanguageMatcher.textSubtitlePriorityScore(
+                        url: b.downloadURL,
+                        hearingImpaired: b.hearingImpaired,
+                        source: b.source
+                    )
+                    if scoreA != scoreB { return scoreA > scoreB }
+                    return a.name < b.name
+                }
+        }.value
+    }
+
+    private static func deterministicTrackID(prefix: String, uniqueSeed: String) -> String {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in uniqueSeed.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        return "\(prefix)_\(String(hash, radix: 16))"
+    }
+
     // MARK: - Wyzie Provider
 
     private func fetchFromWyzie(imdbId: String, season: Int?, episode: Int?) async -> [SubtitleTrackItem] {
@@ -143,8 +216,9 @@ final class SubtitleService: @unchecked Sendable {
                     guard let dlUrlString = item.url, let dlUrl = URL(string: dlUrlString) else { return nil }
                     let langCode = item.language?.lowercased() ?? "en"
                     let langName = langCode == "ar" ? "Arabic" : "English"
+                    let stableKey = item.id ?? Self.deterministicTrackID(prefix: "wyzie", uniqueSeed: dlUrlString)
                     return SubtitleTrackItem(
-                        id: "wyzie_\(item.id ?? UUID().uuidString)",
+                        id: stableKey.hasPrefix("wyzie_") ? stableKey : "wyzie_\(stableKey)",
                         name: item.title ?? "\(langName) Subtitle",
                         language: langName,
                         languageCode: langCode,
@@ -203,7 +277,7 @@ final class SubtitleService: @unchecked Sendable {
                     let langCode = lang.lowercased().contains("arab") ? "ar" : "en"
 
                     return SubtitleTrackItem(
-                        id: "subdl_\(UUID().uuidString)",
+                        id: Self.deterministicTrackID(prefix: "subdl", uniqueSeed: fullUrlStr),
                         name: item.name ?? item.releaseName ?? "SubDL Subtitle",
                         language: lang,
                         languageCode: langCode,

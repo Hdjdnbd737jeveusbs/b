@@ -25,11 +25,17 @@ struct SubtitleSyncSheet: View {
         abs(settings.manualOffset) < 0.005
     }
 
-    private var referenceCaptionText: String {
+    private var syncNowSubtitleText: String {
         if let statusMessage, !statusMessage.isEmpty {
             return statusMessage
         }
-        return "Matches the video's English subtitle: offset, frame rate and cuts"
+        return isSyncing
+            ? "Fetching English reference..."
+            : "Uses embedded English text or fetches an English reference"
+    }
+
+    private var referenceCaptionText: String {
+        "Matches the video's English subtitle timing: offset, frame rate and cuts"
     }
 
     var body: some View {
@@ -97,9 +103,7 @@ struct SubtitleSyncSheet: View {
 
                     SubtitleSyncActionRow(
                         title: isSyncing ? "Syncing..." : "Sync Now",
-                        subtitle: isSyncing
-                            ? "Analyzing timing offset..."
-                            : "Uses the video's embedded English subtitle as the reference",
+                        subtitle: syncNowSubtitleText,
                         icon: "wand.and.stars",
                         isBusy: isSyncing,
                         action: onSyncNow

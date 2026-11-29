@@ -23,6 +23,7 @@ struct SpotlightCarouselView: View {
     var logos: [Int: String] = [:]
     var runtimes: [Int: Int] = [:]
     var certifications: [Int: String] = [:]
+    var ratings: [Int: Double] = [:]
     var customBackdrops: [Int: String] = [:]
     var showLogos: Bool = true
     var autoPlayTrailersOnFocus: Bool = false
@@ -411,15 +412,17 @@ struct SpotlightCarouselView: View {
                     Text(year)
                 }
 
-                if let vote = preview.voteAverage, vote > 0 {
+                let displayVote = (preview.mediaType == "movie" ? ratings[preview.tmdbId] : nil) ?? preview.voteAverage
+                if let vote = displayVote, vote > 0 {
                     Text("•")
                         .foregroundStyle(.white.opacity(0.5))
                     HStack(spacing: 4) {
                         Image(systemName: "star.fill")
-                            .foregroundStyle(.yellow)
+                            .foregroundStyle(Color(red: 174 / 255, green: 174 / 255, blue: 178 / 255))
                             .font(.system(size: 14))
                         Text(String(format: "%.1f", vote))
                             .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
                     }
                 }
             }
@@ -484,11 +487,17 @@ struct SpotlightCarouselView: View {
                 Text(metaText)
             }
 
-            if let vote = item.voteAverage, vote > 0 {
+            if let vote = (ratings[item.id] ?? item.voteAverage), vote > 0 {
                 if !metaText.isEmpty {
                     Text("·")
                 }
-                Text("★ \(String(format: "%.1f", vote))")
+                HStack(spacing: 5) {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color(red: 174 / 255, green: 174 / 255, blue: 178 / 255))
+                    Text(String(format: "%.1f", vote))
+                        .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
+                }
             }
         }
         .font(.system(size: 22, weight: .medium))

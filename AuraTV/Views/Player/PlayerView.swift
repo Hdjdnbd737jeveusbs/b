@@ -346,7 +346,7 @@ private struct SubtitleLayerHostView: View {
             )
         }
         .allowsHitTesting(false)
-        .onChange(of: viewModel.subtitleSyncSettings) { _, _ in
+        .onChange(of: viewModel.subtitleSyncSettings) { oldSettings, newSettings in
             viewModel.saveSubtitlePreferences()
             viewModel.refreshActiveSubtitleAtCurrentTime()
             onRefreshEmbeddedSubtitles()
@@ -354,10 +354,15 @@ private struct SubtitleLayerHostView: View {
             if viewModel.externalASSContent != nil {
                 assCoordinator.updateExternalTimeOffset(
                     currentTime: viewModel.currentTime,
-                    manualOffset: viewModel.subtitleSyncSettings.manualOffset
+                    manualOffset: newSettings.manualOffset
                 )
             }
             #endif
+            if !oldSettings.autoSyncEnabled && newSettings.autoSyncEnabled && !viewModel.isPreviewMode && !viewModel.isSyncingSubtitles {
+                Task { @MainActor in
+                    await viewModel.performSyncNow()
+                }
+            }
         }
         .onChange(of: viewModel.subtitleStyle) { _, _ in
             viewModel.saveSubtitlePreferences()
@@ -859,16 +864,20 @@ final class AetherPlayerCoordinator: ObservableObject {
         let activeTrack = engine?.subtitleTracks.first(where: { $0.id == vm.selectedSubtitleTrackId && !$0.isExternal })
         let codecLower = activeTrack?.codec.lowercased() ?? ""
         let isASSTrack = (codecLower == "ass" || codecLower == "ssa") && (activeTrack?.assHeader?.isEmpty == false)
+        let isBitmapTrack = SubtitleLanguageMatcher.isBitmapCodec(activeTrack?.codec)
 
         let cueSig = "\(vm.selectedSubtitleTrackId)_\(lastCues.count)_\(isASSTrack)"
         if lastPlainCuesSignature != cueSig {
             lastPlainCuesSignature = cueSig
             let plainCues = buildPlainEmbeddedCues(from: lastCues, stripASSFields: isASSTrack)
             vm.embeddedPlainCuesForSync = plainCues
-            if activeTrack?.language?.lowercased().hasPrefix("en") == true {
+            if !isBitmapTrack,
+               SubtitleLanguageMatcher.isEnglish(code: activeTrack?.language, name: activeTrack?.name) {
                 vm.appendReferenceEmbeddedCues(plainCues)
             }
         }
+
+        let effectiveSourceTime = currentSourceTime > 0 ? currentSourceTime : vm.currentTime
 
         #if canImport(SwiftAssRenderer)
         if isASSTrack,
@@ -876,7 +885,7 @@ final class AetherPlayerCoordinator: ObservableObject {
            assCoordinator.syncEmbeddedASS(
                track: activeTrack,
                cues: lastCues,
-               sourceTime: currentSourceTime,
+               sourceTime: effectiveSourceTime,
                manualOffset: vm.subtitleSyncSettings.manualOffset
            ) {
             vm.isActiveEmbeddedASS = true
@@ -887,7 +896,7 @@ final class AetherPlayerCoordinator: ObservableObject {
         #endif
 
         vm.isActiveEmbeddedASS = false
-        let adjustedTime = currentSourceTime - vm.subtitleSyncSettings.manualOffset
+        let adjustedTime = effectiveSourceTime - vm.subtitleSyncSettings.manualOffset
         let matching = lastCues.filter { adjustedTime >= $0.startTime && adjustedTime <= $0.endTime }
 
         let textParts = matching
@@ -1193,7 +1202,8 @@ final class AetherPlayerCoordinator: ObservableObject {
                                 id: track.id,
                                 name: nameParts.isEmpty ? "Subtitle \(track.id)" : nameParts.joined(separator: " · "),
                                 language: track.language?.uppercased(),
-                                isDefault: track.isDefault
+                                isDefault: track.isDefault,
+                                codec: track.codec.isEmpty ? nil : track.codec
                             )
                         }
 
@@ -1215,9 +1225,7 @@ final class AetherPlayerCoordinator: ObservableObject {
                 MainActor.assumeIsolated {
                     guard let self, let vm = self.boundViewModel, vm.selectedExternalSubtitle == nil else { return }
                     let resolved = activeId ?? -1
-                    if vm.selectedSubtitleTrackId != resolved {
-                        vm.selectedSubtitleTrackId = resolved
-                    }
+                    vm.syncEngineSelectedEmbeddedTrack(resolved)
                     self.refreshEmbeddedSubtitleCue()
                 }
             }
