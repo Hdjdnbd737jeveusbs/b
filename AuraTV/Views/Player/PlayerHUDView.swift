@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Player HUD View (Zero-Blast-Radius 10-Foot tvOS HUD + Isolated Timeline & Menus)
 
@@ -123,15 +124,15 @@ private struct PlayerHUDTopBar: View {
                         title: title,
                         mediaType: mediaType,
                         tmdbId: tmdbId,
-                        maxWidth: 460,
-                        maxHeight: 80,
-                        fallbackFontSize: 38,
+                        maxWidth: 440,
+                        maxHeight: 38,
+                        fallbackFontSize: 36,
                         alignment: .leading
                     )
                 } else {
                     Text(title.uppercased())
-                        .font(.system(size: 38, weight: .bold))
-                        .tracking(5)
+                        .font(.system(size: 36, weight: .bold))
+                        .tracking(6)
                         .foregroundStyle(.white)
                 }
 
@@ -154,8 +155,8 @@ private struct PlayerHUDTopBar: View {
                     }
                 }
             }
-            .padding(.horizontal, 70)
-            .padding(.top, 46)
+            .padding(.horizontal, 80)
+            .padding(.top, 44)
         }
     }
 }
@@ -364,18 +365,18 @@ private struct PlayerHUDBottomBar: View {
 
         ZStack(alignment: .bottom) {
             LinearGradient(
-                gradient: Gradient(colors: [.clear, Color.black.opacity(0.85)]),
+                gradient: Gradient(colors: [.clear, Color.black.opacity(0.82)]),
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 230)
+            .frame(height: 220)
 
-            VStack(spacing: 18) {
+            VStack(spacing: 28) {
                 HStack {
                     Spacer()
-                    HStack(spacing: 24) {
+                    HStack(spacing: 26) {
                         PlayerHUDIconButton(
-                            icon: focusedControl.wrappedValue == .subtitles ? "captions.bubble.fill" : "captions.bubble",
+                            icon: "captions.bubble",
                             control: .subtitles,
                             isFocused: focusedControl.wrappedValue == .subtitles,
                             focusedControl: focusedControl
@@ -449,7 +450,7 @@ private struct PlayerHUDBottomBar: View {
                     .focusSection()
                 }
 
-                // Isolated leaf scrubber bar + 25pt monospaced-digit elapsed / -remaining timestamps
+                // Isolated leaf scrubber bar + playhead-tracked elapsed & fixed remaining timestamps
                 PlayerTimelineScrubberBar(
                     timeline: viewModel.timeline,
                     isFocused: focusedControl.wrappedValue == .timeline,
@@ -459,7 +460,7 @@ private struct PlayerHUDBottomBar: View {
                     onSeekForward: { viewModel.seekForward(seconds: 15) }
                 )
             }
-            .padding(.horizontal, 70)
+            .padding(.horizontal, 80)
             .padding(.bottom, 64)
         }
         .disabled(isDisabled)
@@ -476,7 +477,7 @@ private struct PlayerHUDIconButton: View {
     let action: () -> Void
 
     var body: some View {
-        let diameter: CGFloat = 62
+        let diameter: CGFloat = 66
 
         Button(action: action) {
             Group {
@@ -485,20 +486,16 @@ private struct PlayerHUDIconButton: View {
                         .font(.system(size: 28, weight: .medium))
                 } else if let textLabel {
                     Text(textLabel)
-                        .font(.system(size: 28, weight: .semibold))
+                        .font(.system(size: 26, weight: .semibold))
                 }
             }
             .foregroundStyle(isFocused ? Color.black : Color.white)
             .frame(width: diameter, height: diameter)
             .background(
                 Circle()
-                    .fill(isFocused ? Color.white : Color.black.opacity(0.78))
+                    .fill(isFocused ? Color.white : Color.clear)
             )
-            .overlay(
-                Circle()
-                    .stroke(Color.white.opacity(isFocused ? 1.0 : 0.22), lineWidth: isFocused ? 0 : 1)
-            )
-            .scaleEffect(isFocused ? 1.08 : 1.0)
+            .scaleEffect(isFocused ? 1.06 : 1.0)
             .animation(.easeOut(duration: 0.10), value: isFocused)
         }
         .buttonStyle(PlayerPlainButtonStyle())
@@ -1154,92 +1151,85 @@ private struct PlayerTimelineScrubberBar: View {
     let onSeekBackward: () -> Void
     let onSeekForward: () -> Void
 
+    private static let timestampUIFont = UIFont.monospacedDigitSystemFont(ofSize: 24, weight: .semibold)
+
+    private static func measureWidth(_ text: String) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: timestampUIFont]).width)
+    }
+
     var body: some View {
         #if DEBUG
         let _ = Self._printChanges()
         #endif
 
-        VStack(spacing: 12) {
-            let isScrubbing = isFocused || timeline.isSeekingActive
-            let barHeight: CGFloat = isScrubbing ? 13 : 9
+        GeometryReader { geometry in
+            let width = max(geometry.size.width, 1)
+            let progress = timeline.progress
+            let playheadX = width * progress
+            let tickX = max(0, min(width - 4, playheadX - 2))
 
-            Button(action: onTogglePlayPause) {
-                GeometryReader { geometry in
-                    let width = max(geometry.size.width, 1)
-                    let fillWidth = width * timeline.progress
-                    let bufferedWidth = max(fillWidth, width * timeline.bufferedProgress)
-                    let pillX = min(max(0, fillWidth - 62), max(0, width - 124))
+            let elapsedText = timeline.currentTimeFormatted
+            let remainingText = timeline.remainingTimeFormatted
+            let elapsedWidth = Self.measureWidth(elapsedText)
+            let remainingWidth = Self.measureWidth(remainingText)
 
+            let idealElapsedX = playheadX - (elapsedWidth * 0.5)
+            let maxElapsedX = max(0, width - remainingWidth - elapsedWidth - 20)
+            let clampedElapsedX = min(max(0, idealElapsedX), maxElapsedX)
+
+            VStack(alignment: .leading, spacing: 12) {
+                Button(action: onTogglePlayPause) {
                     ZStack(alignment: .leading) {
-                        if timeline.isSeekingActive {
-                            Text(timeline.currentTimeFormatted)
-                                .font(.system(size: 24, weight: .bold).monospacedDigit())
-                                .foregroundStyle(.black)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 6)
-                                .background(Color.white, in: Capsule())
-                                .offset(x: pillX, y: -38)
-                        }
-
                         Capsule()
-                            .fill(Color.white.opacity(0.26))
-                            .frame(height: barHeight)
-
-                        if bufferedWidth > fillWidth {
-                            Capsule()
-                                .fill(Color.white.opacity(0.38))
-                                .frame(width: bufferedWidth, height: barHeight)
-                        }
+                            .fill(Color.white.opacity(0.28))
+                            .frame(height: 8)
 
                         Capsule()
                             .fill(Color.white)
-                            .frame(width: max(fillWidth, isScrubbing ? 12 : 0), height: barHeight)
+                            .frame(width: max(playheadX, progress > 0 ? 4 : 0), height: 8)
 
-                        Circle()
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
                             .fill(Color.white)
-                            .frame(width: isScrubbing ? 22 : 14, height: isScrubbing ? 22 : 14)
-                            .offset(x: max(0, min(width - (isScrubbing ? 22 : 14), fillWidth - (isScrubbing ? 11 : 7))))
+                            .frame(width: 4, height: isFocused ? 22 : 18)
+                            .offset(x: tickX)
                     }
-                    .frame(maxHeight: .infinity, alignment: .center)
-                    .animation(.easeOut(duration: 0.10), value: isScrubbing)
+                    .frame(height: 22, alignment: .center)
+                    .contentShape(Rectangle())
                 }
-                .frame(height: 30)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(PlayerPlainButtonStyle())
-            .focusEffectDisabled()
-            .focused(focusedControl, equals: .timeline)
-            .onMoveCommand { direction in
-                guard isFocused else { return }
-                switch direction {
-                case .left:
-                    onSeekBackward()
-                case .right:
-                    onSeekForward()
-                default:
-                    break
-                }
-            }
-
-            // 25pt Medium Monospaced Timestamps Directly Below Scrubber: Elapsed Left, -Remaining Right
-            HStack(alignment: .center) {
-                Text(timeline.currentTimeFormatted)
-                    .font(.system(size: 25, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white)
-
-                Spacer()
-
-                HStack(spacing: 10) {
-                    if timeline.isSeekingActive {
-                        Image(systemName: "arrow.left.and.right")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.75))
+                .buttonStyle(PlayerPlainButtonStyle())
+                .focusEffectDisabled()
+                .focused(focusedControl, equals: .timeline)
+                .onMoveCommand { direction in
+                    guard isFocused else { return }
+                    switch direction {
+                    case .left:
+                        onSeekBackward()
+                    case .right:
+                        onSeekForward()
+                    default:
+                        break
                     }
-                    Text(timeline.remainingTimeFormatted)
-                        .font(.system(size: 25, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.86))
                 }
+
+                // 24pt Semibold Monospaced Timestamps: Elapsed Tracks Playhead (Clamped), Remaining Fixed Right
+                ZStack(alignment: .leading) {
+                    Text(elapsedText)
+                        .font(.system(size: 24, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .fixedSize()
+                        .offset(x: clampedElapsedX)
+
+                    HStack {
+                        Spacer()
+                        Text(remainingText)
+                            .font(.system(size: 24, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .fixedSize()
+                    }
+                }
+                .frame(width: width, alignment: .leading)
             }
         }
+        .frame(height: 64)
     }
 }
