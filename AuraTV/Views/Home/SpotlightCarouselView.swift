@@ -72,16 +72,16 @@ struct SpotlightCarouselView: View {
     private var ambientHero: some View {
         NavigationLink(destination: activeHeroDestination) {
             ZStack(alignment: .bottomLeading) {
-                // Full-bleed edge-to-edge hero backdrop fading seamlessly into #000000 black
-                heroBackdropLayer(width: nil, height: 590)
-                    .frame(maxWidth: .infinity, minHeight: 590, maxHeight: 590)
+                // Full-bleed edge-to-edge hero backdrop (~64% of 1080pt = 690pt) fading smoothly into black
+                heroBackdropLayer(width: nil, height: 690)
+                    .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
                     .clipped()
                     .overlay(
                         LinearGradient(
                             stops: [
-                                .init(color: Color.black.opacity(0.82), location: 0.0),
-                                .init(color: Color.black.opacity(0.35), location: 0.48),
-                                .init(color: Color.black.opacity(0.0), location: 0.85)
+                                .init(color: Color.black.opacity(0.84), location: 0.0),
+                                .init(color: Color.black.opacity(0.42), location: 0.44),
+                                .init(color: Color.black.opacity(0.0), location: 0.80)
                             ],
                             startPoint: .leading,
                             endPoint: .trailing
@@ -90,8 +90,8 @@ struct SpotlightCarouselView: View {
                     .overlay(
                         LinearGradient(
                             stops: [
-                                .init(color: .clear, location: 0.45),
-                                .init(color: Color.black.opacity(0.55), location: 0.78),
+                                .init(color: .clear, location: 0.42),
+                                .init(color: Color.black.opacity(0.62), location: 0.76),
                                 .init(color: Color.black, location: 1.0)
                             ],
                             startPoint: .top,
@@ -99,37 +99,36 @@ struct SpotlightCarouselView: View {
                         )
                     )
 
-                // Hero Metadata Block (leading: 80pt) + Right-aligned 6 pill dashes
+                // Hero Metadata Block (leading: 80pt, maxWidth: 860pt) + Right-aligned horizontal thin bars
                 HStack(alignment: .bottom, spacing: 40) {
                     VStack(alignment: .leading, spacing: 14) {
                         activeEyebrowView
 
-                        activeTitleView(maxWidth: 520, maxHeight: 115, fallbackSize: 52)
+                        activeTitleView(maxWidth: 680, maxHeight: 140, fallbackSize: 56)
 
                         activeMetadataRow
 
                         if let overview = activeOverview, !overview.isEmpty {
                             Text(overview)
-                                .font(.system(size: 22, weight: .regular))
-                                .foregroundStyle(Color(red: 199 / 255, green: 199 / 255, blue: 204 / 255))
+                                .font(.system(size: 24, weight: .regular))
+                                .foregroundStyle(Color.white.opacity(0.80))
                                 .lineLimit(3)
-                                .lineSpacing(4)
-                                .frame(maxWidth: 680, alignment: .leading)
+                                .lineSpacing(5)
+                                .frame(maxWidth: 860, alignment: .leading)
                         }
                     }
 
                     Spacer()
 
                     if trailerPreview == nil {
-                        // 6 thin horizontal pill dashes (28x3pt) aligned bottom-right
-                        paginationDots(activeWidth: 28, dotWidth: 28, height: 3, maxDots: 6)
-                            .padding(.bottom, 6)
+                        paginationDots(activeWidth: 52, dotWidth: 24, height: 4, spacing: 10, maxDots: 6)
+                            .padding(.bottom, 12)
                     }
                 }
                 .padding(.horizontal, 80)
-                .padding(.bottom, 26)
+                .padding(.bottom, 54)
             }
-            .frame(maxWidth: .infinity, minHeight: 590, maxHeight: 590)
+            .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
             .clipped()
             .scaleEffect(isHeroFocused ? 1.006 : 1.0)
             .animation(.easeOut(duration: 0.14), value: isHeroFocused)
@@ -330,9 +329,9 @@ struct SpotlightCarouselView: View {
             .foregroundStyle(Color.auraAccent)
         } else {
             Text("RECENTLY ADDED")
-                .font(.system(size: 16, weight: .semibold))
-                .tracking(2.5)
-                .foregroundStyle(Color(red: 229 / 255, green: 229 / 255, blue: 234 / 255))
+                .font(.system(size: 18, weight: .semibold))
+                .tracking(3.5)
+                .foregroundStyle(Color.white.opacity(0.90))
         }
     }
 
@@ -427,13 +426,13 @@ struct SpotlightCarouselView: View {
         }
         let metaText = [year, runtime, genres].compactMap { $0 }.joined(separator: " · ")
 
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Text(cert)
-                .font(.system(size: 15, weight: .bold))
+                .font(.system(size: 18, weight: .bold))
                 .foregroundStyle(.white)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 10)
                 .padding(.vertical, 4)
-                .background(Color(red: 58 / 255, green: 58 / 255, blue: 60 / 255), in: RoundedRectangle(cornerRadius: 4))
+                .background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
 
             if !metaText.isEmpty {
                 Text(metaText)
@@ -443,15 +442,11 @@ struct SpotlightCarouselView: View {
                 if !metaText.isEmpty {
                     Text("·")
                 }
-                HStack(spacing: 5) {
-                    Image(systemName: "star.fill")
-                        .font(.system(size: 15))
-                    Text(String(format: "%.1f", vote))
-                }
+                Text("★ \(String(format: "%.1f", vote))")
             }
         }
-        .font(.system(size: 21, weight: .medium))
-        .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
+        .font(.system(size: 22, weight: .medium))
+        .foregroundStyle(Color.white.opacity(0.88))
     }
 
     @ViewBuilder
@@ -489,13 +484,19 @@ struct SpotlightCarouselView: View {
             }
     }
 
-    private func paginationDots(activeWidth: CGFloat, dotWidth: CGFloat, height: CGFloat, maxDots: Int = 6) -> some View {
+    private func paginationDots(
+        activeWidth: CGFloat,
+        dotWidth: CGFloat,
+        height: CGFloat,
+        spacing: CGFloat = 10,
+        maxDots: Int = 6
+    ) -> some View {
         let count = min(max(items.count, 1), maxDots)
         let activeIdx = currentIndex % count
-        return HStack(spacing: 8) {
+        return HStack(spacing: spacing) {
             ForEach(0..<count, id: \.self) { index in
                 Capsule()
-                    .fill(index == activeIdx ? Color.white : Color.white.opacity(0.30))
+                    .fill(index == activeIdx ? Color.white : Color.white.opacity(0.35))
                     .frame(width: index == activeIdx ? activeWidth : dotWidth, height: height)
             }
         }
@@ -505,7 +506,7 @@ struct SpotlightCarouselView: View {
         Rectangle()
             .fill(Color.black)
             .frame(maxWidth: .infinity)
-            .frame(height: style == .ambient ? 590 : 500)
+            .frame(height: style == .ambient ? 690 : 500)
             .overlay {
                 ProgressView()
                     .tint(.white.opacity(0.5))

@@ -280,7 +280,7 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Isolated Floating Sidebar Overlay (420pt Expanded / 56pt Top-Left Pill)
+// MARK: - Isolated Floating Sidebar Overlay (350pt Expanded Card / Top-Left Collapsed Trigger)
 
 private struct FloatingSidebarOverlay: View {
     @Binding var selectedTab: ContentView.AppTab
@@ -291,74 +291,71 @@ private struct FloatingSidebarOverlay: View {
     @FocusState private var isCollapsedPillFocused: Bool
     @FocusState private var focusedSidebarTab: ContentView.AppTab?
 
+    private static let sidebarFill = Color(red: 0.04, green: 0.04, blue: 0.043).opacity(0.90)
+    private static let focusedRowFill = Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255) // #ECECEE
+    private static let focusedRowInk = Color(red: 17 / 255, green: 17 / 255, blue: 17 / 255)  // #111111
+
     var body: some View {
         Group {
             if isSidebarExpanded {
-                ZStack(alignment: .topLeading) {
-                    Color.black.opacity(0.42)
-                        .ignoresSafeArea()
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(ContentView.AppTab.allCases, id: \.self) { tab in
+                        let isFocused = focusedSidebarTab == tab
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(ContentView.AppTab.allCases, id: \.self) { tab in
-                            let isFocused = focusedSidebarTab == tab
-                            let isSelected = selectedTab == tab
-
-                            Button {
-                                selectedTab = tab
-                                isCollapsedPillFocused = false
-                                focusedSidebarTab = nil
-                                withAnimation(.easeOut(duration: 0.14)) {
-                                    isSidebarExpanded = false
-                                }
-                            } label: {
-                                HStack(spacing: 18) {
-                                    Image(systemName: tab.iconName)
-                                        .font(.system(size: 26, weight: .semibold))
-                                        .frame(width: 34)
-
-                                    Text(tab.rawValue)
-                                        .font(.system(size: 30, weight: .semibold))
-
-                                    Spacer(minLength: 0)
-                                }
-                                .foregroundStyle(isFocused ? Color.black : Color.white.opacity(isSelected ? 0.98 : 0.88))
-                                .padding(.horizontal, 22)
-                                .frame(maxWidth: .infinity, minHeight: 68, maxHeight: 68, alignment: .leading)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .fill(isFocused ? Color.white : (isSelected ? Color.white.opacity(0.12) : Color.clear))
-                                )
-                            }
-                            .buttonStyle(AuraButtonStyle())
-                            .focusEffectDisabled()
-                            .focused($focusedSidebarTab, equals: tab)
-                            .scaleEffect(isFocused ? 1.04 : 1.0)
-                            .animation(.easeOut(duration: 0.14), value: isFocused)
-                        }
-                    }
-                    .padding(24)
-                    .frame(width: 420)
-                    .background(Color.auraCardSurface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 28, style: .continuous)
-                            .stroke(Color.white.opacity(0.14), lineWidth: 1)
-                    )
-                    .padding(.top, 42)
-                    .padding(.leading, 48)
-                    .onMoveCommand { direction in
-                        if direction == .right {
-                            focusedSidebarTab = nil
+                        Button {
+                            selectedTab = tab
                             isCollapsedPillFocused = false
-                            onCloseReturningFocus()
+                            focusedSidebarTab = nil
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                isSidebarExpanded = false
+                            }
+                        } label: {
+                            HStack(spacing: 18) {
+                                Image(systemName: tab.iconName)
+                                    .font(.system(size: 26, weight: isFocused ? .semibold : .medium))
+                                    .frame(width: 32)
+
+                                Text(tab.rawValue)
+                                    .font(.system(size: 26, weight: isFocused ? .semibold : .medium))
+
+                                Spacer(minLength: 0)
+                            }
+                            .foregroundStyle(isFocused ? Self.focusedRowInk : Color.white.opacity(0.75))
+                            .padding(.horizontal, 18)
+                            .frame(maxWidth: .infinity, minHeight: 68, maxHeight: 68, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(isFocused ? Self.focusedRowFill : Color.clear)
+                            )
                         }
+                        .buttonStyle(AuraButtonStyle())
+                        .focusEffectDisabled()
+                        .focused($focusedSidebarTab, equals: tab)
                     }
-                    .onExitCommand {
+                }
+                .padding(16)
+                .frame(width: 350)
+                .background(Self.sidebarFill, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 30, style: .continuous)
+                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                )
+                .padding(.top, 40)
+                .padding(.leading, 44)
+                .focusSection()
+                .onMoveCommand { direction in
+                    if direction == .right {
                         focusedSidebarTab = nil
                         isCollapsedPillFocused = false
                         onCloseReturningFocus()
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
                 }
+                .onExitCommand {
+                    focusedSidebarTab = nil
+                    isCollapsedPillFocused = false
+                    onCloseReturningFocus()
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
                 .onAppear {
                     DispatchQueue.main.async {
                         focusedSidebarTab = selectedTab
@@ -375,41 +372,43 @@ private struct FloatingSidebarOverlay: View {
                         onOpenSidebar()
                     }
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(isCollapsedPillFocused ? Color.black.opacity(0.75) : Color.white.opacity(0.85))
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(.white)
 
-                        ZStack {
-                            Circle()
-                                .fill(isCollapsedPillFocused ? Color.black : Color.white)
-                                .frame(width: 32, height: 32)
+                        HStack(spacing: 12) {
+                            ZStack {
+                                Circle()
+                                    .fill(isCollapsedPillFocused ? Color.black.opacity(0.16) : Color(white: 0.28))
+                                    .frame(width: 34, height: 34)
 
-                            Image(systemName: selectedTab.iconName)
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(isCollapsedPillFocused ? Color.white : Color.black)
+                                Image(systemName: selectedTab.iconName)
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(isCollapsedPillFocused ? Color.black : Color.white)
+                            }
+
+                            Text(selectedTab.rawValue)
+                                .font(.system(size: 26, weight: .semibold))
+                                .foregroundStyle(isCollapsedPillFocused ? Color.black : Color.white)
                         }
-
-                        Text(selectedTab.rawValue)
-                            .font(.system(size: 24, weight: .semibold))
-                            .foregroundStyle(isCollapsedPillFocused ? Color.black : Color.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(isCollapsedPillFocused ? Color.white : Color.black.opacity(0.50), in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .stroke(Color.white.opacity(isCollapsedPillFocused ? 1.0 : 0.12), lineWidth: isCollapsedPillFocused ? 2 : 1)
+                        )
                     }
-                    .padding(.horizontal, 20)
-                    .frame(height: 56)
-                    .background(isCollapsedPillFocused ? Color.white : Color.black.opacity(0.45), in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .stroke(Color.white.opacity(isCollapsedPillFocused ? 1.0 : 0.16), lineWidth: isCollapsedPillFocused ? 2 : 1)
-                    )
-                    .scaleEffect(isCollapsedPillFocused ? 1.06 : 1.0)
-                    .animation(.easeOut(duration: 0.14), value: isCollapsedPillFocused)
+                    .scaleEffect(isCollapsedPillFocused ? 1.04 : 1.0)
+                    .animation(.easeOut(duration: 0.12), value: isCollapsedPillFocused)
                 }
                 .buttonStyle(AuraButtonStyle())
                 .focusEffectDisabled()
                 .focused($isCollapsedPillFocused)
                 .auraLeftEdgeSidebarTrigger()
-                .padding(.top, 44)
-                .padding(.leading, 64)
+                .padding(.top, 40)
+                .padding(.leading, 48)
             }
         }
     }

@@ -95,7 +95,7 @@ struct HomeView: View {
             } else {
                 ScrollViewReader { scrollProxy in
                     ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: 36) {
+                        LazyVStack(alignment: .leading, spacing: 12) {
                             // Hero Spotlight / Ambient Banner (zero top spacing offset so backdrop stays full-bleed)
                             SpotlightCarouselView(
                                 items: viewModel.spotlightItems,
@@ -388,15 +388,15 @@ private struct HomeLandscapeCardContent: View {
     let placeholderIcon: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             ZStack(alignment: .bottomLeading) {
                 if let backdropPath,
                    let url = TMDBService.shared.imageURL(path: backdropPath, size: "w780") {
-                    AuraCachedImage(url: url, targetSize: CGSize(width: 400, height: 225)) { image in
+                    AuraCachedImage(url: url, targetSize: CGSize(width: 415, height: 233)) { image in
                         image
                             .resizable()
                             .scaledToFill()
-                            .frame(width: 400, height: 225)
+                            .frame(width: 415, height: 233)
                             .clipped()
                     } placeholder: {
                         cardPlaceholder
@@ -440,34 +440,34 @@ private struct HomeLandscapeCardContent: View {
                     }
                 }
             }
-            .frame(width: 400, height: 225)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .frame(width: 415, height: 233)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 3.5 : 1)
             )
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
 
                 Text(subtitle)
-                    .font(.system(size: 18, weight: .regular))
-                    .foregroundStyle(Color(red: 142 / 255, green: 142 / 255, blue: 147 / 255))
+                    .font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(Color.white.opacity(0.55))
                     .lineLimit(1)
             }
-            .frame(width: 400, alignment: .leading)
+            .frame(width: 415, alignment: .leading)
         }
-        .scaleEffect(isFocused ? 1.06 : 1.0)
+        .scaleEffect(isFocused ? 1.05 : 1.0)
         .animation(.easeOut(duration: 0.14), value: isFocused)
     }
 
     private var cardPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
             .fill(Color.auraCardSurface)
-            .frame(width: 400, height: 225)
+            .frame(width: 415, height: 233)
             .overlay {
                 Image(systemName: placeholderIcon)
                     .font(.system(size: 38))

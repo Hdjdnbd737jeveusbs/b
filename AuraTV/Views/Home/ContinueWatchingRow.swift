@@ -66,8 +66,8 @@ private struct ContinueWatchingCard: View, Equatable {
 
     var body: some View {
         NavigationLink(destination: destinationView) {
-            VStack(alignment: .leading, spacing: 10) {
-                // 16:9 Image container with thin flush bottom progress bar
+            VStack(alignment: .leading, spacing: 12) {
+                // 16:9 Image container (415x233pt, cornerRadius 18pt) with thin flush bottom progress bar
                 ZStack(alignment: .bottom) {
                     imageContent
 
@@ -79,32 +79,32 @@ private struct ContinueWatchingCard: View, Equatable {
 
                             Rectangle()
                                 .fill(Color.white)
-                                .frame(width: 400 * max(min(item.progress, 1.0), 0.04), height: 3.5)
+                                .frame(width: 415 * max(min(item.progress, 1.0), 0.04), height: 4)
                         }
                     }
                 }
-                .frame(width: 400, height: 225)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .frame(width: 415, height: 233)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
                         .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 3.5 : 1)
                 )
 
-                // Title & remaining time underneath (22pt Semibold / 18pt Regular)
+                // Title & remaining time underneath (24pt Semibold / 20pt Regular)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.title)
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.system(size: 24, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
                     Text(subtitleText)
-                        .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(Color(red: 142 / 255, green: 142 / 255, blue: 147 / 255))
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(Color.white.opacity(0.55))
                         .lineLimit(1)
                 }
-                .frame(width: 400, alignment: .leading)
+                .frame(width: 415, alignment: .leading)
             }
-            .scaleEffect(isFocused ? 1.06 : 1.0)
+            .scaleEffect(isFocused ? 1.05 : 1.0)
             .animation(.easeOut(duration: 0.14), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
@@ -150,11 +150,11 @@ private struct ContinueWatchingCard: View, Equatable {
     private var subtitleText: String {
         if item.mediaType == "series", let s = item.seasonNumber, let e = item.episodeNumber {
             if item.currentTime > 0, !item.remainingTimeFormatted.isEmpty {
-                return "S\(s) · E\(e) · \(item.remainingTimeFormatted) left"
+                return "S\(s) • E\(e) · \(item.remainingTimeFormatted) left"
             } else if let epTitle = item.episodeTitle, !epTitle.isEmpty {
-                return "S\(s) · E\(e) · \(epTitle)"
+                return "S\(s) • E\(e) · \(epTitle)"
             }
-            return "S\(s) · E\(e) · Next episode"
+            return "S\(s) • E\(e) · Next episode"
         } else if !item.remainingTimeFormatted.isEmpty {
             return "\(item.remainingTimeFormatted) left"
         }
@@ -175,11 +175,11 @@ private struct ContinueWatchingCard: View, Equatable {
         let imagePath = item.episodeStillPath ?? overrideBackdropPath ?? item.backdropPath ?? item.posterPath
         if let path = imagePath,
            let url = TMDBService.shared.imageURL(path: path, size: "w780") {
-            AuraCachedImage(url: url, targetSize: CGSize(width: 400, height: 225)) { image in
+            AuraCachedImage(url: url, targetSize: CGSize(width: 415, height: 233)) { image in
                 image
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 400, height: 225)
+                    .frame(width: 415, height: 233)
                     .clipped()
             } placeholder: {
                 placeholder
@@ -190,9 +190,9 @@ private struct ContinueWatchingCard: View, Equatable {
     }
 
     private var placeholder: some View {
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
             .fill(Color.auraCardSurface)
-            .frame(width: 400, height: 225)
+            .frame(width: 415, height: 233)
             .overlay {
                 Image(systemName: "play.rectangle")
                     .font(.system(size: 38))

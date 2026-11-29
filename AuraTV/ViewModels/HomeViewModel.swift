@@ -206,7 +206,7 @@ final class HomeViewModel {
             let path = item.episodeStillPath ?? item.backdropPath ?? item.posterPath
             return service.imageURL(path: path, size: "w780")
         }
-        AuraImageCache.shared.prefetch(urls: urls, targetSize: CGSize(width: 400, height: 225))
+        AuraImageCache.shared.prefetch(urls: urls, targetSize: CGSize(width: 415, height: 233))
     }
 
     @MainActor
@@ -214,7 +214,7 @@ final class HomeViewModel {
         let heroURLs = spotlightItems.compactMap {
             service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w1280")
         }
-        AuraImageCache.shared.prefetch(urls: heroURLs, targetSize: CGSize(width: 1920, height: 590))
+        AuraImageCache.shared.prefetch(urls: heroURLs, targetSize: CGSize(width: 1920, height: 690))
 
         var cardURLs: [URL] = []
         cardURLs.reserveCapacity(40)
@@ -228,7 +228,7 @@ final class HomeViewModel {
                 cardURLs.append(url)
             }
         }
-        AuraImageCache.shared.prefetch(urls: cardURLs, targetSize: CGSize(width: 400, height: 225))
+        AuraImageCache.shared.prefetch(urls: cardURLs, targetSize: CGSize(width: 415, height: 233))
     }
 
     @MainActor
@@ -236,7 +236,7 @@ final class HomeViewModel {
         let heroURLs = spotlightItems.compactMap {
             service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w1280")
         }
-        AuraImageCache.shared.stopPrefetching(urls: heroURLs, targetSize: CGSize(width: 1920, height: 590))
+        AuraImageCache.shared.stopPrefetching(urls: heroURLs, targetSize: CGSize(width: 1920, height: 690))
 
         var cardURLs: [URL] = []
         for movie in trendingMovies.prefix(20) {
@@ -249,7 +249,7 @@ final class HomeViewModel {
                 cardURLs.append(url)
             }
         }
-        AuraImageCache.shared.stopPrefetching(urls: cardURLs, targetSize: CGSize(width: 400, height: 225))
+        AuraImageCache.shared.stopPrefetching(urls: cardURLs, targetSize: CGSize(width: 415, height: 233))
     }
 
     @MainActor
