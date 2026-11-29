@@ -77,7 +77,7 @@ struct PlayerHUDView: View {
             }
         }
         .ignoresSafeArea()
-        .defaultFocus($focusedControl, viewModel.requestedHUDFocusControl ?? .subtitles)
+        .defaultFocus($focusedControl, Optional(viewModel.requestedHUDFocusControl ?? .subtitles))
         .onAppear {
             let target = viewModel.requestedHUDFocusControl
             viewModel.requestedHUDFocusControl = nil

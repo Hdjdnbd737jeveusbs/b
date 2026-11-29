@@ -204,11 +204,13 @@ struct PlayerView: View {
             aetherCoordinator.assCoordinator = assCoordinator
             #endif
             #if canImport(SwiftAssRenderer)
-            viewModel.onASSClockTick = { [weak assCoordinator, weak viewModel] time in
-                guard let assCoordinator, let viewModel, viewModel.externalASSContent != nil else { return }
-                assCoordinator.updateExternalTimeOffset(
+            let assRef = assCoordinator
+            let vmRef = viewModel
+            viewModel.onASSClockTick = { [weak assRef, weak vmRef] time in
+                guard let assRef, let vmRef, vmRef.externalASSContent != nil else { return }
+                assRef.updateExternalTimeOffset(
                     currentTime: time,
-                    manualOffset: viewModel.subtitleSyncSettings.manualOffset
+                    manualOffset: vmRef.subtitleSyncSettings.manualOffset
                 )
             }
             #endif
@@ -479,7 +481,7 @@ private enum AuraAudioSessionHelper {
         Task.detached(priority: .utility) {
             let session = AVAudioSession.sharedInstance()
             if session.category != .playback {
-                try? session.setCategory(.playback, mode: .moviePlayback, policy: .longFormAudio)
+                try? session.setCategory(.playback, mode: .moviePlayback, options: [])
             }
             try? session.setActive(true)
         }

@@ -137,6 +137,7 @@ enum HUDFocusTarget: Hashable {
 
 // MARK: - Player ViewModel
 
+@MainActor
 @Observable
 final class PlayerViewModel {
 
