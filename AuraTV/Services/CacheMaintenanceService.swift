@@ -78,11 +78,21 @@ final class CacheMaintenanceService {
     // MARK: - Pure Nonisolated File Helpers (Swift 6 Safe & Unit Testable)
 
     nonisolated static func deduplicatedDirectories(_ directories: [URL]) -> [URL] {
-        var seen = Set<String>()
+        let sorted = directories.sorted { lhs, rhs in
+            lhs.resolvingSymlinksInPath().standardizedFileURL.path.count
+                < rhs.resolvingSymlinksInPath().standardizedFileURL.path.count
+        }
+        var acceptedPaths: [String] = []
         var unique: [URL] = []
-        for dir in directories {
-            let standardized = dir.standardizedFileURL.path
-            if seen.insert(standardized).inserted {
+        for dir in sorted {
+            let path = dir.resolvingSymlinksInPath().standardizedFileURL.path
+            let isCoveredByExisting = acceptedPaths.contains { existing in
+                if path == existing { return true }
+                let prefix = existing.hasSuffix("/") ? existing : existing + "/"
+                return path.hasPrefix(prefix)
+            }
+            if !isCoveredByExisting {
+                acceptedPaths.append(path)
                 unique.append(dir)
             }
         }
@@ -93,6 +103,9 @@ final class CacheMaintenanceService {
         at directory: URL,
         protectedFolderNames: Set<String> = ["SubtitleFonts"]
     ) -> Int64 {
+        guard !protectedFolderNames.contains(directory.lastPathComponent) else {
+            return 0
+        }
         let fm = FileManager()
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: directory.path, isDirectory: &isDir), isDir.boolValue else {
@@ -144,6 +157,9 @@ final class CacheMaintenanceService {
     ) {
         let fm = FileManager()
         for dir in deduplicatedDirectories(directories) {
+            guard !protectedFolderNames.contains(dir.lastPathComponent) else {
+                continue
+            }
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else {
                 continue
