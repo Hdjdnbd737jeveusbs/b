@@ -82,14 +82,14 @@ final class Phase3PlayerControlsTests: XCTestCase {
         let vm = PlayerViewModel()
         let nextEp = TMDBEpisode(
             id: 202,
-            episodeNumber: 2,
-            seasonNumber: 1,
             name: "Second Chapter",
             overview: nil,
+            episodeNumber: 2,
+            seasonNumber: 1,
             stillPath: nil,
             airDate: nil,
-            runtime: 45,
-            voteAverage: nil
+            voteAverage: nil,
+            runtime: 45
         )
         vm.configure(
             url: URL(string: "https://example.com/ep1.mkv")!,
