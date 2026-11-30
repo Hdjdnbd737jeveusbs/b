@@ -108,6 +108,61 @@ struct PlayerView: View {
                 )
             }
             #endif
+
+            #if canImport(AetherEngine)
+            let aetherRef = session.aetherCoordinator
+            let vmSyncRef = viewModel
+            #if canImport(SwiftAssRenderer)
+            let assSyncRef = session.assCoordinator
+            viewModel.onSubtitleOffsetApplied = { [weak aetherRef, weak vmSyncRef, weak assSyncRef] offset in
+                guard let vmSyncRef else { return }
+                if vmSyncRef.externalASSContent != nil {
+                    assSyncRef?.updateExternalTimeOffset(
+                        currentTime: vmSyncRef.currentTime,
+                        manualOffset: offset
+                    )
+                }
+                aetherRef?.applySubtitleSyncOffset(offset)
+            }
+            #else
+            viewModel.onSubtitleOffsetApplied = { [weak aetherRef] offset in
+                aetherRef?.applySubtitleSyncOffset(offset)
+            }
+            #endif
+            viewModel.fetchTier1EmbeddedReference = { [weak aetherRef] excludingTrackId, anchorTime in
+                guard let aetherRef else { return [] }
+                return await aetherRef.acquireSecondaryReferenceIntervals(
+                    excludingTrackId: excludingTrackId,
+                    anchorTime: anchorTime
+                )
+            }
+            viewModel.clearTier1SecondaryTrack = { [weak aetherRef] in
+                aetherRef?.clearSecondaryReferenceTrack()
+            }
+            viewModel.canRunTier2AudioTap = { [weak aetherRef, weak vmSyncRef] in
+                guard let vmSyncRef, vmSyncRef.playerEngineName == "AetherEngine", let aetherRef else { return false }
+                return aetherRef.canAttemptAudioTapSync()
+            }
+            viewModel.runTier2AudioDialogueSync = { [weak aetherRef] targetCues in
+                guard let aetherRef else { return nil }
+                return await aetherRef.performAudioTapDialogueSync(targetCues: targetCues)
+            }
+            viewModel.stopTier2AudioTap = { [weak aetherRef] in
+                aetherRef?.removeSyncAudioTap()
+            }
+            #else
+            #if canImport(SwiftAssRenderer)
+            let assSyncRef = session.assCoordinator
+            let vmSyncRef = viewModel
+            viewModel.onSubtitleOffsetApplied = { [weak assSyncRef, weak vmSyncRef] offset in
+                guard let vmSyncRef, vmSyncRef.externalASSContent != nil else { return }
+                assSyncRef?.updateExternalTimeOffset(
+                    currentTime: vmSyncRef.currentTime,
+                    manualOffset: offset
+                )
+            }
+            #endif
+            #endif
         }
         .onDisappear {
             performTeardown()
@@ -350,18 +405,14 @@ private struct SubtitleLayerHostView: View {
             viewModel.saveSubtitlePreferences()
             viewModel.refreshActiveSubtitleAtCurrentTime()
             onRefreshEmbeddedSubtitles()
-            #if canImport(SwiftAssRenderer)
-            if viewModel.externalASSContent != nil {
-                assCoordinator.updateExternalTimeOffset(
-                    currentTime: viewModel.currentTime,
-                    manualOffset: newSettings.manualOffset
-                )
-            }
-            #endif
-            if !oldSettings.autoSyncEnabled && newSettings.autoSyncEnabled && !viewModel.isPreviewMode && !viewModel.isSyncingSubtitles {
+            viewModel.onSubtitleOffsetApplied?(newSettings.manualOffset)
+            if !oldSettings.autoSyncEnabled && newSettings.autoSyncEnabled && !viewModel.isPreviewMode {
                 Task { @MainActor in
                     await viewModel.performSyncNow()
                 }
+            } else if oldSettings.autoSyncEnabled && !newSettings.autoSyncEnabled {
+                viewModel.stopTier2AudioTap?()
+                viewModel.clearTier1SecondaryTrack?()
             }
         }
         .onChange(of: viewModel.subtitleStyle) { _, _ in
@@ -497,6 +548,9 @@ private struct PlayerChromeHostView: View {
                 telemetry: telemetry,
                 onDismiss: { viewModel.showLiveStatsHUD = false }
             )
+
+            SubtitleSyncToastView(toastState: viewModel.syncToastState)
+                .allowsHitTesting(false)
 
             if viewModel.isBuffering && viewModel.hasStartedPlayback && !viewModel.isPreviewMode && viewModel.playbackError == nil {
                 ProgressView()
@@ -664,6 +718,45 @@ private struct PlaybackStatsHostView: View {
     }
 }
 
+private struct SubtitleSyncToastView: View {
+    @Bindable var toastState: SubtitleSyncToastState
+
+    var body: some View {
+        if let message = toastState.message, !message.isEmpty {
+            VStack {
+                HStack(spacing: 12) {
+                    if toastState.isBusy {
+                        ProgressView()
+                            .tint(.white)
+                            .scaleEffect(0.9)
+                    } else {
+                        Image(systemName: toastState.isError ? "exclamationmark.circle" : "checkmark.circle.fill")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.92))
+                    }
+
+                    Text(message)
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 12)
+                .background(Color.auraPopoverSurface, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                )
+
+                Spacer()
+            }
+            .padding(.top, 44)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        }
+    }
+}
+
 // MARK: - Non-Blocking AVAudioSession Helper
 
 private enum AuraAudioSessionHelper {
@@ -707,6 +800,11 @@ final class AetherPlayerCoordinator: ObservableObject {
     private var lastStatsRefreshTime: CFAbsoluteTime = 0
     private var lastEmbeddedSubRefreshTime: CFAbsoluteTime = 0
     private var lastPlainCuesSignature: String?
+    private var secondaryReferenceIntervals: [SubtitleTimeInterval] = []
+    private var secondaryReferenceSeenBuckets: Set<Int64> = []
+    private var activeSecondaryReferenceTrackId: Int? = nil
+    private var secondaryPrewarmClearTask: Task<Void, Never>?
+    private var embeddedAutoSyncTriggeredTrackIds: Set<Int> = []
 
     func load(url: URL, viewModel: PlayerViewModel) {
         boundViewModel = viewModel
@@ -726,6 +824,13 @@ final class AetherPlayerCoordinator: ObservableObject {
         didAutoSelectEmbeddedSubtitleForCurrentLoad = false
         lastPlainCuesSignature = nil
         lastCues = []
+        embeddedAutoSyncTriggeredTrackIds.removeAll()
+        resetSecondaryReferenceState(clearEngineSecondary: true)
+
+        let offsetReach = max(90.0, abs(viewModel.subtitleSyncSettings.manualOffset) + 30.0)
+        engine.maximumSubtitleDelaySeconds = offsetReach
+        engine.maximumSubtitleAdvanceSeconds = offsetReach
+        engine.setSoftwareSubtitleDelay(viewModel.subtitleSyncSettings.manualOffset)
         viewModel.playbackError = nil
         viewModel.onBufferingStarted()
 
@@ -875,6 +980,16 @@ final class AetherPlayerCoordinator: ObservableObject {
                SubtitleLanguageMatcher.isEnglish(code: activeTrack?.language, name: activeTrack?.name) {
                 vm.appendReferenceEmbeddedCues(plainCues)
             }
+            if !isBitmapTrack,
+               vm.subtitleSyncSettings.autoSyncEnabled,
+               plainCues.count >= 6,
+               !embeddedAutoSyncTriggeredTrackIds.contains(vm.selectedSubtitleTrackId),
+               !vm.hasSavedOffsetForCurrentSubtitle() {
+                embeddedAutoSyncTriggeredTrackIds.insert(vm.selectedSubtitleTrackId)
+                Task { @MainActor [weak vm] in
+                    await vm?.performAutoSyncIfNeeded()
+                }
+            }
         }
 
         let effectiveSourceTime = currentSourceTime > 0 ? currentSourceTime : vm.currentTime
@@ -977,15 +1092,250 @@ final class AetherPlayerCoordinator: ObservableObject {
         didAutoSelectAudioForCurrentLoad = false
         didAutoSelectEmbeddedSubtitleForCurrentLoad = false
         lastCues.removeAll()
+        embeddedAutoSyncTriggeredTrackIds.removeAll()
+        resetSecondaryReferenceState(clearEngineSecondary: true)
         cancellables.removeAll()
         #if canImport(SwiftAssRenderer)
         assCoordinator?.clearAll()
         #endif
+        engine?.removeAudioTap()
         engine?.pause()
         engine?.clearSubtitle()
+        engine?.clearSecondarySubtitle()
         engine?.stop()
         engine = nil
         boundViewModel = nil
+    }
+
+    // MARK: - Sync Coordinator Bridges (Tier 1 Secondary Track & Tier 2 Audio Tap)
+
+    func applySubtitleSyncOffset(_ offset: Double) {
+        if let engine {
+            engine.setSoftwareSubtitleDelay(offset)
+            let reach = max(90.0, abs(offset) + 30.0)
+            engine.maximumSubtitleDelaySeconds = reach
+            engine.maximumSubtitleAdvanceSeconds = reach
+        }
+        refreshEmbeddedSubtitleCue()
+    }
+
+    func canAttemptAudioTapSync() -> Bool {
+        guard let engine else { return false }
+        if case .ended = engine.playbackPhase { return false }
+        return true
+    }
+
+    func removeSyncAudioTap() {
+        engine?.removeAudioTap()
+    }
+
+    func performAudioTapDialogueSync(targetCues: [AuraSubtitleCue]) async -> AudioDialogueSyncAnalyzer.AlignmentResult? {
+        guard let engine else { return nil }
+        let stream = engine.installAudioTap(channels: .dialogue)
+        guard engine.audioTapHasDeliverySource else {
+            engine.removeAudioTap()
+            return nil
+        }
+
+        return await AudioDialogueSyncAnalyzer.collectAndAlign(
+            stream: stream,
+            targetCues: targetCues,
+            stopTap: { [weak self] in
+                await MainActor.run {
+                    self?.engine?.removeAudioTap()
+                }
+            }
+        )
+    }
+
+    func clearSecondaryReferenceTrack() {
+        secondaryPrewarmClearTask?.cancel()
+        secondaryPrewarmClearTask = nil
+        activeSecondaryReferenceTrackId = nil
+        engine?.clearSecondarySubtitle()
+    }
+
+    private func resetSecondaryReferenceState(clearEngineSecondary: Bool) {
+        secondaryPrewarmClearTask?.cancel()
+        secondaryPrewarmClearTask = nil
+        secondaryReferenceIntervals.removeAll()
+        secondaryReferenceSeenBuckets.removeAll()
+        activeSecondaryReferenceTrackId = nil
+        if clearEngineSecondary {
+            engine?.clearSecondarySubtitle()
+        }
+    }
+
+    private func bestEmbeddedReferenceTrack(excludingTrackId: Int?) -> TrackInfo? {
+        guard let engine else { return nil }
+        let embedded = engine.subtitleTracks.filter { track in
+            !track.isExternal
+                && track.id >= 0
+                && track.id < AetherEngine.externalSubtitleTrackIDBase
+                && track.id != excludingTrackId
+                && !track.isForced
+                && !track.isCommentary
+                && !track.isVisualImpaired
+                && !SubtitleLanguageMatcher.isClosedCaptionOrUnsupportedCodec(track.codec)
+        }
+        guard !embedded.isEmpty else { return nil }
+
+        let activeAudioId = engine.activeAudioTrackIndex
+        let activeAudioTrack = engine.audioTracks.first(where: { $0.id == activeAudioId })
+        let activeAudioLang = SubtitleLanguageMatcher.canonicalCode(
+            from: activeAudioTrack?.language ?? boundViewModel?.preferredAudioLanguage,
+            fallbackName: activeAudioTrack?.name
+        )
+
+        return embedded.max { lhs, rhs in
+            referenceScore(for: lhs, activeAudioLang: activeAudioLang)
+                < referenceScore(for: rhs, activeAudioLang: activeAudioLang)
+        }
+    }
+
+    private func referenceScore(for track: TrackInfo, activeAudioLang: String?) -> Int {
+        let isText = !SubtitleLanguageMatcher.isBitmapCodec(track.codec)
+        let isEnglish = SubtitleLanguageMatcher.isEnglish(code: track.language, name: track.name)
+        let trackLang = SubtitleLanguageMatcher.canonicalCode(from: track.language, fallbackName: track.name)
+        let matchesAudio = (activeAudioLang != nil && trackLang == activeAudioLang)
+
+        var score = 0
+        if isEnglish && isText {
+            score = 4000
+        } else if isEnglish && !isText {
+            score = 3000
+        } else if matchesAudio {
+            score = 2000 + (isText ? 200 : 0)
+        } else {
+            score = 1000 + (isText ? 200 : 0)
+        }
+
+        if !track.isHearingImpaired { score += 50 }
+        if track.isDefault { score += 10 }
+        return score
+    }
+
+    private func ingestSecondaryReferenceCues(_ cues: [SubtitleCue]) {
+        guard !cues.isEmpty, secondaryReferenceIntervals.count < 8000 else { return }
+        for cue in cues {
+            // Do NOT filter out cue.text == nil: PGS / VobSub / DVB bitmap cues expose valid startTime/endTime!
+            let start = cue.startTime
+            let end = cue.endTime
+            let dur = end - start
+            guard start.isFinite, end.isFinite, start >= 0, dur >= 0.20, dur <= 14.0 else { continue }
+
+            let startCs = Int64((start * 100.0).rounded())
+            let endCs = Int64((end * 100.0).rounded())
+            let bucket = (startCs << 32) ^ (endCs & 0xFFFF_FFFF)
+            if secondaryReferenceSeenBuckets.insert(bucket).inserted {
+                secondaryReferenceIntervals.append(SubtitleTimeInterval(startTime: start, endTime: end))
+            }
+        }
+    }
+
+    private func prewarmSecondaryReferenceIfNeeded() {
+        guard let vm = boundViewModel, let engine else { return }
+        guard vm.selectedExternalSubtitle != nil || vm.subtitleSyncSettings.autoSyncEnabled else {
+            if activeSecondaryReferenceTrackId != nil && !vm.isSyncingSubtitles {
+                clearSecondaryReferenceTrack()
+            }
+            return
+        }
+
+        let excludeId = vm.selectedExternalSubtitle == nil ? (vm.selectedSubtitleTrackId >= 0 ? vm.selectedSubtitleTrackId : nil) : nil
+        guard let refTrack = bestEmbeddedReferenceTrack(excludingTrackId: excludeId) else {
+            if activeSecondaryReferenceTrackId != nil && !vm.isSyncingSubtitles {
+                clearSecondaryReferenceTrack()
+            }
+            return
+        }
+
+        let anchor = currentSourceTime > 0 ? currentSourceTime : vm.currentTime
+        let localCount = secondaryReferenceIntervals.filter { abs($0.startTime - anchor) <= 180.0 }.count
+        if localCount >= 16 {
+            if !vm.isSyncingSubtitles {
+                clearSecondaryReferenceTrack()
+            }
+            return
+        }
+
+        if activeSecondaryReferenceTrackId != refTrack.id {
+            if activeSecondaryReferenceTrackId != nil {
+                secondaryReferenceIntervals.removeAll()
+                secondaryReferenceSeenBuckets.removeAll()
+            }
+            activeSecondaryReferenceTrackId = refTrack.id
+            let reach = max(90.0, abs(vm.subtitleSyncSettings.manualOffset) + 30.0)
+            engine.maximumSubtitleDelaySeconds = reach
+            engine.maximumSubtitleAdvanceSeconds = reach
+            engine.selectSecondarySubtitleTrack(index: refTrack.id)
+        }
+
+        guard !vm.subtitleSyncSettings.autoSyncEnabled, secondaryPrewarmClearTask == nil else { return }
+        secondaryPrewarmClearTask = Task { @MainActor [weak self] in
+            for _ in 0..<25 {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard !Task.isCancelled, let self, let vm = self.boundViewModel else { return }
+                let nowAnchor = self.currentSourceTime > 0 ? self.currentSourceTime : vm.currentTime
+                let buffered = self.secondaryReferenceIntervals.filter { abs($0.startTime - nowAnchor) <= 180.0 }.count
+                if buffered >= 16 && !vm.isSyncingSubtitles {
+                    self.clearSecondaryReferenceTrack()
+                    return
+                }
+            }
+            guard !Task.isCancelled, let self, let vm = self.boundViewModel, !vm.isSyncingSubtitles else { return }
+            self.clearSecondaryReferenceTrack()
+        }
+    }
+
+    func acquireSecondaryReferenceIntervals(excludingTrackId: Int?, anchorTime: Double) async -> [SubtitleTimeInterval] {
+        guard let engine else { return [] }
+        guard let refTrack = bestEmbeddedReferenceTrack(excludingTrackId: excludingTrackId) else {
+            return []
+        }
+
+        secondaryPrewarmClearTask?.cancel()
+        secondaryPrewarmClearTask = nil
+
+        let curOffset = boundViewModel?.subtitleSyncSettings.manualOffset ?? 0
+        let reach = max(90.0, abs(curOffset) + 30.0)
+        engine.maximumSubtitleDelaySeconds = reach
+        engine.maximumSubtitleAdvanceSeconds = reach
+
+        if activeSecondaryReferenceTrackId != refTrack.id {
+            if activeSecondaryReferenceTrackId != nil && secondaryReferenceIntervals.isEmpty == false {
+                // Only wipe cached intervals if switching to a different reference track
+                secondaryReferenceIntervals.removeAll()
+                secondaryReferenceSeenBuckets.removeAll()
+            }
+            activeSecondaryReferenceTrackId = refTrack.id
+            engine.selectSecondarySubtitleTrack(index: refTrack.id)
+        }
+
+        let effectiveAnchor = currentSourceTime > 0 ? currentSourceTime : anchorTime
+        func localCount() -> Int {
+            secondaryReferenceIntervals.filter { abs($0.startTime - effectiveAnchor) <= 180.0 }.count
+        }
+
+        if secondaryReferenceIntervals.count < 8 || localCount() < 8 {
+            // Poll up to 8s (20 x 400ms), cancellable
+            for _ in 0..<20 {
+                if Task.isCancelled || self.engine == nil {
+                    clearSecondaryReferenceTrack()
+                    return []
+                }
+                if secondaryReferenceIntervals.count >= 8 && localCount() >= 8 {
+                    // Brief settle to absorb trailing burst cues on the initial drain
+                    if localCount() < 14 {
+                        try? await Task.sleep(nanoseconds: 400_000_000)
+                    }
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 400_000_000)
+            }
+        }
+
+        return secondaryReferenceIntervals
     }
 
     private func ensureEngine() -> AetherEngine? {
@@ -1215,6 +1565,17 @@ final class AetherPlayerCoordinator: ObservableObject {
                             engine?.selectSubtitleTrack(index: preferredSubId)
                         }
                     }
+
+                    self.prewarmSecondaryReferenceIfNeeded()
+                }
+            }
+            .store(in: &cancellables)
+
+        engine.$secondarySubtitleCues
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] cues in
+                MainActor.assumeIsolated {
+                    self?.ingestSecondaryReferenceCues(cues)
                 }
             }
             .store(in: &cancellables)

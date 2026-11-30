@@ -4,6 +4,13 @@ import Foundation
 
 struct SubtitleSyncEngine: Sendable {
 
+    enum SyncSourceKind: String, Sendable {
+        case embeddedText = "Embedded Track"
+        case embeddedBitmap = "Embedded PGS"
+        case audioDialogue = "Audio Dialogue"
+        case externalEnglish = "English Reference"
+    }
+
     struct AlignmentResult: Sendable {
         let offset: Double
         let confidence: Double
@@ -32,8 +39,9 @@ struct SubtitleSyncEngine: Sendable {
     }
 
     /// Language-independent dialogue timing alignment.
-    /// Computes `offset = referenceTime - targetTime` purely from cue start/end cadence
-    /// (zero text comparison, works across languages such as English reference vs Arabic target).
+    /// Signed offset convention verified against renderer (`adjustedTime = playbackTime - manualOffset`):
+    /// `offset = referenceTime - targetTime`.
+    /// Example: reference speech at 100.0s, early target cue at 97.0s -> offset = +3.0s.
     static func calculateAutoSyncOffset(
         targetCues: [AuraSubtitleCue],
         referenceCues: [AuraSubtitleCue],
@@ -46,42 +54,80 @@ struct SubtitleSyncEngine: Sendable {
         )?.offset
     }
 
-    /// Detailed timing alignment result for diagnostics and status reporting.
+    /// Aligns target subtitle cues against reference cue objects.
     static func calculateAlignmentResult(
         targetCues: [AuraSubtitleCue],
         referenceCues: [AuraSubtitleCue],
         anchorPlaybackTime: Double? = nil
     ) -> AlignmentResult? {
-        let target = normalizeTimingCues(targetCues)
-        let reference = normalizeTimingCues(referenceCues)
+        let refIntervals = referenceCues.map {
+            SubtitleTimeInterval(startTime: $0.startTime, endTime: $0.endTime)
+        }
+        return calculateAlignmentResult(
+            targetCues: targetCues,
+            referenceIntervals: refIntervals,
+            anchorPlaybackTime: anchorPlaybackTime
+        )
+    }
+
+    /// Aligns target subtitle cues against pure timing intervals (including PGS/VobSub/DVB bitmap cues).
+    /// Supports both full-file references and short rolling windows around `anchorPlaybackTime`.
+    static func calculateAlignmentResult(
+        targetCues: [AuraSubtitleCue],
+        referenceIntervals: [SubtitleTimeInterval],
+        anchorPlaybackTime: Double? = nil
+    ) -> AlignmentResult? {
+        let target = normalizeTimingCues(targetCues.map { SubtitleTimeInterval(startTime: $0.startTime, endTime: $0.endTime) })
+        let reference = normalizeTimingCues(referenceIntervals)
 
         guard target.count >= 6, reference.count >= 6 else { return nil }
 
-        // 1. Global full-timeline alignment across +/- 180s window
-        if let global = findBestAlignment(target: target, reference: reference, maxOffset: 180.0) {
+        let maxOffset = 180.0
+
+        // When reference intervals form a rolling window (much shorter than the target file or focused around playback),
+        // restrict target candidates to [minRefStart - maxOffset - margin, maxRefEnd + maxOffset + margin] so sampling
+        // concentrates cleanly on the overlapping region rather than spreading samples across unbuffered hours.
+        let targetSpan = (target.last?.end ?? 0) - (target.first?.start ?? 0)
+        let refMin = reference.first?.start ?? 0
+        let refMax = reference.last?.end ?? 0
+        let refSpan = refMax - refMin
+        let isRollingReference = (reference.count < 48) || (targetSpan > 120 && refSpan < targetSpan * 0.45)
+
+        if isRollingReference {
+            let windowLow = refMin - maxOffset - 10.0
+            let windowHigh = refMax + maxOffset + 10.0
+            let windowedTarget = target.filter { $0.end >= windowLow && $0.start <= windowHigh }
+            if windowedTarget.count >= 6,
+               let rollingResult = findBestAlignment(target: windowedTarget, reference: reference, maxOffset: maxOffset) {
+                return rollingResult
+            }
+        }
+
+        // Full-timeline alignment across +/- 180s window
+        if let global = findBestAlignment(target: target, reference: reference, maxOffset: maxOffset) {
             return global
         }
 
-        // 2. Fallback around active playback window (handles FPS drift or mid-stream commercial/recap cuts)
+        // Local anchor fallback for linear FPS drift or spliced cuts
         if let anchor = anchorPlaybackTime, anchor > 20 {
             let localTarget = target.filter { abs($0.start - anchor) <= 600.0 }
             let localReference = reference.filter { abs($0.start - anchor) <= 800.0 }
             if localTarget.count >= 6, localReference.count >= 6 {
-                return findBestAlignment(target: localTarget, reference: localReference, maxOffset: 180.0)
+                return findBestAlignment(target: localTarget, reference: localReference, maxOffset: maxOffset)
             }
         }
 
         return nil
     }
 
-    private static func normalizeTimingCues(_ cues: [AuraSubtitleCue]) -> [TimingCue] {
+    private static func normalizeTimingCues(_ intervals: [SubtitleTimeInterval]) -> [TimingCue] {
         var result: [TimingCue] = []
-        result.reserveCapacity(cues.count)
-        for cue in cues {
-            let start = cue.startTime
-            let end = cue.endTime
+        result.reserveCapacity(intervals.count)
+        for item in intervals {
+            let start = item.startTime
+            let end = item.endTime
             let duration = end - start
-            guard start >= 0, duration >= 0.20, duration <= 14.0 else { continue }
+            guard start.isFinite, end.isFinite, start >= 0, duration >= 0.20, duration <= 14.0 else { continue }
             result.append(TimingCue(start: start, end: end))
         }
         result.sort { $0.start < $1.start }
@@ -96,8 +142,9 @@ struct SubtitleSyncEngine: Sendable {
         let sampleTarget = sampleEvenly(target, maxCount: 360)
         guard !sampleTarget.isEmpty else { return nil }
 
-        // Stage 1: Coarse histogram voting (0.5s bins across [-maxOffset, +maxOffset])
-        let coarseBinSize = 0.5
+        // Stage 1: Coarse histogram voting (0.25s bins across [-maxOffset, +maxOffset])
+        // delta = r.start - t.start === referenceTime - targetTime
+        let coarseBinSize = 0.25
         let binCount = Int((maxOffset * 2.0 / coarseBinSize).rounded()) + 1
         var histogram = [Double](repeating: 0, count: binCount)
 
@@ -127,15 +174,15 @@ struct SubtitleSyncEngine: Sendable {
             }
         }
 
-        // Extract top 5 separated coarse peaks (>= 2.0s apart)
+        // Extract top 6 separated coarse peaks (>= 1.5s apart)
         let sortedBins = histogram.indices.sorted { histogram[$0] > histogram[$1] }
         var coarsePeaks: [Double] = []
         for idx in sortedBins {
             guard histogram[idx] > 0 else { break }
             let candidate = (Double(idx) * coarseBinSize) - maxOffset
-            if coarsePeaks.allSatisfy({ abs($0 - candidate) >= 2.0 }) {
+            if coarsePeaks.allSatisfy({ abs($0 - candidate) >= 1.5 }) {
                 coarsePeaks.append(candidate)
-                if coarsePeaks.count >= 5 { break }
+                if coarsePeaks.count >= 6 { break }
             }
         }
         guard !coarsePeaks.isEmpty else { return nil }
@@ -146,8 +193,8 @@ struct SubtitleSyncEngine: Sendable {
         for peak in coarsePeaks {
             var bestLocalScore = -1.0
             var bestLocalOffset = peak
-            var offset = peak - 2.0
-            let limit = peak + 2.0
+            var offset = peak - 1.5
+            let limit = peak + 1.5
             while offset <= limit {
                 var score = 0.0
                 for t in sampleTarget {
@@ -173,7 +220,7 @@ struct SubtitleSyncEngine: Sendable {
             }
         }
 
-        // Stage 3: Full-timeline O(N + M) two-pointer dialogue-interval verification & trimmed-mean refinement
+        // Stage 3: Full-timeline O(N + M) two-pointer dialogue-interval verification & trimmed-median refinement
         var bestResult: AlignmentResult?
         let minStreamCount = min(target.count, reference.count)
 
@@ -188,10 +235,10 @@ struct SubtitleSyncEngine: Sendable {
 
             let pass2 = evaluateOverlap(offset: finalOffset, target: target, reference: reference)
             let coverage = Double(pass2.matchedCount) / Double(max(1, minStreamCount))
-            let minMatches = max(5, min(14, minStreamCount / 8))
+            let minMatches = max(5, min(14, minStreamCount / 5))
 
             guard pass2.matchedCount >= minMatches,
-                  pass2.totalScore >= 3.8,
+                  pass2.totalScore >= 3.2,
                   (coverage >= 0.06 || pass2.matchedCount >= 16) else {
                 continue
             }

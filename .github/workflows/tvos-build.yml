@@ -102,6 +102,60 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  unit-tests:
+    name: Unit Tests (tvOS)
+    runs-on: macos-15
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select latest Xcode 26
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode*26*.app 2>/dev/null | sort | tail -n 1 || true)
+          if [ -z "$XCODE_APP" ]; then
+            echo "::error::Xcode 26 is required by AetherEngine 7.47.0 (tvOS 26.0 SDK), but no Xcode 26 app was found in /Applications."
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+
+      - name: Select Apple TV simulator
+        run: |
+          DEVICE_UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys,re; d=json.load(sys.stdin); rv=lambda r:(int(m.group(1)),int(m.group(2) or 0)) if (m:=re.search(r'tvOS[- ](\d+)(?:[-.](\d+))?',r)) else (0,0); c=[(rv(rt)+(1 if 'Apple TV 4K' in dev.get('name','') else 0,), dev['udid']) for rt,devs in d.get('devices',{}).items() if 'tvOS' in rt for dev in devs if dev.get('isAvailable')]; c.sort(reverse=True); print(c[0][1] if c else '')" 2>/dev/null || echo "")
+
+          if [ -z "$DEVICE_UDID" ]; then
+            RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; d=json.load(sys.stdin); tv=[r['identifier'] for r in d.get('runtimes',[]) if 'tvOS' in r.get('name','') and r.get('isAvailable',False)]; print(tv[-1] if tv else '')")
+            DEVTYPE=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=json.load(sys.stdin); types=[t['identifier'] for t in d.get('devicetypes',[]) if 'Apple-TV' in t.get('identifier','')]; pref=[t for t in types if 'Apple-TV-4K-3rd-generation' in t]; print((pref or types)[0] if types else '')")
+            if [ -n "$RUNTIME" ] && [ -n "$DEVTYPE" ]; then
+              DEVICE_UDID=$(xcrun simctl create 'AuraTV-CI-UnitTest' "$DEVTYPE" "$RUNTIME")
+            fi
+          fi
+          if [ -z "$DEVICE_UDID" ]; then
+            echo "::error::No available tvOS Simulator runtime found."
+            exit 1
+          fi
+          echo "Using simulator UDID: $DEVICE_UDID"
+          echo "DEVICE_UDID=$DEVICE_UDID" >> $GITHUB_ENV
+
+      - name: Resolve Swift Package Manager dependencies
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project AuraTV.xcodeproj \
+            -scheme AuraTV \
+            -destination "platform=tvOS Simulator,id=$DEVICE_UDID"
+
+      - name: Run Subtitle Sync Unit Tests
+        run: |
+          xcodebuild test \
+            -project AuraTV.xcodeproj \
+            -scheme AuraTV \
+            -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
+            -only-testing:AuraTVTests \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+
   screenshots:
     if: github.event_name == 'pull_request'
     name: Simulator Screenshots (tvOS)

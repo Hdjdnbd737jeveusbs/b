@@ -298,7 +298,7 @@ private struct SubtitleSyncActionRow: View {
                     Text(subtitle)
                         .font(.system(size: 18, weight: .regular))
                         .foregroundStyle(isFocused ? syncFocusedSubInk : Color.white.opacity(0.55))
-                        .lineLimit(1)
+                        .lineLimit(2)
                         .truncationMode(.tail)
                 }
 
@@ -309,7 +309,8 @@ private struct SubtitleSyncActionRow: View {
                     .foregroundStyle(isFocused ? syncFocusedInk : Color.white.opacity(0.75))
             }
             .padding(.horizontal, 18)
-            .frame(minHeight: 82, maxHeight: 82)
+            .padding(.vertical, 12)
+            .frame(minHeight: 82)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(isFocused ? syncFocusedRowFill : Color.clear)

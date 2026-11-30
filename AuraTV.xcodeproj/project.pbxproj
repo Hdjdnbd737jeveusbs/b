@@ -15,6 +15,17 @@
         D906 = {isa = XCConfigurationList; buildConfigurations = (D907,D908,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
         D907 = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = appletvos; TARGETED_DEVICE_FAMILY = 3; TVOS_DEPLOYMENT_TARGET = 18.0; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = com.auratv.RemoteTests; SWIFT_VERSION = 5.0; TEST_TARGET_NAME = AuraTV; PRODUCT_NAME = "$(TARGET_NAME)"; }; name = Debug; };
         D908 = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = appletvos; TARGETED_DEVICE_FAMILY = 3; TVOS_DEPLOYMENT_TARGET = 18.0; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = com.auratv.RemoteTests; SWIFT_VERSION = 5.0; TEST_TARGET_NAME = AuraTV; PRODUCT_NAME = "$(TARGET_NAME)"; }; name = Release; };
+/* Subtitle sync unit test target */
+        D911 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/SubtitleSyncTests.swift; sourceTree = SOURCE_ROOT; };
+        D912 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = AuraTVTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+        D913 = {isa = PBXBuildFile; fileRef = D911; };
+        D914 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (D913,); runOnlyForDeploymentPostprocessing = 0; };
+        D915 = {isa = PBXNativeTarget; buildConfigurationList = D916; buildPhases = (D914,); buildRules = (); dependencies = (D919,); name = AuraTVTests; productName = AuraTVTests; productReference = D912; productType = "com.apple.product-type.bundle.unit-test"; };
+        D916 = {isa = XCConfigurationList; buildConfigurations = (D917,D918,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        D917 = {isa = XCBuildConfiguration; buildSettings = { BUNDLE_LOADER = "$(TEST_HOST)"; GENERATE_INFOPLIST_FILE = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks"); PRODUCT_BUNDLE_IDENTIFIER = com.auratv.Tests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = appletvos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 3; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AuraTV.app/AuraTV"; TVOS_DEPLOYMENT_TARGET = 18.0; }; name = Debug; };
+        D918 = {isa = XCBuildConfiguration; buildSettings = { BUNDLE_LOADER = "$(TEST_HOST)"; GENERATE_INFOPLIST_FILE = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks"); PRODUCT_BUNDLE_IDENTIFIER = com.auratv.Tests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = appletvos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 3; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AuraTV.app/AuraTV"; TVOS_DEPLOYMENT_TARGET = 18.0; }; name = Release; };
+        D919 = {isa = PBXTargetDependency; target = 5001 /* AuraTV */; targetProxy = D920 /* PBXContainerItemProxy */; };
+        D920 = {isa = PBXContainerItemProxy; containerPortal = 0000 /* Project object */; proxyType = 1; remoteGlobalIDString = 5001; remoteInfo = AuraTV; };
 /* Begin PBXBuildFile section */
 		1001 /* AuraTVApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2001 /* AuraTVApp.swift */; };
 		1002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2002 /* ContentView.swift */; };
@@ -59,6 +70,7 @@
 		1041 /* SubtitleService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2042 /* SubtitleService.swift */; };
 		1042 /* SubtitleProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2043 /* SubtitleProcessor.swift */; };
 		1043 /* SubtitleSyncEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2044 /* SubtitleSyncEngine.swift */; };
+		1074 /* AudioDialogueSyncAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2074 /* AudioDialogueSyncAnalyzer.swift */; };
 		1044 /* SubtitleOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2045 /* SubtitleOverlayView.swift */; };
 		1045 /* SubtitleSyncSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2046 /* SubtitleSyncSheet.swift */; };
 		1046 /* SubtitleStyleSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2047 /* SubtitleStyleSheet.swift */; };
@@ -165,6 +177,7 @@
 		2042 /* SubtitleService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleService.swift; sourceTree = "<group>"; };
 		2043 /* SubtitleProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleProcessor.swift; sourceTree = "<group>"; };
 		2044 /* SubtitleSyncEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleSyncEngine.swift; sourceTree = "<group>"; };
+		2074 /* AudioDialogueSyncAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioDialogueSyncAnalyzer.swift; sourceTree = "<group>"; };
 		2045 /* SubtitleOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleOverlayView.swift; sourceTree = "<group>"; };
 		2046 /* SubtitleSyncSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleSyncSheet.swift; sourceTree = "<group>"; };
 		2047 /* SubtitleStyleSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleStyleSheet.swift; sourceTree = "<group>"; };
@@ -297,6 +310,7 @@
 				2042 /* SubtitleService.swift */,
 				2043 /* SubtitleProcessor.swift */,
 				2044 /* SubtitleSyncEngine.swift */,
+				2074 /* AudioDialogueSyncAnalyzer.swift */,
 				2052 /* ExternalPlayerService.swift */,
 				2060 /* AITranslationService.swift */,
 				2063 /* LocalConfigServer.swift */,
@@ -544,6 +558,7 @@
 			projectRoot = "";
 			targets = (
 				D905,
+				D915,
 				5001 /* AuraTV */,
 				5002 /* AuraTVTopShelf */,
 			);
@@ -622,6 +637,7 @@
 				1041 /* SubtitleService.swift in Sources */,
 				1042 /* SubtitleProcessor.swift in Sources */,
 				1043 /* SubtitleSyncEngine.swift in Sources */,
+				1074 /* AudioDialogueSyncAnalyzer.swift in Sources */,
 				1044 /* SubtitleOverlayView.swift in Sources */,
 				1045 /* SubtitleSyncSheet.swift in Sources */,
 				1046 /* SubtitleStyleSheet.swift in Sources */,

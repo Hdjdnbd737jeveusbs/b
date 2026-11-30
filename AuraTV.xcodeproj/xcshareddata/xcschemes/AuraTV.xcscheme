@@ -43,6 +43,7 @@
       shouldUseLaunchSchemeArgsEnv = "YES">
       <Testables>
          <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="D905" BuildableName="PlayerRemoteTests.xctest" BlueprintName="PlayerRemoteTests" ReferencedContainer="container:AuraTV.xcodeproj"/></TestableReference>
+         <TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="D915" BuildableName="AuraTVTests.xctest" BlueprintName="AuraTVTests" ReferencedContainer="container:AuraTV.xcodeproj"/></TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

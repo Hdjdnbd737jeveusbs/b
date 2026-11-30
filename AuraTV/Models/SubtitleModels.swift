@@ -110,6 +110,13 @@ struct AuraSubtitleCue: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Pure container-timestamp interval (`startTime`/`endTime` in seconds) used for language-independent sync
+/// across text cues and bitmap cues (`PGS` / `VobSub` / `DVB`) where `cue.text` is nil.
+struct SubtitleTimeInterval: Sendable, Hashable {
+    let startTime: Double
+    let endTime: Double
+}
+
 // MARK: - Subtitle Style Configuration
 
 struct SubtitleColorPreset: Identifiable, Hashable {
@@ -342,6 +349,17 @@ enum SubtitleLanguageMatcher {
         return ["sup", "idx", "pgs", "vob"].contains(ext)
     }
 
+    static func isClosedCaptionOrUnsupportedCodec(_ codec: String?) -> Bool {
+        guard let raw = codec?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return false
+        }
+        return raw.contains("eia_608")
+            || raw.contains("cea")
+            || raw.contains("cc")
+            || raw.contains("xsub")
+    }
+
     static func textSubtitlePriorityScore(url: URL?, hearingImpaired: Bool, source: SubtitleSource) -> Int {
         var score = 0
         let ext = url?.pathExtension.lowercased() ?? ""
@@ -373,6 +391,21 @@ struct SubtitleSyncSettings: Codable, Hashable {
     var fixReversedPunctuation: Bool = true
 
     static let defaultSettings = SubtitleSyncSettings()
+}
+
+/// Isolated observable toast state for non-intrusive HUD feedback during subtitle auto-sync.
+@Observable
+@MainActor
+final class SubtitleSyncToastState {
+    var message: String? = nil
+    var isBusy: Bool = false
+    var isError: Bool = false
+
+    func reset() {
+        message = nil
+        isBusy = false
+        isError = false
+    }
 }
 
 // MARK: - Per-File + Subtitle Offset Persistence
