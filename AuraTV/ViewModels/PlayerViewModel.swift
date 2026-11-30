@@ -997,6 +997,27 @@ final class PlayerViewModel {
         onPlayNextEpisode?(nextEpisode)
     }
 
+    @MainActor
+    func handlePlaybackEnded() {
+        onBufferingEnded()
+        if isPlaying { isPlaying = false }
+        let endSleepWasActive = (sleepTimerOption == -1)
+        if endSleepWasActive {
+            sleepTimerOption = 0
+        }
+        saveProgress()
+        if mediaType == "movie" {
+            onMoviePlaybackEnded()
+        } else if mediaType == "series",
+                  !endSleepWasActive,
+                  nextEpisodeBehavior != "Off",
+                  !upNextDismissed,
+                  !upNextTriggered,
+                  nextEpisode != nil {
+            playNextEpisodeNow()
+        }
+    }
+
     // MARK: - Post-Movie Similar Recommendations
 
     @MainActor

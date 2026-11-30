@@ -1498,23 +1498,7 @@ final class AetherPlayerCoordinator: ObservableObject {
                     case .paused:
                         vm.onTransportPaused(duration: engine.duration)
                     case .ended:
-                        vm.onBufferingEnded()
-                        if vm.isPlaying { vm.isPlaying = false }
-                        let endSleepWasActive = (vm.sleepTimerOption == -1)
-                        if endSleepWasActive {
-                            vm.sleepTimerOption = 0
-                        }
-                        vm.saveProgress()
-                        if vm.mediaType == "movie" {
-                            vm.onMoviePlaybackEnded()
-                        } else if vm.mediaType == "series",
-                                  !endSleepWasActive,
-                                  vm.nextEpisodeBehavior != "Off",
-                                  !vm.upNextDismissed,
-                                  !vm.upNextTriggered,
-                                  vm.nextEpisode != nil {
-                            vm.playNextEpisodeNow()
-                        }
+                        vm.handlePlaybackEnded()
                     case .error(let message):
                         vm.onBufferingEnded()
                         if vm.isPlaying { vm.isPlaying = false }
@@ -2139,23 +2123,7 @@ final class AVPlayerCoordinator: ObservableObject {
             .sink { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, self.player.currentItem === playerItem, let vm = self.boundViewModel else { return }
-                    vm.onBufferingEnded()
-                    if vm.isPlaying { vm.isPlaying = false }
-                    let endSleepWasActive = (vm.sleepTimerOption == -1)
-                    if endSleepWasActive {
-                        vm.sleepTimerOption = 0
-                    }
-                    vm.saveProgress()
-                    if vm.mediaType == "movie" {
-                        vm.onMoviePlaybackEnded()
-                    } else if vm.mediaType == "series",
-                              !endSleepWasActive,
-                              vm.nextEpisodeBehavior != "Off",
-                              !vm.upNextDismissed,
-                              !vm.upNextTriggered,
-                              vm.nextEpisode != nil {
-                        vm.playNextEpisodeNow()
-                    }
+                    vm.handlePlaybackEnded()
                 }
             }
             .store(in: &cancellables)
