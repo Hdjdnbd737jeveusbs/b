@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import Observation
 #if canImport(AetherEngine)
@@ -18,7 +17,7 @@ final class CacheMaintenanceService {
     private(set) var isClearing: Bool = false
     private(set) var statusMessage: String?
 
-    private static let protectedDirectoryNames: Set<String> = ["SubtitleFonts"]
+    nonisolated private static let protectedDirectoryNames: Set<String> = ["SubtitleFonts"]
 
     private init() {}
 
@@ -157,37 +156,9 @@ final class CacheMaintenanceService {
                 if protectedFolderNames.contains(name) {
                     continue
                 }
-                if name == "aether-segments" {
-                    clearAetherSegmentsDirectory(child, fileManager: fm)
-                    continue
-                }
                 try? fm.removeItem(at: child)
             }
         }
-    }
-
-    nonisolated private static func clearAetherSegmentsDirectory(_ root: URL, fileManager: FileManager) {
-        guard let sessions = try? fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else {
-            return
-        }
-        for sessionDir in sessions {
-            if isSessionDirectoryLocked(sessionDir) {
-                continue
-            }
-            try? fileManager.removeItem(at: sessionDir)
-        }
-    }
-
-    nonisolated private static func isSessionDirectoryLocked(_ sessionDir: URL) -> Bool {
-        let lockPath = sessionDir.appendingPathComponent("session.lock").path
-        let fd = Darwin.open(lockPath, O_RDONLY | O_CLOEXEC)
-        guard fd >= 0 else { return false }
-        defer { Darwin.close(fd) }
-        if Darwin.flock(fd, LOCK_EX | LOCK_NB) == 0 {
-            Darwin.flock(fd, LOCK_UN)
-            return false
-        }
-        return true
     }
 
     nonisolated static func formatByteCount(_ bytes: Int64) -> String {
