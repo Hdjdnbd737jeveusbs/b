@@ -15,9 +15,19 @@ struct HomeView: View {
 
     @State private var artworkDate = Date()
     @State private var navMemory = AuraNavigationMemory.shared
+    @State private var layoutStore = HomeCatalogLayoutStore.shared
 
     private var heroStyle: HomeHeroStyle {
         HomeHeroStyle(settingValue: settingsList.first?.homeHeroStyle ?? "Ambient")
+    }
+
+    private var shouldRenderHeroCarousel: Bool {
+        !viewModel.spotlightItems.isEmpty
+            || (autoPlayTrailersOnFocus && HeroTrailerPreviewStore.shared.heroTrailerPreview != nil)
+    }
+
+    private var isAmbientHeroAtTop: Bool {
+        shouldRenderHeroCarousel && heroStyle == .ambient
     }
 
     private var backgroundStyle: String {
@@ -99,111 +109,70 @@ struct HomeView: View {
                     .auraLeftEdgeSidebarTrigger()
             } else {
                 ScrollViewReader { scrollProxy in
+                    let resolvedLayoutRows = layoutStore.resolvedRows(loadedCatalogs: viewModel.addonCatalogs)
+                    let visibleLayoutRows = resolvedLayoutRows.filter(\.isVisible)
+                    let catalogsByConfigID = Dictionary(
+                        viewModel.addonCatalogs.map { ($0.homeConfigID, $0) },
+                        uniquingKeysWith: { first, _ in first }
+                    )
+
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(alignment: .leading, spacing: 12) {
-                            // Hero Spotlight / Ambient Banner (zero top spacing offset so backdrop stays full-bleed)
-                            SpotlightCarouselView(
-                                items: viewModel.spotlightItems,
-                                style: heroStyle,
-                                logos: viewModel.spotlightLogos.merging(customMovieLogos) { _, custom in custom },
-                                runtimes: viewModel.spotlightRuntimes,
-                                certifications: viewModel.spotlightCertifications,
-                                ratings: viewModel.spotlightRatings,
-                                customBackdrops: customMovieBackdrops,
-                                showLogos: includeLogos,
-                                autoPlayTrailersOnFocus: autoPlayTrailersOnFocus
-                            )
-                            .id("home_top_anchor")
-                            .background(
-                                GeometryReader { geo in
-                                    let y = geo.frame(in: .named("homeScroll")).minY
-                                    Color.clear
-                                        .onChange(of: y) { _, newY in
-                                            AuraNavigationMemory.shared.setHomeScrolledPastHero(newY < -140)
-                                        }
-                                }
-                            )
-                            .focusSection()
+                            if shouldRenderHeroCarousel {
+                                // Hero Spotlight / Ambient Banner (zero top spacing offset so Ambient stays full-bleed)
+                                SpotlightCarouselView(
+                                    items: viewModel.spotlightItems,
+                                    style: heroStyle,
+                                    logos: viewModel.spotlightLogos.merging(customMovieLogos) { _, custom in custom },
+                                    runtimes: viewModel.spotlightRuntimes,
+                                    certifications: viewModel.spotlightCertifications,
+                                    ratings: viewModel.spotlightRatings,
+                                    customBackdrops: customMovieBackdrops,
+                                    showLogos: includeLogos,
+                                    autoPlayTrailersOnFocus: autoPlayTrailersOnFocus
+                                )
+                                .id("home_top_anchor")
+                                .background(
+                                    GeometryReader { geo in
+                                        let y = geo.frame(in: .named("homeScroll")).minY
+                                        Color.clear
+                                            .onChange(of: y) { _, newY in
+                                                AuraNavigationMemory.shared.setHomeScrolledPastHero(newY < -140)
+                                            }
+                                    }
+                                )
+                                .focusSection()
+                            } else {
+                                Color.clear
+                                    .frame(height: 1)
+                                    .id("home_top_anchor")
+                            }
 
-                            // Continue Watching Row (16:9 400x225 cards)
+                            // Continue Watching Row (16:9 415x233 cards)
                             ContinueWatchingRow(
                                 items: viewModel.continueWatching,
                                 backdropOverrides: customContinueBackdrops,
                                 autoPlayTrailersOnFocus: autoPlayTrailersOnFocus
                             )
 
-                            // TV Shows Shelf (16:9 400x225 horizontal landscape cards)
-                            let firstSeriesId = viewModel.trendingSeries.first?.id
-                            let seriesURLs: [URL] = viewModel.trendingSeries.compactMap { series in
-                                let path = customSeriesBackdrops[series.id] ?? series.backdropPath ?? series.posterPath
-                                return TMDBService.shared.imageURL(path: path, size: "w780")
-                            }
-                            MediaRowView(title: "TV Shows") {
-                                ForEach(Array(viewModel.trendingSeries.enumerated()), id: \.element.id) { idx, series in
-                                    HomeLandscapeSeriesCard(
-                                        series: series,
-                                        overrideBackdropPath: customSeriesBackdrops[series.id],
-                                        overrideLogoPath: customSeriesLogos[series.id] ?? viewModel.rowLogos["series_\(series.id)"],
-                                        isWatched: viewModel.watchedSeriesIds.contains(series.id),
-                                        showWatchedBadge: showWatchedIndicators,
-                                        includeLogo: includeLogos,
-                                        autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
-                                        isFirstInRow: series.id == firstSeriesId
+                            // Ordered, Renameable, Hideable Built-In & JSON Addon Shelves
+                            ForEach(visibleLayoutRows) { row in
+                                if row.id == HomeCatalogRowConfig.tvShowsID {
+                                    tvShowsShelf(title: row.effectiveTitle)
+                                } else if row.id == HomeCatalogRowConfig.moviesID {
+                                    moviesShelf(title: row.effectiveTitle)
+                                } else if let catalog = catalogsByConfigID[row.id] {
+                                    AddonCatalogShelfView(
+                                        catalog: catalog,
+                                        titleOverride: row.effectiveTitle,
+                                        memoryTabKey: "Home"
                                     )
-                                    .equatable()
-                                    .id("home_series_\(series.id)")
-                                    .onAppear {
-                                        AuraImageCache.shared.prefetchWindow(
-                                            urls: seriesURLs,
-                                            currentIndex: idx,
-                                            lookahead: 6,
-                                            targetSize: CGSize(width: 415, height: 233)
-                                        )
-                                    }
                                 }
-                            }
-
-                            // Movies Shelf (16:9 400x225 horizontal landscape cards)
-                            let firstMovieId = viewModel.trendingMovies.first?.id
-                            let movieURLs: [URL] = viewModel.trendingMovies.compactMap { movie in
-                                let path = customMovieBackdrops[movie.id] ?? movie.backdropPath ?? movie.posterPath
-                                return TMDBService.shared.imageURL(path: path, size: "w780")
-                            }
-                            MediaRowView(title: "Movies") {
-                                ForEach(Array(viewModel.trendingMovies.enumerated()), id: \.element.id) { idx, movie in
-                                    HomeLandscapeMovieCard(
-                                        movie: movie,
-                                        overrideBackdropPath: customMovieBackdrops[movie.id],
-                                        overrideLogoPath: customMovieLogos[movie.id] ?? viewModel.rowLogos["movie_\(movie.id)"] ?? viewModel.spotlightLogos[movie.id],
-                                        isWatched: viewModel.watchedMovieIds.contains(movie.id),
-                                        showWatchedBadge: showWatchedIndicators,
-                                        includeLogo: includeLogos,
-                                        autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
-                                        isFirstInRow: movie.id == firstMovieId
-                                    )
-                                    .equatable()
-                                    .id("home_movie_\(movie.id)")
-                                    .onAppear {
-                                        AuraImageCache.shared.prefetchWindow(
-                                            urls: movieURLs,
-                                            currentIndex: idx,
-                                            lookahead: 6,
-                                            targetSize: CGSize(width: 415, height: 233)
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Enabled JSON Catalog Addons
-                            ForEach(viewModel.addonCatalogs) { catalog in
-                                AddonCatalogShelfView(
-                                    catalog: catalog,
-                                    memoryTabKey: "Home"
-                                )
                             }
 
                             Spacer().frame(height: 60)
                         }
+                        .padding(.top, isAmbientHeroAtTop ? 0 : 114)
                     }
                     .coordinateSpace(name: "homeScroll")
                     .ignoresSafeArea(.container, edges: [.top, .horizontal])
@@ -222,11 +191,16 @@ struct HomeView: View {
         }
         .task {
             await viewModel.loadAll(context: modelContext)
+            _ = layoutStore.sync(with: viewModel.addonCatalogs)
         }
         .onChange(of: AIOStreamsService.shared.addonsRevision) { _, _ in
             Task {
                 await viewModel.refreshAddonCatalogs(force: true)
+                _ = layoutStore.sync(with: viewModel.addonCatalogs)
             }
+        }
+        .onChange(of: viewModel.addonCatalogs) { _, catalogs in
+            _ = layoutStore.sync(with: catalogs)
         }
         .task(id: artworkOverrides.contains(where: { $0.multipleArtworkEnabled })) {
             guard artworkOverrides.contains(where: { $0.multipleArtworkEnabled }) else { return }
@@ -241,6 +215,72 @@ struct HomeView: View {
         .onDisappear {
             AppThemeCoordinator.shared.clearHomePreview()
             viewModel.stopPrefetchingHomeImages()
+        }
+    }
+
+    @ViewBuilder
+    private func tvShowsShelf(title: String) -> some View {
+        let firstSeriesId = viewModel.trendingSeries.first?.id
+        let seriesURLs: [URL] = viewModel.trendingSeries.compactMap { series in
+            let path = customSeriesBackdrops[series.id] ?? series.backdropPath ?? series.posterPath
+            return TMDBService.shared.imageURL(path: path, size: "w780")
+        }
+        MediaRowView(title: title) {
+            ForEach(Array(viewModel.trendingSeries.enumerated()), id: \.element.id) { idx, series in
+                HomeLandscapeSeriesCard(
+                    series: series,
+                    overrideBackdropPath: customSeriesBackdrops[series.id],
+                    overrideLogoPath: customSeriesLogos[series.id] ?? viewModel.rowLogos["series_\(series.id)"],
+                    isWatched: viewModel.watchedSeriesIds.contains(series.id),
+                    showWatchedBadge: showWatchedIndicators,
+                    includeLogo: includeLogos,
+                    autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
+                    isFirstInRow: series.id == firstSeriesId
+                )
+                .equatable()
+                .id("home_series_\(series.id)")
+                .onAppear {
+                    AuraImageCache.shared.prefetchWindow(
+                        urls: seriesURLs,
+                        currentIndex: idx,
+                        lookahead: 6,
+                        targetSize: CGSize(width: 415, height: 233)
+                    )
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func moviesShelf(title: String) -> some View {
+        let firstMovieId = viewModel.trendingMovies.first?.id
+        let movieURLs: [URL] = viewModel.trendingMovies.compactMap { movie in
+            let path = customMovieBackdrops[movie.id] ?? movie.backdropPath ?? movie.posterPath
+            return TMDBService.shared.imageURL(path: path, size: "w780")
+        }
+        MediaRowView(title: title) {
+            ForEach(Array(viewModel.trendingMovies.enumerated()), id: \.element.id) { idx, movie in
+                HomeLandscapeMovieCard(
+                    movie: movie,
+                    overrideBackdropPath: customMovieBackdrops[movie.id],
+                    overrideLogoPath: customMovieLogos[movie.id] ?? viewModel.rowLogos["movie_\(movie.id)"] ?? viewModel.spotlightLogos[movie.id],
+                    isWatched: viewModel.watchedMovieIds.contains(movie.id),
+                    showWatchedBadge: showWatchedIndicators,
+                    includeLogo: includeLogos,
+                    autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
+                    isFirstInRow: movie.id == firstMovieId
+                )
+                .equatable()
+                .id("home_movie_\(movie.id)")
+                .onAppear {
+                    AuraImageCache.shared.prefetchWindow(
+                        urls: movieURLs,
+                        currentIndex: idx,
+                        lookahead: 6,
+                        targetSize: CGSize(width: 415, height: 233)
+                    )
+                }
+            }
         }
     }
 }
@@ -548,12 +588,13 @@ private struct HomeLandscapeCardContent: View {
 
 struct AddonCatalogShelfView: View {
     let catalog: LoadedAddonCatalog
+    var titleOverride: String? = nil
     var memoryTabKey: String = "Home"
 
     var body: some View {
         let firstItemId = catalog.items.first?.id
         let itemURLs: [URL] = catalog.items.compactMap { URL(string: $0.background ?? $0.poster ?? "") }
-        MediaRowView(title: catalog.catalogName) {
+        MediaRowView(title: titleOverride ?? catalog.catalogName) {
             ForEach(Array(catalog.items.enumerated()), id: \.element.id) { idx, item in
                 AddonCatalogMediaCard(
                     item: item,

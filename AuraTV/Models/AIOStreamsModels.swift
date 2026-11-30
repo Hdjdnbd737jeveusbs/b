@@ -697,10 +697,38 @@ struct LoadedAddonCatalog: Identifiable, Hashable, Sendable {
     var id: String { "\(addonURL)::\(mediaType)::\(catalogId)" }
     let addonName: String
     let addonURL: String
+    let addonId: String?
     let catalogId: String
     let catalogName: String
     let mediaType: String
     let items: [StremioMetaPreview]
+
+    var homeConfigID: String {
+        HomeCatalogRowConfig.addonCatalogID(
+            addonId: addonId,
+            addonURL: addonURL,
+            mediaType: mediaType,
+            catalogId: catalogId
+        )
+    }
+
+    init(
+        addonName: String,
+        addonURL: String,
+        addonId: String? = nil,
+        catalogId: String,
+        catalogName: String,
+        mediaType: String,
+        items: [StremioMetaPreview]
+    ) {
+        self.addonName = addonName
+        self.addonURL = addonURL
+        self.addonId = addonId
+        self.catalogId = catalogId
+        self.catalogName = catalogName
+        self.mediaType = mediaType
+        self.items = items
+    }
 }
 
 // MARK: - Stremio Subtitles Response

@@ -105,6 +105,10 @@ final class SettingsViewModel {
     var isAddingJSONAddon: Bool = false
     var jsonAddonStatusMessage: String?
     var jsonAddonErrorMessage: String?
+    var backupRestoreURLInput: String = ""
+    var isRestoringBackup: Bool = false
+    var backupRestoreStatusMessage: String?
+    var backupRestoreErrorMessage: String?
     var exportData: Data?
     var statusMessage: String?
     var error: String?
@@ -604,5 +608,31 @@ final class SettingsViewModel {
         }
 
         isTestingConnection = false
+    }
+
+    // MARK: - Sideload-Safe URL Backup Restore
+
+    @MainActor
+    func restoreBackupFromURL(_ rawInput: String, context: ModelContext) async {
+        backupRestoreStatusMessage = nil
+        backupRestoreErrorMessage = nil
+
+        guard AIOStreamsService.validatedStrictJSONURL(from: rawInput) != nil else {
+            backupRestoreErrorMessage = AuraBackupError.invalidBackupURL.localizedDescription
+            return
+        }
+
+        isRestoringBackup = true
+        defer { isRestoringBackup = false }
+
+        do {
+            let summary = try await AuraBackupService.restoreFromBackupURL(rawInput, context: context)
+            loadSettings(context: context)
+            backupRestoreURLInput = ""
+            backupRestoreStatusMessage = summary.conciseDescription
+            statusMessage = summary.conciseDescription
+        } catch {
+            backupRestoreErrorMessage = error.localizedDescription
+        }
     }
 }

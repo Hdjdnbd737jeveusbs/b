@@ -46,8 +46,8 @@ final class AIOStreamsService {
     static let shared = AIOStreamsService()
     static let invalidJSONURLErrorMessage = "Please enter a valid .json URL"
 
-    private static let installedAddonsDefaultsKey = "AuraInstalledJSONAddons_v1"
-    private static let managedAddonsFlagKey = "AuraHasManagedJSONAddons_v1"
+    static let installedAddonsDefaultsKey = "AuraInstalledJSONAddons_v1"
+    static let managedAddonsFlagKey = "AuraHasManagedJSONAddons_v1"
 
     var installedAddons: [InstalledJSONAddon] = []
     var addonsRevision: Int = 0
@@ -282,6 +282,14 @@ final class AIOStreamsService {
         installedAddons.removeAll { $0.url.caseInsensitiveCompare(url) == .orderedSame }
         persistAddons()
         invalidatePrefetchCache()
+    }
+
+    @MainActor
+    func reloadFromPersistedDefaults() {
+        self.installedAddons = Self.loadPersistedAddons()
+        syncLegacyStringsFromInstalledAddons()
+        clearAddonRuntimeCaches()
+        addonsRevision &+= 1
     }
 
     func syncFromPhoneSetup(urls: [String]) async {
@@ -864,27 +872,20 @@ extension AIOStreamsService {
 
     // MARK: - Catalog Addons
 
-    func fetchAllEnabledCatalogs(forceRefresh: Bool = false) async -> [LoadedAddonCatalog] {
+    private struct CatalogRequestTarget: Sendable {
+        let order: Int
+        let addonName: String
+        let addonURL: String
+        let addonId: String?
+        let catalogId: String
+        let catalogName: String
+        let mediaType: String
+        let url: URL
+    }
+
+    private func buildCatalogTargets(limit: Int?) -> [CatalogRequestTarget] {
         let catalogAddons = enabledCatalogAddons
         guard !catalogAddons.isEmpty else { return [] }
-
-        let cacheKey = catalogAddons.map(\.url).joined(separator: "|")
-        if !forceRefresh,
-           let cached = Self.readCachedCatalogs(),
-           cached.key == cacheKey,
-           Date().timeIntervalSince(cached.timestamp) < 300 {
-            return cached.catalogs
-        }
-
-        struct CatalogRequestTarget: Sendable {
-            let order: Int
-            let addonName: String
-            let addonURL: String
-            let catalogId: String
-            let catalogName: String
-            let mediaType: String
-            let url: URL
-        }
 
         var targets: [CatalogRequestTarget] = []
         var orderCounter = 0
@@ -897,6 +898,7 @@ extension AIOStreamsService {
                         order: orderCounter,
                         addonName: addon.name,
                         addonURL: addon.url,
+                        addonId: addon.addonId,
                         catalogId: addon.url,
                         catalogName: addon.name,
                         mediaType: fallbackType,
@@ -904,6 +906,7 @@ extension AIOStreamsService {
                     )
                 )
                 orderCounter += 1
+                if let limit, targets.count >= limit { break }
                 continue
             }
 
@@ -938,6 +941,7 @@ extension AIOStreamsService {
                         order: orderCounter,
                         addonName: addon.name,
                         addonURL: addon.url,
+                        addonId: addon.addonId,
                         catalogId: catalogId,
                         catalogName: displayCatalogName,
                         mediaType: type,
@@ -945,11 +949,44 @@ extension AIOStreamsService {
                     )
                 )
                 orderCounter += 1
-                if targets.count >= 12 { break }
+                if let limit, targets.count >= limit { break }
             }
-            if targets.count >= 12 { break }
+            if let limit, targets.count >= limit { break }
         }
 
+        return targets
+    }
+
+    func expectedHomeCatalogDescriptors() -> [HomeCatalogRowDescriptor] {
+        buildCatalogTargets(limit: nil).map { target in
+            HomeCatalogRowDescriptor(
+                id: HomeCatalogRowConfig.addonCatalogID(
+                    addonId: target.addonId,
+                    addonURL: target.addonURL,
+                    mediaType: target.mediaType,
+                    catalogId: target.catalogId
+                ),
+                kind: .addon,
+                defaultTitle: target.catalogName,
+                addonName: target.addonName,
+                mediaType: target.mediaType
+            )
+        }
+    }
+
+    func fetchAllEnabledCatalogs(forceRefresh: Bool = false) async -> [LoadedAddonCatalog] {
+        let catalogAddons = enabledCatalogAddons
+        guard !catalogAddons.isEmpty else { return [] }
+
+        let cacheKey = catalogAddons.map(\.url).joined(separator: "|")
+        if !forceRefresh,
+           let cached = Self.readCachedCatalogs(),
+           cached.key == cacheKey,
+           Date().timeIntervalSince(cached.timestamp) < 300 {
+            return cached.catalogs
+        }
+
+        let targets = buildCatalogTargets(limit: 16)
         guard !targets.isEmpty else { return [] }
 
         let urlSession = self.session
@@ -982,6 +1019,7 @@ extension AIOStreamsService {
                             let loadedCatalog = LoadedAddonCatalog(
                                 addonName: target.addonName,
                                 addonURL: target.addonURL,
+                                addonId: target.addonId,
                                 catalogId: target.catalogId,
                                 catalogName: target.catalogName,
                                 mediaType: target.mediaType,

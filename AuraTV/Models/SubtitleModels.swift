@@ -416,7 +416,7 @@ struct StoredSyncOffsetEntry: Codable, Sendable {
 }
 
 enum SubtitleSyncOffsetStore {
-    private static let defaultsKey = "com.auratv.subtitleSyncOffsets.v1"
+    static let defaultsKey = "com.auratv.subtitleSyncOffsets.v1"
     private static let maxEntries = 200
 
     static func load(fileKey: String, subtitleKey: String) -> Double? {

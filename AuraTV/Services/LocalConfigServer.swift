@@ -114,7 +114,7 @@ final class LocalConfigServer {
             queue: networkQueue,
             onRequest: { [weak self] method, path, body in
                 guard let self else {
-                    return (503, "text/plain; charset=utf-8", Data("Server stopped".utf8))
+                    return (503, "text/plain; charset=utf-8", Data("Server stopped".utf8), [:])
                 }
                 return await self.handleHTTPRequest(method: method, path: path, body: body)
             },
@@ -130,15 +130,55 @@ final class LocalConfigServer {
 
     // MARK: - HTTP Request Handling
 
-    private func handleHTTPRequest(method: String, path: String, body: Data) async -> (Int, String, Data) {
+    private func handleHTTPRequest(method: String, path: String, body: Data) async -> (Int, String, Data, [String: String]) {
+        if method == "GET" && (path == "/backup.json" || path.hasPrefix("/backup.json?")) {
+            guard let context = modelContext else {
+                let err = Data("{\"ok\":false,\"error\":\"Storage unavailable\"}".utf8)
+                return (503, "application/json; charset=utf-8", err, [:])
+            }
+            do {
+                let jsonData = try AuraBackupService.exportJSONData(context: context)
+                return (
+                    200,
+                    "application/json; charset=utf-8",
+                    jsonData,
+                    ["Content-Disposition": "attachment; filename=\"auratv-backup.json\""]
+                )
+            } catch {
+                let msg = Self.jsonStatusPayload(ok: false, key: "error", value: error.localizedDescription)
+                return (500, "application/json; charset=utf-8", msg, [:])
+            }
+        }
+
+        if method == "POST" && (path == "/restore" || path.hasPrefix("/restore?")) {
+            guard let context = modelContext else {
+                let msg = Self.jsonStatusPayload(ok: false, key: "error", value: "Storage unavailable")
+                return (503, "application/json; charset=utf-8", msg, [:])
+            }
+            do {
+                let snapshot = try await Task.detached(priority: .userInitiated) {
+                    try AuraBackupService.decodeAndValidate(body)
+                }.value
+                let summary = try AuraBackupService.restoreSnapshot(snapshot, context: context)
+                savedSubmissionsCount += 1
+                lastSavedSummary = summary.conciseDescription
+                onConfigSaved?()
+                let msg = Self.jsonStatusPayload(ok: true, key: "summary", value: summary.conciseDescription)
+                return (200, "application/json; charset=utf-8", msg, [:])
+            } catch {
+                let msg = Self.jsonStatusPayload(ok: false, key: "error", value: error.localizedDescription)
+                return (400, "application/json; charset=utf-8", msg, [:])
+            }
+        }
+
         if method == "POST", path == fontUploadPath {
             do {
                 let name = try ImportedSubtitleFonts.install(body)
                 let message = "Font installed: " + name
                 lastSavedSummary = message
-                return (200, "text/plain; charset=utf-8", Data(message.utf8))
+                return (200, "text/plain; charset=utf-8", Data(message.utf8), [:])
             } catch {
-                return (400, "text/plain; charset=utf-8", Data(error.localizedDescription.utf8))
+                return (400, "text/plain; charset=utf-8", Data(error.localizedDescription.utf8), [:])
             }
         }
         if method == "POST" && (path == "/save" || path.hasPrefix("/save?")) {
@@ -158,11 +198,16 @@ final class LocalConfigServer {
             )
 
             let html = Self.savedConfirmationHTML(snapshot: currentSnapshot())
-            return (200, "text/html; charset=utf-8", Data(html.utf8))
+            return (200, "text/html; charset=utf-8", Data(html.utf8), [:])
         }
 
         let html = Self.onboardingFormHTML(snapshot: currentSnapshot(), fontUploadPath: fontUploadPath)
-        return (200, "text/html; charset=utf-8", Data(html.utf8))
+        return (200, "text/html; charset=utf-8", Data(html.utf8), [:])
+    }
+
+    private static func jsonStatusPayload(ok: Bool, key: String, value: String) -> Data {
+        let dict: [String: Any] = ["ok": ok, key: value]
+        return (try? JSONSerialization.data(withJSONObject: dict)) ?? Data("{\"ok\":\(ok)}".utf8)
     }
 
     private func currentSnapshot() -> SetupFormSnapshot {
@@ -373,13 +418,45 @@ final class LocalConfigServer {
 
               <button type="submit">Save to Apple TV</button>
             </form>
-            <section>
-              <h2>Custom subtitle fonts</h2>
+            <section style="margin-top: 28px; padding-top: 22px; border-top: 1px solid rgba(255,255,255,0.1);">
+              <h2 style="margin: 0 0 8px; font-size: 18px;">Backup &amp; Restore</h2>
+              <p class="hint" style="margin: 0 0 14px;">Download all settings, addons, Home layout, watch history, and preferences as JSON, or restore a previous backup.</p>
+              <a href="/backup.json" download="auratv-backup.json" style="display: block; text-align: center; text-decoration: none; border-radius: 999px; background: #262b38; color: #ffffff; border: 1px solid rgba(255,255,255,0.2); font-size: 15px; font-weight: 700; padding: 12px 18px;">Download Backup (.json)</a>
+              <label for="restore-file">Restore from Backup (.json)</label>
+              <input type="file" id="restore-file" accept=".json,application/json">
+              <button type="button" id="restore-btn" style="margin-top: 12px; background: #262b38; color: #ffffff; border: 1px solid rgba(255,255,255,0.2);">Upload &amp; Restore Backup</button>
+              <p id="restore-result" role="status" style="font-size: 13px; color: #9aa3b2; margin-top: 10px;"></p>
+            </section>
+            <section style="margin-top: 24px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,0.1);">
+              <h2 style="margin: 0 0 8px; font-size: 18px;">Custom subtitle fonts</h2>
               <label for="font-file">Choose a TTF or OTF file (up to 6 MB)</label>
               <input type="file" id="font-file" accept=".ttf,.otf">
               <p id="font-result" role="status"></p>
             </section>
             <script>
+              document.getElementById('restore-btn').onclick = async function () {
+                const input = document.getElementById('restore-file');
+                const file = input.files[0];
+                const result = document.getElementById('restore-result');
+                if (!file) { result.textContent = 'Select a .json backup file first.'; result.style.color = '#f09080'; return; }
+                result.style.color = '#9aa3b2';
+                result.textContent = 'Validating and restoring...';
+                try {
+                  const text = await file.text();
+                  const response = await fetch('/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text });
+                  const payload = await response.json();
+                  if (response.ok && payload.ok) {
+                    result.style.color = '#67e883';
+                    result.textContent = payload.summary || 'Backup restored cleanly.';
+                  } else {
+                    result.style.color = '#f09080';
+                    result.textContent = payload.error || 'Restore failed.';
+                  }
+                } catch {
+                  result.style.color = '#f09080';
+                  result.textContent = 'Restore failed. Check that Apple TV setup screen is open.';
+                }
+              };
               document.getElementById('font-file').onchange = async function () {
                 const file = this.files[0];
                 if (!file) return;
@@ -435,7 +512,7 @@ final class LocalConfigServer {
 private final class HTTPClientConnection: @unchecked Sendable {
     private let connection: NWConnection
     private let queue: DispatchQueue
-    private let onRequest: @Sendable (String, String, Data) async -> (Int, String, Data)
+    private let onRequest: @Sendable (String, String, Data) async -> (Int, String, Data, [String: String])
     private let onClose: @Sendable () -> Void
 
     private var buffer = Data()
@@ -444,7 +521,7 @@ private final class HTTPClientConnection: @unchecked Sendable {
     init(
         connection: NWConnection,
         queue: DispatchQueue,
-        onRequest: @escaping @Sendable (String, String, Data) async -> (Int, String, Data),
+        onRequest: @escaping @Sendable (String, String, Data) async -> (Int, String, Data, [String: String]),
         onClose: @escaping @Sendable () -> Void
     ) {
         self.connection = connection
@@ -491,8 +568,8 @@ private final class HTTPClientConnection: @unchecked Sendable {
             if !self.didHandleRequest, let parsed = self.tryParseCompleteRequest(isEOF: isComplete) {
                 self.didHandleRequest = true
                 Task {
-                    let (status, contentType, responseBody) = await self.onRequest(parsed.method, parsed.path, parsed.body)
-                    self.sendResponse(status: status, contentType: contentType, body: responseBody)
+                    let (status, contentType, responseBody, extraHeaders) = await self.onRequest(parsed.method, parsed.path, parsed.body)
+                    self.sendResponse(status: status, contentType: contentType, extraHeaders: extraHeaders, body: responseBody)
                 }
                 return
             }
@@ -538,9 +615,24 @@ private final class HTTPClientConnection: @unchecked Sendable {
         return (method, path, body)
     }
 
-    private func sendResponse(status: Int, contentType: String, body: Data) {
+    private func sendResponse(
+        status: Int,
+        contentType: String,
+        extraHeaders: [String: String] = [:],
+        body: Data
+    ) {
         let statusText = status == 200 ? "OK" : "Error"
-        let header = "HTTP/1.1 \(status) \(statusText)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n"
+        var headerLines = [
+            "HTTP/1.1 \(status) \(statusText)",
+            "Content-Type: \(contentType)",
+            "Content-Length: \(body.count)",
+            "Connection: close",
+            "Cache-Control: no-store"
+        ]
+        for (key, value) in extraHeaders {
+            headerLines.append("\(key): \(value)")
+        }
+        let header = headerLines.joined(separator: "\r\n") + "\r\n\r\n"
         var fullData = Data(header.utf8)
         fullData.append(body)
 

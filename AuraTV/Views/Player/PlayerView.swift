@@ -552,6 +552,25 @@ private struct PlayerChromeHostView: View {
             SubtitleSyncToastView(toastState: viewModel.syncToastState)
                 .allowsHitTesting(false)
 
+            if viewModel.showPostMovieOverlay && viewModel.mediaType == "movie" && !viewModel.isPreviewMode && viewModel.playbackError == nil {
+                PostMovieRecommendationsOverlay(
+                    finishedTitle: viewModel.title,
+                    recommendations: viewModel.postMovieRecommendations,
+                    isLoading: viewModel.isLoadingPostMovieRecommendations,
+                    onSelectMovie: { movie in
+                        selectPostMovieRecommendation(movie)
+                    },
+                    onReplay: {
+                        viewModel.replayMovieFromBeginning()
+                    },
+                    onClose: {
+                        performTeardown()
+                        dismiss()
+                    }
+                )
+                .transition(.opacity)
+            }
+
             if viewModel.isBuffering && viewModel.hasStartedPlayback && !viewModel.isPreviewMode && viewModel.playbackError == nil {
                 ProgressView()
                     .scaleEffect(1.5)
@@ -669,8 +688,29 @@ private struct PlayerChromeHostView: View {
         restoreFocusAfterModalDismiss(defaultControl: .subtitles)
     }
 
+    private func selectPostMovieRecommendation(_ movie: TMDBMovie) {
+        let handler = viewModel.onSelectRecommendedMovie
+        viewModel.showPostMovieOverlay = false
+        performTeardown()
+        dismiss()
+        if let handler {
+            handler(movie)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                AuraNavigationMemory.shared.pendingContextNavigation = AuraContextNavigationTarget(
+                    tmdbId: movie.id,
+                    mediaType: "movie",
+                    autoPlay: false
+                )
+            }
+        }
+    }
+
     private func handleExit() {
-        if viewModel.showSubtitleSyncSheet {
+        if viewModel.showPostMovieOverlay {
+            performTeardown()
+            dismiss()
+        } else if viewModel.showSubtitleSyncSheet {
             dismissSubtitleSyncSheet()
         } else if viewModel.showSubtitleStyleSheet {
             dismissSubtitleStyleSheet()
@@ -913,6 +953,9 @@ final class AetherPlayerCoordinator: ObservableObject {
             await engine.seek(to: seconds)
             guard !Task.isCancelled else { return }
             self?.boundViewModel?.onBufferingEnded()
+            if self?.boundViewModel?.isPlaying == true, engine.state != .playing {
+                engine.play()
+            }
         }
     }
 
@@ -1428,6 +1471,9 @@ final class AetherPlayerCoordinator: ObservableObject {
                             vm.sleepTimerOption = 0
                         }
                         vm.saveProgress()
+                        if vm.mediaType == "movie" {
+                            vm.onMoviePlaybackEnded()
+                        }
                     case .error(let message):
                         vm.onBufferingEnded()
                         if vm.isPlaying { vm.isPlaying = false }
@@ -2033,6 +2079,24 @@ final class AVPlayerCoordinator: ObservableObject {
             }
             .store(in: &cancellables)
 
+        NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: playerItem)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.player.currentItem === playerItem, let vm = self.boundViewModel else { return }
+                    vm.onBufferingEnded()
+                    if vm.isPlaying { vm.isPlaying = false }
+                    if vm.sleepTimerOption == -1 {
+                        vm.sleepTimerOption = 0
+                    }
+                    vm.saveProgress()
+                    if vm.mediaType == "movie" {
+                        vm.onMoviePlaybackEnded()
+                    }
+                }
+            }
+            .store(in: &cancellables)
+
         let resume = viewModel.resumeFromTime
         if resume > 0 {
             viewModel.resumeFromTime = 0
@@ -2055,6 +2119,9 @@ final class AVPlayerCoordinator: ObservableObject {
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in
                 self?.boundViewModel?.onBufferingEnded()
+                if self?.boundViewModel?.isPlaying == true, self?.player.rate == 0 {
+                    self?.player.play()
+                }
             }
         }
     }

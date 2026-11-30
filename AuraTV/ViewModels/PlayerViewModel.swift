@@ -391,7 +391,7 @@ final class PlayerViewModel {
     @ObservationIgnored var lastOpenedModalControl: HUDFocusTarget?
 
     var hasActiveModalOverlay: Bool {
-        showAudioPicker || showSubtitlePicker || showOptionsMenu || showInfoPanel || showSubtitleSyncSheet || showSubtitleStyleSheet || showSyncToLineSheet || showStreamPicker
+        showAudioPicker || showSubtitlePicker || showOptionsMenu || showInfoPanel || showSubtitleSyncSheet || showSubtitleStyleSheet || showSyncToLineSheet || showStreamPicker || showPostMovieOverlay
     }
 
     @MainActor
@@ -432,6 +432,11 @@ final class PlayerViewModel {
     var upNextDismissed: Bool = false
     var nextEpisode: TMDBEpisode?
     @ObservationIgnored var onPlayNextEpisode: ((TMDBEpisode) -> Void)?
+    var postMovieRecommendations: [TMDBMovie] = []
+    var showPostMovieOverlay: Bool = false
+    var isLoadingPostMovieRecommendations: Bool = false
+    @ObservationIgnored var onSelectRecommendedMovie: ((TMDBMovie) -> Void)?
+    @ObservationIgnored private var postMoviePrefetchTask: Task<Void, Never>?
 
     var showSkipIntroPill: Bool = false
     var showSkipCreditsPill: Bool = false
@@ -556,7 +561,8 @@ final class PlayerViewModel {
         availableStreams: [StremioStream] = [],
         selectedStream: StremioStream? = nil,
         nextEpisode: TMDBEpisode? = nil,
-        onPlayNextEpisode: ((TMDBEpisode) -> Void)? = nil
+        onPlayNextEpisode: ((TMDBEpisode) -> Void)? = nil,
+        onSelectRecommendedMovie: ((TMDBMovie) -> Void)? = nil
     ) {
         self.isPreviewMode = false
         self.isEnginePreferenceResolved = false
@@ -577,6 +583,12 @@ final class PlayerViewModel {
         self.selectedStream = selectedStream
         self.nextEpisode = nextEpisode
         self.onPlayNextEpisode = onPlayNextEpisode
+        self.onSelectRecommendedMovie = onSelectRecommendedMovie
+        self.postMovieRecommendations = []
+        self.showPostMovieOverlay = false
+        self.isLoadingPostMovieRecommendations = false
+        self.postMoviePrefetchTask?.cancel()
+        self.postMoviePrefetchTask = nil
         self.isBuffering = true
         self.hasPlaybackEverStarted = false
         self.rawIsSeekingActive = false
@@ -618,6 +630,10 @@ final class PlayerViewModel {
         self.translationTask = nil
         self.nextEpisodePrefetchTask?.cancel()
         self.nextEpisodePrefetchTask = nil
+        self.postMoviePrefetchTask?.cancel()
+        self.postMoviePrefetchTask = nil
+        self.showPostMovieOverlay = false
+        self.isLoadingPostMovieRecommendations = false
         self.subtitleFetchTask?.cancel()
         self.subtitleFetchTask = nil
         self.didStartSubtitleFetchForCurrentLoad = false
@@ -902,6 +918,67 @@ final class PlayerViewModel {
         updateDiscreteOverlayStates()
         saveProgress()
         onPlayNextEpisode?(nextEpisode)
+    }
+
+    // MARK: - Post-Movie Similar Recommendations
+
+    @MainActor
+    func schedulePostMovieRecommendationsPrefetch(delayed: Bool = true) {
+        guard mediaType == "movie", tmdbId > 0, !isPreviewMode else { return }
+        guard postMovieRecommendations.isEmpty, postMoviePrefetchTask == nil else { return }
+
+        let targetMovieId = tmdbId
+        if !delayed {
+            isLoadingPostMovieRecommendations = true
+        }
+        postMoviePrefetchTask = Task { @MainActor [weak self] in
+            if delayed {
+                try? await Task.sleep(for: .seconds(4))
+            }
+            guard let self, !Task.isCancelled, self.tmdbId == targetMovieId else { return }
+            self.isLoadingPostMovieRecommendations = true
+            let movies = await Task.detached(priority: .utility) {
+                (try? await TMDBService.shared.fetchSimilarMovies(id: targetMovieId)) ?? []
+            }.value
+            guard !Task.isCancelled, self.tmdbId == targetMovieId else { return }
+            let topFive = Array(movies.prefix(5))
+            self.postMovieRecommendations = topFive
+            self.isLoadingPostMovieRecommendations = false
+            self.postMoviePrefetchTask = nil
+            let previewURLs = topFive.compactMap {
+                TMDBService.shared.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+            }
+            AuraImageCache.shared.prefetch(urls: previewURLs, targetSize: CGSize(width: 360, height: 202))
+        }
+    }
+
+    @MainActor
+    func onMoviePlaybackEnded() {
+        guard mediaType == "movie", !isPreviewMode else { return }
+        pauseHUDTimer()
+        isHUDVisible = false
+        showAudioPicker = false
+        showSubtitlePicker = false
+        showOptionsMenu = false
+        showInfoPanel = false
+        refreshSubtitleHUDShift()
+        if isPlaying { isPlaying = false }
+        if isBuffering { isBuffering = false }
+        showPostMovieOverlay = true
+        if postMovieRecommendations.isEmpty {
+            schedulePostMovieRecommendationsPrefetch(delayed: false)
+        }
+    }
+
+    @MainActor
+    func replayMovieFromBeginning() {
+        showPostMovieOverlay = false
+        rawCurrentTime = 0
+        rawSeekTargetTime = 0
+        syncClockSnapshot(force: true)
+        saveProgress()
+        seek(to: 0)
+        play()
     }
 
     // MARK: - Track Selection & Smart Preferences Memory
@@ -1223,6 +1300,10 @@ final class PlayerViewModel {
         if resumeFromTime > 0 {
             seek(to: resumeFromTime)
             resumeFromTime = 0
+        }
+
+        if mediaType == "movie" {
+            schedulePostMovieRecommendationsPrefetch(delayed: true)
         }
 
         play()
@@ -2127,6 +2208,10 @@ final class PlayerViewModel {
         translationTask = nil
         nextEpisodePrefetchTask?.cancel()
         nextEpisodePrefetchTask = nil
+        postMoviePrefetchTask?.cancel()
+        postMoviePrefetchTask = nil
+        showPostMovieOverlay = false
+        onSelectRecommendedMovie = nil
         seekCommitTask?.cancel()
         seekCommitTask = nil
         syncTask?.cancel()

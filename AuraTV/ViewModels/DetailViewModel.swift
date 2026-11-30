@@ -10,6 +10,8 @@ final class DetailViewModel {
     var movieDetail: TMDBMovieDetail?
     var seriesDetail: TMDBSeriesDetail?
     var seasonDetail: TMDBSeasonDetail?
+    var collectionName: String?
+    var collectionParts: [TMDBMovie] = []
     var selectedSeasonNumber: Int = 1
     var logoPath: String?
     var cast: [TMDBCastMember] = []
@@ -51,6 +53,8 @@ final class DetailViewModel {
         movieDetail = nil
         seriesDetail = nil
         seasonDetail = nil
+        collectionName = nil
+        collectionParts = []
         logoPath = nil
         cast = []
         certification = nil
@@ -83,6 +87,11 @@ final class DetailViewModel {
                     let extIds = await extFetch
                     let cert = Self.extractMovieCertification(from: detail)
 
+                    var resolvedCollection: TMDBCollectionDetail? = nil
+                    if let collectionId = detail.belongsToCollection?.id {
+                        resolvedCollection = try? await svc.fetchCollection(id: collectionId)
+                    }
+
                     var resolvedAddonMeta: (addonName: String, meta: StremioMeta)? = nil
                     if hasMetaAddons {
                         let stremioId = (extIds?.imdbId?.isEmpty == false) ? extIds!.imdbId! : "tmdb:\(id)"
@@ -91,7 +100,7 @@ final class DetailViewModel {
                             stremioId: stremioId
                         )
                     }
-                    return (detail, resolvedLogo, resolvedRatings, cert, extIds?.imdbId, resolvedAddonMeta)
+                    return (detail, resolvedLogo, resolvedRatings, cert, extIds?.imdbId, resolvedAddonMeta, resolvedCollection)
                 }.value
 
                 self.movieDetail = resolved.0
@@ -102,10 +111,17 @@ final class DetailViewModel {
                 self.resolvedImdbId = resolved.4
                 self.addonMeta = resolved.5?.meta
                 self.addonMetaSourceName = resolved.5?.addonName
+                if let col = resolved.6 {
+                    self.collectionName = col.name
+                    self.collectionParts = Self.chronologicalCollectionParts(col.parts ?? [])
+                } else if let summary = resolved.0.belongsToCollection {
+                    self.collectionName = summary.name
+                }
                 self.prefetchDetailAssets(
                     backdropPath: resolved.0.backdropPath,
                     posterPath: resolved.0.posterPath,
-                    cast: self.cast
+                    cast: self.cast,
+                    collectionParts: self.collectionParts
                 )
             } catch {
                 self.error = error.localizedDescription
@@ -127,6 +143,8 @@ final class DetailViewModel {
         movieDetail = nil
         seriesDetail = nil
         seasonDetail = nil
+        collectionName = nil
+        collectionParts = []
         logoPath = nil
         cast = []
         certification = nil
@@ -219,7 +237,8 @@ final class DetailViewModel {
         backdropPath: String? = nil,
         posterPath: String? = nil,
         cast: [TMDBCastMember] = [],
-        episodes: [TMDBEpisode] = []
+        episodes: [TMDBEpisode] = [],
+        collectionParts: [TMDBMovie] = []
     ) {
         if let backdrop = service.imageURL(path: backdropPath, size: "w1280") {
             AuraImageCache.shared.prefetch(urls: [backdrop], targetSize: CGSize(width: 1920, height: 950))
@@ -229,13 +248,19 @@ final class DetailViewModel {
 
         let epURLs = episodes.prefix(16).compactMap { service.imageURL(path: $0.stillPath, size: "w780") }
         AuraImageCache.shared.prefetch(urls: epURLs, targetSize: CGSize(width: 400, height: 225))
+
+        let collectionURLs = collectionParts.prefix(6).compactMap {
+            service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+        }
+        AuraImageCache.shared.prefetch(urls: collectionURLs, targetSize: CGSize(width: 415, height: 233))
     }
 
     @MainActor
     func stopPrefetchingDetailAssets(
         backdropPath: String? = nil,
         cast: [TMDBCastMember] = [],
-        episodes: [TMDBEpisode] = []
+        episodes: [TMDBEpisode] = [],
+        collectionParts: [TMDBMovie] = []
     ) {
         activeLoadTask?.cancel()
         if let backdrop = service.imageURL(path: backdropPath, size: "w1280") {
@@ -246,6 +271,27 @@ final class DetailViewModel {
 
         let epURLs = episodes.prefix(16).compactMap { service.imageURL(path: $0.stillPath, size: "w780") }
         AuraImageCache.shared.stopPrefetching(urls: epURLs, targetSize: CGSize(width: 400, height: 225))
+
+        let collectionURLs = collectionParts.prefix(6).compactMap {
+            service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+        }
+        AuraImageCache.shared.stopPrefetching(urls: collectionURLs, targetSize: CGSize(width: 415, height: 233))
+    }
+
+    nonisolated static func chronologicalCollectionParts(_ parts: [TMDBMovie]) -> [TMDBMovie] {
+        parts.sorted { lhs, rhs in
+            let dL = lhs.releaseDate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let dR = rhs.releaseDate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if dL.isEmpty && dR.isEmpty {
+                return lhs.id < rhs.id
+            }
+            if dL.isEmpty { return false }
+            if dR.isEmpty { return true }
+            if dL != dR {
+                return dL < dR
+            }
+            return lhs.id < rhs.id
+        }
     }
 
     /// Resolves the smart primary episode for Play button (advances to next unwatched if current reached 90%+).

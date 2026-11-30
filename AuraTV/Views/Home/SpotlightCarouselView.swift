@@ -314,7 +314,6 @@ struct SpotlightCarouselView: View {
             // Centered pagination dots underneath Spotlight card
             paginationDots(activeWidth: 22, dotWidth: 8, height: 5)
         }
-        .padding(.top, 92)
     }
 
     // MARK: - Subviews

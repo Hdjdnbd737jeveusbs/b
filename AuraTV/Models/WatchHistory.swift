@@ -75,8 +75,10 @@ class WatchHistory {
 // MARK: - Per-Episode Watched State Store (Spoiler Protection & Progress Sync)
 
 enum EpisodeWatchedStore {
+    static let keyPrefix = "auratv.watchedEpisodes."
+
     private static func storageKey(tmdbId: Int) -> String {
-        "auratv.watchedEpisodes.\(tmdbId)"
+        "\(keyPrefix)\(tmdbId)"
     }
 
     private static func token(season: Int, episode: Int) -> String {
@@ -123,10 +125,11 @@ struct SeriesPlaybackPreference: Codable, Sendable {
 }
 
 enum SeriesPlaybackPreferencesStore {
-    private static let globalAudioKey = "auratv.global.preferredAudioLanguage"
+    static let globalAudioKey = "auratv.global.preferredAudioLanguage"
+    static let seriesKeyPrefix = "auratv.seriesPreference."
 
     private static func key(for seriesId: Int) -> String {
-        "auratv.seriesPreference.\(seriesId)"
+        "\(seriesKeyPrefix)\(seriesId)"
     }
 
     static var globalPreferredAudioLanguage: String? {
@@ -182,11 +185,11 @@ enum SeriesPlaybackPreferencesStore {
 // MARK: - Smart Recent Searches Store
 
 enum RecentSearchStore {
-    private static let key = "auratv.recentSearches"
+    static let storageKey = "auratv.recentSearches"
     private static let maxEntries = 8
 
     static func load() -> [String] {
-        UserDefaults.standard.stringArray(forKey: key) ?? []
+        UserDefaults.standard.stringArray(forKey: storageKey) ?? []
     }
 
     static func add(_ query: String) -> [String] {
@@ -197,17 +200,17 @@ enum RecentSearchStore {
         if list.count > maxEntries {
             list = Array(list.prefix(maxEntries))
         }
-        UserDefaults.standard.set(list, forKey: key)
+        UserDefaults.standard.set(list, forKey: storageKey)
         return list
     }
 
     static func remove(_ query: String) -> [String] {
         let list = load().filter { $0.caseInsensitiveCompare(query) != .orderedSame }
-        UserDefaults.standard.set(list, forKey: key)
+        UserDefaults.standard.set(list, forKey: storageKey)
         return list
     }
 
     static func clear() {
-        UserDefaults.standard.removeObject(forKey: key)
+        UserDefaults.standard.removeObject(forKey: storageKey)
     }
 }

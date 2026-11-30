@@ -36,6 +36,7 @@ struct MovieDetailView: View {
     @State private var streamError: String?
     @State private var playerViewModel = PlayerViewModel()
     @State private var movieImdbId: String?
+    @State private var recommendedMovieTarget: TMDBMovie?
 
     private var customArtwork: CustomArtwork? {
         let key = CustomArtwork.makeKey(tmdbId: tmdbId, mediaType: "movie")
@@ -117,6 +118,10 @@ struct MovieDetailView: View {
                             .padding(.top, 16)
                             .focusSection()
 
+                        collectionSection
+                            .padding(.top, 26)
+                            .focusSection()
+
                         Spacer().frame(height: 60)
                     }
                 }
@@ -140,7 +145,8 @@ struct MovieDetailView: View {
             activeStreamFetchTask?.cancel()
             viewModel.stopPrefetchingDetailAssets(
                 backdropPath: effectiveBackdropPath,
-                cast: viewModel.cast
+                cast: viewModel.cast,
+                collectionParts: viewModel.collectionParts
             )
         }
         .onExitCommand {
@@ -255,6 +261,17 @@ struct MovieDetailView: View {
         }
         .fullScreenCover(isPresented: $showPlayer) {
             PlayerView(viewModel: playerViewModel)
+        }
+        .navigationDestination(item: $recommendedMovieTarget) { target in
+            MovieDetailView(
+                tmdbId: target.id,
+                initialTitle: target.title,
+                initialOverview: target.overview,
+                initialPosterPath: target.posterPath,
+                initialBackdropPath: target.backdropPath,
+                initialYear: target.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                initialVoteAverage: target.voteAverage
+            )
         }
         .confirmationDialog("Options", isPresented: $showMoreOptions, titleVisibility: .visible) {
             Button("Choose Stream Source...") {
@@ -604,6 +621,51 @@ struct MovieDetailView: View {
         }
     }
 
+    // MARK: - Franchise / Collection Section
+
+    @ViewBuilder
+    private var collectionSection: some View {
+        let parts = viewModel.collectionParts
+        let collectionTitle = (viewModel.collectionName?.isEmpty == false)
+            ? viewModel.collectionName!
+            : (viewModel.movieDetail?.belongsToCollection?.name ?? "")
+
+        if parts.count > 1, !collectionTitle.isEmpty {
+            let urls: [URL] = parts.compactMap {
+                TMDBService.shared.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+            }
+            VStack(alignment: .leading, spacing: 18) {
+                Text("Part of \(collectionTitle)")
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 80)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 32) {
+                        ForEach(Array(parts.enumerated()), id: \.element.id) { idx, part in
+                            CollectionMovieCardView(
+                                movie: part,
+                                isCurrentTitle: part.id == tmdbId
+                            )
+                            .equatable()
+                            .onAppear {
+                                AuraImageCache.shared.prefetchWindow(
+                                    urls: urls,
+                                    currentIndex: idx,
+                                    lookahead: 4,
+                                    targetSize: CGSize(width: 415, height: 233)
+                                )
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 80)
+                    .padding(.vertical, 14)
+                }
+                .scrollClipDisabled()
+            }
+        }
+    }
+
     // MARK: - Helpers & Playback
 
     private func formatRuntime(_ minutes: Int) -> String {
@@ -722,11 +784,130 @@ struct MovieDetailView: View {
                 resumeFrom: resumeFrom,
                 imdbId: movieImdbId ?? "",
                 availableStreams: availableStreams,
-                selectedStream: stream ?? selectedStream
+                selectedStream: stream ?? selectedStream,
+                onSelectRecommendedMovie: { selectedMovie in
+                    showPlayer = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                        recommendedMovieTarget = selectedMovie
+                    }
+                }
             )
             playerViewModel = playerVM
             showStreamPicker = false
             showPlayer = true
         }
+    }
+}
+
+// MARK: - Collection / Franchise Movie Card
+
+private struct CollectionMovieCardView: View, Equatable {
+    let movie: TMDBMovie
+    let isCurrentTitle: Bool
+
+    @FocusState private var isFocused: Bool
+
+    static func == (lhs: CollectionMovieCardView, rhs: CollectionMovieCardView) -> Bool {
+        lhs.movie == rhs.movie && lhs.isCurrentTitle == rhs.isCurrentTitle
+    }
+
+    private var subtitleLine: String {
+        let year = movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
+        let vote = movie.voteAverage.flatMap { $0 > 0 ? "★ \(String(format: "%.1f", $0))" : nil }
+        let status = isCurrentTitle ? "Current" : nil
+        let parts = [year, vote, status].compactMap { $0 }
+        return parts.isEmpty ? "Movie" : parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        Group {
+            if isCurrentTitle {
+                Button {} label: {
+                    cardContent
+                }
+            } else {
+                NavigationLink(
+                    destination: MovieDetailView(
+                        tmdbId: movie.id,
+                        initialTitle: movie.title,
+                        initialOverview: movie.overview,
+                        initialPosterPath: movie.posterPath,
+                        initialBackdropPath: movie.backdropPath,
+                        initialYear: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                        initialVoteAverage: movie.voteAverage
+                    )
+                ) {
+                    cardContent
+                }
+            }
+        }
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
+        .focused($isFocused)
+    }
+
+    private var cardContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ZStack(alignment: .topLeading) {
+                if let path = movie.backdropPath ?? movie.posterPath,
+                   let url = TMDBService.shared.imageURL(path: path, size: "w780") {
+                    AuraCachedImage(url: url, targetSize: CGSize(width: 415, height: 233)) { image in
+                        image
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 415, height: 233)
+                    } placeholder: {
+                        placeholderCard
+                    }
+                } else {
+                    placeholderCard
+                }
+
+                if isCurrentTitle {
+                    Text("This Film")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.92), in: Capsule())
+                        .padding(12)
+                }
+            }
+            .frame(width: 415, height: 233)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(
+                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                    )
+            )
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(movie.title)
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                Text(subtitleLine)
+                    .font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(Color.white.opacity(0.55))
+                    .lineLimit(1)
+            }
+            .frame(width: 415, alignment: .leading)
+        }
+        .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
+        .animation(AuraFocusStyle.spring, value: isFocused)
+    }
+
+    private var placeholderCard: some View {
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .fill(Color.auraCardSurface)
+            .frame(width: 415, height: 233)
+            .overlay {
+                Image(systemName: "film")
+                    .font(.system(size: 38))
+                    .foregroundStyle(.white.opacity(0.25))
+            }
     }
 }

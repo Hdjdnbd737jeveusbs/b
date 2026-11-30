@@ -372,34 +372,28 @@ private struct FloatingSidebarOverlay: View {
                         onOpenSidebar()
                     }
                 } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 22, weight: .medium))
-                            .foregroundStyle(.white)
+                    HStack(spacing: 12) {
+                        ZStack {
+                            Circle()
+                                .fill(isCollapsedPillFocused ? Color.black.opacity(0.16) : Color(white: 0.28))
+                                .frame(width: 34, height: 34)
 
-                        HStack(spacing: 12) {
-                            ZStack {
-                                Circle()
-                                    .fill(isCollapsedPillFocused ? Color.black.opacity(0.16) : Color(white: 0.28))
-                                    .frame(width: 34, height: 34)
-
-                                Image(systemName: selectedTab.iconName)
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .foregroundStyle(isCollapsedPillFocused ? Color.black : Color.white)
-                            }
-
-                            Text(selectedTab.rawValue)
-                                .font(.system(size: 26, weight: .semibold))
+                            Image(systemName: selectedTab.iconName)
+                                .font(.system(size: 18, weight: .semibold))
                                 .foregroundStyle(isCollapsedPillFocused ? Color.black : Color.white)
                         }
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 10)
-                        .background(isCollapsedPillFocused ? Color.white : Color.black.opacity(0.50), in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .stroke(Color.white.opacity(isCollapsedPillFocused ? 1.0 : 0.12), lineWidth: isCollapsedPillFocused ? 2 : 1)
-                        )
+
+                        Text(selectedTab.rawValue)
+                            .font(.system(size: 26, weight: .semibold))
+                            .foregroundStyle(isCollapsedPillFocused ? Color.black : Color.white)
                     }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .background(isCollapsedPillFocused ? Color.white : Color.black.opacity(0.50), in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(Color.white.opacity(isCollapsedPillFocused ? 1.0 : 0.12), lineWidth: isCollapsedPillFocused ? 2 : 1)
+                    )
                     .scaleEffect(isCollapsedPillFocused ? 1.04 : 1.0)
                     .animation(AuraFocusStyle.spring, value: isCollapsedPillFocused)
                 }

@@ -115,6 +115,55 @@ final class TMDBService {
         )
     }
 
+    func fetchCollection(id: Int) async throws -> TMDBCollectionDetail {
+        try await request(endpoint: "collection/\(id)")
+    }
+
+    func fetchSimilarMovies(id: Int) async throws -> [TMDBMovie] {
+        do {
+            let recs: TMDBResponse<TMDBMovie> = try await request(
+                endpoint: "movie/\(id)/recommendations",
+                queryItems: [.init(name: "page", value: "1")]
+            )
+            let primary = Self.filterRecommendedMovies(recs.results, excludingMovieId: id, limit: 10)
+            if primary.count >= 5 {
+                return primary
+            }
+            let fallback: TMDBResponse<TMDBMovie>? = try? await request(
+                endpoint: "movie/\(id)/similar",
+                queryItems: [.init(name: "page", value: "1")]
+            )
+            return Self.filterRecommendedMovies(
+                primary + (fallback?.results ?? []),
+                excludingMovieId: id,
+                limit: 10
+            )
+        } catch {
+            let fallback: TMDBResponse<TMDBMovie> = try await request(
+                endpoint: "movie/\(id)/similar",
+                queryItems: [.init(name: "page", value: "1")]
+            )
+            return Self.filterRecommendedMovies(fallback.results, excludingMovieId: id, limit: 10)
+        }
+    }
+
+    nonisolated static func filterRecommendedMovies(
+        _ candidates: [TMDBMovie],
+        excludingMovieId: Int,
+        limit: Int = 10
+    ) -> [TMDBMovie] {
+        var seen = Set<Int>([excludingMovieId])
+        var result: [TMDBMovie] = []
+        result.reserveCapacity(min(limit, candidates.count))
+        for movie in candidates {
+            let hasArtwork = (movie.backdropPath?.isEmpty == false) || (movie.posterPath?.isEmpty == false)
+            guard hasArtwork, !movie.title.isEmpty, seen.insert(movie.id).inserted else { continue }
+            result.append(movie)
+            if result.count >= limit { break }
+        }
+        return result
+    }
+
     // MARK: - Series
 
     func fetchTrendingSeries(page: Int = 1) async throws -> TMDBResponse<TMDBSeries> {

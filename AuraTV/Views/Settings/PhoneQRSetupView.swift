@@ -71,7 +71,7 @@ struct PhoneQRSetupView: View {
                             .font(.system(size: 46, weight: .bold))
                             .foregroundStyle(.white)
 
-                        Text("Scan with your phone camera to paste Stremio, AIOStreams, or Nuvio manifest URLs and API keys using your phone's keyboard. The local server stops automatically when you close this screen.")
+                        Text("Scan with your phone camera to paste manifest URLs and API keys, upload custom subtitle fonts, or download and restore a full JSON backup. The local server stops automatically when you close this screen.")
                             .font(.system(size: 21))
                             .foregroundStyle(.white.opacity(0.75))
                             .lineSpacing(4)

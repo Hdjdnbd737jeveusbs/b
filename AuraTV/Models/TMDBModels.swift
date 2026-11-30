@@ -9,9 +9,27 @@ struct TMDBResponse<T: Codable>: Codable {
     let totalResults: Int
 }
 
+// MARK: - Collection
+
+struct TMDBCollectionSummary: Codable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let name: String
+    let posterPath: String?
+    let backdropPath: String?
+}
+
+struct TMDBCollectionDetail: Codable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let name: String
+    let overview: String?
+    let posterPath: String?
+    let backdropPath: String?
+    let parts: [TMDBMovie]?
+}
+
 // MARK: - Movie
 
-struct TMDBMovie: Codable, Identifiable, Hashable {
+struct TMDBMovie: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let title: String
     let overview: String?
@@ -24,7 +42,7 @@ struct TMDBMovie: Codable, Identifiable, Hashable {
     let popularity: Double?
 }
 
-struct TMDBMovieDetail: Codable, Identifiable {
+struct TMDBMovieDetail: Codable, Identifiable, Sendable {
     let id: Int
     let title: String
     let overview: String?
@@ -42,6 +60,7 @@ struct TMDBMovieDetail: Codable, Identifiable {
     let revenue: Int?
     let credits: TMDBCredits?
     let releaseDates: TMDBReleaseDatesResponse?
+    let belongsToCollection: TMDBCollectionSummary?
 }
 
 // MARK: - Series
@@ -80,12 +99,12 @@ struct TMDBSeriesDetail: Codable, Identifiable {
 
 // MARK: - Shared Types
 
-struct TMDBGenre: Codable, Identifiable, Hashable {
+struct TMDBGenre: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
 }
 
-struct TMDBCastMember: Codable, Identifiable, Hashable {
+struct TMDBCastMember: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let character: String?
@@ -93,7 +112,7 @@ struct TMDBCastMember: Codable, Identifiable, Hashable {
     let order: Int?
 }
 
-struct TMDBCredits: Codable, Hashable {
+struct TMDBCredits: Codable, Hashable, Sendable {
     let cast: [TMDBCastMember]?
 }
 
@@ -140,12 +159,12 @@ struct TMDBSeasonDetail: Codable {
 
 // MARK: - Metadata Types
 
-struct TMDBCountry: Codable, Hashable {
+struct TMDBCountry: Codable, Hashable, Sendable {
     let iso31661: String?
     let name: String?
 }
 
-struct TMDBLanguage: Codable, Hashable {
+struct TMDBLanguage: Codable, Hashable, Sendable {
     let iso6391: String?
     let englishName: String?
     let name: String?
@@ -153,16 +172,16 @@ struct TMDBLanguage: Codable, Hashable {
 
 // MARK: - Release Dates / Content Ratings
 
-struct TMDBReleaseDatesResponse: Codable {
+struct TMDBReleaseDatesResponse: Codable, Sendable {
     let results: [TMDBReleaseDateCountry]?
 }
 
-struct TMDBReleaseDateCountry: Codable {
+struct TMDBReleaseDateCountry: Codable, Sendable {
     let iso31661: String?
     let releaseDates: [TMDBReleaseDate]?
 }
 
-struct TMDBReleaseDate: Codable {
+struct TMDBReleaseDate: Codable, Sendable {
     let certification: String?
     let type: Int?
 }

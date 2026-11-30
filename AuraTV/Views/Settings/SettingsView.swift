@@ -66,6 +66,8 @@ private enum SettingsRightRoute: Hashable {
     case subtitlesCustomFonts
     case subtitlesFirstLanguage
     case subtitlesSecondLanguage
+    case appearanceHomeLayout
+    case libraryBackupRestore
 }
 
 private enum RightFocusTarget: Hashable {
@@ -112,6 +114,9 @@ struct SettingsView: View {
     @State private var rightRoute: SettingsRightRoute = .summary
     @State private var showSavedAlert: Bool = false
     @State private var showPhoneQRSetup: Bool = false
+    @State private var layoutStore = HomeCatalogLayoutStore.shared
+    @State private var editingLayoutRowId: String? = nil
+    @State private var editingLayoutRowDraft: String = ""
 
     @FocusState private var focusedCategory: SettingsCategory?
     @FocusState private var focusedRightTarget: RightFocusTarget?
@@ -260,6 +265,10 @@ struct SettingsView: View {
                 subtitlesLanguagePickerScreen(title: "First language", selection: $viewModel.subtitleLanguage)
             case .subtitlesSecondLanguage:
                 subtitlesLanguagePickerScreen(title: "Second language", selection: $viewModel.secondarySubtitleLanguage)
+            case .appearanceHomeLayout:
+                appearanceHomeLayoutScreen
+            case .libraryBackupRestore:
+                libraryBackupRestoreScreen
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 28))
@@ -275,6 +284,21 @@ struct SettingsView: View {
     private func handleRightPaneExit() {
         switch rightRoute {
         case .subtitlesStylePreview, .subtitlesSizePosition, .subtitlesCustomFonts, .subtitlesFirstLanguage, .subtitlesSecondLanguage:
+            withAnimation(.easeOut(duration: 0.16)) {
+                rightRoute = .categoryDetail
+            }
+            DispatchQueue.main.async {
+                focusedRightTarget = .detailFirstControl
+            }
+        case .appearanceHomeLayout:
+            editingLayoutRowId = nil
+            withAnimation(.easeOut(duration: 0.16)) {
+                rightRoute = .categoryDetail
+            }
+            DispatchQueue.main.async {
+                focusedRightTarget = .detailFirstControl
+            }
+        case .libraryBackupRestore:
             withAnimation(.easeOut(duration: 0.16)) {
                 rightRoute = .categoryDetail
             }
@@ -504,7 +528,7 @@ struct SettingsView: View {
             return [
                 SummaryCardDescriptor(index: 0, label: "Language", value: viewModel.displayLanguageName(for: viewModel.preferredLanguage)),
                 SummaryCardDescriptor(index: 1, label: "Home", value: viewModel.homeHeroStyle),
-                SummaryCardDescriptor(index: 2, label: "Movies", value: viewModel.moviesLayoutStyle),
+                SummaryCardDescriptor(index: 2, label: "Home Layout", value: "\(layoutStore.rows.filter(\.isVisible).count) Active", targetRoute: .appearanceHomeLayout),
                 SummaryCardDescriptor(index: 3, label: "Watched indicator", value: viewModel.showWatchedIndicators ? "On" : "Off")
             ]
         case .library:
@@ -515,7 +539,7 @@ struct SettingsView: View {
                     label: "JSON addons",
                     value: viewModel.installedAddons.isEmpty ? "None" : "\(viewModel.installedAddons.count) Installed"
                 ),
-                SummaryCardDescriptor(index: 2, label: "Watch history", value: "Local SwiftData"),
+                SummaryCardDescriptor(index: 2, label: "Backup & Restore", value: "QR / JSON", targetRoute: .libraryBackupRestore),
                 SummaryCardDescriptor(index: 3, label: "Metadata source", value: "TMDB + Addons")
             ]
         case .serversAccounts:
@@ -938,6 +962,178 @@ struct SettingsView: View {
         .padding(44)
     }
 
+    // MARK: - Appearance Home Catalog Layout Manager
+
+    private var appearanceHomeLayoutScreen: some View {
+        let rows = layoutStore.rows
+
+        return VStack(alignment: .leading, spacing: 22) {
+            detailHeaderBar(
+                title: "Home Layout",
+                subtitle: "Reorder, rename (Arabic or English), or hide Home catalog shelves.",
+                backTitle: "Appearance",
+                backAction: {
+                    editingLayoutRowId = nil
+                    withAnimation(.easeOut(duration: 0.16)) { rightRoute = .categoryDetail }
+                    DispatchQueue.main.async { focusedRightTarget = .detailFirstControl }
+                }
+            )
+
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(spacing: 14) {
+                    actionSettingRow(
+                        title: "Reset Layout to Default",
+                        value: "\(rows.count) rows",
+                        icon: "arrow.uturn.backward"
+                    ) {
+                        editingLayoutRowId = nil
+                        layoutStore.resetToDefault()
+                    }
+                    .focused($focusedRightTarget, equals: .detailFirstControl)
+
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
+                        HomeLayoutRowCard(
+                            index: idx,
+                            totalCount: rows.count,
+                            row: row,
+                            isEditingName: editingLayoutRowId == row.id,
+                            draftTitle: editingLayoutRowId == row.id ? $editingLayoutRowDraft : .constant(row.effectiveTitle),
+                            onMoveUp: { layoutStore.moveUp(id: row.id) },
+                            onMoveDown: { layoutStore.moveDown(id: row.id) },
+                            onStartRename: {
+                                editingLayoutRowId = row.id
+                                editingLayoutRowDraft = row.effectiveTitle
+                            },
+                            onCommitRename: {
+                                layoutStore.rename(id: row.id, to: editingLayoutRowDraft)
+                                editingLayoutRowId = nil
+                            },
+                            onResetName: {
+                                layoutStore.resetName(id: row.id)
+                                editingLayoutRowId = nil
+                            },
+                            onCancelRename: {
+                                editingLayoutRowId = nil
+                            },
+                            onToggleVisibility: {
+                                layoutStore.toggleVisibility(id: row.id)
+                            }
+                        )
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+            .onAppear {
+                _ = layoutStore.sync()
+            }
+        }
+        .padding(44)
+    }
+
+    // MARK: - Library Sideload-Safe Backup & Restore
+
+    private var libraryBackupRestoreScreen: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            detailHeaderBar(
+                title: "Backup & Restore",
+                subtitle: "Export or restore settings, addons, Home layout, watch history, and artwork without iCloud.",
+                backTitle: "Library",
+                backAction: {
+                    withAnimation(.easeOut(duration: 0.16)) { rightRoute = .categoryDetail }
+                    DispatchQueue.main.async { focusedRightTarget = .detailFirstControl }
+                }
+            )
+
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(spacing: 16) {
+                    actionSettingRow(
+                        title: "Open QR Backup & Restore Server",
+                        value: "Phone / Browser",
+                        icon: "qrcode.viewfinder"
+                    ) {
+                        showPhoneQRSetup = true
+                    }
+                    .focused($focusedRightTarget, equals: .detailFirstControl)
+
+                    VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Restore from Backup URL (.json)")
+                                .font(.system(size: 24, weight: .semibold))
+                                .foregroundStyle(AppPalette.textPrimary)
+                            Text("Paste any valid http:// or https:// .json backup link using the Apple TV keyboard or iPhone Remote.")
+                                .font(.system(size: 19))
+                                .foregroundStyle(AppPalette.textSecondary)
+                        }
+
+                        HStack(spacing: 14) {
+                            TextField("https://.../auratv-backup.json", text: $viewModel.backupRestoreURLInput)
+                                .font(.system(size: 21))
+                                .foregroundStyle(AppPalette.textPrimary)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .submitLabel(.done)
+                                .onSubmit {
+                                    Task {
+                                        await viewModel.restoreBackupFromURL(viewModel.backupRestoreURLInput, context: modelContext)
+                                    }
+                                }
+                                .padding(16)
+                                .background(AppPalette.fieldSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(AppPalette.border, lineWidth: 1)
+                                )
+
+                            LibraryNeutralActionButton(
+                                title: viewModel.isRestoringBackup ? "Restoring..." : "Restore",
+                                isLoading: viewModel.isRestoringBackup
+                            ) {
+                                Task {
+                                    await viewModel.restoreBackupFromURL(viewModel.backupRestoreURLInput, context: modelContext)
+                                }
+                            }
+                        }
+
+                        if viewModel.isRestoringBackup {
+                            HStack(spacing: 12) {
+                                ProgressView()
+                                    .tint(AppPalette.textPrimary)
+                                Text("Downloading and validating backup...")
+                                    .font(.system(size: 19, weight: .medium))
+                                    .foregroundStyle(AppPalette.textSecondary)
+                            }
+                        } else if let err = viewModel.backupRestoreErrorMessage, !err.isEmpty {
+                            HStack(spacing: 10) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(AppPalette.errorInk)
+                                Text(err)
+                                    .font(.system(size: 19, weight: .medium))
+                                    .foregroundStyle(AppPalette.errorInk)
+                            }
+                        } else if let ok = viewModel.backupRestoreStatusMessage, !ok.isEmpty {
+                            HStack(spacing: 10) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(AppPalette.textPrimary)
+                                Text(ok)
+                                    .font(.system(size: 19, weight: .medium))
+                                    .foregroundStyle(AppPalette.textPrimary)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 26)
+                    .padding(.vertical, 22)
+                    .background(AppPalette.charcoalDeep, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(AppPalette.border, lineWidth: 1)
+                    )
+                }
+                .padding(.vertical, 6)
+            }
+        }
+        .padding(44)
+    }
+
     // MARK: - Controls Content per Category
 
     @ViewBuilder
@@ -1143,11 +1339,21 @@ struct SettingsView: View {
             )
 
         case .appearance:
+            actionSettingRow(
+                title: "Home Layout",
+                value: "\(layoutStore.rows.filter(\.isVisible).count) of \(layoutStore.rows.count) rows",
+                icon: "rectangle.grid.1x2"
+            ) {
+                editingLayoutRowId = nil
+                _ = layoutStore.sync()
+                withAnimation(.easeOut(duration: 0.16)) { rightRoute = .appearanceHomeLayout }
+                DispatchQueue.main.async { focusedRightTarget = .detailFirstControl }
+            }
+            .focused($focusedRightTarget, equals: .detailFirstControl)
             cycleSettingRow(title: "Background Style", value: viewModel.backgroundStyle) {
                 viewModel.backgroundStyle = viewModel.nextValue(after: viewModel.backgroundStyle, in: SettingsViewModel.backgroundStyleOptions)
                 viewModel.saveSettings(context: modelContext)
             }
-            .focused($focusedRightTarget, equals: .detailFirstControl)
             toggleSettingRow(
                 title: "Auto-Play Muted Trailers on Focus",
                 subtitle: "Expands focused Home cards and plays muted TMDB trailer previews after 2 seconds.",
@@ -1184,6 +1390,16 @@ struct SettingsView: View {
 
         case .library:
             libraryJSONAddonSection(focusFirstControl: true)
+            actionSettingRow(
+                title: "Backup & Restore",
+                value: "QR Server / JSON URL",
+                icon: "arrow.up.arrow.down.circle"
+            ) {
+                viewModel.backupRestoreStatusMessage = nil
+                viewModel.backupRestoreErrorMessage = nil
+                withAnimation(.easeOut(duration: 0.16)) { rightRoute = .libraryBackupRestore }
+                DispatchQueue.main.async { focusedRightTarget = .detailFirstControl }
+            }
             actionSettingRow(title: "Export Watch History (JSON)", icon: "square.and.arrow.up") {
                 _ = viewModel.exportWatchHistory(context: modelContext)
             }
@@ -2042,6 +2258,180 @@ private struct LibraryAddonRemoveButton: View {
                 )
                 .scaleEffect(isFocused ? 1.04 : 1.0)
                 .animation(.easeOut(duration: 0.14), value: isFocused)
+        }
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
+    }
+}
+
+private struct LibraryNeutralActionButton: View {
+    let title: String
+    let isLoading: Bool
+    let action: () -> Void
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 21, weight: .semibold))
+                .foregroundStyle(isFocused ? AppPalette.focusedInk : AppPalette.textPrimary)
+                .padding(.horizontal, 28)
+                .padding(.vertical, 16)
+                .background(
+                    isFocused ? AppPalette.focusedFill : AppPalette.charcoalElevated,
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(isFocused ? AppPalette.borderFocused : AppPalette.badgeBorder, lineWidth: isFocused ? 2 : 1)
+                )
+                .scaleEffect(isFocused ? 1.03 : 1.0)
+                .animation(AuraFocusStyle.spring, value: isFocused)
+        }
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
+        .disabled(isLoading)
+    }
+}
+
+private struct HomeLayoutRowCard: View {
+    let index: Int
+    let totalCount: Int
+    let row: HomeCatalogRowConfig
+    let isEditingName: Bool
+    @Binding var draftTitle: String
+    let onMoveUp: () -> Void
+    let onMoveDown: () -> Void
+    let onStartRename: () -> Void
+    let onCommitRename: () -> Void
+    let onResetName: () -> Void
+    let onCancelRename: () -> Void
+    let onToggleVisibility: () -> Void
+
+    @FocusState private var isTextFieldFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 16) {
+                Text("\(index + 1)")
+                    .font(.system(size: 20, weight: .bold).monospacedDigit())
+                    .foregroundStyle(AppPalette.textSecondary)
+                    .frame(width: 34, height: 34)
+                    .background(AppPalette.charcoalElevated, in: Circle())
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(row.effectiveTitle)
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(row.isVisible ? AppPalette.textPrimary : AppPalette.textMuted)
+                        .lineLimit(1)
+
+                    Text(row.hasCustomTitle ? "Renamed · Default: \(row.defaultTitle)" : row.sourceSubtitle)
+                        .font(.system(size: 18, weight: .regular))
+                        .foregroundStyle(AppPalette.textMuted)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 12)
+
+                HStack(spacing: 10) {
+                    HomeLayoutIconPillButton(systemName: "arrow.up", disabled: index == 0, action: onMoveUp)
+                    HomeLayoutIconPillButton(systemName: "arrow.down", disabled: index + 1 >= totalCount, action: onMoveDown)
+                    HomeLayoutTextPillButton(title: "Rename", isActive: isEditingName, action: onStartRename)
+                    if row.hasCustomTitle {
+                        HomeLayoutTextPillButton(title: "Reset", isActive: false, action: onResetName)
+                    }
+                    LibraryAddonNeutralToggleButton(isOn: row.isVisible, action: onToggleVisibility)
+                }
+            }
+
+            if isEditingName {
+                HStack(spacing: 12) {
+                    TextField("Row Title (Arabic or English)", text: $draftTitle)
+                        .font(.system(size: 21))
+                        .foregroundStyle(AppPalette.textPrimary)
+                        .focused($isTextFieldFocused)
+                        .submitLabel(.done)
+                        .onSubmit { onCommitRename() }
+                        .padding(14)
+                        .background(AppPalette.fieldSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(AppPalette.border, lineWidth: 1)
+                        )
+
+                    HomeLayoutTextPillButton(title: "Save", isActive: true, action: onCommitRename)
+                    HomeLayoutTextPillButton(title: "Reset Name", isActive: false, action: onResetName)
+                    HomeLayoutTextPillButton(title: "Cancel", isActive: false, action: onCancelRename)
+                }
+                .onAppear {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                        isTextFieldFocused = true
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 18)
+        .background(AppPalette.rowSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(AppPalette.border, lineWidth: 1)
+        )
+    }
+}
+
+private struct HomeLayoutIconPillButton: View {
+    let systemName: String
+    let disabled: Bool
+    let action: () -> Void
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(disabled ? AppPalette.textMuted : (isFocused ? AppPalette.focusedInk : AppPalette.textPrimary))
+                .frame(width: 48, height: 48)
+                .background(
+                    isFocused && !disabled ? AppPalette.focusedFill : AppPalette.charcoal,
+                    in: Circle()
+                )
+                .overlay(
+                    Circle()
+                        .stroke(isFocused && !disabled ? AppPalette.borderFocused : AppPalette.border, lineWidth: isFocused ? 2 : 1)
+                )
+                .scaleEffect(isFocused && !disabled ? 1.05 : 1.0)
+                .animation(AuraFocusStyle.spring, value: isFocused)
+        }
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
+        .disabled(disabled)
+    }
+}
+
+private struct HomeLayoutTextPillButton: View {
+    let title: String
+    let isActive: Bool
+    let action: () -> Void
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(isFocused ? AppPalette.focusedInk : AppPalette.textPrimary)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 11)
+                .background(
+                    isFocused ? AppPalette.focusedFill : (isActive ? AppPalette.charcoalElevated : AppPalette.charcoal),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule()
+                        .stroke(isFocused ? AppPalette.borderFocused : AppPalette.border, lineWidth: isFocused ? 2 : 1)
+                )
+                .scaleEffect(isFocused ? 1.04 : 1.0)
+                .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
