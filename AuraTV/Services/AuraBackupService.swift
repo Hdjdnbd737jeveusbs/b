@@ -46,6 +46,7 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
     var losslessMultichannelAudio: Bool
     var objectAudioEnabled: Bool
     var seekCacheEnabled: Bool
+    var sessionCacheLimitGB: Int = 4
     var bufferAheadMode: String
     var rewindOnResumeSeconds: Int
     var audioSyncOffsetMs: Int
@@ -69,6 +70,94 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
 
     var traktUsername: String
     var traktScrobbleEnabled: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case tmdbApiKey, aioStreamsUrl, aioStreamsAdditionalUrls, mdblistApiKey, preferredQuality, preferredLanguage, subtitleLanguage
+        case subdlApiKey, openSubtitlesApiKey, subtitleFontSize, subtitleFontWeight, subtitleFontName, subtitleTextColor
+        case subtitleTextOpacity, subtitleBackgroundOpacity, subtitleBottomOffset, fixArabicRTL, fixReversedPunctuation
+        case autoSyncSubtitles, subtitleAutoMode, secondarySubtitleLanguage
+        case aiTranslationEnabled, aiTranslationProvider, aiTranslationApiKey, aiTranslationTargetLanguage
+        case aiTranslationCustomEndpoint, aiTranslationModel
+        case resumePlaybackBehavior, nextEpisodeBehavior, playAtOnce, playerEngineName, audioOutputMode
+        case dolbyVisionEnabled, dolbyVisionP7ToHDR10Fallback, hdrEnabled, matchContentFrameRate
+        case losslessMultichannelAudio, objectAudioEnabled, seekCacheEnabled, sessionCacheLimitGB
+        case bufferAheadMode, rewindOnResumeSeconds, audioSyncOffsetMs, externalPlayer
+        case skipIntroMode, skipRecapMode, skipCreditsMode, skipDelaySeconds, useIntroDB
+        case homeHeroStyle, moviesLayoutStyle, showWatchedIndicators, blurUnwatchedEpisodeThumbnails
+        case hideUnwatchedEpisodeDescriptions, backgroundStyle, autoPlayMutedTrailers, includeLogosInHome
+        case preferredArtworkLanguage
+        case traktUsername, traktScrobbleEnabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.tmdbApiKey = try c.decode(String.self, forKey: .tmdbApiKey)
+        self.aioStreamsUrl = try c.decode(String.self, forKey: .aioStreamsUrl)
+        self.aioStreamsAdditionalUrls = try c.decode(String.self, forKey: .aioStreamsAdditionalUrls)
+        self.mdblistApiKey = try c.decode(String.self, forKey: .mdblistApiKey)
+        self.preferredQuality = try c.decode(String.self, forKey: .preferredQuality)
+        self.preferredLanguage = try c.decode(String.self, forKey: .preferredLanguage)
+        self.subtitleLanguage = try c.decode(String.self, forKey: .subtitleLanguage)
+
+        self.subdlApiKey = try c.decode(String.self, forKey: .subdlApiKey)
+        self.openSubtitlesApiKey = try c.decode(String.self, forKey: .openSubtitlesApiKey)
+        self.subtitleFontSize = try c.decode(Double.self, forKey: .subtitleFontSize)
+        self.subtitleFontWeight = try c.decode(String.self, forKey: .subtitleFontWeight)
+        self.subtitleFontName = try c.decode(String.self, forKey: .subtitleFontName)
+        self.subtitleTextColor = try c.decode(String.self, forKey: .subtitleTextColor)
+        self.subtitleTextOpacity = try c.decode(Double.self, forKey: .subtitleTextOpacity)
+        self.subtitleBackgroundOpacity = try c.decode(Double.self, forKey: .subtitleBackgroundOpacity)
+        self.subtitleBottomOffset = try c.decode(Double.self, forKey: .subtitleBottomOffset)
+        self.fixArabicRTL = try c.decode(Bool.self, forKey: .fixArabicRTL)
+        self.fixReversedPunctuation = try c.decode(Bool.self, forKey: .fixReversedPunctuation)
+        self.autoSyncSubtitles = try c.decode(Bool.self, forKey: .autoSyncSubtitles)
+        self.subtitleAutoMode = try c.decode(String.self, forKey: .subtitleAutoMode)
+        self.secondarySubtitleLanguage = try c.decode(String.self, forKey: .secondarySubtitleLanguage)
+
+        self.aiTranslationEnabled = try c.decode(Bool.self, forKey: .aiTranslationEnabled)
+        self.aiTranslationProvider = try c.decode(String.self, forKey: .aiTranslationProvider)
+        self.aiTranslationApiKey = try c.decode(String.self, forKey: .aiTranslationApiKey)
+        self.aiTranslationTargetLanguage = try c.decode(String.self, forKey: .aiTranslationTargetLanguage)
+        self.aiTranslationCustomEndpoint = try c.decode(String.self, forKey: .aiTranslationCustomEndpoint)
+        self.aiTranslationModel = try c.decode(String.self, forKey: .aiTranslationModel)
+
+        self.resumePlaybackBehavior = try c.decode(String.self, forKey: .resumePlaybackBehavior)
+        self.nextEpisodeBehavior = try c.decode(String.self, forKey: .nextEpisodeBehavior)
+        self.playAtOnce = try c.decode(Bool.self, forKey: .playAtOnce)
+        self.playerEngineName = try c.decode(String.self, forKey: .playerEngineName)
+        self.audioOutputMode = try c.decode(String.self, forKey: .audioOutputMode)
+        self.dolbyVisionEnabled = try c.decode(Bool.self, forKey: .dolbyVisionEnabled)
+        self.dolbyVisionP7ToHDR10Fallback = try c.decode(Bool.self, forKey: .dolbyVisionP7ToHDR10Fallback)
+        self.hdrEnabled = try c.decode(Bool.self, forKey: .hdrEnabled)
+        self.matchContentFrameRate = try c.decode(Bool.self, forKey: .matchContentFrameRate)
+        self.losslessMultichannelAudio = try c.decode(Bool.self, forKey: .losslessMultichannelAudio)
+        self.objectAudioEnabled = try c.decode(Bool.self, forKey: .objectAudioEnabled)
+        self.seekCacheEnabled = try c.decode(Bool.self, forKey: .seekCacheEnabled)
+        self.sessionCacheLimitGB = try c.decodeIfPresent(Int.self, forKey: .sessionCacheLimitGB) ?? 4
+        self.bufferAheadMode = try c.decode(String.self, forKey: .bufferAheadMode)
+        self.rewindOnResumeSeconds = try c.decode(Int.self, forKey: .rewindOnResumeSeconds)
+        self.audioSyncOffsetMs = try c.decode(Int.self, forKey: .audioSyncOffsetMs)
+        self.externalPlayer = try c.decode(String.self, forKey: .externalPlayer)
+
+        self.skipIntroMode = try c.decode(String.self, forKey: .skipIntroMode)
+        self.skipRecapMode = try c.decode(String.self, forKey: .skipRecapMode)
+        self.skipCreditsMode = try c.decode(String.self, forKey: .skipCreditsMode)
+        self.skipDelaySeconds = try c.decode(Int.self, forKey: .skipDelaySeconds)
+        self.useIntroDB = try c.decode(Bool.self, forKey: .useIntroDB)
+
+        self.homeHeroStyle = try c.decode(String.self, forKey: .homeHeroStyle)
+        self.moviesLayoutStyle = try c.decode(String.self, forKey: .moviesLayoutStyle)
+        self.showWatchedIndicators = try c.decode(Bool.self, forKey: .showWatchedIndicators)
+        self.blurUnwatchedEpisodeThumbnails = try c.decode(Bool.self, forKey: .blurUnwatchedEpisodeThumbnails)
+        self.hideUnwatchedEpisodeDescriptions = try c.decode(Bool.self, forKey: .hideUnwatchedEpisodeDescriptions)
+        self.backgroundStyle = try c.decode(String.self, forKey: .backgroundStyle)
+        self.autoPlayMutedTrailers = try c.decode(Bool.self, forKey: .autoPlayMutedTrailers)
+        self.includeLogosInHome = try c.decode(Bool.self, forKey: .includeLogosInHome)
+        self.preferredArtworkLanguage = try c.decode(String.self, forKey: .preferredArtworkLanguage)
+
+        self.traktUsername = try c.decode(String.self, forKey: .traktUsername)
+        self.traktScrobbleEnabled = try c.decode(Bool.self, forKey: .traktScrobbleEnabled)
+    }
 
     @MainActor
     init(from model: AppSettings) {
@@ -114,6 +203,7 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         self.losslessMultichannelAudio = model.losslessMultichannelAudio
         self.objectAudioEnabled = model.objectAudioEnabled
         self.seekCacheEnabled = model.seekCacheEnabled
+        self.sessionCacheLimitGB = model.sessionCacheLimitGB
         self.bufferAheadMode = model.bufferAheadMode
         self.rewindOnResumeSeconds = model.rewindOnResumeSeconds
         self.audioSyncOffsetMs = model.audioSyncOffsetMs
@@ -183,6 +273,7 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         model.losslessMultichannelAudio = losslessMultichannelAudio
         model.objectAudioEnabled = objectAudioEnabled
         model.seekCacheEnabled = seekCacheEnabled
+        model.sessionCacheLimitGB = sessionCacheLimitGB
         model.bufferAheadMode = bufferAheadMode
         model.rewindOnResumeSeconds = rewindOnResumeSeconds
         model.audioSyncOffsetMs = audioSyncOffsetMs

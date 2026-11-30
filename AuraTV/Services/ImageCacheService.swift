@@ -13,6 +13,8 @@ final class AuraImageCache {
     static let shared = AuraImageCache()
 
     let pipeline: ImagePipeline
+    private let nukeDiskCacheDir: URL?
+    private let nukeDataCache: DataCache?
     private let rawDataCacheDir: URL?
     private let session: URLSession
     private let memoryCache: NSCache<NSString, UIImage>
@@ -41,14 +43,19 @@ final class AuraImageCache {
 
         if let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
             let nukeDir = cachesDir.appendingPathComponent("AuraNukeDiskCache", isDirectory: true)
-            if let dc = try? DataCache(path: nukeDir) {
+            let dc = try? DataCache(path: nukeDir)
+            if let dc {
                 dc.sizeLimit = 256 * 1024 * 1024
                 config.dataCache = dc
             }
+            self.nukeDiskCacheDir = nukeDir
+            self.nukeDataCache = dc
             let rawDir = cachesDir.appendingPathComponent("AuraDownsampledDiskCache", isDirectory: true)
             try? FileManager.default.createDirectory(at: rawDir, withIntermediateDirectories: true)
             self.rawDataCacheDir = rawDir
         } else {
+            self.nukeDiskCacheDir = nil
+            self.nukeDataCache = nil
             self.rawDataCacheDir = nil
         }
         self.pipeline = ImagePipeline(configuration: config)
@@ -304,6 +311,22 @@ final class AuraImageCache {
         let color = Color(red: r, green: g, blue: b)
         glowColorCache[key] = color
         return color
+    }
+
+    var diskCacheDirectories: [URL] {
+        [nukeDiskCacheDir, rawDataCacheDir].compactMap { $0 }
+    }
+
+    func clearAllCaches() {
+        for task in prefetchTasks.values {
+            task.cancel()
+        }
+        prefetchTasks.removeAll()
+        memoryCache.removeAllObjects()
+        glowColorCache.removeAll()
+        ImageCache.shared.removeAll()
+        nukeDataCache?.removeAll()
+        session.configuration.urlCache?.removeAllCachedResponses()
     }
 }
 

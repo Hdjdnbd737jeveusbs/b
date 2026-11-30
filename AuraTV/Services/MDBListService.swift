@@ -192,4 +192,10 @@ final class MDBListService: @unchecked Sendable {
             try? data.write(to: fileURL, options: .atomic)
         }
     }
+
+    func clearMemoryCache() {
+        lock.lock()
+        memoryCache.removeAll()
+        lock.unlock()
+    }
 }

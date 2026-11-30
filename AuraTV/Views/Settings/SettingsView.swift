@@ -115,6 +115,8 @@ struct SettingsView: View {
     @State private var showSavedAlert: Bool = false
     @State private var showPhoneQRSetup: Bool = false
     @State private var layoutStore = HomeCatalogLayoutStore.shared
+    @State private var cacheService = CacheMaintenanceService.shared
+    @State private var showClearCacheConfirmation: Bool = false
     @State private var editingLayoutRowId: String? = nil
     @State private var editingLayoutRowDraft: String = ""
 
@@ -159,6 +161,15 @@ struct SettingsView: View {
         .task {
             viewModel.loadSettings(context: modelContext)
             await viewModel.loadAmbientBannerIfNeeded()
+            await cacheService.refreshCacheSize()
+        }
+        .onChange(of: selectedCategory) { _, newCat in
+            if newCat == .library {
+                cacheService.clearStatusMessage()
+                Task {
+                    await cacheService.refreshCacheSize()
+                }
+            }
         }
         .onChange(of: focusedCategory) { _, newCat in
             if let newCat {
@@ -172,6 +183,16 @@ struct SettingsView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text("All preferences and manifest settings have been saved.")
+        }
+        .confirmationDialog("Clear Cache?", isPresented: $showClearCacheConfirmation, titleVisibility: .visible) {
+            Button("Clear Cache (\(cacheService.formattedSize))", role: .destructive) {
+                Task {
+                    await cacheService.clearAllCaches()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Clears cached artwork, HTTP responses, subtitles, MDBList cache, and temporary player segments. Watch history, addons, and custom fonts are kept.")
         }
         .sheet(isPresented: $showPhoneQRSetup) {
             PhoneQRSetupView(settingsViewModel: viewModel) {
@@ -1214,6 +1235,16 @@ struct SettingsView: View {
                 subtitle: "Keep decoded media segments cached across seeks and reopens.",
                 isOn: $viewModel.seekCacheEnabled
             )
+            cycleSettingRow(
+                title: "Session Cache Limit",
+                value: viewModel.displaySessionCacheLimit(viewModel.sessionCacheLimitGB)
+            ) {
+                viewModel.sessionCacheLimitGB = viewModel.nextValue(
+                    after: viewModel.sessionCacheLimitGB,
+                    in: SettingsViewModel.sessionCacheLimitOptions
+                )
+                viewModel.saveSettings(context: modelContext)
+            }
 
         case .subtitles:
             actionSettingRow(
@@ -1402,6 +1433,20 @@ struct SettingsView: View {
             }
             actionSettingRow(title: "Export Watch History (JSON)", icon: "square.and.arrow.up") {
                 _ = viewModel.exportWatchHistory(context: modelContext)
+            }
+            actionSettingRow(
+                title: "Clear Cache",
+                value: cacheService.isClearing ? "Clearing..." : (cacheService.isCalculating ? "Calculating..." : cacheService.formattedSize),
+                icon: "internaldrive"
+            ) {
+                cacheService.clearStatusMessage()
+                showClearCacheConfirmation = true
+            }
+            if let cacheStatus = cacheService.statusMessage {
+                Text(cacheStatus)
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(AppPalette.textSecondary)
+                    .padding(.horizontal, 6)
             }
             actionSettingRow(title: "Clear Watch History", icon: "trash") {
                 viewModel.clearWatchHistory(context: modelContext)

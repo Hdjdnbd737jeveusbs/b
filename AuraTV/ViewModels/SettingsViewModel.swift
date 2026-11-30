@@ -71,6 +71,7 @@ final class SettingsViewModel {
     var losslessMultichannelAudio: Bool = true
     var objectAudioEnabled: Bool = true
     var seekCacheEnabled: Bool = true
+    var sessionCacheLimitGB: Int = 4
     var bufferAheadMode: String = "Standard"
     var rewindOnResumeSeconds: Int = 5
     var audioSyncOffsetMs: Int = 0
@@ -129,6 +130,7 @@ final class SettingsViewModel {
     static let nextEpisodeOptions = ["On · 10 s", "On · 5 s", "Off"]
     static let playerEngineOptions = ["AetherEngine", "AVPlayer"]
     static let audioModeOptions = ["Dolby Digital Plus 5.1", "Stereo"]
+    static let sessionCacheLimitOptions = [2, 4, 8, 0]
     static let bufferAheadOptions = ["Standard", "Extended", "Unlimited"]
     static let rewindOnResumeOptions = [0, 3, 5, 10]
     static let externalPlayerOptions = ["Built-in AetherEngine", "Infuse", "VidHub", "VLC", "SenPlayer"]
@@ -255,6 +257,7 @@ final class SettingsViewModel {
                 losslessMultichannelAudio = settings.losslessMultichannelAudio
                 objectAudioEnabled = settings.objectAudioEnabled
                 seekCacheEnabled = settings.seekCacheEnabled
+                sessionCacheLimitGB = Self.sessionCacheLimitOptions.contains(settings.sessionCacheLimitGB) ? settings.sessionCacheLimitGB : 4
                 bufferAheadMode = Self.bufferAheadOptions.contains(settings.bufferAheadMode) ? settings.bufferAheadMode : "Standard"
                 rewindOnResumeSeconds = Self.rewindOnResumeOptions.contains(settings.rewindOnResumeSeconds) ? settings.rewindOnResumeSeconds : 5
                 audioSyncOffsetMs = max(-2000, min(2000, settings.audioSyncOffsetMs))
@@ -362,6 +365,7 @@ final class SettingsViewModel {
             settings.losslessMultichannelAudio = losslessMultichannelAudio
             settings.objectAudioEnabled = objectAudioEnabled
             settings.seekCacheEnabled = seekCacheEnabled
+            settings.sessionCacheLimitGB = sessionCacheLimitGB
             settings.bufferAheadMode = bufferAheadMode
             settings.rewindOnResumeSeconds = rewindOnResumeSeconds
             settings.audioSyncOffsetMs = audioSyncOffsetMs
@@ -408,6 +412,10 @@ final class SettingsViewModel {
             return list.first ?? current
         }
         return list[(idx + 1) % list.count]
+    }
+
+    func displaySessionCacheLimit(_ gb: Int) -> String {
+        gb <= 0 ? "Auto" : "\(gb) GB"
     }
 
     // MARK: - Export / Import / Clear Watch History

@@ -256,6 +256,7 @@ final class PlayerViewModel {
     var losslessMultichannelAudio: Bool = true
     var objectAudioEnabled: Bool = true
     var seekCacheEnabled: Bool = true
+    var sessionCacheLimitGB: Int = 4
     var bufferAheadMode: String = "Standard"
     var audioSyncOffsetMs: Int = 0
     var playbackError: String?
@@ -2246,6 +2247,7 @@ final class PlayerViewModel {
             losslessMultichannelAudio = settings.losslessMultichannelAudio
             objectAudioEnabled = settings.objectAudioEnabled
             seekCacheEnabled = settings.seekCacheEnabled
+            sessionCacheLimitGB = SettingsViewModel.sessionCacheLimitOptions.contains(settings.sessionCacheLimitGB) ? settings.sessionCacheLimitGB : 4
             bufferAheadMode = SettingsViewModel.bufferAheadOptions.contains(settings.bufferAheadMode) ? settings.bufferAheadMode : "Standard"
             audioSyncOffsetMs = max(-2000, min(2000, settings.audioSyncOffsetMs))
             telemetry.stats.activeEngine = playerEngineName

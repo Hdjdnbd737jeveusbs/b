@@ -889,31 +889,21 @@ final class AetherPlayerCoordinator: ObservableObject {
             viewModel.resumeFromTime = 0
         }
 
-        var options = LoadOptions()
-        options.preserveASSMarkup = true
-        options.displayCriteriaOwner = viewModel.matchContentFrameRate ? .engine : .host
-        options.matchContentEnabled = viewModel.hdrEnabled ? viewModel.matchContentFrameRate : false
-        options.attemptsHDRMasterOnUnprovenPanel = viewModel.hdrEnabled
-        if !viewModel.hdrEnabled || !viewModel.dolbyVisionEnabled {
-            options.dolbyVisionHandling = .baseLayerOnly
-        } else {
-            options.dolbyVisionHandling = .automatic
-        }
-        options.preferDualLayerDolbyVision = viewModel.hdrEnabled && viewModel.dolbyVisionEnabled && !viewModel.dolbyVisionP7ToHDR10Fallback
-        options.audioBridgeMode = viewModel.losslessMultichannelAudio ? .lossless : .surroundCompat
-        options.confirmAtmos = viewModel.objectAudioEnabled
-        options.objectAudioRendering = viewModel.objectAudioEnabled ? .render(.l714) : .off
-        options.retainsSessionCacheAfterStop = viewModel.seekCacheEnabled
-        options.sessionCacheByteBudget = viewModel.seekCacheEnabled ? nil : 0
-        switch viewModel.bufferAheadMode {
-        case "Extended":
-            options.forwardBufferSegments = 45
-        case "Unlimited":
-            options.forwardBufferSegments = Int.max
-        default:
-            options.forwardBufferSegments = 10
-        }
-        options.audioDelaySeconds = Double(viewModel.audioSyncOffsetMs) / 1000.0
+        let loadSpec = AuraPlaybackLoadSpec.resolve(
+            seekCacheEnabled: viewModel.seekCacheEnabled,
+            sessionCacheLimitGB: viewModel.sessionCacheLimitGB,
+            bufferAheadMode: viewModel.bufferAheadMode,
+            matchContentFrameRate: viewModel.matchContentFrameRate,
+            hdrEnabled: viewModel.hdrEnabled,
+            dolbyVisionEnabled: viewModel.dolbyVisionEnabled,
+            dolbyVisionP7ToHDR10Fallback: viewModel.dolbyVisionP7ToHDR10Fallback,
+            audioSyncOffsetMs: viewModel.audioSyncOffsetMs
+        )
+        let options = loadSpec.makeAetherLoadOptions(
+            preserveASSMarkup: true,
+            losslessMultichannelAudio: viewModel.losslessMultichannelAudio,
+            objectAudioEnabled: viewModel.objectAudioEnabled
+        )
 
         engine.videoGravity = Self.videoGravity(for: viewModel.aspectRatioMode)
         viewModel.telemetry.stats.activeEngine = "AetherEngine"
