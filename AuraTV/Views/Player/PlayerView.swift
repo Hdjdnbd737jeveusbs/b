@@ -1140,10 +1140,8 @@ final class AetherPlayerCoordinator: ObservableObject {
         return await AudioDialogueSyncAnalyzer.collectAndAlign(
             stream: stream,
             targetCues: targetCues,
-            stopTap: { [weak self] in
-                await MainActor.run {
-                    self?.engine?.removeAudioTap()
-                }
+            stopTap: { @MainActor [weak self] in
+                self?.engine?.removeAudioTap()
             }
         )
     }

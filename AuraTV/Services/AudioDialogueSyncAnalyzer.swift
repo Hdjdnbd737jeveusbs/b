@@ -35,7 +35,7 @@ struct AudioDialogueSyncAnalyzer: Sendable {
     static func collectAndAlign(
         stream: AsyncStream<AudioTapBuffer>,
         targetCues: [AuraSubtitleCue],
-        stopTap: @Sendable @escaping () async -> Void
+        stopTap: @MainActor @Sendable @escaping () -> Void
     ) async -> AlignmentResult? {
         let cuesSnapshot = targetCues
         let task = Task.detached(priority: .userInitiated) { () -> AlignmentResult? in
