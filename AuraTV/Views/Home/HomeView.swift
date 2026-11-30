@@ -875,6 +875,7 @@ struct AddonCustomMetaDetailView: View {
     @State private var isLoadingMoreStreams = false
     @State private var showStreamPicker = false
     @State private var showPlayer = false
+    @State private var pendingPlayerPresentation = false
     @State private var streamError: String?
     @State private var playerViewModel = PlayerViewModel()
     @FocusState private var playFocused: Bool
@@ -930,7 +931,12 @@ struct AddonCustomMetaDetailView: View {
                 self.metaSourceName = fetched.addonName
             }
         }
-        .sheet(isPresented: $showStreamPicker) {
+        .sheet(isPresented: $showStreamPicker, onDismiss: {
+            if pendingPlayerPresentation {
+                pendingPlayerPresentation = false
+                showPlayer = true
+            }
+        }) {
             streamPickerSheetContent
         }
         .fullScreenCover(isPresented: $showPlayer) {
@@ -960,6 +966,7 @@ struct AddonCustomMetaDetailView: View {
             onDismiss: {
                 isLoadingStreams = false
                 isLoadingMoreStreams = false
+                pendingPlayerPresentation = false
                 showStreamPicker = false
             }
         )
@@ -1091,7 +1098,6 @@ struct AddonCustomMetaDetailView: View {
 
     private func launchPlayer(url: URL, stream: StremioStream) {
         let playerVM = PlayerViewModel()
-        playerVM.loadSubtitleSettingsFromPreferences(context: modelContext)
         playerVM.configure(
             url: url,
             title: displayTitle,
@@ -1104,8 +1110,13 @@ struct AddonCustomMetaDetailView: View {
             availableStreams: availableStreams,
             selectedStream: stream
         )
+        playerVM.loadSubtitleSettingsFromPreferences(context: modelContext)
         playerViewModel = playerVM
-        showStreamPicker = false
-        showPlayer = true
+        if showStreamPicker {
+            pendingPlayerPresentation = true
+            showStreamPicker = false
+        } else {
+            showPlayer = true
+        }
     }
 }

@@ -26,6 +26,7 @@ struct MovieDetailView: View {
     // Streaming & Subtitles state
     @State private var showStreamPicker = false
     @State private var showPlayer = false
+    @State private var pendingPlayerPresentation = false
     @State private var showMoreOptions = false
     @State private var showChangeArtwork = false
     @State private var availableStreams: [StremioStream] = []
@@ -206,7 +207,7 @@ struct MovieDetailView: View {
             }
         }
         .onChange(of: showStreamPicker) { _, isPresented in
-            if !isPresented && !showPlayer {
+            if !isPresented && !showPlayer && !pendingPlayerPresentation {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                     focusedButton = lastActionButton
                 }
@@ -226,7 +227,12 @@ struct MovieDetailView: View {
                 }
             }
         }
-        .sheet(isPresented: $showStreamPicker) {
+        .sheet(isPresented: $showStreamPicker, onDismiss: {
+            if pendingPlayerPresentation {
+                pendingPlayerPresentation = false
+                showPlayer = true
+            }
+        }) {
             StreamPickerSheet(
                 title: viewModel.movieDetail?.title ?? "Movie",
                 streams: availableStreams,
@@ -245,6 +251,7 @@ struct MovieDetailView: View {
                     activeStreamFetchTask?.cancel()
                     isLoadingStreams = false
                     isLoadingMoreStreams = false
+                    pendingPlayerPresentation = false
                     showStreamPicker = false
                 }
             )
@@ -772,13 +779,13 @@ struct MovieDetailView: View {
             }
 
             let playerVM = PlayerViewModel()
-            playerVM.loadSubtitleSettingsFromPreferences(context: modelContext)
             playerVM.configure(
                 url: url,
                 title: movieTitle,
                 overview: detail?.overview ?? "",
                 backdropPath: effectiveBackdropPath,
                 posterPath: effectivePosterPath,
+                logoPath: effectiveLogoPath,
                 tmdbId: tmdbId,
                 mediaType: "movie",
                 resumeFrom: resumeFrom,
@@ -792,9 +799,14 @@ struct MovieDetailView: View {
                     }
                 }
             )
+            playerVM.loadSubtitleSettingsFromPreferences(context: modelContext)
             playerViewModel = playerVM
-            showStreamPicker = false
-            showPlayer = true
+            if showStreamPicker {
+                pendingPlayerPresentation = true
+                showStreamPicker = false
+            } else {
+                showPlayer = true
+            }
         }
     }
 }

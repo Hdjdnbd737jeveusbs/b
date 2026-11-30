@@ -260,6 +260,13 @@ final class PlayerViewModel {
     var audioSyncOffsetMs: Int = 0
     var playbackError: String?
     var videoDynamicRangeBadge: String?
+    var exitConfirmationMessage: String?
+
+    @ObservationIgnored private var startupGate = StartupPlaybackGate()
+    @ObservationIgnored private var didReportFirstFrameFromEngine: Bool = false
+    @ObservationIgnored private var startupTimeoutTask: Task<Void, Never>?
+    @ObservationIgnored private var exitConfirmationState = ExitConfirmationState()
+    @ObservationIgnored private var exitConfirmationTimeoutTask: Task<Void, Never>?
 
     // Static stream summary labels (mutated ONLY on stream/format changes, never on stats ticks)
     var streamEngineLabel: String = "AetherEngine"
@@ -444,41 +451,63 @@ final class PlayerViewModel {
 
     @ObservationIgnored private var didAutoSkipIntro: Bool = false
     @ObservationIgnored private var upNextTriggered: Bool = false
+    @ObservationIgnored private var mediaChapters: [AuraMediaChapter] = []
+    @ObservationIgnored private var activeIntroWindow: AuraSkipWindow?
+    @ObservationIgnored private var activeCreditsWindow: AuraSkipWindow?
+
+    @MainActor
+    func updateMediaChapters(_ chapters: [AuraMediaChapter], duration: Double) {
+        if duration.isFinite, duration > 0, duration < Double(Int.max), rawTotalDuration <= 0 {
+            rawTotalDuration = duration
+        }
+        let normalized = PlaybackChapterHelper.normalize(chapters, totalDuration: rawTotalDuration)
+        guard normalized != mediaChapters else { return }
+        mediaChapters = normalized
+        updateDiscreteOverlayStates()
+    }
 
     private func updateDiscreteOverlayStates() {
-        let introVisible = mediaType == "series"
-            && !skipIntroDismissed
-            && skipIntroMode != "Off"
-            && rawTotalDuration > 180
-            && rawCurrentTime >= 15
-            && rawCurrentTime <= 105
+        let introWindow = PlaybackChapterHelper.resolveIntroWindow(
+            chapters: mediaChapters,
+            mediaType: mediaType,
+            totalDuration: rawTotalDuration
+        )
+        activeIntroWindow = introWindow
 
-        let introCountdown: Int? = (introVisible && skipIntroMode == "Skip After Delay")
-            ? max(0, skipDelaySeconds - Int(rawCurrentTime - 15))
-            : nil
+        let introVisible: Bool = {
+            guard !skipIntroDismissed, skipIntroMode != "Off", let introWindow else { return false }
+            return introWindow.contains(rawCurrentTime)
+        }()
+
+        let creditsWindow = PlaybackChapterHelper.resolveCreditsWindow(
+            chapters: mediaChapters,
+            totalDuration: rawTotalDuration
+        )
+        activeCreditsWindow = creditsWindow
+
+        let inCreditsChapter = (creditsWindow?.isChapterBacked == true)
+            && PlaybackChapterHelper.isCreditsActive(creditsWindow!, at: rawCurrentTime, totalDuration: rawTotalDuration)
 
         let upNextVisible = mediaType == "series"
             && nextEpisode != nil
             && !upNextDismissed
             && nextEpisodeBehavior != "Off"
             && rawTotalDuration > 180
-            && ((rawTotalDuration - rawCurrentTime) <= 60 || (rawCurrentTime / rawTotalDuration) >= 0.90)
+            && (inCreditsChapter || (rawTotalDuration - rawCurrentTime) <= 60 || (rawCurrentTime / rawTotalDuration) >= 0.90)
 
         let configuredCountdown = nextEpisodeBehavior.contains("5") ? 5 : 10
         let remainingUntilEnd = max(0, Int(rawTotalDuration - rawCurrentTime))
         let upNextCountdown = min(configuredCountdown, max(0, remainingUntilEnd - (45 - configuredCountdown)))
 
-        let creditsVisible = rawTotalDuration > 180
-            && (rawTotalDuration - rawCurrentTime) <= 75
-            && (rawTotalDuration - rawCurrentTime) > 45
-            && !skipCreditsDismissed
-            && skipCreditsMode != "Off"
-            && !upNextVisible
+        let creditsVisible: Bool = {
+            guard !skipCreditsDismissed, skipCreditsMode != "Off", let creditsWindow else { return false }
+            return PlaybackChapterHelper.isCreditsActive(creditsWindow, at: rawCurrentTime, totalDuration: rawTotalDuration)
+        }()
 
         if showSkipIntroPill != introVisible { showSkipIntroPill = introVisible }
         if showUpNextOverlay != upNextVisible { showUpNextOverlay = upNextVisible }
         if showSkipCreditsPill != creditsVisible { showSkipCreditsPill = creditsVisible }
-        timeline.updateCountdowns(skipIntro: introCountdown, upNext: upNextCountdown)
+        timeline.updateCountdowns(skipIntro: nil, upNext: upNextCountdown)
     }
 
     // MARK: - Media Info
@@ -487,6 +516,7 @@ final class PlayerViewModel {
     var overview: String = ""
     var backdropPath: String?
     var posterPath: String?
+    var logoPath: String?
     var tmdbId: Int = 0
     var mediaType: String = "movie"
     var seasonNumber: Int?
@@ -550,6 +580,7 @@ final class PlayerViewModel {
         overview: String = "",
         backdropPath: String?,
         posterPath: String?,
+        logoPath: String? = nil,
         tmdbId: Int,
         mediaType: String,
         seasonNumber: Int? = nil,
@@ -565,12 +596,15 @@ final class PlayerViewModel {
         onSelectRecommendedMovie: ((TMDBMovie) -> Void)? = nil
     ) {
         self.isPreviewMode = false
-        self.isEnginePreferenceResolved = false
+        if !self.isPreferencesLoaded {
+            self.isEnginePreferenceResolved = false
+        }
         self.streamURL = url
         self.title = title
         self.overview = overview
         self.backdropPath = backdropPath
         self.posterPath = posterPath
+        self.logoPath = logoPath
         self.tmdbId = tmdbId
         self.mediaType = mediaType
         self.seasonNumber = seasonNumber
@@ -578,6 +612,14 @@ final class PlayerViewModel {
         self.episodeTitle = episodeTitle
         self.episodeStillPath = episodeStillPath
         self.resumeFromTime = resumeFrom
+        self.startupGate.reset(resumeFromTime: resumeFrom)
+        self.didReportFirstFrameFromEngine = false
+        self.startupTimeoutTask?.cancel()
+        self.startupTimeoutTask = nil
+        self.exitConfirmationTimeoutTask?.cancel()
+        self.exitConfirmationTimeoutTask = nil
+        self.exitConfirmationState.disarm()
+        self.exitConfirmationMessage = nil
         self.imdbId = imdbId
         self.availableStreams = availableStreams
         self.selectedStream = selectedStream
@@ -595,6 +637,9 @@ final class PlayerViewModel {
         self.rawSeekTargetTime = nil
         self.rawBufferedTime = 0
         self.rawTotalDuration = 0
+        self.mediaChapters = []
+        self.activeIntroWindow = nil
+        self.activeCreditsWindow = nil
         self.lastSubtitleEvalTime = -1
         self.lastTranslationWindowCheckTime = -10
         self.lastEmbeddedRawText = nil
@@ -871,6 +916,13 @@ final class PlayerViewModel {
         activeEmbeddedTrackLanguageCode = nil
         selectedStream = stream
         resumeFromTime = rawCurrentTime
+        startupGate.reset(resumeFromTime: rawCurrentTime)
+        didReportFirstFrameFromEngine = false
+        startupTimeoutTask?.cancel()
+        startupTimeoutTask = nil
+        mediaChapters.removeAll()
+        activeIntroWindow = nil
+        activeCreditsWindow = nil
         streamURL = url
         isBuffering = true
         showStreamPicker = false
@@ -883,8 +935,22 @@ final class PlayerViewModel {
     func skipIntro() {
         skipIntroDismissed = true
         didAutoSkipIntro = true
+        let window = activeIntroWindow ?? PlaybackChapterHelper.resolveIntroWindow(
+            chapters: mediaChapters,
+            mediaType: mediaType,
+            totalDuration: rawTotalDuration
+        )
+        let target: Double
+        if let window {
+            target = PlaybackChapterHelper.introSkipTarget(
+                for: window,
+                currentTime: rawCurrentTime,
+                totalDuration: rawTotalDuration
+            )
+        } else {
+            target = min(PlaybackChapterHelper.fallbackIntroEndSeconds, max(currentTime, totalDuration - 10))
+        }
         updateDiscreteOverlayStates()
-        let target = min(105, max(currentTime, totalDuration - 10))
         seek(to: target)
     }
 
@@ -900,6 +966,17 @@ final class PlayerViewModel {
             Task { @MainActor in
                 playNextEpisodeNow()
             }
+        } else if mediaType == "movie" {
+            seekCommitTask?.cancel()
+            seekCommitTask = nil
+            rawIsSeekingActive = false
+            rawSeekTargetTime = nil
+            if rawTotalDuration > 2 {
+                rawCurrentTime = max(rawCurrentTime, rawTotalDuration - 1)
+                syncClockSnapshot(force: true)
+            }
+            saveProgress()
+            onMoviePlaybackEnded()
         } else {
             seek(to: max(currentTime, totalDuration - 2))
         }
@@ -1158,6 +1235,7 @@ final class PlayerViewModel {
 
     @MainActor
     func showHUD() {
+        cancelExitConfirmation()
         if !isHUDVisible {
             isHUDVisible = true
         }
@@ -1268,7 +1346,7 @@ final class PlayerViewModel {
         }
     }
 
-    // MARK: - Buffering
+    // MARK: - Buffering & Startup Gate
 
     func onBufferingStarted() {
         if !isBuffering {
@@ -1283,30 +1361,151 @@ final class PlayerViewModel {
     }
 
     @MainActor
-    func onPlaybackReady(duration: Double) {
+    func beginStartupTimeoutWatch(fallbackSeconds: TimeInterval = 5.5) {
+        guard !isPreviewMode else { return }
+        startupTimeoutTask?.cancel()
+        startupTimeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64((fallbackSeconds * 1_000_000_000).rounded()))
+            guard !Task.isCancelled, let self else { return }
+            guard !self.hasPlaybackEverStarted, self.playbackError == nil else { return }
+            _ = self.completeStartupIfReady(
+                duration: self.rawTotalDuration,
+                hasFirstFrame: self.didReportFirstFrameFromEngine,
+                isTransportPlaying: true,
+                timedOut: true
+            )
+        }
+    }
+
+    @MainActor
+    func markStartupSeekCompleted() {
+        startupGate.markInitialSeekCompleted()
+        _ = completeStartupIfReady(
+            duration: rawTotalDuration,
+            hasFirstFrame: didReportFirstFrameFromEngine,
+            isTransportPlaying: isPlaying
+        )
+    }
+
+    @MainActor
+    func markStartupFirstFrameReady() {
+        didReportFirstFrameFromEngine = true
+        _ = completeStartupIfReady(
+            duration: rawTotalDuration,
+            hasFirstFrame: true,
+            isTransportPlaying: isPlaying
+        )
+    }
+
+    @MainActor
+    func recordStartupClockSample(_ current: Double, isTransportPlaying: Bool) {
+        startupGate.recordClockSample(current, isTransportPlaying: isTransportPlaying)
+    }
+
+    var canDismissStartupOverlayForCurrentState: Bool {
+        startupGate.canDismissLoadingOverlay(
+            hasFirstFrameReady: didReportFirstFrameFromEngine,
+            isTransportPlaying: isPlaying,
+            timedOut: false
+        )
+    }
+
+    @MainActor
+    func onTransportPlaying(duration: Double, hasFirstFrame: Bool) {
+        playbackError = nil
         if duration.isFinite, duration > 0, duration < Double(Int.max) {
             rawTotalDuration = duration
         }
-        if !hasPlaybackEverStarted {
-            hasPlaybackEverStarted = true
+        if !isPlaying {
+            isPlaying = true
         }
+        if hasFirstFrame {
+            didReportFirstFrameFromEngine = true
+        }
+        if !hasPlaybackEverStarted {
+            _ = completeStartupIfReady(
+                duration: duration,
+                hasFirstFrame: didReportFirstFrameFromEngine,
+                isTransportPlaying: true
+            )
+        } else {
+            onBufferingEnded()
+        }
+    }
+
+    @MainActor
+    func onTransportPaused(duration: Double) {
+        if duration.isFinite, duration > 0, duration < Double(Int.max) {
+            rawTotalDuration = duration
+        }
+        if isPlaying {
+            isPlaying = false
+        }
+        if hasPlaybackEverStarted {
+            onBufferingEnded()
+        }
+    }
+
+    @MainActor
+    @discardableResult
+    private func completeStartupIfReady(
+        duration: Double,
+        hasFirstFrame: Bool,
+        isTransportPlaying: Bool,
+        timedOut: Bool = false
+    ) -> Bool {
+        if duration.isFinite, duration > 0, duration < Double(Int.max) {
+            rawTotalDuration = duration
+        }
+        guard !hasPlaybackEverStarted else {
+            if isBuffering { isBuffering = false }
+            return true
+        }
+        guard startupGate.canDismissLoadingOverlay(
+            hasFirstFrameReady: hasFirstFrame,
+            isTransportPlaying: isTransportPlaying,
+            timedOut: timedOut
+        ) else {
+            return false
+        }
+
+        startupTimeoutTask?.cancel()
+        startupTimeoutTask = nil
+        hasPlaybackEverStarted = true
         if isBuffering {
             isBuffering = false
         }
         refreshSubtitleHUDShift()
         syncClockSnapshot(force: true)
         updateDiscreteOverlayStates()
-
-        if resumeFromTime > 0 {
-            seek(to: resumeFromTime)
-            resumeFromTime = 0
-        }
-
         if mediaType == "movie" {
             schedulePostMovieRecommendationsPrefetch(delayed: true)
         }
+        if !hasActiveModalOverlay && isPlaying {
+            resetHUDTimer()
+        }
+        return true
+    }
+
+    @MainActor
+    func onPlaybackReady(duration: Double) {
+        didReportFirstFrameFromEngine = true
+        if duration.isFinite, duration > 0, duration < Double(Int.max) {
+            rawTotalDuration = duration
+        }
+
+        if resumeFromTime > 0 {
+            let target = resumeFromTime
+            resumeFromTime = 0
+            seek(to: target)
+        }
 
         play()
+        _ = completeStartupIfReady(
+            duration: duration,
+            hasFirstFrame: true,
+            isTransportPlaying: isPlaying
+        )
     }
 
     // MARK: - Time Updates (4Hz Throttled Leaf Timeline + Zero Blast Radius)
@@ -1320,9 +1519,13 @@ final class PlayerViewModel {
         if bufferedTime.isFinite, bufferedTime >= 0, bufferedTime < Double(Int.max) {
             rawBufferedTime = bufferedTime
         }
-        if !hasPlaybackEverStarted && current > 0.25 && rawTotalDuration > 0 {
-            hasPlaybackEverStarted = true
-            refreshSubtitleHUDShift()
+        if !hasPlaybackEverStarted && !isPreviewMode {
+            startupGate.recordClockSample(current, isTransportPlaying: isPlaying)
+            _ = completeStartupIfReady(
+                duration: rawTotalDuration,
+                hasFirstFrame: didReportFirstFrameFromEngine,
+                isTransportPlaying: isPlaying
+            )
         }
 
         let effectiveTime: Double
@@ -1368,21 +1571,21 @@ final class PlayerViewModel {
 
         updateDiscreteOverlayStates()
 
-        // Auto-skip intro if configured in Settings
-        if skipIntroMode == "Skip After Delay",
-           !didAutoSkipIntro,
-           let remaining = timeline.skipIntroCountdownRemaining,
-           remaining == 0 {
-            skipIntro()
-        }
-
         // Auto-advance to next episode if Up Next countdown reaches 0 (unless Sleep Timer is set to End of Episode)
-        if showUpNextOverlay,
+        if mediaType == "series",
+           nextEpisode != nil,
+           nextEpisodeBehavior != "Off",
+           !upNextDismissed,
            !upNextTriggered,
            sleepTimerOption != -1,
-           timeline.upNextCountdownRemaining == 0,
-           (rawTotalDuration - rawCurrentTime) <= 2 {
-            playNextEpisodeNow()
+           timeline.upNextCountdownRemaining == 0 {
+            let atMediaEnd = rawTotalDuration > 0 && (rawTotalDuration - rawCurrentTime) <= 2
+            let atCreditsEnd = activeCreditsWindow.map {
+                $0.isChapterBacked && rawCurrentTime >= ($0.endSeconds - 0.5)
+            } ?? false
+            if atMediaEnd || atCreditsEnd {
+                playNextEpisodeNow()
+            }
         }
 
         // Silently pre-resolve streams for the next episode when nearing the end
@@ -2002,7 +2205,8 @@ final class PlayerViewModel {
             preferredSubtitleLanguage = settings.subtitleLanguage.isEmpty ? "ar" : settings.subtitleLanguage
             subtitleAutoMode = settings.subtitleAutoMode
             preferredQuality = settings.preferredQuality
-            if mediaType != "series" || preferredAudioTrackNameHint == nil {
+            let savedSeriesAudio = mediaType == "series" ? SeriesPlaybackPreferencesStore.load(seriesId: tmdbId)?.audioLanguage : nil
+            if mediaType != "series" || (preferredAudioTrackNameHint == nil && (savedSeriesAudio?.isEmpty ?? true)) {
                 preferredAudioLanguage = SeriesPlaybackPreferencesStore.globalPreferredAudioLanguage ?? settings.preferredLanguage
             }
             skipIntroMode = settings.skipIntroMode
@@ -2045,6 +2249,7 @@ final class PlayerViewModel {
         if !isEnginePreferenceResolved {
             isEnginePreferenceResolved = true
         }
+        updateDiscreteOverlayStates()
         if !didStartSubtitleFetchForCurrentLoad, streamURL != nil {
             didStartSubtitleFetchForCurrentLoad = true
             subtitleFetchTask?.cancel()
@@ -2198,10 +2403,51 @@ final class PlayerViewModel {
         }
     }
 
+    // MARK: - Double-Press Exit Confirmation
+
+    @MainActor
+    func evaluateFullscreenExitRequest(now: TimeInterval = Date().timeIntervalSinceReferenceDate) -> Bool {
+        let canExitImmediately = playbackError != nil || isPreviewMode || !hasStartedPlayback || !isPlaying
+        let decision = exitConfirmationState.evaluateMenuPress(now: now, canExitImmediately: canExitImmediately)
+        switch decision {
+        case .confirmExit:
+            cancelExitConfirmation()
+            return true
+        case .armedToast:
+            showExitConfirmationToast()
+            return false
+        }
+    }
+
+    @MainActor
+    func cancelExitConfirmation() {
+        exitConfirmationTimeoutTask?.cancel()
+        exitConfirmationTimeoutTask = nil
+        exitConfirmationState.disarm()
+        if exitConfirmationMessage != nil {
+            exitConfirmationMessage = nil
+        }
+    }
+
+    @MainActor
+    private func showExitConfirmationToast() {
+        exitConfirmationTimeoutTask?.cancel()
+        exitConfirmationMessage = "Press Menu again to exit"
+        exitConfirmationTimeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64((ExitConfirmationState.confirmationWindowSeconds * 1_000_000_000).rounded()))
+            guard !Task.isCancelled, let self else { return }
+            self.exitConfirmationState.disarm()
+            self.exitConfirmationMessage = nil
+        }
+    }
+
     // MARK: - Cleanup (Full Task Cancellation, Buffer Release & Progress Flush)
 
     @MainActor
     func cleanup() {
+        startupTimeoutTask?.cancel()
+        startupTimeoutTask = nil
+        cancelExitConfirmation()
         subtitleFetchTask?.cancel()
         subtitleFetchTask = nil
         translationTask?.cancel()
@@ -2253,6 +2499,9 @@ final class PlayerViewModel {
         availableAudioTracks.removeAll()
         availableSubtitleTracks.removeAll()
         streamURL = nil
+        mediaChapters.removeAll()
+        activeIntroWindow = nil
+        activeCreditsWindow = nil
         rawTotalDuration = 0
         rawBufferedTime = 0
         timeline.reset()

@@ -18,10 +18,12 @@
 /* Subtitle sync unit test target */
         D911 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/SubtitleSyncTests.swift; sourceTree = SOURCE_ROOT; };
         D921 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/Phase2FeaturesTests.swift; sourceTree = SOURCE_ROOT; };
+        D923 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/Phase3PlayerControlsTests.swift; sourceTree = SOURCE_ROOT; };
         D912 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = AuraTVTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
         D913 = {isa = PBXBuildFile; fileRef = D911; };
         D922 = {isa = PBXBuildFile; fileRef = D921; };
-        D914 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (D913,D922,); runOnlyForDeploymentPostprocessing = 0; };
+        D924 = {isa = PBXBuildFile; fileRef = D923; };
+        D914 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (D913,D922,D924,); runOnlyForDeploymentPostprocessing = 0; };
         D915 = {isa = PBXNativeTarget; buildConfigurationList = D916; buildPhases = (D914,); buildRules = (); dependencies = (D919,); name = AuraTVTests; productName = AuraTVTests; productReference = D912; productType = "com.apple.product-type.bundle.unit-test"; };
         D916 = {isa = XCConfigurationList; buildConfigurations = (D917,D918,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
         D917 = {isa = XCBuildConfiguration; buildSettings = { BUNDLE_LOADER = "$(TEST_HOST)"; GENERATE_INFOPLIST_FILE = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks"); PRODUCT_BUNDLE_IDENTIFIER = com.auratv.Tests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = appletvos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 3; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AuraTV.app/AuraTV"; TVOS_DEPLOYMENT_TARGET = 18.0; }; name = Debug; };
@@ -106,6 +108,7 @@
 		1076 /* HomeCatalogLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2076 /* HomeCatalogLayout.swift */; };
 		1077 /* PostMovieOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2077 /* PostMovieOverlayView.swift */; };
 		1078 /* AuraBackupService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2078 /* AuraBackupService.swift */; };
+		1079 /* PlaybackChapterHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2079 /* PlaybackChapterHelper.swift */; };
 		B003 /* AetherEngine in Frameworks */ = {isa = PBXBuildFile; productRef = B002 /* AetherEngine */; };
 		B006 /* SwiftAssRenderer in Frameworks */ = {isa = PBXBuildFile; productRef = B005 /* SwiftAssRenderer */; };
 		B009 /* Nuke in Frameworks */ = {isa = PBXBuildFile; productRef = B008 /* Nuke */; };
@@ -217,6 +220,7 @@
 		2076 /* HomeCatalogLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeCatalogLayout.swift; sourceTree = "<group>"; };
 		2077 /* PostMovieOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostMovieOverlayView.swift; sourceTree = "<group>"; };
 		2078 /* AuraBackupService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuraBackupService.swift; sourceTree = "<group>"; };
+		2079 /* PlaybackChapterHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackChapterHelper.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -245,6 +249,7 @@
 			children = (
 				D901,
 				D921,
+				D923,
 				4001 /* AuraTV */,
 				4019 /* Shared */,
 				4020 /* AuraTVTopShelf */,
@@ -308,6 +313,7 @@
 				2041 /* SubtitleModels.swift */,
 				2050 /* CustomArtwork.swift */,
 				2076 /* HomeCatalogLayout.swift */,
+				2079 /* PlaybackChapterHelper.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -673,6 +679,7 @@
 				1076 /* HomeCatalogLayout.swift in Sources */,
 				1077 /* PostMovieOverlayView.swift in Sources */,
 				1078 /* AuraBackupService.swift in Sources */,
+				1079 /* PlaybackChapterHelper.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

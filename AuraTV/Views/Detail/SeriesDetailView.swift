@@ -26,6 +26,7 @@ struct SeriesDetailView: View {
     // Streaming state
     @State private var showStreamPicker = false
     @State private var showPlayer = false
+    @State private var pendingPlayerPresentation = false
     @State private var showMoreOptions = false
     @State private var showChangeArtwork = false
     @State private var availableStreams: [StremioStream] = []
@@ -218,7 +219,7 @@ struct SeriesDetailView: View {
             }
         }
         .onChange(of: showStreamPicker) { _, isPresented in
-            if !isPresented && !showPlayer {
+            if !isPresented && !showPlayer && !pendingPlayerPresentation {
                 restoreSeriesDetailFocus()
             }
         }
@@ -236,7 +237,12 @@ struct SeriesDetailView: View {
                 }
             }
         }
-        .sheet(isPresented: $showStreamPicker) {
+        .sheet(isPresented: $showStreamPicker, onDismiss: {
+            if pendingPlayerPresentation {
+                pendingPlayerPresentation = false
+                showPlayer = true
+            }
+        }) {
             StreamPickerSheet(
                 title: streamPickerTitle,
                 streams: availableStreams,
@@ -271,6 +277,7 @@ struct SeriesDetailView: View {
                     activeStreamFetchTask?.cancel()
                     isLoadingStreams = false
                     isLoadingMoreStreams = false
+                    pendingPlayerPresentation = false
                     showStreamPicker = false
                 }
             )
@@ -1034,13 +1041,13 @@ struct SeriesDetailView: View {
             }
 
             let playerVM = PlayerViewModel()
-            playerVM.loadSubtitleSettingsFromPreferences(context: modelContext)
             playerVM.configure(
                 url: url,
                 title: seriesTitle,
                 overview: detail?.overview ?? "",
                 backdropPath: effectiveBackdropPath,
                 posterPath: effectivePosterPath,
+                logoPath: effectiveLogoPath,
                 tmdbId: tmdbId,
                 mediaType: "series",
                 seasonNumber: season,
@@ -1065,9 +1072,14 @@ struct SeriesDetailView: View {
                     }
                 }
             )
+            playerVM.loadSubtitleSettingsFromPreferences(context: modelContext)
             playerViewModel = playerVM
-            showStreamPicker = false
-            showPlayer = true
+            if showStreamPicker {
+                pendingPlayerPresentation = true
+                showStreamPicker = false
+            } else {
+                showPlayer = true
+            }
         }
     }
 }

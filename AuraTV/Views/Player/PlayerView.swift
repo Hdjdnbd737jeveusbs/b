@@ -452,7 +452,8 @@ private struct PlayerChromeHostView: View {
                     title: viewModel.title,
                     backdropPath: viewModel.backdropPath,
                     tmdbId: viewModel.tmdbId,
-                    mediaType: viewModel.mediaType
+                    mediaType: viewModel.mediaType,
+                    logoPath: viewModel.logoPath
                 )
             }
 
@@ -484,18 +485,19 @@ private struct PlayerChromeHostView: View {
                     }
                 )
                 .ignoresSafeArea()
+            }
 
-                if viewModel.hasStartedPlayback,
-                   viewModel.showUpNextOverlay,
-                   let nextEp = viewModel.nextEpisode {
-                    FloatingNextEpisodePill(
-                        episode: nextEp,
-                        timeline: viewModel.timeline,
-                        onPlayNext: { viewModel.playNextEpisodeNow() },
-                        onDismiss: { viewModel.dismissUpNext() }
-                    )
-                    .focusSection()
-                }
+            // Standalone persistent floating action overlay (lives outside PlayerHUDView so hudHideTimer never hides Skip Intro / Credits / Up Next)
+            if viewModel.hasStartedPlayback
+                && !viewModel.hasActiveModalOverlay
+                && viewModel.playbackError == nil
+                && !viewModel.isPreviewMode
+                && (viewModel.showSkipIntroPill || viewModel.showSkipCreditsPill || (viewModel.showUpNextOverlay && viewModel.nextEpisode != nil)) {
+                FloatingPlayerActionOverlayView(
+                    viewModel: viewModel,
+                    bottomPadding: viewModel.isHUDVisible ? 220 : 72
+                )
+                .focusSection()
             }
 
             if viewModel.showSubtitleSyncSheet {
@@ -550,6 +552,9 @@ private struct PlayerChromeHostView: View {
             )
 
             SubtitleSyncToastView(toastState: viewModel.syncToastState)
+                .allowsHitTesting(false)
+
+            ExitConfirmationToastView(message: viewModel.exitConfirmationMessage)
                 .allowsHitTesting(false)
 
             if viewModel.showPostMovieOverlay && viewModel.mediaType == "movie" && !viewModel.isPreviewMode && viewModel.playbackError == nil {
@@ -707,7 +712,11 @@ private struct PlayerChromeHostView: View {
     }
 
     private func handleExit() {
-        if viewModel.showPostMovieOverlay {
+        if viewModel.playbackError != nil {
+            viewModel.cancelExitConfirmation()
+            performTeardown()
+            dismiss()
+        } else if viewModel.showPostMovieOverlay {
             performTeardown()
             dismiss()
         } else if viewModel.showSubtitleSyncSheet {
@@ -731,7 +740,7 @@ private struct PlayerChromeHostView: View {
             viewModel.dismissUpNext()
         } else if viewModel.isHUDVisible && !viewModel.isPreviewMode {
             viewModel.hideHUD()
-        } else {
+        } else if viewModel.evaluateFullscreenExitRequest() {
             performTeardown()
             dismiss()
         }
@@ -873,6 +882,7 @@ final class AetherPlayerCoordinator: ObservableObject {
         engine.setSoftwareSubtitleDelay(viewModel.subtitleSyncSettings.manualOffset)
         viewModel.playbackError = nil
         viewModel.onBufferingStarted()
+        viewModel.beginStartupTimeoutWatch()
 
         let startPos: Double? = viewModel.resumeFromTime > 0 ? viewModel.resumeFromTime : nil
         if startPos != nil {
@@ -920,8 +930,12 @@ final class AetherPlayerCoordinator: ObservableObject {
                     options: options
                 )
                 guard !Task.isCancelled else { return }
-                if let viewModel, let probe, !self.didNotifyReadyForCurrentLoad, probe.durationSeconds > 0 {
-                    viewModel.updateTotalDuration(probe.durationSeconds)
+                if let viewModel {
+                    if let probe, !self.didNotifyReadyForCurrentLoad, probe.durationSeconds > 0 {
+                        viewModel.updateTotalDuration(probe.durationSeconds)
+                    }
+                    viewModel.markStartupSeekCompleted()
+                    self.finalizeInitialPlaybackNotificationIfStarted(engine: engine, vm: viewModel)
                 }
             } catch is CancellationError {
                 // Superseded by a newer load or teardown; not a playback error.
@@ -1402,6 +1416,38 @@ final class AetherPlayerCoordinator: ObservableObject {
                 MainActor.assumeIsolated {
                     guard let self, let vm = self.boundViewModel, let engine else { return }
                     vm.onTimeUpdate(current: time, total: engine.duration, bufferedTime: engine.clock.bufferedPosition)
+                    self.finalizeInitialPlaybackNotificationIfStarted(engine: engine, vm: vm)
+                }
+            }
+            .store(in: &cancellables)
+
+        engine.$hasFirstFrameReadyForDisplay
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak engine] ready in
+                MainActor.assumeIsolated {
+                    guard ready, let self, let vm = self.boundViewModel, let engine else { return }
+                    vm.markStartupFirstFrameReady()
+                    self.finalizeInitialPlaybackNotificationIfStarted(engine: engine, vm: vm)
+                }
+            }
+            .store(in: &cancellables)
+
+        engine.$mediaChapters
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak engine] chapters in
+                MainActor.assumeIsolated {
+                    guard let vm = self?.boundViewModel else { return }
+                    let mapped = chapters.map { chapter in
+                        AuraMediaChapter(
+                            id: chapter.id,
+                            title: chapter.name,
+                            startSeconds: chapter.startSeconds,
+                            endSeconds: chapter.durationSeconds > 0
+                                ? (chapter.startSeconds + chapter.durationSeconds)
+                                : 0
+                        )
+                    }
+                    vm.updateMediaChapters(mapped, duration: engine?.duration ?? vm.totalDuration)
                 }
             }
             .store(in: &cancellables)
@@ -1444,35 +1490,30 @@ final class AetherPlayerCoordinator: ObservableObject {
                     case .loading, .rebuffering, .stalled, .seeking:
                         vm.onBufferingStarted()
                     case .playing:
-                        vm.playbackError = nil
-                        if !self.didNotifyReadyForCurrentLoad {
-                            self.didNotifyReadyForCurrentLoad = true
-                            vm.onPlaybackReady(duration: engine.duration)
-                            if abs(vm.playbackRate - 1.0) > 0.01 {
-                                engine.setRate(Float(vm.playbackRate))
-                            }
-                            self.refreshStats(telemetry: engine.liveTelemetry)
-                        } else {
-                            vm.onBufferingEnded()
-                            if !vm.isPlaying { vm.isPlaying = true }
-                        }
+                        vm.onTransportPlaying(
+                            duration: engine.duration,
+                            hasFirstFrame: engine.hasFirstFrameReadyForDisplay
+                        )
+                        self.finalizeInitialPlaybackNotificationIfStarted(engine: engine, vm: vm)
                     case .paused:
-                        if !self.didNotifyReadyForCurrentLoad, engine.duration > 0 {
-                            self.didNotifyReadyForCurrentLoad = true
-                            vm.onPlaybackReady(duration: engine.duration)
-                        } else {
-                            vm.onBufferingEnded()
-                        }
-                        if vm.isPlaying { vm.isPlaying = false }
+                        vm.onTransportPaused(duration: engine.duration)
                     case .ended:
                         vm.onBufferingEnded()
                         if vm.isPlaying { vm.isPlaying = false }
-                        if vm.sleepTimerOption == -1 {
+                        let endSleepWasActive = (vm.sleepTimerOption == -1)
+                        if endSleepWasActive {
                             vm.sleepTimerOption = 0
                         }
                         vm.saveProgress()
                         if vm.mediaType == "movie" {
                             vm.onMoviePlaybackEnded()
+                        } else if vm.mediaType == "series",
+                                  !endSleepWasActive,
+                                  vm.nextEpisodeBehavior != "Off",
+                                  !vm.upNextDismissed,
+                                  !vm.upNextTriggered,
+                                  vm.nextEpisode != nil {
+                            vm.playNextEpisodeNow()
                         }
                     case .error(let message):
                         vm.onBufferingEnded()
@@ -1672,6 +1713,15 @@ final class AetherPlayerCoordinator: ObservableObject {
                 }
             }
             .store(in: &cancellables)
+    }
+
+    private func finalizeInitialPlaybackNotificationIfStarted(engine: AetherEngine, vm: PlayerViewModel) {
+        guard !didNotifyReadyForCurrentLoad, vm.hasStartedPlayback else { return }
+        didNotifyReadyForCurrentLoad = true
+        if abs(vm.playbackRate - 1.0) > 0.01 {
+            engine.setRate(Float(vm.playbackRate))
+        }
+        refreshStats(telemetry: engine.liveTelemetry)
     }
 
     private func refreshStats(telemetry: LiveTelemetry?) {
@@ -1998,6 +2048,7 @@ final class AVPlayerCoordinator: ObservableObject {
         loadedURL = url
         viewModel.playbackError = nil
         viewModel.onBufferingStarted()
+        viewModel.beginStartupTimeoutWatch()
 
         let playerItem = AVPlayerItem(url: url)
         switch viewModel.bufferAheadMode {
@@ -2060,7 +2111,8 @@ final class AVPlayerCoordinator: ObservableObject {
                     switch status {
                     case .readyToPlay:
                         self.applyPreferredAVTracks(to: playerItem, viewModel: vm)
-                        vm.onPlaybackReady(duration: CMTimeGetSeconds(playerItem.duration))
+                        let durationSeconds = CMTimeGetSeconds(playerItem.duration)
+                        vm.onTransportPlaying(duration: durationSeconds, hasFirstFrame: true)
                     case .failed:
                         vm.onBufferingEnded()
                         vm.playbackError = playerItem.error?.localizedDescription ?? "Unable to load this stream."
@@ -2074,7 +2126,10 @@ final class AVPlayerCoordinator: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] ready in
                 MainActor.assumeIsolated {
-                    if ready { self?.boundViewModel?.onBufferingEnded() }
+                    guard ready, let vm = self?.boundViewModel else { return }
+                    if vm.hasStartedPlayback {
+                        vm.onBufferingEnded()
+                    }
                 }
             }
             .store(in: &cancellables)
@@ -2086,12 +2141,20 @@ final class AVPlayerCoordinator: ObservableObject {
                     guard let self, self.player.currentItem === playerItem, let vm = self.boundViewModel else { return }
                     vm.onBufferingEnded()
                     if vm.isPlaying { vm.isPlaying = false }
-                    if vm.sleepTimerOption == -1 {
+                    let endSleepWasActive = (vm.sleepTimerOption == -1)
+                    if endSleepWasActive {
                         vm.sleepTimerOption = 0
                     }
                     vm.saveProgress()
                     if vm.mediaType == "movie" {
                         vm.onMoviePlaybackEnded()
+                    } else if vm.mediaType == "series",
+                              !endSleepWasActive,
+                              vm.nextEpisodeBehavior != "Off",
+                              !vm.upNextDismissed,
+                              !vm.upNextTriggered,
+                              vm.nextEpisode != nil {
+                        vm.playNextEpisodeNow()
                     }
                 }
             }
@@ -2100,7 +2163,13 @@ final class AVPlayerCoordinator: ObservableObject {
         let resume = viewModel.resumeFromTime
         if resume > 0 {
             viewModel.resumeFromTime = 0
-            player.seek(to: CMTime(seconds: resume, preferredTimescale: 1))
+            player.seek(to: CMTime(seconds: resume, preferredTimescale: 1)) { [weak self] _ in
+                Task { @MainActor in
+                    self?.boundViewModel?.markStartupSeekCompleted()
+                }
+            }
+        } else {
+            viewModel.markStartupSeekCompleted()
         }
 
         player.play()
@@ -2252,78 +2321,268 @@ private struct PlayerErrorActionButton: View {
     }
 }
 
-private struct FloatingNextEpisodePill: View {
-    let episode: TMDBEpisode
-    let timeline: TimelineState
-    let onPlayNext: () -> Void
-    let onDismiss: () -> Void
-
-    @FocusState private var isNextFocused: Bool
+private struct FloatingPlayerActionOverlayView: View {
+    let viewModel: PlayerViewModel
+    let bottomPadding: CGFloat
 
     var body: some View {
         VStack {
             Spacer()
-            HStack {
-                Spacer()
-                HStack(spacing: 16) {
-                    Button(action: onPlayNext) {
-                        HStack(spacing: 12) {
-                            Image(systemName: "play.fill")
-                                .font(.system(size: 20, weight: .bold))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Next Episode · S\(episode.seasonNumber) · E\(episode.episodeNumber)")
-                                    .font(.system(size: 22, weight: .bold))
-                                FloatingNextEpisodeCountdownText(episodeName: episode.name, timeline: timeline)
-                            }
-                        }
-                        .foregroundStyle(isNextFocused ? Color.black : Color.white)
-                        .padding(.horizontal, 28)
-                        .frame(height: 72)
-                        .background(isNextFocused ? Color.white : Color.auraCardSurface, in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .stroke(Color.white.opacity(isNextFocused ? 1.0 : 0.22), lineWidth: isNextFocused ? 2 : 1)
-                        )
-                        .scaleEffect(isNextFocused ? 1.06 : 1.0)
-                        .animation(.easeOut(duration: 0.10), value: isNextFocused)
+            HStack(alignment: .bottom, spacing: 20) {
+                if viewModel.showSkipIntroPill {
+                    FloatingSkipPillButton(
+                        title: "Skip Intro",
+                        icon: "forward.fill",
+                        shouldAutoFocus: !viewModel.isHUDVisible
+                    ) {
+                        viewModel.skipIntro()
                     }
-                    .buttonStyle(PlayerPlainButtonStyle())
-                    .focusEffectDisabled()
-                    .focused($isNextFocused)
+                    .focusSection()
+                }
 
-                    Button(action: onDismiss) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 56, height: 56)
-                            .background(Color.auraCardSurface, in: Circle())
-                            .overlay(
-                                Circle().stroke(Color.white.opacity(0.18), lineWidth: 1)
-                            )
+                Spacer()
+
+                if viewModel.mediaType == "series",
+                   viewModel.showUpNextOverlay,
+                   let nextEp = viewModel.nextEpisode {
+                    FloatingEndOfEpisodeCard(
+                        episode: nextEp,
+                        timeline: viewModel.timeline,
+                        showSkipCreditsLabel: viewModel.showSkipCreditsPill,
+                        isSleepAtEndOfEpisode: viewModel.sleepTimerOption == -1,
+                        shouldAutoFocus: !viewModel.isHUDVisible && !viewModel.showSkipIntroPill,
+                        onPrimaryAction: {
+                            if viewModel.showSkipCreditsPill {
+                                viewModel.skipCredits()
+                            } else {
+                                viewModel.playNextEpisodeNow()
+                            }
+                        },
+                        onDismiss: { viewModel.dismissUpNext() }
+                    )
+                    .focusSection()
+                } else if viewModel.showSkipCreditsPill {
+                    FloatingSkipPillButton(
+                        title: "Skip Credits",
+                        icon: "forward.end.fill",
+                        shouldAutoFocus: !viewModel.isHUDVisible && !viewModel.showSkipIntroPill
+                    ) {
+                        viewModel.skipCredits()
                     }
-                    .buttonStyle(PlayerPlainButtonStyle())
-                    .focusEffectDisabled()
+                    .focusSection()
                 }
             }
-            .padding(.trailing, 70)
-            .padding(.bottom, 72)
+            .padding(.horizontal, 70)
+            .padding(.bottom, bottomPadding)
+            .animation(.easeOut(duration: 0.18), value: bottomPadding)
         }
+    }
+}
+
+private struct FloatingSkipPillButton: View {
+    let title: String
+    let icon: String
+    let shouldAutoFocus: Bool
+    let action: () -> Void
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 20, weight: .bold))
+                Text(title)
+                    .font(.system(size: 24, weight: .semibold))
+            }
+            .foregroundStyle(isFocused ? Color.black : Color.white)
+            .padding(.horizontal, 30)
+            .frame(height: 62)
+            .background(isFocused ? Color.white : Color.auraPlayerSurface, in: Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(Color.white.opacity(isFocused ? 1.0 : 0.28), lineWidth: isFocused ? 2 : 1)
+            )
+            .scaleEffect(isFocused ? 1.06 : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
+        }
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
+        .focused($isFocused)
         .onAppear {
+            guard shouldAutoFocus else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                isNextFocused = true
+                if shouldAutoFocus {
+                    isFocused = true
+                }
+            }
+        }
+        .onChange(of: shouldAutoFocus) { _, canAutoFocus in
+            guard canAutoFocus else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                if shouldAutoFocus {
+                    isFocused = true
+                }
+            }
+        }
+    }
+}
+
+private struct FloatingEndOfEpisodeCard: View {
+    let episode: TMDBEpisode
+    let timeline: TimelineState
+    let showSkipCreditsLabel: Bool
+    let isSleepAtEndOfEpisode: Bool
+    let shouldAutoFocus: Bool
+    let onPrimaryAction: () -> Void
+    let onDismiss: () -> Void
+
+    @FocusState private var focusedButton: EndCardFocus?
+
+    private enum EndCardFocus: Hashable {
+        case primary
+        case dismiss
+    }
+
+    var body: some View {
+        let isPrimaryFocused = focusedButton == .primary
+        let isDismissFocused = focusedButton == .dismiss
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Text("UP NEXT · S\(episode.seasonNumber) • E\(episode.episodeNumber)")
+                    .font(.system(size: 16, weight: .bold))
+                    .tracking(1.6)
+                    .foregroundStyle(.white.opacity(0.75))
+
+                Spacer()
+
+                if isSleepAtEndOfEpisode {
+                    Text("Sleep After Episode")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                } else {
+                    FloatingNextEpisodeCountdownText(timeline: timeline)
+                }
+            }
+
+            Text(episode.name)
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+
+            HStack(spacing: 14) {
+                Button(action: onPrimaryAction) {
+                    HStack(spacing: 10) {
+                        Image(systemName: showSkipCreditsLabel ? "forward.end.fill" : "play.fill")
+                            .font(.system(size: 19, weight: .bold))
+                        Text(showSkipCreditsLabel ? "Skip Credits" : "Next Episode")
+                            .font(.system(size: 22, weight: .bold))
+                    }
+                    .foregroundStyle(isPrimaryFocused ? Color.black : Color.white)
+                    .padding(.horizontal, 28)
+                    .frame(height: 58)
+                    .background(isPrimaryFocused ? Color.white : Color.white.opacity(0.18), in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(Color.white.opacity(isPrimaryFocused ? 1.0 : 0.28), lineWidth: isPrimaryFocused ? 2 : 1)
+                    )
+                    .scaleEffect(isPrimaryFocused ? 1.06 : 1.0)
+                    .animation(AuraFocusStyle.spring, value: isPrimaryFocused)
+                }
+                .buttonStyle(PlayerPlainButtonStyle())
+                .focusEffectDisabled()
+                .focused($focusedButton, equals: .primary)
+
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(isDismissFocused ? Color.black : Color.white)
+                        .frame(width: 58, height: 58)
+                        .background(isDismissFocused ? Color.white : Color.auraCardSurface, in: Circle())
+                        .overlay(
+                            Circle()
+                                .stroke(Color.white.opacity(isDismissFocused ? 1.0 : 0.22), lineWidth: isDismissFocused ? 2 : 1)
+                        )
+                        .scaleEffect(isDismissFocused ? 1.06 : 1.0)
+                        .animation(AuraFocusStyle.spring, value: isDismissFocused)
+                }
+                .buttonStyle(PlayerPlainButtonStyle())
+                .focusEffectDisabled()
+                .focused($focusedButton, equals: .dismiss)
+            }
+        }
+        .padding(24)
+        .frame(width: 490)
+        .background(Color.auraPlayerSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Color.white.opacity(0.18), lineWidth: 1)
+        )
+        .onAppear {
+            guard shouldAutoFocus else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                if shouldAutoFocus {
+                    focusedButton = .primary
+                }
+            }
+        }
+        .onChange(of: shouldAutoFocus) { _, canAutoFocus in
+            guard canAutoFocus else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                if shouldAutoFocus {
+                    focusedButton = .primary
+                }
             }
         }
     }
 }
 
 private struct FloatingNextEpisodeCountdownText: View {
-    let episodeName: String
     @Bindable var timeline: TimelineState
 
     var body: some View {
-        Text("\(episodeName) · Starting in \(timeline.upNextCountdownRemaining)s")
-            .font(.system(size: 16, weight: .medium))
-            .opacity(0.75)
-            .lineLimit(1)
+        Text("Starting in \(timeline.upNextCountdownRemaining)s")
+            .font(.system(size: 16, weight: .semibold).monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .background(Color.white.opacity(0.16), in: Capsule())
+    }
+}
+
+private struct ExitConfirmationToastView: View {
+    let message: String?
+
+    var body: some View {
+        if let message, !message.isEmpty {
+            VStack {
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.uturn.backward.circle.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+
+                    Text(message)
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
+                .background(Color.auraPopoverSurface, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                )
+
+                Spacer()
+            }
+            .padding(.top, 44)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        }
     }
 }
