@@ -2085,9 +2085,8 @@ final class PlayerViewModel {
                 }
                 self.isLoadingCastCredits = false
             } catch {
-                await MainActor.run { [weak self] in
-                    self?.isLoadingCastCredits = false
-                }
+                guard !Task.isCancelled else { return }
+                self?.isLoadingCastCredits = false
             }
         }
     }

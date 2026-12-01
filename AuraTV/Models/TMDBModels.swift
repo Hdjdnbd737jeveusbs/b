@@ -340,6 +340,7 @@ struct TMDBPersonCredit: Codable, Identifiable, Hashable, Sendable {
             releaseDate: releaseDate ?? firstAirDate,
             voteAverage: voteAverage,
             genreIds: genreIds,
+            adult: nil,
             popularity: popularity
         )
     }

@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import SwiftData
+import UIKit
 import XCTest
 @testable import AuraTV
 
@@ -311,7 +312,7 @@ final class Phase5Tests: XCTestCase {
     // MARK: - 4. Phase 6+7 Home Snapshot, Networks/Studios Discover, Person Credits & Player Drawer/PiP
 
     @MainActor
-    func testPhase6And7SnapshotNetworksPersonMapperAndPlayerDrawerTransitions() throws {
+    func testPhase6And7SnapshotNetworksPersonMapperGlowFallbackAndPlayerDrawerTransitions() async throws {
         let fm = FileManager.default
         let cacheSandbox = fm.temporaryDirectory.appendingPathComponent("auratv-snapshot-\(UUID().uuidString)")
         try fm.createDirectory(at: cacheSandbox, withIntermediateDirectories: true)
@@ -327,6 +328,7 @@ final class Phase5Tests: XCTestCase {
             releaseDate: "2024-02-27",
             voteAverage: 8.3,
             genreIds: [878, 12],
+            adult: false,
             popularity: 950.0
         )
         let series = TMDBSeries(
@@ -383,7 +385,7 @@ final class Phase5Tests: XCTestCase {
         )
         XCTAssertEqual(a24Query["with_companies"], "41077")
 
-        // 3. Person Credit Mapper Deduplicates & Excludes Talk/News Noise
+        // 3. Person Credit Mapper Deduplicates, Maps Movies/Series & Excludes Talk/News Noise
         let film = TMDBPersonCredit(
             id: 550, mediaType: "movie", title: "Fight Club", name: nil, character: "Tyler Durden",
             job: nil, overview: nil, posterPath: "/fc.jpg", backdropPath: nil,
@@ -396,16 +398,39 @@ final class Phase5Tests: XCTestCase {
             releaseDate: "1999-10-15", firstAirDate: nil, voteAverage: 8.4, voteCount: 28000,
             popularity: 95.0, genreIds: [18], originCountry: nil
         )
+        let tvCredit = TMDBPersonCredit(
+            id: 95396, mediaType: "tv", title: nil, name: "Severance", character: "Mark Scout",
+            job: nil, overview: nil, posterPath: "/sev.jpg", backdropPath: "/sev-bg.jpg",
+            releaseDate: nil, firstAirDate: "2022-02-18", voteAverage: 8.4, voteCount: 4000,
+            popularity: 110.0, genreIds: [18], originCountry: ["US"]
+        )
         let talkShow = TMDBPersonCredit(
             id: 99999, mediaType: "tv", title: nil, name: "Late Night Talk", character: "Self",
             job: nil, overview: nil, posterPath: "/talk.jpg", backdropPath: nil,
             releaseDate: nil, firstAirDate: "2020-01-01", voteAverage: 6.0, voteCount: 12,
             popularity: 80.0, genreIds: [10767], originCountry: ["US"]
         )
-        let mappedWorks = TMDBPersonCreditMapper.sortedUniqueWorks(from: [duplicateFilm, talkShow, film])
-        XCTAssertEqual(mappedWorks.map(\.id), [550])
+        let mappedWorks = TMDBPersonCreditMapper.sortedUniqueWorks(from: [duplicateFilm, talkShow, tvCredit, film])
+        XCTAssertEqual(mappedWorks.map(\.id), [550, 95396])
+        XCTAssertEqual(mappedWorks[0].toTMDBMovie().title, "Fight Club")
+        XCTAssertEqual(mappedWorks[1].toTMDBSeries().name, "Severance")
 
-        // 4. PlayerViewModel InSight Drawer, Person Pause/Resume & PiP Up Next Transitions
+        // 4. Dominant Glow Color Extraction & Safe Nil Fallback
+        let missingGlowURL = cacheSandbox.appendingPathComponent("missing-artwork.png")
+        let fallbackGlow = await AuraImageCache.shared.extractGlowColor(for: missingGlowURL)
+        XCTAssertNil(fallbackGlow)
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8))
+        let swatchData = renderer.pngData { ctx in
+            UIColor(red: 0.15, green: 0.45, blue: 0.85, alpha: 1.0).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let swatchURL = cacheSandbox.appendingPathComponent("glow-swatch.png")
+        try swatchData.write(to: swatchURL)
+        let extractedGlow = await AuraImageCache.shared.extractGlowColor(for: swatchURL)
+        XCTAssertNotNil(extractedGlow)
+
+        // 5. PlayerViewModel InSight Drawer, Person Pause/Resume & PiP Up Next Transitions
         let nextEp = TMDBEpisode(
             id: 202, name: "Half Loop", overview: "Next episode synopsis.",
             episodeNumber: 2, seasonNumber: 1, stillPath: "/ep2.jpg",
