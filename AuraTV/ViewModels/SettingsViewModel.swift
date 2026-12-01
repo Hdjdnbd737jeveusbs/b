@@ -74,7 +74,7 @@ final class SettingsViewModel {
     var losslessMultichannelAudio: Bool = true
     var objectAudioEnabled: Bool = true
     var seekCacheEnabled: Bool = true
-    var sessionCacheLimitGB: Int = 4
+    var sessionCacheLimitGB: Int = 2
     var bufferAheadMode: String = "Standard"
     var rewindOnResumeSeconds: Int = 5
     var audioSyncOffsetMs: Int = 0
@@ -133,7 +133,7 @@ final class SettingsViewModel {
     static let nextEpisodeOptions = ["On · 10 s", "On · 5 s", "Off"]
     static let playerEngineOptions = ["AetherEngine", "AVPlayer"]
     static let audioModeOptions = ["Dolby Digital Plus 5.1", "Stereo"]
-    static let sessionCacheLimitOptions = [2, 4, 8, 0]
+    static let sessionCacheLimitOptions = [2, 3, 4]
     static let bufferAheadOptions = ["Standard", "Extended", "Unlimited"]
     static let rewindOnResumeOptions = [0, 3, 5, 10]
     static let externalPlayerOptions = ["Built-in AetherEngine", "Infuse", "VidHub", "VLC", "SenPlayer"]
@@ -263,7 +263,7 @@ final class SettingsViewModel {
                 losslessMultichannelAudio = settings.losslessMultichannelAudio
                 objectAudioEnabled = settings.objectAudioEnabled
                 seekCacheEnabled = settings.seekCacheEnabled
-                sessionCacheLimitGB = Self.sessionCacheLimitOptions.contains(settings.sessionCacheLimitGB) ? settings.sessionCacheLimitGB : 4
+                sessionCacheLimitGB = Self.sessionCacheLimitOptions.contains(settings.sessionCacheLimitGB) ? settings.sessionCacheLimitGB : 2
                 bufferAheadMode = Self.bufferAheadOptions.contains(settings.bufferAheadMode) ? settings.bufferAheadMode : "Standard"
                 rewindOnResumeSeconds = Self.rewindOnResumeOptions.contains(settings.rewindOnResumeSeconds) ? settings.rewindOnResumeSeconds : 5
                 audioSyncOffsetMs = max(-2000, min(2000, settings.audioSyncOffsetMs))

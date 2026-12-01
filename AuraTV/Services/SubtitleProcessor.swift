@@ -44,10 +44,11 @@ final class SubtitleProcessor {
         fixRTL: Bool,
         fixReversedPunctuation: Bool
     ) -> String {
-        var str = line.trimmingCharacters(in: .whitespaces)
+        var str = ArabicSubtitleSanitizer.stripBidiControlCharacters(line)
+            .trimmingCharacters(in: .whitespaces)
         guard !str.isEmpty else { return "" }
 
-        // 1. Fix reversed punctuation (e.g. dialogue dash, question marks, exclamation)
+        // 1. Fix reversed punctuation (dialogue dash, Arabic comma/question mark, trailing RTL anchor)
         if fixReversedPunctuation {
             str = fixPunctuationForArabic(str)
         }
@@ -65,45 +66,13 @@ final class SubtitleProcessor {
     // MARK: - Punctuation Fixes
 
     private static func fixPunctuationForArabic(_ line: String) -> String {
-        var text = line
-
-        // Replace Western question mark with Arabic question mark if the line has Arabic letters
-        if text.contains("?") && containsArabicCharacters(text) {
-            text = text.replacingOccurrences(of: "?", with: "؟")
-        }
-
-        // Replace Western comma with Arabic comma when adjacent to Arabic words
-        if text.contains(",") && containsArabicCharacters(text) {
-            text = text.replacingOccurrences(of: ",", with: "،")
-        }
-
-        // Fix dialogue dash: in LTR, a leading dash "- " on an Arabic line jumps to the right end
-        // We prepend RLM before the dash to anchor it to the Arabic start
-        if text.hasPrefix("- ") || text.hasPrefix("-\u{00A0}") {
-            let rest = String(text.dropFirst(2))
-            text = "\(RLM)-\u{00A0}\(rest)"
-        } else if text.hasPrefix("-") {
-            let rest = String(text.dropFirst(1))
-            text = "\(RLM)-\u{00A0}\(rest)"
-        }
-
-        // Fix trailing punctuation (periods, question marks, exclamation) jumping to the left
-        // If a line ends with punctuation like ".", "!", "؟", "...", appending an RLM prevents it from flipping
-        let trailingPunctuationSet: Set<Character> = [".", "!", "؟", "?", ":", "…", ")", "]", "»"]
-        if let lastChar = text.last, trailingPunctuationSet.contains(lastChar) {
-            text = "\(text)\(RLM)"
-        }
-
-        // Fix leading punctuation typed backwards: e.g. "!أهلاً" -> "أهلاً!"
-        let leadingPunctuationSet: Set<Character> = ["!", "؟", "?", ".", ":", "…"]
-        if let firstChar = text.first, leadingPunctuationSet.contains(firstChar) {
-            text.removeFirst()
-            text = "\(text)\(firstChar)\(RLM)"
-        }
-
-        // Swap mirrored brackets when needed
+        var text = ArabicSubtitleSanitizer.normalizeRTLPunctuation(
+            line,
+            fixRTL: true,
+            fixPunctuation: true
+        )
+        // Swap mirrored brackets only when line doesn't already end with swapped form at outer layer
         text = fixMirroredBrackets(text)
-
         return text
     }
 
@@ -135,16 +104,7 @@ final class SubtitleProcessor {
     // MARK: - Arabic Characters Check
 
     static func containsArabicCharacters(_ text: String) -> Bool {
-        for scalar in text.unicodeScalars {
-            if (0x0600...0x06FF).contains(scalar.value) ||
-               (0x0750...0x077F).contains(scalar.value) ||
-               (0x08A0...0x08FF).contains(scalar.value) ||
-               (0xFB50...0xFDFF).contains(scalar.value) ||
-               (0xFE70...0xFEFF).contains(scalar.value) {
-                return true
-            }
-        }
-        return false
+        ArabicSubtitleSanitizer.containsArabic(text)
     }
 
     // MARK: - Supported Arabic & System Fonts (Bundled OFL + Native tvOS Fonts)

@@ -578,12 +578,17 @@ struct SeriesDetailView: View {
         }
     }
 
-    // MARK: - Technical Badges + Star Rating
+    // MARK: - Technical Badges + Star Rating (16pt Semibold, ~25% Larger)
 
     @ViewBuilder
     private var technicalBadgesRow: some View {
         HStack(spacing: 12) {
-            UnifiedGlassTechBadgesRow(badges: ["4K", "HDR10+", "Atmos", "5.1"], fontSize: 15)
+            BadgeView(text: "4K", style: .filled, fontSize: 16)
+            DolbyVisionBadgeView()
+            BadgeView(text: "5.1", style: .outlined, fontSize: 16)
+            BadgeView(text: "CC", style: .outlined, fontSize: 16)
+            BadgeView(text: "SDH", style: .outlined, fontSize: 16)
+            BadgeView(text: "AR", style: .outlined, fontSize: 16)
 
             if let rating = preferredSeriesRating, rating > 0 {
                 HStack(spacing: 5) {

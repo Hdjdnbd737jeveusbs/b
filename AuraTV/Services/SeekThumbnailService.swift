@@ -225,7 +225,13 @@ final class SeekThumbnailCoordinator {
                 extractTask.cancel()
             }
 
-            let image = await extractTask.value
+            let image = await withTaskCancellationHandler {
+                await extractTask.value
+            } onCancel: {
+                cancelFlag.cancel()
+                extractTask.cancel()
+                timeoutTask.cancel()
+            }
             timeoutTask.cancel()
 
             guard !Task.isCancelled,

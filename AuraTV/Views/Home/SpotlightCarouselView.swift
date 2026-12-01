@@ -123,7 +123,7 @@ struct SpotlightCarouselView: View {
     private var ambientHero: some View {
         NavigationLink(destination: activeHeroDestination) {
             ZStack(alignment: .bottomLeading) {
-                // Full-bleed edge-to-edge hero backdrop (~64% of 1080pt = 690pt) fading smoothly into black
+                // Full-bleed edge-to-edge hero backdrop (~64% of 1080pt = 690pt) dissolving smoothly into background
                 heroBackdropLayer(width: nil, height: 690)
                     .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
                     .clipped()
@@ -141,9 +141,24 @@ struct SpotlightCarouselView: View {
                     .overlay(
                         LinearGradient(
                             stops: [
-                                .init(color: .clear, location: 0.42),
-                                .init(color: Color.black.opacity(0.62), location: 0.76),
-                                .init(color: Color.black, location: 1.0)
+                                .init(color: .clear, location: 0.35),
+                                .init(color: Color.black.opacity(0.32), location: 0.62),
+                                .init(color: Color.black.opacity(0.62), location: 0.82),
+                                .init(color: Color.black.opacity(0.78), location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .white, location: 0.0),
+                                .init(color: .white, location: 0.54),
+                                .init(color: .white.opacity(0.82), location: 0.68),
+                                .init(color: .white.opacity(0.44), location: 0.82),
+                                .init(color: .white.opacity(0.14), location: 0.93),
+                                .init(color: .clear, location: 1.0)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
@@ -431,27 +446,31 @@ struct SpotlightCarouselView: View {
     @ViewBuilder
     private var activeMetadataRow: some View {
         if let preview = trailerPreview {
-            HStack(spacing: 14) {
+            HStack(spacing: 10) {
+                BadgeView(text: preview.mediaType == "series" ? "SERIES" : "MOVIE", style: .outlined, fontSize: 12)
+
                 if let year = preview.releaseYear, !year.isEmpty {
+                    Text("•")
+                        .foregroundStyle(.white.opacity(0.5))
                     Text(year)
                 }
 
                 let displayVote = (preview.mediaType == "movie" ? ratings[preview.tmdbId] : nil) ?? preview.voteAverage
                 if let vote = displayVote, vote > 0 {
-                    HStack(spacing: 5) {
+                    Text("•")
+                        .foregroundStyle(.white.opacity(0.5))
+                    HStack(spacing: 4) {
                         Image(systemName: "star.fill")
                             .foregroundStyle(Color(red: 174 / 255, green: 174 / 255, blue: 178 / 255))
-                            .font(.system(size: 15))
+                            .font(.system(size: 14))
                         Text(String(format: "%.1f", vote))
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
                     }
                 }
-
-                UnifiedGlassTechBadgesRow(badges: ["4K", "HDR10+", "Atmos"], fontSize: 13)
             }
             .font(.system(size: 20, weight: .medium))
-            .foregroundStyle(.white.opacity(0.90))
+            .foregroundStyle(.white.opacity(0.88))
         } else {
             metadataRow(for: currentItem)
         }
@@ -490,15 +509,31 @@ struct SpotlightCarouselView: View {
 
     @ViewBuilder
     private func metadataRow(for item: TMDBMovie) -> some View {
-        let cert = certifications[item.id]
+        let cert = certifications[item.id] ?? (item.adult == true ? "R" : "PG-13")
         let year = item.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
+        let runtime = runtimes[item.id].flatMap { $0 > 0 ? formatRuntime($0) : nil }
+        let genres = item.genreIds.flatMap {
+            let names = TMDBGenres.movieGenreNames(for: $0).prefix(2).joined(separator: ", ")
+            return names.isEmpty ? nil : names
+        }
+        let metaText = [year, runtime, genres].compactMap { $0 }.joined(separator: " · ")
 
-        HStack(spacing: 14) {
-            if let year, !year.isEmpty {
-                Text(year)
+        HStack(spacing: 12) {
+            Text(cert)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+            if !metaText.isEmpty {
+                Text(metaText)
             }
 
             if let vote = (ratings[item.id] ?? item.voteAverage), vote > 0 {
+                if !metaText.isEmpty {
+                    Text("·")
+                }
                 HStack(spacing: 5) {
                     Image(systemName: "star.fill")
                         .font(.system(size: 16))
@@ -507,14 +542,9 @@ struct SpotlightCarouselView: View {
                         .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
                 }
             }
-
-            UnifiedGlassTechBadgesRow(
-                badges: cert.map { [$0, "4K", "HDR10+"] } ?? ["4K", "HDR10+", "Atmos"],
-                fontSize: 13
-            )
         }
         .font(.system(size: 22, weight: .medium))
-        .foregroundStyle(Color.white.opacity(0.90))
+        .foregroundStyle(Color.white.opacity(0.88))
     }
 
     @ViewBuilder

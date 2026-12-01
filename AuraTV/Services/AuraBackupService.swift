@@ -49,7 +49,7 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
     var losslessMultichannelAudio: Bool
     var objectAudioEnabled: Bool
     var seekCacheEnabled: Bool
-    var sessionCacheLimitGB: Int = 4
+    var sessionCacheLimitGB: Int = 2
     var bufferAheadMode: String
     var rewindOnResumeSeconds: Int
     var audioSyncOffsetMs: Int
@@ -139,7 +139,7 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         self.losslessMultichannelAudio = try c.decode(Bool.self, forKey: .losslessMultichannelAudio)
         self.objectAudioEnabled = try c.decode(Bool.self, forKey: .objectAudioEnabled)
         self.seekCacheEnabled = try c.decode(Bool.self, forKey: .seekCacheEnabled)
-        self.sessionCacheLimitGB = try c.decodeIfPresent(Int.self, forKey: .sessionCacheLimitGB) ?? 4
+        self.sessionCacheLimitGB = try c.decodeIfPresent(Int.self, forKey: .sessionCacheLimitGB) ?? 2
         self.bufferAheadMode = try c.decode(String.self, forKey: .bufferAheadMode)
         self.rewindOnResumeSeconds = try c.decode(Int.self, forKey: .rewindOnResumeSeconds)
         self.audioSyncOffsetMs = try c.decode(Int.self, forKey: .audioSyncOffsetMs)

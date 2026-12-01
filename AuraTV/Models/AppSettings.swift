@@ -52,7 +52,7 @@ class AppSettings {
     var losslessMultichannelAudio: Bool = true
     var objectAudioEnabled: Bool = true
     var seekCacheEnabled: Bool = true
-    var sessionCacheLimitGB: Int = 4
+    var sessionCacheLimitGB: Int = 2
     var bufferAheadMode: String = "Standard"
     var rewindOnResumeSeconds: Int = 5
     var audioSyncOffsetMs: Int = 0
@@ -126,7 +126,7 @@ class AppSettings {
         losslessMultichannelAudio: Bool = true,
         objectAudioEnabled: Bool = true,
         seekCacheEnabled: Bool = true,
-        sessionCacheLimitGB: Int = 4,
+        sessionCacheLimitGB: Int = 2,
         bufferAheadMode: String = "Standard",
         rewindOnResumeSeconds: Int = 5,
         audioSyncOffsetMs: Int = 0,

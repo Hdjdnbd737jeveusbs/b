@@ -127,18 +127,42 @@ struct PlayerView: View {
 
             #if canImport(AetherEngine)
             let aetherRef = session.aetherCoordinator
+            let avRef = session.avCoordinator
+            let vmThumbRef = viewModel
             viewModel.onDialogueBoostChanged = { [weak aetherRef] enabled in
                 aetherRef?.setDialogueBoostEnabled(enabled)
             }
-            viewModel.onRequestSeekThumbnail = { [weak aetherRef] seconds, completion in
-                aetherRef?.requestSeekThumbnail(at: seconds, completion: completion)
+            viewModel.onRequestSeekThumbnail = { [weak aetherRef, weak avRef, weak vmThumbRef] seconds, completion in
+                if vmThumbRef?.playerEngineName == "AVPlayer" {
+                    avRef?.requestSeekThumbnail(at: seconds, completion: completion)
+                } else {
+                    aetherRef?.requestSeekThumbnail(at: seconds, completion: completion)
+                }
             }
-            viewModel.onNotifyScrubEnded = { [weak aetherRef] in
-                aetherRef?.onScrubEnded()
+            viewModel.onNotifyScrubEnded = { [weak aetherRef, weak avRef, weak vmThumbRef] in
+                if vmThumbRef?.playerEngineName == "AVPlayer" {
+                    avRef?.onScrubEnded()
+                } else {
+                    aetherRef?.onScrubEnded()
+                }
             }
-            viewModel.onClearSeekThumbnails = { [weak aetherRef] in
+            viewModel.onClearSeekThumbnails = { [weak aetherRef, weak avRef] in
                 aetherRef?.clearSeekThumbnails()
+                avRef?.clearSeekThumbnails()
             }
+            #else
+            let avRef = session.avCoordinator
+            viewModel.onRequestSeekThumbnail = { [weak avRef] seconds, completion in
+                avRef?.requestSeekThumbnail(at: seconds, completion: completion)
+            }
+            viewModel.onNotifyScrubEnded = { [weak avRef] in
+                avRef?.onScrubEnded()
+            }
+            viewModel.onClearSeekThumbnails = { [weak avRef] in
+                avRef?.clearSeekThumbnails()
+            }
+            #endif
+            #if canImport(AetherEngine)
             let vmSyncRef = viewModel
             #if canImport(SwiftAssRenderer)
             let assSyncRef = session.assCoordinator
@@ -213,6 +237,7 @@ struct PlayerView: View {
         session.assCoordinator.clearAll()
         #endif
         viewModel.cleanup()
+        CacheMaintenanceService.purgePlaybackSessionCache()
     }
 }
 
@@ -817,6 +842,8 @@ private struct PlayerChromeHostView: View {
             withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .subtitles) }
         } else if viewModel.showOptionsMenu {
             withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .chapters) }
+        } else if viewModel.showChaptersMenu {
+            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .chapters) }
         } else if viewModel.showInfoPanel {
             withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .info) }
         } else if viewModel.showUpNextOverlay && !viewModel.isHUDVisible {
@@ -937,12 +964,18 @@ final class AetherPlayerCoordinator: ObservableObject {
     private var secondaryPrewarmClearTask: Task<Void, Never>?
     private var embeddedAutoSyncTriggeredTrackIds: Set<Int> = []
     private let seekThumbnailCoordinator = SeekThumbnailCoordinator()
+    private var rangeFrameExtractor: FrameExtractor?
 
     func load(url: URL, viewModel: PlayerViewModel) {
         boundViewModel = viewModel
 
         if url == currentLoadedURL && engine != nil {
             return
+        }
+
+        if currentLoadedURL != nil && currentLoadedURL != url {
+            clearSeekThumbnails()
+            CacheMaintenanceService.purgePlaybackSessionCache()
         }
 
         guard let engine = ensureEngine() else {
@@ -1063,23 +1096,47 @@ final class AetherPlayerCoordinator: ObservableObject {
     }
 
     func requestSeekThumbnail(at seconds: Double, completion: @escaping @MainActor (Int, CGImage?) -> Void) {
-        guard let activeEngine = engine, activeEngine.supportsCacheBackedStills else {
+        guard let activeEngine = engine else {
             completion(SeekThumbnailCoordinator.bucketKey(for: seconds), nil)
             return
         }
         seekThumbnailCoordinator.requestThumbnail(
             at: seconds,
-            extractor: { target, cancelFlag in
+            extractor: { [weak self] target, cancelFlag in
                 guard !cancelFlag.isCancelled else { return nil }
-                if let frame = await activeEngine.scrubPreviewFrame(
-                    atSeconds: target,
-                    refined: false,
-                    maxWidth: SeekThumbnailCoordinator.maxWidth,
-                    isCancelled: { cancelFlag.isCancelled }
-                ) {
+
+                // Fast path: resident buffered frame already in engine memory/disk segment cache
+                if activeEngine.supportsCacheBackedStills,
+                   let frame = await activeEngine.scrubPreviewFrame(
+                       atSeconds: target,
+                       refined: false,
+                       maxWidth: SeekThumbnailCoordinator.maxWidth,
+                       isCancelled: { cancelFlag.isCancelled }
+                   ) {
                     return frame.image
                 }
                 guard !cancelFlag.isCancelled else { return nil }
+
+                // Universal HTTP Range-Request keyframe path for ANY timestamp (past or unbuffered future)
+                let frameExtractor: FrameExtractor?
+                if let existing = self?.rangeFrameExtractor {
+                    frameExtractor = existing
+                } else {
+                    let created = activeEngine.makeFrameExtractor()
+                    self?.rangeFrameExtractor = created
+                    frameExtractor = created
+                }
+
+                if let frameExtractor {
+                    let outcome = await frameExtractor.thumbnailOutcome(
+                        at: target,
+                        maxWidth: SeekThumbnailCoordinator.maxWidth
+                    )
+                    if case .image(let image) = outcome {
+                        return image
+                    }
+                }
+                guard !cancelFlag.isCancelled, activeEngine.supportsCacheBackedStills else { return nil }
                 return await activeEngine.scrubThumbnail(
                     atSeconds: target,
                     maxWidth: SeekThumbnailCoordinator.maxWidth
@@ -1091,14 +1148,24 @@ final class AetherPlayerCoordinator: ObservableObject {
 
     func onScrubEnded() {
         let activeEngine = engine
+        let extractor = rangeFrameExtractor
+        rangeFrameExtractor = nil
         seekThumbnailCoordinator.onScrubEnded {
+            if let extractor {
+                await extractor.shutdown()
+            }
             await activeEngine?.releaseScrubPreviewDecoders()
         }
     }
 
     func clearSeekThumbnails() {
         let activeEngine = engine
+        let extractor = rangeFrameExtractor
+        rangeFrameExtractor = nil
         seekThumbnailCoordinator.clear {
+            if let extractor {
+                await extractor.shutdown()
+            }
             activeEngine?.clearResidentPreviewFrames()
             await activeEngine?.releaseScrubPreviewDecoders()
         }
@@ -1255,7 +1322,7 @@ final class AetherPlayerCoordinator: ObservableObject {
             .replacingOccurrences(of: "\\h", with: " ")
             .replacingOccurrences(of: "\\{[^\\}]+\\}", with: "", options: .regularExpression)
             .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ArabicSubtitleSanitizer.sanitize(text)
     }
 
     func stop() {
@@ -1282,6 +1349,7 @@ final class AetherPlayerCoordinator: ObservableObject {
         engine?.stop()
         engine = nil
         boundViewModel = nil
+        CacheMaintenanceService.purgePlaybackSessionCache()
     }
 
     // MARK: - Sync Coordinator Bridges (Tier 1 Secondary Track & Tier 2 Audio Tap)
@@ -1686,7 +1754,12 @@ final class AetherPlayerCoordinator: ObservableObject {
                             id: track.id,
                             name: details.isEmpty ? "Track \(track.id)" : details.joined(separator: " · "),
                             language: track.language?.uppercased(),
-                            isDefault: track.isDefault
+                            isDefault: track.isDefault,
+                            codec: track.codec.isEmpty ? nil : track.codec,
+                            channels: track.channels,
+                            isAtmos: track.isAtmos,
+                            isDTSX: track.isDTSX,
+                            rawName: track.name.isEmpty ? nil : track.name
                         )
                     }
                     if let activeId = engine?.activeAudioTrackIndex {
@@ -1740,7 +1813,10 @@ final class AetherPlayerCoordinator: ObservableObject {
                                 name: nameParts.isEmpty ? "Subtitle \(track.id)" : nameParts.joined(separator: " · "),
                                 language: track.language?.uppercased(),
                                 isDefault: track.isDefault,
-                                codec: track.codec.isEmpty ? nil : track.codec
+                                codec: track.codec.isEmpty ? nil : track.codec,
+                                isHearingImpaired: track.isHearingImpaired,
+                                isForced: track.isForced,
+                                rawName: track.name.isEmpty ? nil : track.name
                             )
                         }
 
@@ -2222,6 +2298,62 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
     }
 }
 
+// MARK: - Actor-Isolated AVPlayer Thumbnail & Chapter Extractor (Swift 6 Safe)
+
+private actor AVFrameThumbnailActor {
+    private let asset: AVURLAsset
+    private var generator: AVAssetImageGenerator?
+
+    init(url: URL) {
+        self.asset = AVURLAsset(url: url)
+    }
+
+    func thumbnail(at seconds: Double, maxWidth: Int, maxHeight: Int) async -> CGImage? {
+        guard seconds.isFinite, seconds >= 0 else { return nil }
+        if generator == nil {
+            let gen = AVAssetImageGenerator(asset: asset)
+            gen.appliesPreferredTrackTransform = true
+            gen.maximumSize = CGSize(width: maxWidth, height: maxHeight)
+            gen.requestedTimeToleranceBefore = CMTime(seconds: 1.5, preferredTimescale: 600)
+            gen.requestedTimeToleranceAfter = CMTime(seconds: 1.5, preferredTimescale: 600)
+            generator = gen
+        }
+        guard let generator else { return nil }
+        let target = CMTime(seconds: seconds, preferredTimescale: 600)
+        return try? await generator.image(at: target).image
+    }
+
+    func loadChapters() async -> [(id: Int, title: String, startSeconds: Double, endSeconds: Double)] {
+        guard let groups = try? await asset.loadChapterMetadataGroups(
+            bestMatchingPreferredLanguages: Locale.preferredLanguages
+        ), !groups.isEmpty else {
+            return []
+        }
+        var results: [(id: Int, title: String, startSeconds: Double, endSeconds: Double)] = []
+        results.reserveCapacity(groups.count)
+        for (idx, group) in groups.enumerated() {
+            let start = CMTimeGetSeconds(group.timeRange.start)
+            guard start.isFinite, start >= 0 else { continue }
+            let dur = CMTimeGetSeconds(group.timeRange.duration)
+            let end = (dur.isFinite && dur > 0) ? (start + dur) : 0
+            let titleItem = AVMetadataItem.metadataItems(
+                from: group.items,
+                filteredByIdentifier: .commonIdentifierTitle
+            ).first
+            let rawTitle = (try? await titleItem?.load(.stringValue))?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let title = rawTitle.isEmpty ? "Chapter \(idx + 1)" : rawTitle
+            results.append((id: idx, title: title, startSeconds: start, endSeconds: end))
+        }
+        return results
+    }
+
+    func shutdown() {
+        generator?.cancelAllCGImageGeneration()
+        generator = nil
+    }
+}
+
 // MARK: - Persistent AVPlayer Coordinator & Wrapper
 
 @MainActor
@@ -2231,6 +2363,9 @@ final class AVPlayerCoordinator: ObservableObject {
     private var timeObserver: Any?
     private var cancellables = Set<AnyCancellable>()
     private var trackSelectionTask: Task<Void, Never>?
+    private var chapterLoadTask: Task<Void, Never>?
+    private let seekThumbnailCoordinator = SeekThumbnailCoordinator()
+    private var frameThumbnailActor: AVFrameThumbnailActor?
     private var loadedURL: URL?
     private weak var boundViewModel: PlayerViewModel?
 
@@ -2256,8 +2391,10 @@ final class AVPlayerCoordinator: ObservableObject {
             return
         }
 
+        clearSeekThumbnails()
         clearObservers()
         loadedURL = url
+        frameThumbnailActor = AVFrameThumbnailActor(url: url)
         viewModel.playbackError = nil
         viewModel.onBufferingStarted()
         viewModel.beginStartupTimeoutWatch()
@@ -2325,6 +2462,7 @@ final class AVPlayerCoordinator: ObservableObject {
                         self.applyPreferredAVTracks(to: playerItem, viewModel: vm)
                         let durationSeconds = CMTimeGetSeconds(playerItem.duration)
                         vm.onTransportPlaying(duration: durationSeconds, hasFirstFrame: true)
+                        self.loadChaptersIfAvailable(durationSeconds: durationSeconds, viewModel: vm)
                     case .failed:
                         let msg = playerItem.error?.localizedDescription ?? "Unable to load this stream."
                         _ = vm.handleStreamFailureOrFatalStall(reason: msg)
@@ -2402,39 +2540,118 @@ final class AVPlayerCoordinator: ObservableObject {
     }
 
     private func applyPreferredAVTracks(to item: AVPlayerItem, viewModel: PlayerViewModel) {
+        let seriesPref = viewModel.mediaType == "series" ? viewModel.activeSeriesPlaybackPreference : nil
         let targetAudio = viewModel.preferredAudioLanguage
-        let targetSubtitle = viewModel.preferredSubtitleLanguage.isEmpty ? "ar" : viewModel.preferredSubtitleLanguage
-        let allowAutoSub = viewModel.subtitleAutoMode != "Off" && viewModel.selectedExternalSubtitle == nil
+        let explicitSubOff = seriesPref?.subtitleLanguage?.lowercased() == "off"
+        let targetSubtitle = (seriesPref?.subtitleLanguage?.isEmpty == false && !explicitSubOff)
+            ? seriesPref!.subtitleLanguage!
+            : (viewModel.preferredSubtitleLanguage.isEmpty ? "ar" : viewModel.preferredSubtitleLanguage)
+        let allowAutoSub = !explicitSubOff && viewModel.subtitleAutoMode != "Off" && viewModel.selectedExternalSubtitle == nil
 
         trackSelectionTask?.cancel()
         trackSelectionTask = Task { @MainActor in
             if let audioGroup = try? await item.asset.loadMediaSelectionGroup(for: .audible) {
                 guard !Task.isCancelled else { return }
-                if let chosen = audioGroup.options.first(where: { opt in
+                let audioHint = seriesPref?.audioTrackNameHint?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let chosen = audioGroup.options.first(where: { opt in
+                    guard let audioHint, !audioHint.isEmpty else { return false }
+                    let code = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
+                    return opt.displayName.localizedCaseInsensitiveCompare(audioHint) == .orderedSame
+                        && SubtitleLanguageMatcher.matches(code: code, name: opt.displayName, preferred: targetAudio)
+                }) ?? audioGroup.options.first(where: { opt in
                     let code = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
                     return SubtitleLanguageMatcher.matches(code: code, name: opt.displayName, preferred: targetAudio)
-                }) {
+                })
+                if let chosen {
                     item.select(chosen, in: audioGroup)
                 }
             }
             if allowAutoSub, !Task.isCancelled, let legGroup = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
                 guard !Task.isCancelled else { return }
-                if let subOpt = legGroup.options.first(where: { opt in
+                let subHint = seriesPref?.subtitleTrackNameHint?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let chosenSub = legGroup.options.first(where: { opt in
+                    guard let subHint, !subHint.isEmpty else { return false }
                     let code = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
-                    return SubtitleLanguageMatcher.matches(code: code, name: opt.displayName, preferred: targetSubtitle)
+                    return opt.displayName.localizedCaseInsensitiveCompare(subHint) == .orderedSame
+                        && SubtitleLanguageMatcher.matches(code: code, name: opt.displayName, preferred: targetSubtitle)
                 }) ?? legGroup.options.first(where: { opt in
                     let code = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
-                    return SubtitleLanguageMatcher.isArabic(code: code, name: opt.displayName)
-                }) {
-                    item.select(subOpt, in: legGroup)
+                    return SubtitleLanguageMatcher.matches(code: code, name: opt.displayName, preferred: targetSubtitle)
+                }) ?? ((seriesPref?.subtitleLanguage?.isEmpty ?? true)
+                    ? legGroup.options.first(where: { opt in
+                        let code = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
+                        return SubtitleLanguageMatcher.isArabic(code: code, name: opt.displayName)
+                    })
+                    : nil)
+                if let chosenSub {
+                    item.select(chosenSub, in: legGroup)
                 }
+            } else if explicitSubOff, !Task.isCancelled, let legGroup = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
+                item.select(nil, in: legGroup)
+            }
+        }
+    }
+
+    func requestSeekThumbnail(at seconds: Double, completion: @escaping @MainActor (Int, CGImage?) -> Void) {
+        guard let actor = frameThumbnailActor else {
+            completion(SeekThumbnailCoordinator.bucketKey(for: seconds), nil)
+            return
+        }
+        seekThumbnailCoordinator.requestThumbnail(
+            at: seconds,
+            extractor: { target, cancelFlag in
+                guard !cancelFlag.isCancelled else { return nil }
+                return await actor.thumbnail(
+                    at: target,
+                    maxWidth: SeekThumbnailCoordinator.maxWidth,
+                    maxHeight: SeekThumbnailCoordinator.maxHeight
+                )
+            },
+            onResolved: completion
+        )
+    }
+
+    func onScrubEnded() {
+        let actor = frameThumbnailActor
+        seekThumbnailCoordinator.onScrubEnded {
+            await actor?.shutdown()
+        }
+    }
+
+    func clearSeekThumbnails() {
+        let actor = frameThumbnailActor
+        seekThumbnailCoordinator.clear {
+            await actor?.shutdown()
+        }
+    }
+
+    private func loadChaptersIfAvailable(durationSeconds: Double, viewModel: PlayerViewModel) {
+        guard let actor = frameThumbnailActor else { return }
+        chapterLoadTask?.cancel()
+        chapterLoadTask = Task { @MainActor [weak self, weak viewModel] in
+            let rawChapters = await actor.loadChapters()
+            guard let self, let viewModel, !Task.isCancelled, self.frameThumbnailActor != nil else { return }
+            let mapped = rawChapters.map {
+                AuraMediaChapter(
+                    id: $0.id,
+                    title: $0.title,
+                    startSeconds: $0.startSeconds,
+                    endSeconds: $0.endSeconds
+                )
+            }
+            if !mapped.isEmpty {
+                viewModel.updateMediaChapters(mapped, duration: durationSeconds)
             }
         }
     }
 
     func stop() {
+        clearSeekThumbnails()
+        frameThumbnailActor = nil
         trackSelectionTask?.cancel()
         trackSelectionTask = nil
+        chapterLoadTask?.cancel()
+        chapterLoadTask = nil
         clearObservers()
         loadedURL = nil
         player.rate = 0
@@ -2446,6 +2663,8 @@ final class AVPlayerCoordinator: ObservableObject {
     private func clearObservers() {
         trackSelectionTask?.cancel()
         trackSelectionTask = nil
+        chapterLoadTask?.cancel()
+        chapterLoadTask = nil
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
             self.timeObserver = nil

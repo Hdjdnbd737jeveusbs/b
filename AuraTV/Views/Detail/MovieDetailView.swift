@@ -566,7 +566,26 @@ struct MovieDetailView: View {
     @ViewBuilder
     private var technicalBadgesRow: some View {
         HStack(spacing: 12) {
-            UnifiedGlassTechBadgesRow(badges: ["4K", "HDR10+", "Atmos", "5.1"], fontSize: 15)
+            Text("4K")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255), in: RoundedRectangle(cornerRadius: 5))
+
+            DolbyVisionBadgeView()
+
+            ForEach(["5.1", "CC", "SDH", "AR"], id: \.self) { label in
+                Text(label)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color(red: 229 / 255, green: 229 / 255, blue: 234 / 255))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5)
+                            .stroke(Color(red: 174 / 255, green: 174 / 255, blue: 178 / 255), lineWidth: 1)
+                    )
+            }
 
             if let rating = preferredMovieRating, rating > 0 {
                 HStack(spacing: 5) {

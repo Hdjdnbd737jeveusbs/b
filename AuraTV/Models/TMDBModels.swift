@@ -90,6 +90,8 @@ struct TMDBSeriesDetail: Codable, Identifiable, Sendable {
     let numberOfSeasons: Int?
     let numberOfEpisodes: Int?
     let seasons: [TMDBSeason]?
+    let lastEpisodeToAir: TMDBEpisode?
+    let nextEpisodeToAir: TMDBEpisode?
     let status: String?
     let tagline: String?
     let episodeRunTime: [Int]?

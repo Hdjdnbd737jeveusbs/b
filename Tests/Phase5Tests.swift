@@ -514,4 +514,259 @@ final class Phase5Tests: XCTestCase {
         try context.save()
         XCTAssertEqual(try context.fetch(FetchDescriptor<AppSettings>()).count, 1)
     }
+
+    // MARK: - 7. Phase 5.5 Arabic Subtitle Sanitizer (Encodings, Tag Stripping, RTL BiDi Punctuation)
+
+    func testArabicSubtitleSanitizerDecodesWindows1256ISO8859_6AndStripsMarkupIdempotently() throws {
+        // 1. Windows-1256 transcoding -> UTF-8 (including Letter Kaf 0xDF which ISO-8859-6 lacks)
+        let winSample = "مرحبا بكم في بيتكم، كيف حالك؟"
+        let winEncoding = String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.windowsArabic.rawValue)
+            )
+        )
+        let winData = try XCTUnwrap(winSample.data(using: winEncoding))
+        XCTAssertEqual(ArabicSubtitleSanitizer.decodeText(from: winData), winSample)
+
+        // 2. ISO-8859-6 transcoding -> UTF-8
+        let isoSample = "أين أنت اليوم؟ مرحبا بكم"
+        let isoEncoding = String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.isoLatinArabic.rawValue)
+            )
+        )
+        let isoData = try XCTUnwrap(isoSample.data(using: isoEncoding))
+        XCTAssertEqual(ArabicSubtitleSanitizer.decodeText(from: isoData), isoSample)
+
+        // 3. UTF-8 with BOM decoding
+        let bomData = Data([0xEF, 0xBB, 0xBF]) + Data("السلام عليكم!".utf8)
+        XCTAssertEqual(ArabicSubtitleSanitizer.decodeText(from: bomData), "السلام عليكم!")
+
+        // 4. Inline HTML, ASS override tag stripping & RTL BiDi punctuation normalization + idempotency
+        let dirtyCue = #"{\an8}<i><font color="#FFD700">- كيف حالك, هل سمعت?</font></i><br/>!أهلاً بك"#
+        let sanitizedOnce = ArabicSubtitleSanitizer.sanitize(dirtyCue, isArabicHint: true)
+        XCTAssertFalse(sanitizedOnce.contains("<i>"))
+        XCTAssertFalse(sanitizedOnce.contains("</font>"))
+        XCTAssertFalse(sanitizedOnce.contains("{\\an8}"))
+        XCTAssertTrue(sanitizedOnce.contains("؟"))
+        XCTAssertTrue(sanitizedOnce.contains("،"))
+        XCTAssertTrue(sanitizedOnce.contains("\n"))
+        XCTAssertTrue(sanitizedOnce.contains("أهلاً بك!"))
+
+        let sanitizedTwice = ArabicSubtitleSanitizer.sanitize(sanitizedOnce, isArabicHint: true)
+        XCTAssertEqual(sanitizedOnce, sanitizedTwice)
+
+        // 5. External ASS preserves ASS headers & overrides for libass while cleaning stray HTML tags
+        let rawASS = """
+        [Script Info]
+        Title: Arabic Test
+        [Events]
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+        Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\\pos(100,200)}<i>مرحبا بكم</i>
+        """
+        let sanitizedASS = ArabicSubtitleSanitizer.sanitizeExternalASSContent(rawASS)
+        XCTAssertTrue(sanitizedASS.contains("[Script Info]"))
+        XCTAssertTrue(sanitizedASS.contains("{\\pos(100,200)}"))
+        XCTAssertFalse(sanitizedASS.contains("<i>"))
+        XCTAssertTrue(sanitizedASS.contains("مرحبا بكم"))
+    }
+
+    // MARK: - 8. Phase 5.5 Per-Series Audio & Subtitle Track Memory (Characteristics + "off" + Fallback)
+
+    func testPerSeriesAudioAndSubtitleTrackCharacteristicMatchingAndOffOverride() {
+        let suiteName = "AuraPhase55TrackMemoryTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let seriesId = 94997
+
+        // Record audio choice (Japanese Atmos 7.1) + subtitle choice (English SDH) for this series
+        SeriesPlaybackPreferencesStore.recordAudioChoice(
+            seriesId: seriesId,
+            mediaType: "series",
+            language: "jpn",
+            trackName: "Japanese Atmos 7.1",
+            channels: 8,
+            codec: "truehd",
+            isAtmos: true,
+            isDTSX: false,
+            defaults: defaults
+        )
+        SeriesPlaybackPreferencesStore.recordSubtitleChoice(
+            seriesId: seriesId,
+            mediaType: "series",
+            language: "en",
+            trackName: "English [SDH]",
+            isOff: false,
+            isHearingImpaired: true,
+            isForced: false,
+            isEmbedded: true,
+            defaults: defaults
+        )
+
+        let pref = SeriesPlaybackPreferencesStore.load(seriesId: seriesId, defaults: defaults)
+        XCTAssertEqual(pref?.audioLanguage, "ja")
+        XCTAssertEqual(pref?.subtitleLanguage, "en")
+
+        // Next episode reorders track IDs completely: matching MUST follow language & characteristics, never index!
+        let ep2Audio = [
+            AudioTrackCandidate(id: 0, name: "English Stereo", language: "eng", codec: "aac", channels: 2, isAtmos: false, isDefault: true),
+            AudioTrackCandidate(id: 1, name: "Japanese Stereo", language: "jpn", codec: "aac", channels: 2, isAtmos: false, isDefault: false),
+            AudioTrackCandidate(id: 5, name: "Japanese Atmos 7.1", rawName: "Japanese Atmos 7.1", language: "ja", codec: "truehd", channels: 8, isAtmos: true, isDefault: false)
+        ]
+        let matchedAudioId = SeriesPlaybackPreferencesStore.bestMatchingAudioTrack(
+            in: ep2Audio,
+            preference: pref,
+            globalLanguage: "en"
+        )
+        XCTAssertEqual(matchedAudioId, 5)
+
+        let ep2Subtitles = [
+            SubtitleTrackCandidate(id: 0, name: "Arabic", language: "ara", codec: "subrip", isHearingImpaired: false, isForced: false, isDefault: true),
+            SubtitleTrackCandidate(id: 2, name: "English Forced", language: "eng", codec: "subrip", isHearingImpaired: false, isForced: true, isDefault: false),
+            SubtitleTrackCandidate(id: 4, name: "English [SDH]", rawName: "English [SDH]", language: "eng", codec: "subrip", isHearingImpaired: true, isForced: false, isDefault: false)
+        ]
+        let matchedSubId = SeriesPlaybackPreferencesStore.bestMatchingEmbeddedSubtitleTrack(
+            in: ep2Subtitles,
+            preference: pref,
+            globalPrimaryLanguage: "ar",
+            autoMode: "Preferred Languages"
+        )
+        XCTAssertEqual(matchedSubId, 4)
+
+        // Verify explicit "off" suppresses auto-selection even when global autoMode prefers Arabic
+        SeriesPlaybackPreferencesStore.recordSubtitleChoice(
+            seriesId: seriesId,
+            mediaType: "series",
+            language: nil,
+            trackName: nil,
+            isOff: true,
+            defaults: defaults
+        )
+        let offPref = SeriesPlaybackPreferencesStore.load(seriesId: seriesId, defaults: defaults)
+        XCTAssertNil(SeriesPlaybackPreferencesStore.bestMatchingEmbeddedSubtitleTrack(
+            in: ep2Subtitles,
+            preference: offPref,
+            globalPrimaryLanguage: "ar",
+            autoMode: "Preferred Languages"
+        ))
+
+        // Verify an unrelated series without per-series preference falls back cleanly to AppSettings global defaults
+        let fallbackSubId = SeriesPlaybackPreferencesStore.bestMatchingEmbeddedSubtitleTrack(
+            in: ep2Subtitles,
+            preference: nil,
+            globalPrimaryLanguage: "ar",
+            autoMode: "Preferred Languages"
+        )
+        XCTAssertEqual(fallbackSubId, 0)
+    }
+
+    // MARK: - 9. Phase 5.5 Orphan Stream Cache Cleanup, Chapters & Continue Watching New Episodes
+
+    @MainActor
+    func testOrphanCacheCleanupChaptersAndContinueWatchingManagement() throws {
+        // 1. Orphan temporary/disk stream caches are deleted while protected SubtitleFonts remain intact
+        let fm = FileManager.default
+        let sandbox = fm.temporaryDirectory.appendingPathComponent("AuraPhase55OrphanTest-\(UUID().uuidString)", isDirectory: true)
+        let tempRoot = sandbox.appendingPathComponent("tmp", isDirectory: true)
+        let cachesRoot = sandbox.appendingPathComponent("caches", isDirectory: true)
+        try fm.createDirectory(at: tempRoot.appendingPathComponent("AuraStreamCache"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: tempRoot.appendingPathComponent("aether-segments"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: tempRoot.appendingPathComponent("parked-session-99"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: cachesRoot.appendingPathComponent("AuraStreamCache"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: cachesRoot.appendingPathComponent("SubtitleFonts"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: sandbox) }
+
+        let tempPayload = tempRoot.appendingPathComponent("AuraStreamCache/seg.bin")
+        let parkedPayload = tempRoot.appendingPathComponent("parked-session-99/data.bin")
+        let protectedFont = cachesRoot.appendingPathComponent("SubtitleFonts/camel.ttf")
+        try Data(repeating: 1, count: 64).write(to: tempPayload)
+        try Data(repeating: 2, count: 64).write(to: parkedPayload)
+        try Data(repeating: 3, count: 64).write(to: protectedFont)
+
+        CacheMaintenanceService.cleanupOrphanStreamCaches(in: tempRoot, cachesRoot: cachesRoot)
+        XCTAssertFalse(fm.fileExists(atPath: tempPayload.path))
+        XCTAssertFalse(fm.fileExists(atPath: parkedPayload.path))
+        XCTAssertTrue(fm.fileExists(atPath: protectedFont.path))
+
+        // 2. Chapter timeline markers & menu jump helpers
+        let playerVM = PlayerViewModel()
+        let rawChapters = [
+            AuraMediaChapter(id: 1, title: "Prologue", startSeconds: 0, endSeconds: 120),
+            AuraMediaChapter(id: 2, title: "Opening", startSeconds: 120, endSeconds: 210),
+            AuraMediaChapter(id: 3, title: "Act One", startSeconds: 210, endSeconds: 1800)
+        ]
+        playerVM.updateMediaChapters(rawChapters, duration: 1800)
+        XCTAssertEqual(playerVM.timeline.chapters.count, 3)
+        XCTAssertEqual(playerVM.timeline.activeChapterTitle(at: 150), "Opening")
+        XCTAssertEqual(playerVM.sortedChapters.count, 3)
+
+        playerVM.jumpToChapter(playerVM.sortedChapters[2])
+        XCTAssertFalse(playerVM.showChaptersMenu)
+
+        // 3. New Episode surfacing & Continue Watching sort-to-front + Remove/Watched management
+        let watchedStorePos = ContinueWatchingEpisodeTracker.EpisodePosition(season: 2, episode: 4)
+        let candidateEpisodes = [
+            TMDBEpisode(id: 1, name: "Old", overview: nil, episodeNumber: 4, seasonNumber: 2, stillPath: nil, airDate: "2026-01-01", voteAverage: nil, runtime: 45),
+            TMDBEpisode(id: 2, name: "New Aired", overview: nil, episodeNumber: 5, seasonNumber: 2, stillPath: "/ep5.jpg", airDate: "2026-11-28", voteAverage: nil, runtime: 48),
+            TMDBEpisode(id: 3, name: "Unaired Future", overview: nil, episodeNumber: 6, seasonNumber: 2, stillPath: nil, airDate: "2099-01-01", voteAverage: nil, runtime: 45)
+        ]
+        let foundNext = ContinueWatchingEpisodeTracker.findNewlyAiredNextEpisode(
+            highestWatched: watchedStorePos,
+            lastEpisodeToAir: candidateEpisodes[1],
+            loadedEpisodes: candidateEpisodes,
+            dismissedTokens: [],
+            todayDateString: "2026-12-01"
+        )
+        XCTAssertEqual(foundNext?.episodeNumber, 5)
+        XCTAssertEqual(foundNext?.name, "New Aired")
+
+        let movieHistory = WatchHistory(
+            tmdbId: 101,
+            mediaType: "movie",
+            title: "Recent Movie",
+            currentTime: 500,
+            totalDuration: 3600,
+            lastWatched: Date()
+        )
+        let newEpSeriesHistory = WatchHistory(
+            tmdbId: 202,
+            mediaType: "series",
+            title: "Tracked Show",
+            currentTime: 0,
+            totalDuration: 2880,
+            seasonNumber: 2,
+            episodeNumber: 5,
+            episodeTitle: "New Aired",
+            lastWatched: Date(timeIntervalSinceNow: -86400)
+        )
+        let sorted = ContinueWatchingEpisodeTracker.sortContinueWatching(
+            [movieHistory, newEpSeriesHistory],
+            newEpisodeSeriesIds: [202]
+        )
+        XCTAssertEqual(sorted.map(\.tmdbId), [202, 101])
+
+        // Verify HomeViewModel Remove & Mark as Watched update SwiftData cleanly
+        let storeURL = sandbox.appendingPathComponent("home-cw-test.store")
+        let container = AuraTVApp.makeResilientModelContainer(storeURL: storeURL)
+        let context = ModelContext(container)
+        context.insert(movieHistory)
+        context.insert(newEpSeriesHistory)
+        try context.save()
+
+        let homeVM = HomeViewModel()
+        homeVM.newEpisodeSeriesIds = [202]
+        homeVM.loadContinueWatching(context: context)
+        XCTAssertEqual(homeVM.continueWatching.first?.tmdbId, 202)
+
+        homeVM.markContinueWatchingAsWatched(movieHistory, context: context)
+        XCTAssertTrue(homeVM.watchedMovieIds.contains(101))
+        XCTAssertEqual(homeVM.continueWatching.map(\.tmdbId), [202])
+
+        homeVM.removeFromContinueWatching(newEpSeriesHistory, context: context)
+        XCTAssertTrue(homeVM.continueWatching.isEmpty)
+        XCTAssertFalse(homeVM.newEpisodeSeriesIds.contains(202))
+        EpisodeWatchedStore.markWatched(tmdbId: 202, season: 2, episode: 5, watched: false)
+        UserDefaults.standard.removeObject(forKey: "auratv.dismissedNewEpisodes.202")
+    }
 }

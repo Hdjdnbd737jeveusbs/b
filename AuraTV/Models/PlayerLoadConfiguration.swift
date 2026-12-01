@@ -3,7 +3,7 @@ import Foundation
 import AetherEngine
 #endif
 
-// MARK: - Playback LoadOptions Policy (Session Cache Hard Limits + Display Criteria + HDR/DV Routing)
+// MARK: - Playback LoadOptions Policy (Bounded Disk Cache + Safe RAM Window + Display Criteria + HDR/DV Routing)
 
 enum AuraDisplayCriteriaMode: String, Equatable, Sendable {
     case engine
@@ -18,6 +18,10 @@ enum AuraDolbyVisionMode: String, Equatable, Sendable {
 struct AuraPlaybackLoadSpec: Equatable, Sendable {
     static let bytesPerGiB: Int = 1024 * 1024 * 1024
     static let defaultFreeReserveBytes: Int = 2 * 1024 * 1024 * 1024
+    /// Safe RAM cap (~384 MB) preventing tvOS Jetsam kills while forward disk cache handles multi-GB read-ahead.
+    static let safeRAMCacheCapBytes: Int = 384 * 1024 * 1024
+    static let minDiskCacheGB: Int = 2
+    static let maxDiskCacheGB: Int = 4
 
     let displayCriteriaMode: AuraDisplayCriteriaMode
     let matchContentEnabled: Bool
@@ -27,12 +31,18 @@ struct AuraPlaybackLoadSpec: Equatable, Sendable {
     let forceDolbyVisionOnNonDVDisplay: Bool
     let preferHDR10PlusOverForcedDolbyVision: Bool
     let retainsSessionCacheAfterStop: Bool
+    let usesDiskPacketCache: Bool
     let sessionCacheByteBudget: Int?
     let sessionCacheHardLimitBytes: Int?
     let sessionCacheFreeReserveBytes: Int
     let forwardBufferSegments: Int?
     let audioDelaySeconds: Double
     let dialogueBoostEnabled: Bool
+
+    static func clampedDiskCacheGB(_ configuredGB: Int) -> Int {
+        guard configuredGB > 0 else { return minDiskCacheGB }
+        return min(max(configuredGB, minDiskCacheGB), maxDiskCacheGB)
+    }
 
     static func resolve(
         seekCacheEnabled: Bool,
@@ -48,19 +58,21 @@ struct AuraPlaybackLoadSpec: Equatable, Sendable {
         let byteBudget: Int?
         let hardLimit: Int?
         if seekCacheEnabled {
-            byteBudget = nil
-            hardLimit = sessionCacheLimitGB > 0 ? sessionCacheLimitGB * bytesPerGiB : nil
+            let cappedBytes = clampedDiskCacheGB(sessionCacheLimitGB) * bytesPerGiB
+            byteBudget = cappedBytes
+            hardLimit = cappedBytes
         } else {
             byteBudget = 0
             hardLimit = nil
         }
 
+        // Keep ahead segment window strictly bounded so in-memory segment/packet tables stay well inside ~300-480 MB RAM.
         let forwardSegments: Int?
         switch bufferAheadMode {
         case "Extended":
-            forwardSegments = 45
+            forwardSegments = 40
         case "Unlimited":
-            forwardSegments = Int.max
+            forwardSegments = 48
         default:
             forwardSegments = 10
         }
@@ -76,7 +88,9 @@ struct AuraPlaybackLoadSpec: Equatable, Sendable {
             preferDualLayerDolbyVision: preferDualLayer,
             forceDolbyVisionOnNonDVDisplay: false,
             preferHDR10PlusOverForcedDolbyVision: hdrEnabled,
-            retainsSessionCacheAfterStop: seekCacheEnabled,
+            // Always discard temporary disk segment caches cleanly on stop/teardown rather than lingering after exit.
+            retainsSessionCacheAfterStop: false,
+            usesDiskPacketCache: seekCacheEnabled,
             sessionCacheByteBudget: byteBudget,
             sessionCacheHardLimitBytes: hardLimit,
             sessionCacheFreeReserveBytes: defaultFreeReserveBytes,
@@ -105,6 +119,7 @@ struct AuraPlaybackLoadSpec: Equatable, Sendable {
         options.confirmAtmos = objectAudioEnabled
         options.objectAudioRendering = objectAudioEnabled ? .render(.l714) : .off
         options.audioShaping = DialogueBoostConfiguration.aetherShaping(enabled: dialogueBoostEnabled)
+        options.softwarePacketCacheStorage = usesDiskPacketCache ? .disk : .memory
         options.retainsSessionCacheAfterStop = retainsSessionCacheAfterStop
         options.sessionCacheByteBudget = sessionCacheByteBudget
         options.sessionCacheHardLimitBytes = sessionCacheHardLimitBytes

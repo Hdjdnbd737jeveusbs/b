@@ -1247,7 +1247,7 @@ struct SettingsView: View {
             )
             toggleSettingRow(
                 title: "Seek Cache",
-                subtitle: "Keep decoded media segments cached across seeks and reopens.",
+                subtitle: "Spools read-ahead cache (2–4 GB) to temporary disk while keeping RAM within safe tvOS limits.",
                 isOn: $viewModel.seekCacheEnabled
             )
             cycleSettingRow(

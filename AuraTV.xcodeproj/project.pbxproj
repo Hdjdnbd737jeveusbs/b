@@ -118,6 +118,7 @@
 		1082 /* StreamAutoSelector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2082 /* StreamAutoSelector.swift */; };
 		1083 /* DialogueBoostService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2083 /* DialogueBoostService.swift */; };
 		1084 /* SeekThumbnailService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2084 /* SeekThumbnailService.swift */; };
+		1085 /* ArabicSubtitleSanitizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2085 /* ArabicSubtitleSanitizer.swift */; };
 		B003 /* AetherEngine in Frameworks */ = {isa = PBXBuildFile; productRef = B002 /* AetherEngine */; };
 		B006 /* SwiftAssRenderer in Frameworks */ = {isa = PBXBuildFile; productRef = B005 /* SwiftAssRenderer */; };
 		B009 /* Nuke in Frameworks */ = {isa = PBXBuildFile; productRef = B008 /* Nuke */; };
@@ -235,6 +236,7 @@
 		2082 /* StreamAutoSelector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamAutoSelector.swift; sourceTree = "<group>"; };
 		2083 /* DialogueBoostService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DialogueBoostService.swift; sourceTree = "<group>"; };
 		2084 /* SeekThumbnailService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeekThumbnailService.swift; sourceTree = "<group>"; };
+		2085 /* ArabicSubtitleSanitizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArabicSubtitleSanitizer.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -355,6 +357,7 @@
 				2081 /* CacheMaintenanceService.swift */,
 				2083 /* DialogueBoostService.swift */,
 				2084 /* SeekThumbnailService.swift */,
+				2085 /* ArabicSubtitleSanitizer.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -706,6 +709,7 @@
 				1082 /* StreamAutoSelector.swift in Sources */,
 				1083 /* DialogueBoostService.swift in Sources */,
 				1084 /* SeekThumbnailService.swift in Sources */,
+				1085 /* ArabicSubtitleSanitizer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

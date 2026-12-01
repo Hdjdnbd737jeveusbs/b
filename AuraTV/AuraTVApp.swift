@@ -1,6 +1,9 @@
 import SwiftUI
 import SwiftData
 import os
+#if canImport(AetherEngine)
+import AetherEngine
+#endif
 
 @main
 struct AuraTVApp: App {
@@ -70,6 +73,13 @@ struct AuraTVApp: App {
     }
 
     init() {
+        // Clean up any orphaned temporary streaming cache from interrupted sessions on startup.
+        #if canImport(AetherEngine)
+        AetherEngine.discardRetainedSessionCache()
+        #endif
+        Task.detached(priority: .utility) {
+            CacheMaintenanceService.cleanupOrphanStreamCaches()
+        }
         // Load API key from persisted settings into the shared service.
         loadAPIKeyFromSettings()
     }

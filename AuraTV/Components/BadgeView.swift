@@ -14,19 +14,19 @@ enum BadgeStyle {
 
 struct BadgeView: View {
     let text: String
-    var style: BadgeStyle = .glass
+    var style: BadgeStyle = .outlined
     var fontSize: CGFloat = 16
 
     var body: some View {
         Text(text)
             .font(.system(size: fontSize, weight: style == .filled ? .heavy : .semibold))
             .foregroundStyle(foregroundColor)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 9)
             .padding(.vertical, 4)
             .background(backgroundView)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 5))
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: 5)
                     .stroke(borderColor, lineWidth: borderWidth)
             )
     }
@@ -36,7 +36,7 @@ struct BadgeView: View {
         case .filled:
             return .black
         case .outlined, .translucent, .glass, .darkPill:
-            return .white.opacity(0.92)
+            return .white.opacity(0.9)
         }
     }
 
@@ -47,17 +47,8 @@ struct BadgeView: View {
             Color.white.opacity(0.92)
         case .outlined:
             Color.white.opacity(0.06)
-        case .translucent:
+        case .translucent, .glass:
             Color.white.opacity(0.18)
-        case .glass:
-            ZStack {
-                Color.white.opacity(0.12)
-                LinearGradient(
-                    colors: [Color.white.opacity(0.10), .clear],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            }
         case .darkPill:
             Color.black.opacity(0.8)
         }
@@ -67,29 +58,13 @@ struct BadgeView: View {
         switch style {
         case .outlined:
             return Color.white.opacity(0.45)
-        case .glass:
-            return Color.white.opacity(0.24)
-        case .filled, .translucent, .darkPill:
+        case .filled, .translucent, .glass, .darkPill:
             return .clear
         }
     }
 
     private var borderWidth: CGFloat {
-        (style == .outlined || style == .glass) ? 1 : 0
-    }
-}
-
-/// Unified translucent Glass Badge row for home hero and detail technical capabilities.
-struct UnifiedGlassTechBadgesRow: View {
-    var badges: [String] = ["4K", "HDR10+", "Atmos"]
-    var fontSize: CGFloat = 15
-
-    var body: some View {
-        HStack(spacing: 8) {
-            ForEach(badges, id: \.self) { label in
-                BadgeView(text: label, style: .glass, fontSize: fontSize)
-            }
-        }
+        style == .outlined ? 1 : 0
     }
 }
 

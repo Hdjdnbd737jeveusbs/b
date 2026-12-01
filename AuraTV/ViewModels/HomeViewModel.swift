@@ -22,6 +22,7 @@ final class HomeViewModel {
 
     var watchedMovieIds: Set<Int> = []
     var watchedSeriesIds: Set<Int> = []
+    var newEpisodeSeriesIds: Set<Int> = []
 
     var isLoading: Bool = false
     var error: String?
@@ -30,6 +31,8 @@ final class HomeViewModel {
 
     private let service = TMDBService.shared
     private var activeLoadTask: Task<Void, Never>?
+    private var newEpisodeCheckTask: Task<Void, Never>?
+    private var lastNewEpisodeCheckDate: Date = .distantPast
     private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "Home")
 
     // MARK: - Load All
@@ -41,6 +44,7 @@ final class HomeViewModel {
 
         if !force && !trendingMovies.isEmpty && !trendingSeries.isEmpty {
             await refreshAddonCatalogs(force: false)
+            await checkNewEpisodesForTrackedSeriesIfNeeded(context: context, force: false)
             return
         }
 
@@ -121,6 +125,7 @@ final class HomeViewModel {
 
         activeLoadTask = task
         await task.value
+        await checkNewEpisodesForTrackedSeriesIfNeeded(context: context, force: force)
     }
 
     @MainActor
@@ -239,12 +244,221 @@ final class HomeViewModel {
         )
 
         do {
-            continueWatching = try context.fetch(descriptor)
+            let fetched = try context.fetch(descriptor)
+            continueWatching = ContinueWatchingEpisodeTracker.sortContinueWatching(
+                fetched,
+                newEpisodeSeriesIds: newEpisodeSeriesIds
+            )
             prefetchContinueWatchingImages()
             syncTopShelfSnapshot()
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    @MainActor
+    func removeFromContinueWatching(_ item: WatchHistory, context: ModelContext) {
+        let targetId = item.tmdbId
+        let targetType = item.mediaType
+        if targetType == "series",
+           let s = item.seasonNumber,
+           let e = item.episodeNumber,
+           item.currentTime <= 0 {
+            ContinueWatchingEpisodeTracker.dismissNewEpisode(tmdbId: targetId, season: s, episode: e)
+        }
+        newEpisodeSeriesIds.remove(targetId)
+
+        let descriptor = FetchDescriptor<WatchHistory>(
+            predicate: #Predicate<WatchHistory> { row in
+                row.tmdbId == targetId && row.mediaType == targetType && !row.isCompleted
+            }
+        )
+        if let matches = try? context.fetch(descriptor), !matches.isEmpty {
+            for match in matches {
+                context.delete(match)
+            }
+        } else {
+            context.delete(item)
+        }
+        try? context.save()
+        loadContinueWatching(context: context)
+        loadWatchedState(context: context)
+    }
+
+    @MainActor
+    func markContinueWatchingAsWatched(_ item: WatchHistory, context: ModelContext) {
+        let targetId = item.tmdbId
+        let targetType = item.mediaType
+        newEpisodeSeriesIds.remove(targetId)
+
+        item.isCompleted = true
+        item.lastWatched = Date()
+        if item.totalDuration > 0 {
+            item.currentTime = item.totalDuration
+        }
+
+        if targetType == "series", let s = item.seasonNumber, let e = item.episodeNumber {
+            EpisodeWatchedStore.markWatched(tmdbId: targetId, season: s, episode: e, watched: true)
+            ContinueWatchingEpisodeTracker.dismissNewEpisode(tmdbId: targetId, season: s, episode: e)
+        }
+
+        try? context.save()
+        loadContinueWatching(context: context)
+        loadWatchedState(context: context)
+    }
+
+    @MainActor
+    func checkNewEpisodesForTrackedSeriesIfNeeded(context: ModelContext, force: Bool = false) async {
+        guard !service.apiKey.isEmpty else { return }
+        if !force, Date().timeIntervalSince(lastNewEpisodeCheckDate) < 300 {
+            return
+        }
+        if let existing = newEpisodeCheckTask {
+            await existing.value
+            return
+        }
+
+        let descriptor = FetchDescriptor<WatchHistory>(
+            predicate: #Predicate<WatchHistory> { row in
+                row.mediaType == "series"
+            },
+            sortBy: [SortDescriptor(\.lastWatched, order: .reverse)]
+        )
+        guard let allSeriesRows = try? context.fetch(descriptor), !allSeriesRows.isEmpty else {
+            return
+        }
+
+        var rowsBySeries: [Int: [WatchHistory]] = [:]
+        var orderedSeriesIds: [Int] = []
+        for row in allSeriesRows {
+            if rowsBySeries[row.tmdbId] == nil {
+                orderedSeriesIds.append(row.tmdbId)
+            }
+            rowsBySeries[row.tmdbId, default: []].append(row)
+        }
+
+        let trackedInputs: [ContinueWatchingEpisodeTracker.SeriesCheckInput] = orderedSeriesIds.prefix(12).compactMap { tmdbId in
+            guard let rows = rowsBySeries[tmdbId], let latest = rows.first else { return nil }
+            // Skip shows with an active mid-episode in-progress timestamp already queued unless episode is complete
+            let hasUnfinishedMidEpisode = rows.contains { !$0.isCompleted && $0.currentTime > 0 && $0.progress < 0.90 }
+            guard !hasUnfinishedMidEpisode else { return nil }
+
+            let maxWatched = ContinueWatchingEpisodeTracker.highestWatchedEpisode(
+                for: tmdbId,
+                historyRows: rows,
+                watchedTokens: EpisodeWatchedStore.watchedTokens(tmdbId: tmdbId)
+            )
+            guard let maxWatched else { return nil }
+            let dismissedTokens = ContinueWatchingEpisodeTracker.dismissedTokens(tmdbId: tmdbId)
+            return ContinueWatchingEpisodeTracker.SeriesCheckInput(
+                tmdbId: tmdbId,
+                title: latest.title,
+                lastWatched: latest.lastWatched,
+                highestWatched: maxWatched,
+                dismissedTokens: dismissedTokens
+            )
+        }
+
+        guard !trackedInputs.isEmpty else {
+            lastNewEpisodeCheckDate = Date()
+            return
+        }
+
+        let tmdbService = self.service
+        let checkTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let todayString = ContinueWatchingEpisodeTracker.todayDateString()
+            let discovered = await Task.detached(priority: .utility) {
+                var results: [Int: TMDBEpisode] = [:]
+                await withTaskGroup(of: (Int, TMDBEpisode?).self) { group in
+                    for input in trackedInputs {
+                        group.addTask {
+                            guard let detail = try? await tmdbService.fetchSeriesDetails(id: input.tmdbId) else {
+                                return (input.tmdbId, nil)
+                            }
+                            var candidateSeasons: [Int] = [input.highestWatched.season, input.highestWatched.season + 1]
+                            if let lastAiredSeason = detail.lastEpisodeToAir?.seasonNumber,
+                               !candidateSeasons.contains(lastAiredSeason) {
+                                candidateSeasons.append(lastAiredSeason)
+                            }
+                            var loadedEpisodes: [TMDBEpisode] = []
+                            for seasonNum in candidateSeasons where seasonNum > 0 {
+                                if let seasonDetail = try? await tmdbService.fetchSeasonDetails(seriesId: input.tmdbId, seasonNumber: seasonNum),
+                                   let eps = seasonDetail.episodes {
+                                    loadedEpisodes.append(contentsOf: eps)
+                                }
+                            }
+                            let nextEp = ContinueWatchingEpisodeTracker.findNewlyAiredNextEpisode(
+                                highestWatched: input.highestWatched,
+                                lastEpisodeToAir: detail.lastEpisodeToAir,
+                                loadedEpisodes: loadedEpisodes,
+                                dismissedTokens: input.dismissedTokens,
+                                todayDateString: todayString
+                            )
+                            return (input.tmdbId, nextEp)
+                        }
+                    }
+                    for await (seriesId, episode) in group {
+                        if let episode {
+                            results[seriesId] = episode
+                        }
+                    }
+                }
+                return results
+            }.value
+
+            guard !Task.isCancelled else { return }
+            self.lastNewEpisodeCheckDate = Date()
+            self.newEpisodeSeriesIds = Set(discovered.keys)
+
+            var didMutateContext = false
+            for (seriesId, nextEp) in discovered {
+                guard let rows = rowsBySeries[seriesId], let representative = rows.first else { continue }
+                let epDuration = max(1800.0, Double((nextEp.runtime ?? 45) * 60))
+                if let reusable = rows.first(where: { !$0.isCompleted }) ?? rows.first {
+                    let needsEpisodeUpdate = reusable.seasonNumber != nextEp.seasonNumber
+                        || reusable.episodeNumber != nextEp.episodeNumber
+                        || reusable.isCompleted
+                    if needsEpisodeUpdate {
+                        reusable.seasonNumber = nextEp.seasonNumber
+                        reusable.episodeNumber = nextEp.episodeNumber
+                        reusable.episodeTitle = nextEp.name
+                        reusable.episodeStillPath = nextEp.stillPath
+                        reusable.currentTime = 0
+                        reusable.totalDuration = epDuration
+                        reusable.isCompleted = false
+                        didMutateContext = true
+                    }
+                } else {
+                    let entry = WatchHistory(
+                        tmdbId: seriesId,
+                        mediaType: "series",
+                        title: representative.title,
+                        posterPath: representative.posterPath,
+                        backdropPath: representative.backdropPath,
+                        currentTime: 0,
+                        totalDuration: epDuration,
+                        seasonNumber: nextEp.seasonNumber,
+                        episodeNumber: nextEp.episodeNumber,
+                        episodeTitle: nextEp.name,
+                        episodeStillPath: nextEp.stillPath,
+                        lastWatched: representative.lastWatched,
+                        isCompleted: false
+                    )
+                    context.insert(entry)
+                    didMutateContext = true
+                }
+            }
+
+            if didMutateContext {
+                try? context.save()
+            }
+            self.loadContinueWatching(context: context)
+            self.newEpisodeCheckTask = nil
+        }
+
+        newEpisodeCheckTask = checkTask
+        await checkTask.value
     }
 
     @MainActor
@@ -384,5 +598,141 @@ final class HomeViewModel {
     @MainActor
     func refresh(context: ModelContext) async {
         await loadAll(context: context, force: true)
+    }
+}
+
+// MARK: - Pure Continue Watching Sorting & New Episode Resolution Helpers
+
+enum ContinueWatchingEpisodeTracker {
+    struct EpisodePosition: Comparable, Sendable, Equatable {
+        let season: Int
+        let episode: Int
+
+        static func < (lhs: EpisodePosition, rhs: EpisodePosition) -> Bool {
+            if lhs.season != rhs.season {
+                return lhs.season < rhs.season
+            }
+            return lhs.episode < rhs.episode
+        }
+
+        var token: String { "S\(season)E\(episode)" }
+    }
+
+    struct SeriesCheckInput: Sendable {
+        let tmdbId: Int
+        let title: String
+        let lastWatched: Date
+        let highestWatched: EpisodePosition
+        let dismissedTokens: Set<String>
+    }
+
+    private static let dismissedPrefix = "auratv.dismissedNewEpisodes."
+
+    nonisolated static func dismissedTokens(tmdbId: Int, defaults: UserDefaults = .standard) -> Set<String> {
+        Set(defaults.stringArray(forKey: "\(dismissedPrefix)\(tmdbId)") ?? [])
+    }
+
+    nonisolated static func dismissNewEpisode(tmdbId: Int, season: Int, episode: Int, defaults: UserDefaults = .standard) {
+        guard tmdbId > 0, season > 0, episode > 0 else { return }
+        var set = dismissedTokens(tmdbId: tmdbId, defaults: defaults)
+        set.insert("S\(season)E\(episode)")
+        defaults.set(Array(set), forKey: "\(dismissedPrefix)\(tmdbId)")
+    }
+
+    nonisolated static func todayDateString(referenceDate: Date = Date()) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: referenceDate)
+    }
+
+    nonisolated static func highestWatchedEpisode(
+        for tmdbId: Int,
+        historyRows: [WatchHistory],
+        watchedTokens: Set<String>
+    ) -> EpisodePosition? {
+        var best: EpisodePosition?
+        for token in watchedTokens {
+            if let pos = parseToken(token), (best == nil || pos > best!) {
+                best = pos
+            }
+        }
+        for row in historyRows where row.tmdbId == tmdbId && row.mediaType == "series" {
+            guard let s = row.seasonNumber, let e = row.episodeNumber, s > 0, e > 0 else { continue }
+            if row.isCompleted || row.progress >= 0.90 {
+                let pos = EpisodePosition(season: s, episode: e)
+                if best == nil || pos > best! {
+                    best = pos
+                }
+            }
+        }
+        return best
+    }
+
+    nonisolated static func findNewlyAiredNextEpisode(
+        highestWatched: EpisodePosition,
+        lastEpisodeToAir: TMDBEpisode?,
+        loadedEpisodes: [TMDBEpisode],
+        dismissedTokens: Set<String>,
+        todayDateString: String
+    ) -> TMDBEpisode? {
+        let airedCandidates = loadedEpisodes.filter { ep in
+            ep.seasonNumber > 0 && ep.episodeNumber > 0
+                && EpisodePosition(season: ep.seasonNumber, episode: ep.episodeNumber) > highestWatched
+                && isAired(ep.airDate, todayDateString: todayDateString)
+                && !dismissedTokens.contains("S\(ep.seasonNumber)E\(ep.episodeNumber)")
+        }
+
+        if let earliestNext = airedCandidates.min(by: { lhs, rhs in
+            EpisodePosition(season: lhs.seasonNumber, episode: lhs.episodeNumber)
+                < EpisodePosition(season: rhs.seasonNumber, episode: rhs.episodeNumber)
+        }) {
+            return earliestNext
+        }
+
+        if let lastAired = lastEpisodeToAir,
+           lastAired.seasonNumber > 0,
+           lastAired.episodeNumber > 0,
+           EpisodePosition(season: lastAired.seasonNumber, episode: lastAired.episodeNumber) > highestWatched,
+           isAired(lastAired.airDate, todayDateString: todayDateString),
+           !dismissedTokens.contains("S\(lastAired.seasonNumber)E\(lastAired.episodeNumber)") {
+            return lastAired
+        }
+
+        return nil
+    }
+
+    @MainActor
+    static func sortContinueWatching(_ items: [WatchHistory], newEpisodeSeriesIds: Set<Int>) -> [WatchHistory] {
+        guard !newEpisodeSeriesIds.isEmpty else { return items }
+        var prioritized: [WatchHistory] = []
+        var regular: [WatchHistory] = []
+        prioritized.reserveCapacity(items.count)
+        regular.reserveCapacity(items.count)
+        for item in items {
+            if item.mediaType == "series" && newEpisodeSeriesIds.contains(item.tmdbId) {
+                prioritized.append(item)
+            } else {
+                regular.append(item)
+            }
+        }
+        return prioritized + regular
+    }
+
+    nonisolated static func parseToken(_ token: String) -> EpisodePosition? {
+        let upper = token.uppercased()
+        guard upper.hasPrefix("S"), let eIndex = upper.firstIndex(of: "E") else { return nil }
+        let sStr = upper[upper.index(after: upper.startIndex)..<eIndex]
+        let eStr = upper[upper.index(after: eIndex)...]
+        guard let s = Int(sStr), let e = Int(eStr), s > 0, e > 0 else { return nil }
+        return EpisodePosition(season: s, episode: e)
+    }
+
+    nonisolated private static func isAired(_ airDate: String?, todayDateString: String) -> Bool {
+        guard let airDate, airDate.count >= 10 else { return false }
+        let clean = String(airDate.prefix(10))
+        return clean <= todayDateString
     }
 }

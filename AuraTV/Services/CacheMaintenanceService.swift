@@ -17,9 +17,46 @@ final class CacheMaintenanceService {
     private(set) var isClearing: Bool = false
     private(set) var statusMessage: String?
 
+    nonisolated static let streamCacheFolderName = "AuraStreamCache"
     nonisolated private static let protectedDirectoryNames: Set<String> = ["SubtitleFonts"]
 
     private init() {}
+
+    @MainActor
+    static func purgePlaybackSessionCache() {
+        #if canImport(AetherEngine)
+        AetherEngine.discardRetainedSessionCache()
+        #endif
+        Task.detached(priority: .utility) {
+            cleanupOrphanStreamCaches()
+        }
+    }
+
+    nonisolated static func cleanupOrphanStreamCaches(
+        in temporaryRoot: URL = FileManager.default.temporaryDirectory,
+        cachesRoot: URL? = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+    ) {
+        let fm = FileManager()
+        let explicitTargets: [URL] = [
+            temporaryRoot.appendingPathComponent(streamCacheFolderName, isDirectory: true),
+            temporaryRoot.appendingPathComponent("aether-segments", isDirectory: true)
+        ] + (cachesRoot.map { [$0.appendingPathComponent(streamCacheFolderName, isDirectory: true)] } ?? [])
+
+        for target in explicitTargets {
+            if fm.fileExists(atPath: target.path) {
+                try? fm.removeItem(at: target)
+            }
+        }
+
+        if let tempEntries = try? fm.contentsOfDirectory(at: temporaryRoot, includingPropertiesForKeys: nil) {
+            for entry in tempEntries {
+                let name = entry.lastPathComponent
+                if name.hasPrefix("aether-") || name.hasPrefix("parked-") {
+                    try? fm.removeItem(at: entry)
+                }
+            }
+        }
+    }
 
     func refreshCacheSize() async {
         guard !isCalculating else { return }
@@ -69,6 +106,7 @@ final class CacheMaintenanceService {
         if let cachesRoot = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
             dirs.append(cachesRoot.appendingPathComponent("AuraSubtitles", isDirectory: true))
             dirs.append(cachesRoot.appendingPathComponent("AuraMDBList", isDirectory: true))
+            dirs.append(cachesRoot.appendingPathComponent(Self.streamCacheFolderName, isDirectory: true))
         }
         dirs.append(contentsOf: AuraImageCache.shared.diskCacheDirectories)
         dirs.append(fm.temporaryDirectory)

@@ -21,9 +21,11 @@ final class Phase4StorageAndDisplayTests: XCTestCase {
             audioSyncOffsetMs: 0
         )
         XCTAssertEqual(limit2GB.sessionCacheHardLimitBytes, 2 * gib)
-        XCTAssertNil(limit2GB.sessionCacheByteBudget)
+        XCTAssertEqual(limit2GB.sessionCacheByteBudget, 2 * gib)
         XCTAssertEqual(limit2GB.sessionCacheFreeReserveBytes, expectedReserve)
-        XCTAssertTrue(limit2GB.retainsSessionCacheAfterStop)
+        XCTAssertTrue(limit2GB.usesDiskPacketCache)
+        XCTAssertFalse(limit2GB.retainsSessionCacheAfterStop)
+        XCTAssertEqual(limit2GB.forwardBufferSegments, 10)
 
         let limit4GB = AuraPlaybackLoadSpec.resolve(
             seekCacheEnabled: true,
@@ -36,9 +38,10 @@ final class Phase4StorageAndDisplayTests: XCTestCase {
             audioSyncOffsetMs: 0
         )
         XCTAssertEqual(limit4GB.sessionCacheHardLimitBytes, 4 * gib)
+        XCTAssertEqual(limit4GB.sessionCacheByteBudget, 4 * gib)
         XCTAssertEqual(limit4GB.sessionCacheFreeReserveBytes, expectedReserve)
 
-        let limit8GB = AuraPlaybackLoadSpec.resolve(
+        let limitCappedAt4GB = AuraPlaybackLoadSpec.resolve(
             seekCacheEnabled: true,
             sessionCacheLimitGB: 8,
             bufferAheadMode: "Extended",
@@ -48,11 +51,12 @@ final class Phase4StorageAndDisplayTests: XCTestCase {
             dolbyVisionP7ToHDR10Fallback: true,
             audioSyncOffsetMs: 0
         )
-        XCTAssertEqual(limit8GB.sessionCacheHardLimitBytes, 8 * gib)
-        XCTAssertEqual(limit8GB.sessionCacheFreeReserveBytes, expectedReserve)
-        XCTAssertEqual(limit8GB.forwardBufferSegments, 45)
+        XCTAssertEqual(limitCappedAt4GB.sessionCacheHardLimitBytes, 4 * gib)
+        XCTAssertEqual(limitCappedAt4GB.sessionCacheByteBudget, 4 * gib)
+        XCTAssertEqual(limitCappedAt4GB.sessionCacheFreeReserveBytes, expectedReserve)
+        XCTAssertEqual(limitCappedAt4GB.forwardBufferSegments, 40)
 
-        let limitAuto = AuraPlaybackLoadSpec.resolve(
+        let limitSafeDefault = AuraPlaybackLoadSpec.resolve(
             seekCacheEnabled: true,
             sessionCacheLimitGB: 0,
             bufferAheadMode: "Unlimited",
@@ -62,10 +66,10 @@ final class Phase4StorageAndDisplayTests: XCTestCase {
             dolbyVisionP7ToHDR10Fallback: true,
             audioSyncOffsetMs: 0
         )
-        XCTAssertNil(limitAuto.sessionCacheHardLimitBytes)
-        XCTAssertNil(limitAuto.sessionCacheByteBudget)
-        XCTAssertEqual(limitAuto.sessionCacheFreeReserveBytes, expectedReserve)
-        XCTAssertEqual(limitAuto.forwardBufferSegments, Int.max)
+        XCTAssertEqual(limitSafeDefault.sessionCacheHardLimitBytes, 2 * gib)
+        XCTAssertEqual(limitSafeDefault.sessionCacheByteBudget, 2 * gib)
+        XCTAssertEqual(limitSafeDefault.sessionCacheFreeReserveBytes, expectedReserve)
+        XCTAssertEqual(limitSafeDefault.forwardBufferSegments, 48)
 
         let cacheDisabled = AuraPlaybackLoadSpec.resolve(
             seekCacheEnabled: false,
@@ -80,6 +84,7 @@ final class Phase4StorageAndDisplayTests: XCTestCase {
         XCTAssertEqual(cacheDisabled.sessionCacheByteBudget, 0)
         XCTAssertNil(cacheDisabled.sessionCacheHardLimitBytes)
         XCTAssertEqual(cacheDisabled.sessionCacheFreeReserveBytes, expectedReserve)
+        XCTAssertFalse(cacheDisabled.usesDiskPacketCache)
         XCTAssertFalse(cacheDisabled.retainsSessionCacheAfterStop)
     }
 
@@ -162,7 +167,7 @@ final class Phase4StorageAndDisplayTests: XCTestCase {
         let legacyData = try JSONSerialization.data(withJSONObject: rootObject)
 
         let decodedLegacy = try AuraBackupService.decodeAndValidate(legacyData)
-        XCTAssertEqual(decodedLegacy.settings?.sessionCacheLimitGB, 4)
+        XCTAssertEqual(decodedLegacy.settings?.sessionCacheLimitGB, 2)
 
         // Explicit 8 GB still restores faithfully
         let decodedWith8GB = try AuraBackupService.decodeAndValidate(encoded)

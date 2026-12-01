@@ -34,6 +34,12 @@ struct MediaTrack: Identifiable, Hashable {
     let language: String?
     let isDefault: Bool
     var codec: String? = nil
+    var channels: Int = 0
+    var isAtmos: Bool = false
+    var isDTSX: Bool = false
+    var isHearingImpaired: Bool = false
+    var isForced: Bool = false
+    var rawName: String? = nil
 
     var displayName: String {
         if let lang = language, !lang.isEmpty {
@@ -57,6 +63,7 @@ final class TimelineState {
     var scrubPreviewTime: Double = 0
     var scrubThumbnailImage: CGImage? = nil
     var scrubThumbnailBucket: Int? = nil
+    var chapters: [AuraMediaChapter] = []
     var skipIntroCountdownRemaining: Int? = nil
     var upNextCountdownRemaining: Int = 10
 
@@ -144,6 +151,7 @@ final class TimelineState {
         if scrubPreviewTime != 0 { scrubPreviewTime = 0 }
         if scrubThumbnailImage != nil { scrubThumbnailImage = nil }
         if scrubThumbnailBucket != nil { scrubThumbnailBucket = nil }
+        if !chapters.isEmpty { chapters = [] }
         if skipIntroCountdownRemaining != nil { skipIntroCountdownRemaining = nil }
         if upNextCountdownRemaining != 10 { upNextCountdownRemaining = 10 }
     }
@@ -158,6 +166,25 @@ final class TimelineState {
         } else {
             return String(format: "%d:%02d", minutes, secs)
         }
+    }
+
+    static func activeChapterIndex(at time: Double, in chapters: [AuraMediaChapter]) -> Int? {
+        guard !chapters.isEmpty else { return nil }
+        let target = max(0, time)
+        if let exact = chapters.firstIndex(where: { chapter in
+            chapter.endSeconds > chapter.startSeconds
+                && target >= chapter.startSeconds
+                && target < chapter.endSeconds
+        }) {
+            return exact
+        }
+        return chapters.lastIndex(where: { target + 0.5 >= $0.startSeconds })
+    }
+
+    func activeChapterTitle(at time: Double) -> String? {
+        guard let idx = Self.activeChapterIndex(at: time, in: chapters) else { return nil }
+        let title = chapters[idx].title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "Chapter \(idx + 1)" : title
     }
 }
 
@@ -288,7 +315,7 @@ final class PlayerViewModel {
     var losslessMultichannelAudio: Bool = true
     var objectAudioEnabled: Bool = true
     var seekCacheEnabled: Bool = true
-    var sessionCacheLimitGB: Int = 4
+    var sessionCacheLimitGB: Int = 2
     var bufferAheadMode: String = "Standard"
     var audioSyncOffsetMs: Int = 0
     var playbackError: String?
@@ -369,6 +396,7 @@ final class PlayerViewModel {
     var selectedSubtitleTrackId: Int = -1 // -1 = off
     var preferredAudioLanguage: String = "en"
     var preferredAudioTrackNameHint: String? = nil
+    @ObservationIgnored var activeSeriesPlaybackPreference: SeriesPlaybackPreference? = nil
     var subtitleAutoMode: String = "Preferred Languages"
 
     // MARK: - Subtitles, Styling & Sync State
@@ -437,13 +465,14 @@ final class PlayerViewModel {
     var showAudioPicker: Bool = false
     var showSubtitlePicker: Bool = false
     var showOptionsMenu: Bool = false
+    var showChaptersMenu: Bool = false
     var showInfoPanel: Bool = false
     var requestedHUDFocusControl: HUDFocusTarget?
     var focusRestoreNonce: UInt = 0
     @ObservationIgnored var lastOpenedModalControl: HUDFocusTarget?
 
     var hasActiveModalOverlay: Bool {
-        showAudioPicker || showSubtitlePicker || showOptionsMenu || showInfoPanel || showSubtitleSyncSheet || showSubtitleStyleSheet || showSyncToLineSheet || showStreamPicker || showPostMovieOverlay
+        showAudioPicker || showSubtitlePicker || showOptionsMenu || showChaptersMenu || showInfoPanel || showSubtitleSyncSheet || showSubtitleStyleSheet || showSyncToLineSheet || showStreamPicker || showPostMovieOverlay
     }
 
     @MainActor
@@ -463,6 +492,7 @@ final class PlayerViewModel {
         if showAudioPicker { showAudioPicker = false }
         if showSubtitlePicker { showSubtitlePicker = false }
         if showOptionsMenu { showOptionsMenu = false }
+        if showChaptersMenu { showChaptersMenu = false }
         if showInfoPanel { showInfoPanel = false }
         requestedHUDFocusControl = target
         focusRestoreNonce &+= 1
@@ -522,7 +552,61 @@ final class PlayerViewModel {
         let normalized = PlaybackChapterHelper.normalize(chapters, totalDuration: rawTotalDuration)
         guard normalized != mediaChapters else { return }
         mediaChapters = normalized
+        timeline.chapters = normalized
         updateDiscreteOverlayStates()
+    }
+
+    var sortedChapters: [AuraMediaChapter] {
+        mediaChapters
+    }
+
+    var activeChapterIndexForMenu: Int? {
+        TimelineState.activeChapterIndex(at: rawCurrentTime, in: mediaChapters)
+    }
+
+    var activeChapterTitle: String? {
+        timeline.activeChapterTitle(at: rawCurrentTime)
+    }
+
+    var nextChapterTitle: String? {
+        guard !mediaChapters.isEmpty else { return nil }
+        if let activeIdx = activeChapterIndexForMenu {
+            let nextIdx = activeIdx + 1
+            guard nextIdx < mediaChapters.count else { return nil }
+            let title = mediaChapters[nextIdx].title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return title.isEmpty ? "Chapter \(nextIdx + 1)" : title
+        }
+        return mediaChapters.first?.title
+    }
+
+    @MainActor
+    func jumpToChapter(_ chapter: AuraMediaChapter) {
+        showChaptersMenu = false
+        showOptionsMenu = false
+        lastOpenedModalControl = nil
+        seek(to: max(0, chapter.startSeconds))
+        requestedHUDFocusControl = .timeline
+        focusRestoreNonce &+= 1
+        resetHUDTimer()
+        syncClockSnapshot(force: true)
+    }
+
+    @MainActor
+    func skipToAdjacentChapter(direction: Int) {
+        guard !mediaChapters.isEmpty else { return }
+        let currentIndex = activeChapterIndexForMenu ?? 0
+        let targetIndex: Int
+        if direction >= 0 {
+            targetIndex = min(mediaChapters.count - 1, currentIndex + 1)
+        } else {
+            let currentChapter = mediaChapters[currentIndex]
+            if (rawCurrentTime - currentChapter.startSeconds) > 3.0 {
+                targetIndex = currentIndex
+            } else {
+                targetIndex = max(0, currentIndex - 1)
+            }
+        }
+        jumpToChapter(mediaChapters[targetIndex])
     }
 
     private func updateDiscreteOverlayStates() {
@@ -714,6 +798,7 @@ final class PlayerViewModel {
         self.rawBufferedTime = 0
         self.rawTotalDuration = 0
         self.mediaChapters = []
+        self.timeline.chapters = []
         self.activeIntroWindow = nil
         self.activeCreditsWindow = nil
         self.lastSubtitleEvalTime = -1
@@ -775,14 +860,21 @@ final class PlayerViewModel {
         self.refreshSubtitleHUDShift()
 
         if mediaType == "series", let seriesPref = SeriesPlaybackPreferencesStore.load(seriesId: tmdbId) {
+            self.activeSeriesPlaybackPreference = seriesPref
             if let audioLang = seriesPref.audioLanguage, !audioLang.isEmpty {
                 self.preferredAudioLanguage = audioLang
             } else if let globalAudio = SeriesPlaybackPreferencesStore.globalPreferredAudioLanguage, !globalAudio.isEmpty {
                 self.preferredAudioLanguage = globalAudio
             }
             self.preferredAudioTrackNameHint = seriesPref.audioTrackNameHint
-        } else if let globalAudio = SeriesPlaybackPreferencesStore.globalPreferredAudioLanguage, !globalAudio.isEmpty {
-            self.preferredAudioLanguage = globalAudio
+            if let seriesSubLang = seriesPref.subtitleLanguage, !seriesSubLang.isEmpty, seriesSubLang.lowercased() != "off" {
+                self.preferredSubtitleLanguage = seriesSubLang
+            }
+        } else {
+            self.activeSeriesPlaybackPreference = nil
+            if let globalAudio = SeriesPlaybackPreferencesStore.globalPreferredAudioLanguage, !globalAudio.isEmpty {
+                self.preferredAudioLanguage = globalAudio
+            }
         }
 
         if isPreferencesLoaded {
@@ -1278,6 +1370,7 @@ final class PlayerViewModel {
         timeline.scrubThumbnailBucket = nil
         preScrubTargetTime = nil
         onClearSeekThumbnails?()
+        CacheMaintenanceService.purgePlaybackSessionCache()
         lastSubtitleEvalTime = -1
         lastTranslationWindowCheckTime = -10
         lastEmbeddedRawText = nil
@@ -1321,6 +1414,7 @@ final class PlayerViewModel {
         startupTimeoutTask?.cancel()
         startupTimeoutTask = nil
         mediaChapters.removeAll()
+        timeline.chapters.removeAll()
         activeIntroWindow = nil
         activeCreditsWindow = nil
         streamURL = url
@@ -1570,6 +1664,7 @@ final class PlayerViewModel {
         startupTimeoutTask?.cancel()
         startupTimeoutTask = nil
         mediaChapters.removeAll()
+        timeline.chapters.removeAll()
         activeIntroWindow = nil
         activeCreditsWindow = nil
         availableAudioTracks = []
@@ -1693,6 +1788,7 @@ final class PlayerViewModel {
         showAudioPicker = false
         showSubtitlePicker = false
         showOptionsMenu = false
+        showChaptersMenu = false
         showInfoPanel = false
         refreshSubtitleHUDShift()
         if isPlaying { isPlaying = false }
@@ -1723,55 +1819,96 @@ final class PlayerViewModel {
                 seriesId: tmdbId,
                 mediaType: mediaType,
                 language: track.language,
-                trackName: track.name
+                trackName: track.rawName ?? track.name,
+                channels: track.channels,
+                codec: track.codec,
+                isAtmos: track.isAtmos,
+                isDTSX: track.isDTSX
             )
+            if mediaType == "series" {
+                activeSeriesPlaybackPreference = SeriesPlaybackPreferencesStore.load(seriesId: tmdbId)
+            }
             if let canonical = SubtitleLanguageMatcher.canonicalCode(from: track.language, fallbackName: track.name) {
                 preferredAudioLanguage = canonical
             }
-            preferredAudioTrackNameHint = track.name
+            preferredAudioTrackNameHint = track.rawName ?? track.name
         }
     }
 
-    /// Picks the user's remembered audio language (series-specific first, then global preferred).
+    /// Picks the user's remembered audio language & characteristics (series-specific first, then global preferred).
     func recommendedInitialAudioTrackId(from tracks: [MediaTrack]) -> Int? {
-        guard !tracks.isEmpty else { return nil }
-        let targetLang = preferredAudioLanguage
-        if let hint = preferredAudioTrackNameHint, !hint.isEmpty,
-           let exactHint = tracks.first(where: {
-               $0.name.localizedCaseInsensitiveCompare(hint) == .orderedSame &&
-               SubtitleLanguageMatcher.matches(code: $0.language, name: $0.name, preferred: targetLang)
-           }) {
-            return exactHint.id
+        let candidates = tracks.map {
+            AudioTrackCandidate(
+                id: $0.id,
+                name: $0.name,
+                rawName: $0.rawName,
+                language: $0.language,
+                codec: $0.codec,
+                channels: $0.channels,
+                isAtmos: $0.isAtmos,
+                isDTSX: $0.isDTSX,
+                isDefault: $0.isDefault
+            )
         }
-        if let matchingLang = tracks.first(where: {
-            SubtitleLanguageMatcher.matches(code: $0.language, name: $0.name, preferred: targetLang)
-        }) {
-            return matchingLang.id
-        }
-        return nil
+        return SeriesPlaybackPreferencesStore.bestMatchingAudioTrack(
+            in: candidates,
+            preference: mediaType == "series" ? activeSeriesPlaybackPreference : nil,
+            globalLanguage: preferredAudioLanguage
+        )
     }
 
-    /// Picks the best embedded subtitle matching user's saved subtitle language (Arabic ar/ara first).
+    /// Picks the best embedded subtitle matching per-series characteristics/language (or global defaults).
     func recommendedEmbeddedSubtitleTrackId(from tracks: [MediaTrack]) -> Int? {
-        guard subtitleAutoMode != "Off", !tracks.isEmpty else { return nil }
-        let primary = preferredSubtitleLanguage.isEmpty ? "ar" : preferredSubtitleLanguage
-        if let match = tracks.first(where: {
-            SubtitleLanguageMatcher.matches(code: $0.language, name: $0.name, preferred: primary)
-        }) {
-            return match.id
+        let candidates = tracks.map {
+            SubtitleTrackCandidate(
+                id: $0.id,
+                name: $0.name,
+                rawName: $0.rawName,
+                language: $0.language,
+                codec: $0.codec,
+                isHearingImpaired: $0.isHearingImpaired,
+                isForced: $0.isForced,
+                isDefault: $0.isDefault
+            )
         }
-        if let arabicMatch = tracks.first(where: {
-            SubtitleLanguageMatcher.isArabic(code: $0.language, name: $0.name)
-        }) {
-            return arabicMatch.id
-        }
-        return nil
+        return SeriesPlaybackPreferencesStore.bestMatchingEmbeddedSubtitleTrack(
+            in: candidates,
+            preference: mediaType == "series" ? activeSeriesPlaybackPreference : nil,
+            globalPrimaryLanguage: preferredSubtitleLanguage,
+            autoMode: subtitleAutoMode
+        )
     }
 
-    func selectSubtitleTrack(_ trackId: Int) {
+    func selectSubtitleTrack(_ trackId: Int, userInitiated: Bool = false) {
         let didChangeTrack = selectedSubtitleTrackId != trackId
         if didChangeTrack {
             selectedSubtitleTrackId = trackId
+        }
+        if userInitiated && mediaType == "series" {
+            if trackId < 0 {
+                if selectedExternalSubtitle == nil {
+                    SeriesPlaybackPreferencesStore.recordSubtitleChoice(
+                        seriesId: tmdbId,
+                        mediaType: mediaType,
+                        language: nil,
+                        trackName: nil,
+                        isOff: true
+                    )
+                    activeSeriesPlaybackPreference = SeriesPlaybackPreferencesStore.load(seriesId: tmdbId)
+                }
+            } else if let track = availableSubtitleTracks.first(where: { $0.id == trackId }) {
+                SeriesPlaybackPreferencesStore.recordSubtitleChoice(
+                    seriesId: tmdbId,
+                    mediaType: mediaType,
+                    language: track.language,
+                    trackName: track.rawName ?? track.name,
+                    isOff: false,
+                    isHearingImpaired: track.isHearingImpaired,
+                    isForced: track.isForced,
+                    isEmbedded: true
+                )
+                activeSeriesPlaybackPreference = SeriesPlaybackPreferencesStore.load(seriesId: tmdbId)
+            }
         }
         translatedCueTexts = [:]
         inFlightTranslationIds = []
@@ -1836,12 +1973,23 @@ final class PlayerViewModel {
 
             lastEmbeddedRawText = text
             lastEmbeddedCueId = resolvedId
-            let isArabic = SubtitleProcessor.containsArabicCharacters(text)
+            let cleanText = ArabicSubtitleSanitizer.sanitize(
+                text,
+                isArabicHint: SubtitleLanguageMatcher.isArabic(code: languageCode, name: nil)
+            )
+            guard !cleanText.isEmpty else {
+                activeEmbeddedTextCue = nil
+                if activeCues.isEmpty && !isPreviewMode {
+                    subtitleState.updateCue(nil)
+                }
+                return
+            }
+            let isArabic = ArabicSubtitleSanitizer.containsArabic(cleanText)
             let cue = AuraSubtitleCue(
                 id: resolvedId,
                 startTime: currentTime,
                 endTime: currentTime + 1.0,
-                text: text,
+                text: cleanText,
                 processedText: nil,
                 isArabic: isArabic
             )
@@ -1914,6 +2062,7 @@ final class PlayerViewModel {
         if showAudioPicker { showAudioPicker = false }
         if showSubtitlePicker { showSubtitlePicker = false }
         if showOptionsMenu { showOptionsMenu = false }
+        if showChaptersMenu { showChaptersMenu = false }
         if showInfoPanel { showInfoPanel = false }
         refreshSubtitleHUDShift()
     }
@@ -2334,16 +2483,18 @@ final class PlayerViewModel {
 
         externalSubtitleTracks = externalTracks
 
-        if subtitleAutoMode != "Off", selectedExternalSubtitle == nil {
-            if let preferredTrack = externalTracks.first(where: {
-                SubtitleLanguageMatcher.matches(code: $0.languageCode, name: $0.language, preferred: primaryLang)
-            }) ?? externalTracks.first(where: {
-                SubtitleLanguageMatcher.isArabic(code: $0.languageCode, name: $0.language)
-            }) {
-                await selectExternalSubtitleTrack(preferredTrack)
+        if selectedExternalSubtitle == nil {
+            let seriesPref = mediaType == "series" ? activeSeriesPlaybackPreference : nil
+            if let preferredTrack = SeriesPlaybackPreferencesStore.bestMatchingExternalSubtitleTrack(
+                in: externalTracks,
+                preference: seriesPref,
+                globalPrimaryLanguage: primaryLang,
+                autoMode: subtitleAutoMode
+            ) {
+                await selectExternalSubtitleTrack(preferredTrack, userInitiated: false)
             } else if selectedSubtitleTrackId < 0,
                       let embeddedId = recommendedEmbeddedSubtitleTrackId(from: availableSubtitleTracks) {
-                selectSubtitleTrack(embeddedId)
+                selectSubtitleTrack(embeddedId, userInitiated: false)
             }
         }
 
@@ -2351,7 +2502,7 @@ final class PlayerViewModel {
     }
 
     @MainActor
-    func selectExternalSubtitleTrack(_ track: SubtitleTrackItem?) async {
+    func selectExternalSubtitleTrack(_ track: SubtitleTrackItem?, userInitiated: Bool = false) async {
         syncTask?.cancel()
         syncTask = nil
         activeSyncRunID &+= 1
@@ -2364,6 +2515,21 @@ final class PlayerViewModel {
         inFlightTranslationIds = []
         translationTask?.cancel()
         translationTask = nil
+
+        if userInitiated && mediaType == "series", let track {
+            SeriesPlaybackPreferencesStore.recordSubtitleChoice(
+                seriesId: tmdbId,
+                mediaType: mediaType,
+                language: track.languageCode,
+                trackName: track.name,
+                isOff: false,
+                isHearingImpaired: track.hearingImpaired,
+                isForced: false,
+                isEmbedded: false,
+                source: track.source.badgeName
+            )
+            activeSeriesPlaybackPreference = SeriesPlaybackPreferencesStore.load(seriesId: tmdbId)
+        }
 
         guard let track else {
             activeCues = []
@@ -2866,10 +3032,18 @@ final class PlayerViewModel {
             subtitleSyncSettings.fixReversedPunctuation = settings.fixReversedPunctuation
             subtitleSyncSettings.autoSyncEnabled = settings.autoSyncSubtitles
 
-            preferredSubtitleLanguage = settings.subtitleLanguage.isEmpty ? "ar" : settings.subtitleLanguage
+            preferredSubtitleLanguage = {
+                if mediaType == "series",
+                   let seriesSub = activeSeriesPlaybackPreference?.subtitleLanguage,
+                   !seriesSub.isEmpty,
+                   seriesSub.lowercased() != "off" {
+                    return seriesSub
+                }
+                return settings.subtitleLanguage.isEmpty ? "ar" : settings.subtitleLanguage
+            }()
             subtitleAutoMode = settings.subtitleAutoMode
             preferredQuality = settings.preferredQuality
-            let savedSeriesAudio = mediaType == "series" ? SeriesPlaybackPreferencesStore.load(seriesId: tmdbId)?.audioLanguage : nil
+            let savedSeriesAudio = mediaType == "series" ? activeSeriesPlaybackPreference?.audioLanguage : nil
             if mediaType != "series" || (preferredAudioTrackNameHint == nil && (savedSeriesAudio?.isEmpty ?? true)) {
                 preferredAudioLanguage = SeriesPlaybackPreferencesStore.globalPreferredAudioLanguage ?? settings.preferredLanguage
             }
@@ -2893,7 +3067,7 @@ final class PlayerViewModel {
             losslessMultichannelAudio = settings.losslessMultichannelAudio
             objectAudioEnabled = settings.objectAudioEnabled
             seekCacheEnabled = settings.seekCacheEnabled
-            sessionCacheLimitGB = SettingsViewModel.sessionCacheLimitOptions.contains(settings.sessionCacheLimitGB) ? settings.sessionCacheLimitGB : 4
+            sessionCacheLimitGB = SettingsViewModel.sessionCacheLimitOptions.contains(settings.sessionCacheLimitGB) ? settings.sessionCacheLimitGB : 2
             bufferAheadMode = SettingsViewModel.bufferAheadOptions.contains(settings.bufferAheadMode) ? settings.bufferAheadMode : "Standard"
             audioSyncOffsetMs = max(-2000, min(2000, settings.audioSyncOffsetMs))
             telemetry.stats.activeEngine = playerEngineName
@@ -3195,6 +3369,7 @@ final class PlayerViewModel {
         availableSubtitleTracks.removeAll()
         streamURL = nil
         mediaChapters.removeAll()
+        timeline.chapters.removeAll()
         activeIntroWindow = nil
         activeCreditsWindow = nil
         rawTotalDuration = 0

@@ -5,8 +5,11 @@ import SwiftUI
 struct ContinueWatchingRow: View {
     let items: [WatchHistory]
     var backdropOverrides: [String: String] = [:]
+    var newEpisodeSeriesIds: Set<Int> = []
     var autoPlayTrailersOnFocus: Bool = false
     var onPlayItem: ((WatchHistory, Bool) -> Void)? = nil
+    var onRemoveItem: ((WatchHistory) -> Void)? = nil
+    var onMarkWatched: ((WatchHistory) -> Void)? = nil
 
     var body: some View {
         if !items.isEmpty {
@@ -27,12 +30,16 @@ struct ContinueWatchingRow: View {
                         let firstItemId = items.first?.id
                         ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                             let key = CustomArtwork.makeKey(tmdbId: item.tmdbId, mediaType: item.mediaType)
+                            let hasNewEp = item.mediaType == "series" && newEpisodeSeriesIds.contains(item.tmdbId)
                             ContinueWatchingCard(
                                 item: item,
                                 overrideBackdropPath: backdropOverrides[key],
+                                hasNewEpisode: hasNewEp,
                                 autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
                                 isFirstInRow: item.id == firstItemId,
-                                onPlayItem: onPlayItem
+                                onPlayItem: onPlayItem,
+                                onRemoveItem: onRemoveItem,
+                                onMarkWatched: onMarkWatched
                             )
                             .equatable()
                             .id("cw_\(item.mediaType)_\(item.tmdbId)")
@@ -61,9 +68,12 @@ struct ContinueWatchingRow: View {
 private struct ContinueWatchingCard: View, Equatable {
     let item: WatchHistory
     var overrideBackdropPath: String? = nil
+    var hasNewEpisode: Bool = false
     var autoPlayTrailersOnFocus: Bool = false
     var isFirstInRow: Bool = false
     var onPlayItem: ((WatchHistory, Bool) -> Void)? = nil
+    var onRemoveItem: ((WatchHistory) -> Void)? = nil
+    var onMarkWatched: ((WatchHistory) -> Void)? = nil
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
@@ -78,6 +88,7 @@ private struct ContinueWatchingCard: View, Equatable {
         lhs.item.seasonNumber == rhs.item.seasonNumber &&
         lhs.item.episodeNumber == rhs.item.episodeNumber &&
         lhs.overrideBackdropPath == rhs.overrideBackdropPath &&
+        lhs.hasNewEpisode == rhs.hasNewEpisode &&
         lhs.autoPlayTrailersOnFocus == rhs.autoPlayTrailersOnFocus &&
         lhs.isFirstInRow == rhs.isFirstInRow
     }
@@ -88,6 +99,18 @@ private struct ContinueWatchingCard: View, Equatable {
                 // 16:9 Image container (415x233pt, cornerRadius 18pt) with slimmer rounded progress bar
                 ZStack(alignment: .bottom) {
                     imageContent
+
+                    if hasNewEpisode {
+                        Text("New Episode")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(Color.black)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.95), in: Capsule())
+                            .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    }
 
                     if item.progress > 0 {
                         ZStack(alignment: .leading) {
@@ -173,19 +196,19 @@ private struct ContinueWatchingCard: View, Equatable {
                 }
             }
         }
-        .modifier(MediaPosterContextMenuModifier(
-            tmdbId: item.tmdbId,
-            mediaType: item.mediaType,
-            title: item.title,
-            posterPath: item.posterPath,
-            backdropPath: overrideBackdropPath ?? item.backdropPath ?? item.episodeStillPath,
-            initialWatched: item.isCompleted,
-            seasonNumber: item.seasonNumber,
-            episodeNumber: item.episodeNumber,
-            episodeTitle: item.episodeTitle,
-            episodeStillPath: item.episodeStillPath,
-            resumeTime: item.currentTime
-        ))
+        .contextMenu {
+            Button(role: .destructive) {
+                onRemoveItem?(item)
+            } label: {
+                Label("Remove from Continue Watching", systemImage: "minus.circle")
+            }
+
+            Button {
+                onMarkWatched?(item)
+            } label: {
+                Label("Mark as Watched", systemImage: "checkmark.circle")
+            }
+        }
     }
 
     private var subtitleText: String {

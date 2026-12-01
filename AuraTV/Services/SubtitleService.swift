@@ -378,13 +378,15 @@ final class SubtitleService: @unchecked Sendable {
 
     func loadSubtitleTrack(for track: SubtitleTrackItem) async throws -> LoadedSubtitleTrack {
         let safeId = track.id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
-        let cacheFile = cacheDirectory.appendingPathComponent("\(safeId).subcache")
+        let cacheFile = cacheDirectory.appendingPathComponent("\(safeId).v2.subcache")
+        let isArabicHint = SubtitleLanguageMatcher.isArabic(code: track.languageCode, name: track.language)
 
         let isFromDisk = FileManager.default.fileExists(atPath: cacheFile.path)
         let rawContent: String
         if isFromDisk {
             rawContent = try await Task.detached(priority: .userInitiated) {
-                try String(contentsOf: cacheFile, encoding: .utf8)
+                let cachedData = try Data(contentsOf: cacheFile)
+                return ArabicSubtitleSanitizer.decodeText(from: cachedData)
             }.value
         } else {
             var downloadData: Data
@@ -442,22 +444,7 @@ final class SubtitleService: @unchecked Sendable {
                     payload = extractedData
                 }
 
-                let windows1256Encoding = String.Encoding(
-                    rawValue: CFStringConvertEncodingToNSStringEncoding(
-                        CFStringEncoding(CFStringEncodings.windowsArabic.rawValue)
-                    )
-                )
-                let decoded: String
-                if let str = String(data: payload, encoding: .utf8) {
-                    decoded = str
-                } else if let str = String(data: payload, encoding: windows1256Encoding) {
-                    decoded = str
-                } else if let str = String(data: payload, encoding: .isoLatin1) {
-                    decoded = str
-                } else {
-                    decoded = String(decoding: payload, as: UTF8.self)
-                }
-
+                let decoded = ArabicSubtitleSanitizer.decodeText(from: payload)
                 try? decoded.write(to: cacheFile, atomically: true, encoding: .utf8)
                 return decoded
             }.value
@@ -468,10 +455,11 @@ final class SubtitleService: @unchecked Sendable {
                 return LoadedSubtitleTrack(cues: [], rawASSContent: nil)
             }
             if self.isASSScript(rawContent) {
-                let cues = self.parseASS(rawContent)
-                return LoadedSubtitleTrack(cues: cues, rawASSContent: rawContent)
+                let sanitizedASS = ArabicSubtitleSanitizer.sanitizeExternalASSContent(rawContent)
+                let cues = self.parseASS(sanitizedASS, isArabicHint: isArabicHint)
+                return LoadedSubtitleTrack(cues: cues, rawASSContent: sanitizedASS)
             } else {
-                let cues = self.parseSRTorVTT(rawContent)
+                let cues = self.parseSRTorVTT(rawContent, isArabicHint: isArabicHint)
                 return LoadedSubtitleTrack(cues: cues, rawASSContent: nil)
             }
         }.value
@@ -561,7 +549,7 @@ final class SubtitleService: @unchecked Sendable {
     // MARK: - SRT / VTT Parser
 
     /// Parses raw SRT or WebVTT content into [AuraSubtitleCue]
-    func parseSRTorVTT(_ content: String) -> [AuraSubtitleCue] {
+    func parseSRTorVTT(_ content: String, isArabicHint: Bool = false) -> [AuraSubtitleCue] {
         var cues: [AuraSubtitleCue] = []
 
         // Normalize line breaks
@@ -607,11 +595,11 @@ final class SubtitleService: @unchecked Sendable {
             // Content lines (all lines after timestamp line)
             let textLines = lines.dropFirst(tIndex + 1)
             let rawText = textLines.joined(separator: "\n")
-            let cleanedText = cleanSubtitleFormatting(rawText)
+            let cleanedText = ArabicSubtitleSanitizer.sanitize(rawText, isArabicHint: isArabicHint)
 
             guard !cleanedText.isEmpty else { continue }
 
-            let isArabic = containsArabic(cleanedText)
+            let isArabic = isArabicHint || containsArabic(cleanedText)
 
             let cue = AuraSubtitleCue(
                 id: cueIndex,
@@ -638,7 +626,7 @@ final class SubtitleService: @unchecked Sendable {
     }
 
     /// Parses ASS/SSA `Dialogue:` events into `[AuraSubtitleCue]` for sync-to-line & auto-sync correlation
-    func parseASS(_ content: String) -> [AuraSubtitleCue] {
+    func parseASS(_ content: String, isArabicHint: Bool = false) -> [AuraSubtitleCue] {
         var cues: [AuraSubtitleCue] = []
         let normalized = content
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -680,11 +668,7 @@ final class SubtitleService: @unchecked Sendable {
                 continue
             }
 
-            let rawDialogueText = fields[textIdx]
-                .replacingOccurrences(of: "\\N", with: "\n")
-                .replacingOccurrences(of: "\\n", with: "\n")
-                .replacingOccurrences(of: "\\h", with: " ")
-            let cleanedText = cleanSubtitleFormatting(rawDialogueText)
+            let cleanedText = ArabicSubtitleSanitizer.sanitize(fields[textIdx], isArabicHint: isArabicHint)
             guard !cleanedText.isEmpty else { continue }
 
             cues.append(AuraSubtitleCue(
@@ -693,7 +677,7 @@ final class SubtitleService: @unchecked Sendable {
                 endTime: endTime,
                 text: cleanedText,
                 processedText: nil,
-                isArabic: containsArabic(cleanedText)
+                isArabic: isArabicHint || containsArabic(cleanedText)
             ))
             cueIndex += 1
         }
@@ -723,30 +707,11 @@ final class SubtitleService: @unchecked Sendable {
 
     /// Strip HTML and ASS/SSA tags
     private func cleanSubtitleFormatting(_ text: String) -> String {
-        var str = text
-        if let htmlRegex = Self.htmlTagRegex {
-            let range = NSRange(str.startIndex..., in: str)
-            str = htmlRegex.stringByReplacingMatches(in: str, options: [], range: range, withTemplate: "")
-        }
-        if let assRegex = Self.assTagRegex {
-            let range = NSRange(str.startIndex..., in: str)
-            str = assRegex.stringByReplacingMatches(in: str, options: [], range: range, withTemplate: "")
-        }
-        return str.trimmingCharacters(in: .whitespacesAndNewlines)
+        ArabicSubtitleSanitizer.stripInlineFormattingTags(text)
     }
 
     /// Check if text contains Arabic Unicode characters
     private func containsArabic(_ text: String) -> Bool {
-        for scalar in text.unicodeScalars {
-            // Arabic standard block, supplement, presentation forms A & B
-            if (0x0600...0x06FF).contains(scalar.value) ||
-               (0x0750...0x077F).contains(scalar.value) ||
-               (0x08A0...0x08FF).contains(scalar.value) ||
-               (0xFB50...0xFDFF).contains(scalar.value) ||
-               (0xFE70...0xFEFF).contains(scalar.value) {
-                return true
-            }
-        }
-        return false
+        ArabicSubtitleSanitizer.containsArabic(text)
     }
 }

@@ -54,6 +54,11 @@ struct PlayerHUDView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
             }
 
+            if viewModel.showChaptersMenu {
+                ChaptersPickerPopover(viewModel: viewModel)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+            }
+
             if viewModel.showInfoPanel {
                 InfoPanelPopover(viewModel: viewModel)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
@@ -196,6 +201,7 @@ private struct PlayerHUDBottomBar: View {
                                 viewModel.showSubtitlePicker.toggle()
                                 viewModel.showAudioPicker = false
                                 viewModel.showOptionsMenu = false
+                                viewModel.showChaptersMenu = false
                                 viewModel.showInfoPanel = false
                             }
                         }
@@ -213,6 +219,7 @@ private struct PlayerHUDBottomBar: View {
                                 viewModel.showSubtitlePicker = false
                                 viewModel.showAudioPicker = false
                                 viewModel.showOptionsMenu = false
+                                viewModel.showChaptersMenu = false
                                 viewModel.showInfoPanel = false
                             }
                             viewModel.refreshSubtitleHUDShift()
@@ -230,6 +237,7 @@ private struct PlayerHUDBottomBar: View {
                                 viewModel.showAudioPicker.toggle()
                                 viewModel.showSubtitlePicker = false
                                 viewModel.showOptionsMenu = false
+                                viewModel.showChaptersMenu = false
                                 viewModel.showInfoPanel = false
                             }
                         }
@@ -243,7 +251,13 @@ private struct PlayerHUDBottomBar: View {
                             viewModel.lastOpenedModalControl = .chapters
                             viewModel.pauseHUDTimer()
                             withAnimation(AuraFocusStyle.overlaySpring) {
-                                viewModel.showOptionsMenu.toggle()
+                                if viewModel.showChaptersMenu {
+                                    viewModel.showChaptersMenu = false
+                                    viewModel.showOptionsMenu = false
+                                } else {
+                                    viewModel.showOptionsMenu.toggle()
+                                    viewModel.showChaptersMenu = false
+                                }
                                 viewModel.showSubtitlePicker = false
                                 viewModel.showAudioPicker = false
                                 viewModel.showInfoPanel = false
@@ -263,6 +277,7 @@ private struct PlayerHUDBottomBar: View {
                                 viewModel.showSubtitlePicker = false
                                 viewModel.showAudioPicker = false
                                 viewModel.showOptionsMenu = false
+                                viewModel.showChaptersMenu = false
                             }
                         }
                     }
@@ -396,8 +411,8 @@ private struct SubtitlePickerPopover: View {
                         isSelected: viewModel.selectedExternalSubtitle == nil && viewModel.selectedSubtitleTrackId == -1
                     ) {
                         Task {
-                            await viewModel.selectExternalSubtitleTrack(nil)
-                            viewModel.selectSubtitleTrack(-1)
+                            await viewModel.selectExternalSubtitleTrack(nil, userInitiated: false)
+                            viewModel.selectSubtitleTrack(-1, userInitiated: true)
                         }
                     }
 
@@ -418,7 +433,7 @@ private struct SubtitlePickerPopover: View {
                                 isSelected: viewModel.selectedExternalSubtitle?.id == track.id
                             ) {
                                 Task {
-                                    await viewModel.selectExternalSubtitleTrack(track)
+                                    await viewModel.selectExternalSubtitleTrack(track, userInitiated: true)
                                 }
                             }
                         }
@@ -431,8 +446,8 @@ private struct SubtitlePickerPopover: View {
                                 isSelected: viewModel.selectedSubtitleTrackId == embeddedTrack.id && viewModel.selectedExternalSubtitle == nil
                             ) {
                                 Task {
-                                    await viewModel.selectExternalSubtitleTrack(nil)
-                                    viewModel.selectSubtitleTrack(embeddedTrack.id)
+                                    await viewModel.selectExternalSubtitleTrack(nil, userInitiated: false)
+                                    viewModel.selectSubtitleTrack(embeddedTrack.id, userInitiated: true)
                                 }
                             }
                         }
@@ -642,7 +657,10 @@ private struct OptionsMenuPopover: View {
         let _ = Self._printChanges()
         #endif
 
-        let optionCount = 5
+        let chapters = viewModel.sortedChapters
+        let hasChapters = !chapters.isEmpty
+        let hasMultipleChapters = chapters.count > 1
+        let optionCount = 5 + (hasChapters ? 1 : 0) + (hasMultipleChapters ? 1 : 0)
         let listHeight = min(584, CGFloat(optionCount) * 62 + CGFloat(max(0, optionCount - 1)) * 4)
 
         VStack(alignment: .trailing) {
@@ -650,11 +668,37 @@ private struct OptionsMenuPopover: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 4) {
+                    if hasChapters {
+                        PlayerMenuOptionRow(
+                            icon: "bookmark",
+                            title: "Chapters",
+                            value: viewModel.activeChapterTitle ?? "\(chapters.count)",
+                            autoFocusOnAppear: true
+                        ) {
+                            viewModel.lastOpenedModalControl = .chapters
+                            viewModel.pauseHUDTimer()
+                            withAnimation(AuraFocusStyle.overlaySpring) {
+                                viewModel.showOptionsMenu = false
+                                viewModel.showChaptersMenu = true
+                            }
+                        }
+
+                        if hasMultipleChapters {
+                            PlayerMenuOptionRow(
+                                icon: "forward.end",
+                                title: "Next Chapter",
+                                value: viewModel.nextChapterTitle ?? "End"
+                            ) {
+                                viewModel.skipToAdjacentChapter(direction: 1)
+                            }
+                        }
+                    }
+
                     PlayerMenuOptionRow(
                         icon: "aspectratio",
                         title: "Aspect Ratio",
                         value: viewModel.aspectRatioMode.rawValue,
-                        autoFocusOnAppear: true
+                        autoFocusOnAppear: !hasChapters
                     ) {
                         viewModel.cycleAspectRatio()
                     }
@@ -692,6 +736,84 @@ private struct OptionsMenuPopover: View {
                         viewModel.pauseHUDTimer()
                         viewModel.showOptionsMenu = false
                         viewModel.showStreamPicker = true
+                    }
+                }
+            }
+            .frame(height: listHeight)
+            .padding(18)
+            .frame(width: 600)
+            .frame(maxHeight: 620)
+            .background(Color.auraPopoverSurface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            )
+            .padding(.trailing, 80)
+            .padding(.bottom, 240)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .focusSection()
+        .onAppear {
+            viewModel.pauseHUDTimer()
+        }
+        .onExitCommand {
+            withAnimation(AuraFocusStyle.overlaySpring) {
+                viewModel.dismissHUDPopover(defaultControl: .chapters)
+            }
+        }
+    }
+}
+
+// MARK: - Embedded Chapters Picker Popover (600pt Width, 62pt Rows, #18181A @ 0.94)
+
+private struct ChaptersPickerPopover: View {
+    let viewModel: PlayerViewModel
+
+    var body: some View {
+        let chapters = viewModel.sortedChapters
+        let activeIdx = viewModel.activeChapterIndexForMenu
+        let hasQuickSkip = chapters.count > 1
+        let rowCount = max(1, chapters.count + (hasQuickSkip ? 1 : 0))
+        let listHeight = min(584, CGFloat(rowCount) * 62 + CGFloat(max(0, rowCount - 1)) * 4)
+
+        VStack(alignment: .trailing) {
+            Spacer()
+
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(spacing: 4) {
+                    if chapters.isEmpty {
+                        PlayerMenuOptionRow(
+                            icon: "bookmark.slash",
+                            title: "No Chapters Found",
+                            value: "",
+                            autoFocusOnAppear: true
+                        ) {
+                            viewModel.dismissHUDPopover(defaultControl: .chapters)
+                        }
+                    } else {
+                        if hasQuickSkip {
+                            PlayerMenuOptionRow(
+                                icon: "forward.end",
+                                title: "Jump to Next Chapter",
+                                value: viewModel.nextChapterTitle ?? "End",
+                                autoFocusOnAppear: activeIdx == nil
+                            ) {
+                                viewModel.skipToAdjacentChapter(direction: 1)
+                            }
+                        }
+
+                        ForEach(Array(chapters.enumerated()), id: \.element.id) { idx, chapter in
+                            let cleanTitle = chapter.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let labelTitle = cleanTitle.isEmpty ? "Chapter \(idx + 1)" : cleanTitle
+                            let timeText = TimelineState.formatTime(chapter.startSeconds)
+                            PlayerMenuTrackRow(
+                                name: "\(timeText)  ·  \(labelTitle)",
+                                isSelected: activeIdx == idx,
+                                autoFocusOnAppear: activeIdx == idx || (!hasQuickSkip && idx == 0)
+                            ) {
+                                viewModel.jumpToChapter(chapter)
+                            }
+                        }
                     }
                 }
             }
@@ -1156,6 +1278,7 @@ private struct PlayerTimelineScrubberBar: View {
                 if timeline.isScrubbing {
                     SeekPreviewThumbnailCard(
                         timestampText: elapsedText,
+                        chapterTitle: timeline.activeChapterTitle(at: timeline.scrubPreviewTime),
                         thumbnail: seekPreviewThumbnailsEnabled ? timeline.scrubThumbnailImage : nil
                     )
                     .offset(x: previewClampedX, y: -182)
@@ -1179,6 +1302,23 @@ private struct PlayerTimelineScrubberBar: View {
                             Capsule()
                                 .fill(Color.white)
                                 .frame(width: max(playheadX, progress > 0 ? 4 : 0), height: 8)
+
+                            if timeline.totalDuration > 0, !timeline.chapters.isEmpty {
+                                ForEach(timeline.chapters) { chapter in
+                                    let ratio = chapter.startSeconds / timeline.totalDuration
+                                    if ratio > 0.01 && ratio < 0.99 {
+                                        Rectangle()
+                                            .fill(Color.black.opacity(0.75))
+                                            .frame(width: 2.5, height: 8)
+                                            .overlay(
+                                                Rectangle()
+                                                    .fill(Color.white.opacity(0.55))
+                                                    .frame(width: 1, height: 8)
+                                            )
+                                            .offset(x: max(0, min(width - 2.5, width * ratio - 1.25)))
+                                    }
+                                }
+                            }
 
                             RoundedRectangle(cornerRadius: 2, style: .continuous)
                                 .fill(Color.white)
@@ -1282,6 +1422,7 @@ private struct PlayerTimelineScrubberBar: View {
 
 struct SeekPreviewThumbnailCard: View {
     let timestampText: String
+    var chapterTitle: String? = nil
     let thumbnail: CGImage?
 
     var body: some View {
@@ -1295,19 +1436,32 @@ struct SeekPreviewThumbnailCard: View {
                         .clipped()
 
                     LinearGradient(
-                        colors: [.clear, Color.black.opacity(0.68)],
+                        colors: [.clear, Color.black.opacity(0.72)],
                         startPoint: .center,
                         endPoint: .bottom
                     )
-                    .frame(width: 280, height: 64)
+                    .frame(width: 280, height: 72)
 
-                    Text(timestampText)
-                        .font(.system(size: 19, weight: .bold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(Color.black.opacity(0.62), in: Capsule())
-                        .padding(10)
+                    HStack(spacing: 8) {
+                        Text(timestampText)
+                            .font(.system(size: 19, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(Color.black.opacity(0.62), in: Capsule())
+
+                        if let chapterTitle, !chapterTitle.isEmpty {
+                            Text(chapterTitle)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Color.black.opacity(0.54), in: Capsule())
+                        }
+                    }
+                    .padding(10)
                 }
                 .frame(width: 280, height: 158)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -1317,8 +1471,18 @@ struct SeekPreviewThumbnailCard: View {
                 )
             } else {
                 // Silent clean timestamp pill fallback (when thumbnail unavailable, timed out, or disabled)
-                VStack {
+                VStack(spacing: 6) {
                     Spacer()
+                    if let chapterTitle, !chapterTitle.isEmpty {
+                        Text(chapterTitle)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 5)
+                            .background(Color.auraPopoverSurface, in: Capsule())
+                    }
                     Text(timestampText)
                         .font(.system(size: 22, weight: .bold).monospacedDigit())
                         .foregroundStyle(.white)

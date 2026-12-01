@@ -228,6 +228,7 @@ struct HomeView: View {
                             ContinueWatchingRow(
                                 items: viewModel.continueWatching,
                                 backdropOverrides: customContinueBackdrops,
+                                newEpisodeSeriesIds: viewModel.newEpisodeSeriesIds,
                                 autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
                                 onPlayItem: { historyItem, forcePicker in
                                     let artworkKey = CustomArtwork.makeKey(tmdbId: historyItem.tmdbId, mediaType: historyItem.mediaType)
@@ -251,6 +252,12 @@ struct HomeView: View {
                                         ),
                                         forcePicker: forcePicker
                                     )
+                                },
+                                onRemoveItem: { historyItem in
+                                    viewModel.removeFromContinueWatching(historyItem, context: modelContext)
+                                },
+                                onMarkWatched: { historyItem in
+                                    viewModel.markContinueWatchingAsWatched(historyItem, context: modelContext)
                                 }
                             )
 
@@ -324,6 +331,7 @@ struct HomeView: View {
             if !showing {
                 homeStreamFetchTask?.cancel()
                 homePlayerViewModel = nil
+                viewModel.loadContinueWatching(context: modelContext)
                 viewModel.loadWatchedState(context: modelContext)
             }
         }
