@@ -543,7 +543,7 @@ final class Phase5Tests: XCTestCase {
         XCTAssertEqual(ArabicSubtitleSanitizer.decodeText(from: bomData), "السلام عليكم!")
 
         // 4. Inline HTML, ASS override tag stripping & RTL BiDi punctuation normalization + idempotency
-        let dirtyCue = #"{\an8}<i><font color="#FFD700">- كيف حالك, هل سمعت?</font></i><br/>!أهلاً بك"#
+        let dirtyCue = ##"{\an8}<i><font color="#FFD700">- كيف حالك, هل سمعت?</font></i><br/>!أهلاً بك"##
         let sanitizedOnce = ArabicSubtitleSanitizer.sanitize(dirtyCue, isArabicHint: true)
         XCTAssertFalse(sanitizedOnce.contains("<i>"))
         XCTAssertFalse(sanitizedOnce.contains("</font>"))
