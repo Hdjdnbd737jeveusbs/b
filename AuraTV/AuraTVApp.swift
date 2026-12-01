@@ -4,7 +4,7 @@ import os
 
 @main
 struct AuraTVApp: App {
-    private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "App")
+    private nonisolated static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "App")
 
     var sharedModelContainer: ModelContainer = AuraTVApp.makeResilientModelContainer()
 

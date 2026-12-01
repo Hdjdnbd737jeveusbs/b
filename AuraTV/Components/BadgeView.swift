@@ -198,7 +198,7 @@ struct DetailPlayPillButton: View {
     }
 }
 
-private struct TvOSPlayLongPressBridge: UIViewRepresentable {
+struct TvOSPlayLongPressBridge: UIViewRepresentable {
     let isEnabled: Bool
     let onLongPress: () -> Void
 

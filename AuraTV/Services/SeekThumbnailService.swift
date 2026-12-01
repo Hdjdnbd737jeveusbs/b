@@ -150,10 +150,10 @@ final class SeekCancellationFlag: @unchecked Sendable {
 
 @MainActor
 final class SeekThumbnailCoordinator {
-    static let maxWidth: Int = 320
-    static let maxHeight: Int = 180
-    static let debounceNanoseconds: UInt64 = 180_000_000 // 180ms
-    static let extractionTimeoutNanoseconds: UInt64 = 1_200_000_000 // 1.2s silent fallback
+    nonisolated static let maxWidth: Int = 320
+    nonisolated static let maxHeight: Int = 180
+    nonisolated static let debounceNanoseconds: UInt64 = 180_000_000 // 180ms
+    nonisolated static let extractionTimeoutNanoseconds: UInt64 = 1_200_000_000 // 1.2s silent fallback
 
     typealias KeyframeExtractor = @MainActor (_ seconds: Double, _ cancelFlag: SeekCancellationFlag) async -> CGImage?
     typealias DecoderReleaser = @MainActor () async -> Void
