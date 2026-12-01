@@ -1304,7 +1304,7 @@ private struct PlayerTimelineScrubberBar: View {
                                 .frame(width: max(playheadX, progress > 0 ? 4 : 0), height: 8)
 
                             if timeline.totalDuration > 0, !timeline.chapters.isEmpty {
-                                ForEach(timeline.chapters) { chapter in
+                                ForEach(Array(timeline.chapters.enumerated()), id: \.offset) { _, chapter in
                                     let ratio = chapter.startSeconds / timeline.totalDuration
                                     if ratio > 0.01 && ratio < 0.99 {
                                         Rectangle()
