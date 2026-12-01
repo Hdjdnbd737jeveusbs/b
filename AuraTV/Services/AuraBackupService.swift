@@ -37,6 +37,9 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
     var resumePlaybackBehavior: String
     var nextEpisodeBehavior: String
     var playAtOnce: Bool
+    var autoPlayBestStream: Bool = true
+    var dialogueBoostEnabled: Bool = false
+    var seekPreviewThumbnailsEnabled: Bool = true
     var playerEngineName: String
     var audioOutputMode: String
     var dolbyVisionEnabled: Bool
@@ -78,7 +81,7 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         case autoSyncSubtitles, subtitleAutoMode, secondarySubtitleLanguage
         case aiTranslationEnabled, aiTranslationProvider, aiTranslationApiKey, aiTranslationTargetLanguage
         case aiTranslationCustomEndpoint, aiTranslationModel
-        case resumePlaybackBehavior, nextEpisodeBehavior, playAtOnce, playerEngineName, audioOutputMode
+        case resumePlaybackBehavior, nextEpisodeBehavior, playAtOnce, autoPlayBestStream, dialogueBoostEnabled, seekPreviewThumbnailsEnabled, playerEngineName, audioOutputMode
         case dolbyVisionEnabled, dolbyVisionP7ToHDR10Fallback, hdrEnabled, matchContentFrameRate
         case losslessMultichannelAudio, objectAudioEnabled, seekCacheEnabled, sessionCacheLimitGB
         case bufferAheadMode, rewindOnResumeSeconds, audioSyncOffsetMs, externalPlayer
@@ -124,6 +127,9 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         self.resumePlaybackBehavior = try c.decode(String.self, forKey: .resumePlaybackBehavior)
         self.nextEpisodeBehavior = try c.decode(String.self, forKey: .nextEpisodeBehavior)
         self.playAtOnce = try c.decode(Bool.self, forKey: .playAtOnce)
+        self.autoPlayBestStream = try c.decodeIfPresent(Bool.self, forKey: .autoPlayBestStream) ?? true
+        self.dialogueBoostEnabled = try c.decodeIfPresent(Bool.self, forKey: .dialogueBoostEnabled) ?? false
+        self.seekPreviewThumbnailsEnabled = try c.decodeIfPresent(Bool.self, forKey: .seekPreviewThumbnailsEnabled) ?? true
         self.playerEngineName = try c.decode(String.self, forKey: .playerEngineName)
         self.audioOutputMode = try c.decode(String.self, forKey: .audioOutputMode)
         self.dolbyVisionEnabled = try c.decode(Bool.self, forKey: .dolbyVisionEnabled)
@@ -194,6 +200,9 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         self.resumePlaybackBehavior = model.resumePlaybackBehavior
         self.nextEpisodeBehavior = model.nextEpisodeBehavior
         self.playAtOnce = model.playAtOnce
+        self.autoPlayBestStream = model.autoPlayBestStream
+        self.dialogueBoostEnabled = model.dialogueBoostEnabled
+        self.seekPreviewThumbnailsEnabled = model.seekPreviewThumbnailsEnabled
         self.playerEngineName = model.playerEngineName
         self.audioOutputMode = model.audioOutputMode
         self.dolbyVisionEnabled = model.dolbyVisionEnabled
@@ -264,6 +273,9 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         model.resumePlaybackBehavior = resumePlaybackBehavior
         model.nextEpisodeBehavior = nextEpisodeBehavior
         model.playAtOnce = playAtOnce
+        model.autoPlayBestStream = autoPlayBestStream
+        model.dialogueBoostEnabled = dialogueBoostEnabled
+        model.seekPreviewThumbnailsEnabled = seekPreviewThumbnailsEnabled
         model.playerEngineName = playerEngineName
         model.audioOutputMode = audioOutputMode
         model.dolbyVisionEnabled = dolbyVisionEnabled

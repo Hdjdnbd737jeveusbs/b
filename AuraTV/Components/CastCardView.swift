@@ -59,7 +59,12 @@ struct CastCardView: View, Equatable {
                 }
             }
             .padding(6)
-            .scaleEffect(isFocused ? 1.06 : 1.0)
+            .shadow(
+                color: isFocused ? Color.black.opacity(0.45) : .clear,
+                radius: isFocused ? 14 : 0,
+                y: isFocused ? 8 : 0
+            )
+            .scaleEffect(isFocused ? 1.07 : 1.0)
             .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())

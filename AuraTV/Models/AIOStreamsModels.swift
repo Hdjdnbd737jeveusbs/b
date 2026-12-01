@@ -302,23 +302,25 @@ struct ParsedStreamInfo: Hashable, Sendable {
         // Source / Release Type (REMUX, BluRay, WEB-DL)
         if combined.contains("REMUX") {
             self.releaseType = "REMUX"
-        } else if combined.contains("BLURAY") || combined.contains("BLU-RAY") || combined.contains("BDRIP") {
+        } else if combined.contains("BLURAY") || combined.contains("BLU-RAY") || combined.contains("BDRIP") || combined.contains("BRRIP") {
             self.releaseType = "BluRay"
-        } else if combined.contains("WEB-DL") || combined.contains("WEBDL") {
+        } else if combined.contains("WEB-DL") || combined.contains("WEBDL") || combined.contains("WEB.DL") {
             self.releaseType = "WEB-DL"
-        } else if combined.contains("WEBRIP") {
+        } else if combined.contains("WEBRIP") || combined.contains("WEB-RIP") {
             self.releaseType = "WEBRip"
         } else {
             self.releaseType = nil
         }
 
         // HDR
-        if combined.contains("DOLBY VISION") || combined.contains("DOVI") || combined.contains("DV") || combined.contains("DOLBYVISION") {
-            self.hdrType = .dolbyVision
-        } else if combined.contains("HDR10+") || combined.contains("HDR10PLUS") {
+        if combined.contains("HDR10+") || combined.contains("HDR10PLUS") {
             self.hdrType = .hdr10Plus
+        } else if combined.contains("DOLBY VISION") || combined.contains("DOVI") || combined.range(of: #"\bDV\b"#, options: .regularExpression) != nil || combined.contains("DOLBYVISION") {
+            self.hdrType = .dolbyVision
         } else if combined.contains("HDR10") || combined.contains("HDR") {
             self.hdrType = .hdr10
+        } else if combined.range(of: #"\bHLG\b"#, options: .regularExpression) != nil {
+            self.hdrType = .hlg
         } else {
             self.hdrType = nil
         }
@@ -355,16 +357,21 @@ struct ParsedStreamInfo: Hashable, Sendable {
         }
 
         // Cached (debrid)
-        self.isCached = combined.contains("⚡")
+        let hasNegativeCache = combined.contains("⏳")
+            || combined.contains("🐢")
+            || combined.contains("UNCACHED")
+            || combined.contains("P2P")
+            || combined.contains("[RD DOWNLOAD]")
+        self.isCached = !hasNegativeCache && (
+            combined.contains("⚡")
             || combined.contains("CACHED")
+            || combined.contains("INSTANT")
             || combined.contains("[RD+]")
             || combined.contains("[AD+]")
             || combined.contains("[PM+]")
             || combined.contains("[TB+]")
-            || combined.contains("[RD")
-            || combined.contains("[AD")
-            || combined.contains("[PM")
-            || combined.contains("[DL")
+            || combined.contains("[DL+]")
+        )
 
         // Provider name (first line of `name`)
         self.providerName = name?
@@ -399,6 +406,7 @@ enum StreamResolution: String, Hashable, CaseIterable, Sendable {
 enum StreamHDR: String, Hashable, Sendable {
     case hdr10 = "HDR10"
     case hdr10Plus = "HDR10+"
+    case hlg = "HLG"
     case dolbyVision = "Dolby Vision"
 
     var displayName: String { rawValue }

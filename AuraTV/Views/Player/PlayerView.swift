@@ -31,6 +31,7 @@ struct PlayerView: View {
     @State var viewModel: PlayerViewModel
     @StateObject private var session = PlayerSessionCoordinators()
     @State private var didPerformTeardown: Bool = false
+    @State private var entryCurtainOpacity: Double = 1.0
 
     // MARK: - Init
 
@@ -86,13 +87,28 @@ struct PlayerView: View {
                 performTeardown: { performTeardown() },
                 dismiss: { dismiss() }
             )
+
+            // Cinematic fade-to-black curtain for entering and exiting playback
+            Color.black
+                .ignoresSafeArea()
+                .opacity(viewModel.isFadingToBlackForExit ? 1.0 : entryCurtainOpacity)
+                .allowsHitTesting(false)
+                .animation(.easeInOut(duration: 0.24), value: entryCurtainOpacity)
+                .animation(.easeInOut(duration: 0.22), value: viewModel.isFadingToBlackForExit)
         }
         .ignoresSafeArea()
         .persistentSystemOverlays(.hidden)
         .onAppear {
             didPerformTeardown = false
+            entryCurtainOpacity = 1.0
+            withAnimation(.easeInOut(duration: 0.26)) {
+                entryCurtainOpacity = 0.0
+            }
             AuraAudioSessionHelper.configurePlaybackSessionIfNeeded()
             viewModel.loadSubtitleSettingsFromPreferences(context: modelContext)
+            if viewModel.isResolvingStreams && viewModel.streamURL == nil {
+                viewModel.beginBackgroundStreamResolution(context: modelContext)
+            }
             viewModel.startPeriodicSave(context: modelContext)
             #if canImport(AetherEngine) && canImport(SwiftAssRenderer)
             session.aetherCoordinator.assCoordinator = session.assCoordinator
@@ -111,6 +127,18 @@ struct PlayerView: View {
 
             #if canImport(AetherEngine)
             let aetherRef = session.aetherCoordinator
+            viewModel.onDialogueBoostChanged = { [weak aetherRef] enabled in
+                aetherRef?.setDialogueBoostEnabled(enabled)
+            }
+            viewModel.onRequestSeekThumbnail = { [weak aetherRef] seconds, completion in
+                aetherRef?.requestSeekThumbnail(at: seconds, completion: completion)
+            }
+            viewModel.onNotifyScrubEnded = { [weak aetherRef] in
+                aetherRef?.onScrubEnded()
+            }
+            viewModel.onClearSeekThumbnails = { [weak aetherRef] in
+                aetherRef?.clearSeekThumbnails()
+            }
             let vmSyncRef = viewModel
             #if canImport(SwiftAssRenderer)
             let assSyncRef = session.assCoordinator
@@ -174,6 +202,7 @@ struct PlayerView: View {
         didPerformTeardown = true
         #if canImport(AetherEngine)
         if !viewModel.isPreviewMode {
+            session.aetherCoordinator.clearSeekThumbnails()
             session.aetherCoordinator.stop()
         }
         #endif
@@ -349,7 +378,12 @@ private struct PlayerVideoCommandBridgeView: View {
     }
 
     private func loadActiveEngine() {
-        guard viewModel.isEnginePreferenceResolved, !viewModel.isPreviewMode, let url = viewModel.streamURL else { return }
+        guard viewModel.isEnginePreferenceResolved, !viewModel.isPreviewMode else { return }
+        if viewModel.isResolvingStreams && viewModel.streamURL == nil {
+            viewModel.beginBackgroundStreamResolution()
+            return
+        }
+        guard let url = viewModel.streamURL else { return }
         #if canImport(AetherEngine)
         if useAether {
             session.avCoordinator.stop()
@@ -447,14 +481,17 @@ private struct PlayerChromeHostView: View {
 
     var body: some View {
         ZStack {
-            if viewModel.isBuffering && !viewModel.hasStartedPlayback && viewModel.playbackError == nil {
+            if (viewModel.isResolvingStreams || (viewModel.isBuffering && !viewModel.hasStartedPlayback)) && viewModel.playbackError == nil {
                 LoadingOverlayView(
                     title: viewModel.title,
                     backdropPath: viewModel.backdropPath,
                     tmdbId: viewModel.tmdbId,
                     mediaType: viewModel.mediaType,
-                    logoPath: viewModel.logoPath
+                    logoPath: viewModel.logoPath,
+                    episodeSubtitle: loadingEpisodeSubtitle,
+                    statusText: viewModel.resolvingStatusLabel
                 )
+                .transition(.opacity)
             }
 
             // Player HUD (only mounted while visible so hidden buttons never stay in focus tree)
@@ -465,17 +502,32 @@ private struct PlayerChromeHostView: View {
                 && !viewModel.showSubtitleStyleSheet
                 && !viewModel.showSyncToLineSheet {
                 PlayerHUDView(viewModel: viewModel)
+                    .transition(.opacity)
             } else if !viewModel.hasActiveModalOverlay && viewModel.playbackError == nil {
                 PlayerRemoteCatcherView(
+                    totalDuration: viewModel.totalDuration,
                     onSelectOrPlayPause: {
-                        viewModel.togglePlayPause()
-                        viewModel.showHUD()
+                        if viewModel.timeline.isScrubbing {
+                            viewModel.commitScrubSeek()
+                        } else {
+                            viewModel.togglePlayPause()
+                            viewModel.showHUD()
+                        }
                     },
                     onSeekBackward: {
-                        viewModel.seekBackward(seconds: 15)
+                        viewModel.seekBackward(seconds: 10)
                     },
                     onSeekForward: {
-                        viewModel.seekForward(seconds: 15)
+                        viewModel.seekForward(seconds: 10)
+                    },
+                    onStepScrub: { direction, elapsed, delta in
+                        viewModel.stepAcceleratingScrub(direction: direction, holdElapsed: elapsed, tickDelta: delta)
+                    },
+                    onApplyPanScrub: { deltaSeconds in
+                        viewModel.applyScrubPan(deltaSeconds: deltaSeconds)
+                    },
+                    onCommitScrub: {
+                        viewModel.commitScrubSeek()
                     },
                     onShowHUD: {
                         viewModel.showHUD()
@@ -569,8 +621,7 @@ private struct PlayerChromeHostView: View {
                         viewModel.replayMovieFromBeginning()
                     },
                     onClose: {
-                        performTeardown()
-                        dismiss()
+                        fadeToBlackAndExit()
                     }
                 )
                 .transition(.opacity)
@@ -586,21 +637,32 @@ private struct PlayerChromeHostView: View {
                 playbackErrorOverlay(message: errorMessage)
             }
         }
+        .animation(.easeInOut(duration: 0.22), value: viewModel.isHUDVisible)
         .sheet(isPresented: $viewModel.showStreamPicker) {
             StreamPickerSheet(
                 title: viewModel.title,
                 streams: viewModel.availableStreams,
                 selectedStream: viewModel.selectedStream,
                 preferredQuality: viewModel.preferredQuality,
+                isLoadingMore: viewModel.isResolvingStreams,
                 onSelect: { stream in
                     viewModel.switchStream(stream)
                     restoreFocusAfterModalDismiss(defaultControl: .chapters)
                 },
                 onDismiss: {
                     viewModel.showStreamPicker = false
-                    restoreFocusAfterModalDismiss(defaultControl: .chapters)
+                    if viewModel.streamURL == nil && !viewModel.isResolvingStreams {
+                        fadeToBlackAndExit()
+                    } else {
+                        restoreFocusAfterModalDismiss(defaultControl: .chapters)
+                    }
                 }
             )
+            .onAppear {
+                if viewModel.availableStreams.isEmpty && !viewModel.isResolvingStreams {
+                    viewModel.refreshStreamsForManualPicker()
+                }
+            }
         }
         .onPlayPauseCommand {
             viewModel.togglePlayPause()
@@ -711,14 +773,35 @@ private struct PlayerChromeHostView: View {
         }
     }
 
+    private var loadingEpisodeSubtitle: String? {
+        guard viewModel.mediaType == "series",
+              let season = viewModel.seasonNumber,
+              let episode = viewModel.episodeNumber else {
+            return nil
+        }
+        if let epTitle = viewModel.episodeTitle, !epTitle.isEmpty {
+            return "S\(season) · E\(episode) — \(epTitle)"
+        }
+        return "Season \(season) · Episode \(episode)"
+    }
+
+    private func fadeToBlackAndExit() {
+        viewModel.cancelExitConfirmation()
+        viewModel.isFadingToBlackForExit = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 210_000_000)
+            performTeardown()
+            dismiss()
+        }
+    }
+
     private func handleExit() {
-        if viewModel.playbackError != nil {
-            viewModel.cancelExitConfirmation()
-            performTeardown()
-            dismiss()
+        if viewModel.timeline.isScrubbing {
+            viewModel.cancelScrubbing()
+        } else if viewModel.playbackError != nil {
+            fadeToBlackAndExit()
         } else if viewModel.showPostMovieOverlay {
-            performTeardown()
-            dismiss()
+            fadeToBlackAndExit()
         } else if viewModel.showSubtitleSyncSheet {
             dismissSubtitleSyncSheet()
         } else if viewModel.showSubtitleStyleSheet {
@@ -741,8 +824,7 @@ private struct PlayerChromeHostView: View {
         } else if viewModel.isHUDVisible && !viewModel.isPreviewMode {
             viewModel.hideHUD()
         } else if viewModel.evaluateFullscreenExitRequest() {
-            performTeardown()
-            dismiss()
+            fadeToBlackAndExit()
         }
     }
 }
@@ -854,6 +936,7 @@ final class AetherPlayerCoordinator: ObservableObject {
     private var activeSecondaryReferenceTrackId: Int? = nil
     private var secondaryPrewarmClearTask: Task<Void, Never>?
     private var embeddedAutoSyncTriggeredTrackIds: Set<Int> = []
+    private let seekThumbnailCoordinator = SeekThumbnailCoordinator()
 
     func load(url: URL, viewModel: PlayerViewModel) {
         boundViewModel = viewModel
@@ -897,7 +980,8 @@ final class AetherPlayerCoordinator: ObservableObject {
             hdrEnabled: viewModel.hdrEnabled,
             dolbyVisionEnabled: viewModel.dolbyVisionEnabled,
             dolbyVisionP7ToHDR10Fallback: viewModel.dolbyVisionP7ToHDR10Fallback,
-            audioSyncOffsetMs: viewModel.audioSyncOffsetMs
+            audioSyncOffsetMs: viewModel.audioSyncOffsetMs,
+            dialogueBoostEnabled: viewModel.dialogueBoostEnabled
         )
         let options = loadSpec.makeAetherLoadOptions(
             preserveASSMarkup: true,
@@ -931,8 +1015,7 @@ final class AetherPlayerCoordinator: ObservableObject {
                 // Superseded by a newer load or teardown; not a playback error.
             } catch {
                 guard !Task.isCancelled, let viewModel else { return }
-                viewModel.onBufferingEnded()
-                viewModel.playbackError = error.localizedDescription
+                _ = viewModel.handleStreamFailureOrFatalStall(reason: error.localizedDescription)
             }
         }
     }
@@ -973,6 +1056,52 @@ final class AetherPlayerCoordinator: ObservableObject {
 
     func setAudioDelayMs(_ offsetMs: Int) {
         engine?.setAudioDelay(Double(offsetMs) / 1000.0)
+    }
+
+    func setDialogueBoostEnabled(_ enabled: Bool) {
+        engine?.setAudioShaping(DialogueBoostConfiguration.aetherShaping(enabled: enabled))
+    }
+
+    func requestSeekThumbnail(at seconds: Double, completion: @escaping @MainActor (Int, CGImage?) -> Void) {
+        guard let activeEngine = engine, activeEngine.supportsCacheBackedStills else {
+            completion(SeekThumbnailCoordinator.bucketKey(for: seconds), nil)
+            return
+        }
+        seekThumbnailCoordinator.requestThumbnail(
+            at: seconds,
+            extractor: { target, cancelFlag in
+                guard !cancelFlag.isCancelled else { return nil }
+                if let frame = await activeEngine.scrubPreviewFrame(
+                    atSeconds: target,
+                    refined: false,
+                    maxWidth: SeekThumbnailCoordinator.maxWidth,
+                    isCancelled: { cancelFlag.isCancelled }
+                ) {
+                    return frame.image
+                }
+                guard !cancelFlag.isCancelled else { return nil }
+                return await activeEngine.scrubThumbnail(
+                    atSeconds: target,
+                    maxWidth: SeekThumbnailCoordinator.maxWidth
+                )
+            },
+            onResolved: completion
+        )
+    }
+
+    func onScrubEnded() {
+        let activeEngine = engine
+        seekThumbnailCoordinator.onScrubEnded {
+            await activeEngine?.releaseScrubPreviewDecoders()
+        }
+    }
+
+    func clearSeekThumbnails() {
+        let activeEngine = engine
+        seekThumbnailCoordinator.clear {
+            activeEngine?.clearResidentPreviewFrames()
+            await activeEngine?.releaseScrubPreviewDecoders()
+        }
     }
 
     private static func videoGravity(for mode: AspectRatioMode) -> AVLayerVideoGravity {
@@ -1130,6 +1259,7 @@ final class AetherPlayerCoordinator: ObservableObject {
     }
 
     func stop() {
+        clearSeekThumbnails()
         loadTask?.cancel()
         loadTask = nil
         seekTask?.cancel()
@@ -1490,9 +1620,7 @@ final class AetherPlayerCoordinator: ObservableObject {
                     case .ended:
                         vm.handlePlaybackEnded()
                     case .error(let message):
-                        vm.onBufferingEnded()
-                        if vm.isPlaying { vm.isPlaying = false }
-                        vm.playbackError = message
+                        _ = vm.handleStreamFailureOrFatalStall(reason: message)
                     }
                 }
             }
@@ -1859,9 +1987,13 @@ private struct BlackBackdropControllerView: UIViewControllerRepresentable {
 // MARK: - Native tvOS Remote Responder (Active When Player HUD Is Hidden)
 
 private struct PlayerRemoteCatcherView: UIViewRepresentable {
+    let totalDuration: Double
     let onSelectOrPlayPause: () -> Void
     let onSeekBackward: () -> Void
     let onSeekForward: () -> Void
+    let onStepScrub: (_ direction: Int, _ holdElapsed: TimeInterval, _ tickDelta: TimeInterval) -> Void
+    let onApplyPanScrub: (_ deltaSeconds: Double) -> Void
+    let onCommitScrub: () -> Void
     let onShowHUD: () -> Void
     let onMenuPressed: () -> Void
 
@@ -1882,6 +2014,23 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
         rightPress.allowedPressTypes = [NSNumber(value: UIPress.PressType.rightArrow.rawValue)]
         view.addGestureRecognizer(rightPress)
 
+        let leftHold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLeftHold(_:)))
+        leftHold.allowedPressTypes = [NSNumber(value: UIPress.PressType.leftArrow.rawValue)]
+        leftHold.minimumPressDuration = 0.24
+        leftHold.cancelsTouchesInView = false
+        view.addGestureRecognizer(leftHold)
+
+        let rightHold = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleRightHold(_:)))
+        rightHold.allowedPressTypes = [NSNumber(value: UIPress.PressType.rightArrow.rawValue)]
+        rightHold.minimumPressDuration = 0.24
+        rightHold.cancelsTouchesInView = false
+        view.addGestureRecognizer(rightHold)
+
+        let horizontalPan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePan(_:)))
+        horizontalPan.cancelsTouchesInView = false
+        horizontalPan.delegate = context.coordinator
+        view.addGestureRecognizer(horizontalPan)
+
         let upPress = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleUpDown))
         upPress.allowedPressTypes = [NSNumber(value: UIPress.PressType.upArrow.rawValue)]
         view.addGestureRecognizer(upPress)
@@ -1889,14 +2038,6 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
         let downPress = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleUpDown))
         downPress.allowedPressTypes = [NSNumber(value: UIPress.PressType.downArrow.rawValue)]
         view.addGestureRecognizer(downPress)
-
-        let swipeLeft = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLeft))
-        swipeLeft.direction = .left
-        view.addGestureRecognizer(swipeLeft)
-
-        let swipeRight = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleRight))
-        swipeRight.direction = .right
-        view.addGestureRecognizer(swipeRight)
 
         let swipeUp = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleUpDown))
         swipeUp.direction = .up
@@ -1910,18 +2051,26 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: RemoteCatcherUIView, context: Context) {
+        context.coordinator.totalDuration = totalDuration
         context.coordinator.onSelectOrPlayPause = onSelectOrPlayPause
         context.coordinator.onSeekBackward = onSeekBackward
         context.coordinator.onSeekForward = onSeekForward
+        context.coordinator.onStepScrub = onStepScrub
+        context.coordinator.onApplyPanScrub = onApplyPanScrub
+        context.coordinator.onCommitScrub = onCommitScrub
         context.coordinator.onShowHUD = onShowHUD
         context.coordinator.onMenuPressed = onMenuPressed
     }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
+            totalDuration: totalDuration,
             onSelectOrPlayPause: onSelectOrPlayPause,
             onSeekBackward: onSeekBackward,
             onSeekForward: onSeekForward,
+            onStepScrub: onStepScrub,
+            onApplyPanScrub: onApplyPanScrub,
+            onCommitScrub: onCommitScrub,
             onShowHUD: onShowHUD,
             onMenuPressed: onMenuPressed
         )
@@ -1935,7 +2084,11 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            guard window != nil, !didClaimFocus else { return }
+            if window == nil {
+                coordinator?.cancelActiveHold()
+                return
+            }
+            guard !didClaimFocus else { return }
             didClaimFocus = true
             DispatchQueue.main.async { [weak self] in
                 self?.setNeedsFocusUpdate()
@@ -1945,26 +2098,52 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var totalDuration: Double
         var onSelectOrPlayPause: () -> Void
         var onSeekBackward: () -> Void
         var onSeekForward: () -> Void
+        var onStepScrub: (_ direction: Int, _ holdElapsed: TimeInterval, _ tickDelta: TimeInterval) -> Void
+        var onApplyPanScrub: (_ deltaSeconds: Double) -> Void
+        var onCommitScrub: () -> Void
         var onShowHUD: () -> Void
         var onMenuPressed: () -> Void
         private var lastDirectionTimestamp: CFAbsoluteTime = 0
+        private var holdTask: Task<Void, Never>?
+        private var lastPanTranslationX: CGFloat = 0
 
         init(
+            totalDuration: Double,
             onSelectOrPlayPause: @escaping () -> Void,
             onSeekBackward: @escaping () -> Void,
             onSeekForward: @escaping () -> Void,
+            onStepScrub: @escaping (_ direction: Int, _ holdElapsed: TimeInterval, _ tickDelta: TimeInterval) -> Void,
+            onApplyPanScrub: @escaping (_ deltaSeconds: Double) -> Void,
+            onCommitScrub: @escaping () -> Void,
             onShowHUD: @escaping () -> Void,
             onMenuPressed: @escaping () -> Void
         ) {
+            self.totalDuration = totalDuration
             self.onSelectOrPlayPause = onSelectOrPlayPause
             self.onSeekBackward = onSeekBackward
             self.onSeekForward = onSeekForward
+            self.onStepScrub = onStepScrub
+            self.onApplyPanScrub = onApplyPanScrub
+            self.onCommitScrub = onCommitScrub
             self.onShowHUD = onShowHUD
             self.onMenuPressed = onMenuPressed
+        }
+
+        func cancelActiveHold() {
+            holdTask?.cancel()
+            holdTask = nil
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
         }
 
         private func consumeDirectionDebounce() -> Bool {
@@ -1981,6 +2160,65 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
         @objc func handleRight() { guard consumeDirectionDebounce() else { return }; onSeekForward() }
         @objc func handleUpDown() { guard consumeDirectionDebounce() else { return }; onShowHUD() }
         @objc func handleMenu() { onMenuPressed() }
+
+        @objc func handleLeftHold(_ recognizer: UILongPressGestureRecognizer) {
+            handleHold(direction: -1, state: recognizer.state)
+        }
+
+        @objc func handleRightHold(_ recognizer: UILongPressGestureRecognizer) {
+            handleHold(direction: 1, state: recognizer.state)
+        }
+
+        private func handleHold(direction: Int, state: UIGestureRecognizer.State) {
+            switch state {
+            case .began:
+                holdTask?.cancel()
+                let start = CFAbsoluteTimeGetCurrent()
+                holdTask = Task { @MainActor [weak self] in
+                    var lastTick = start
+                    while !Task.isCancelled {
+                        guard let self else { return }
+                        let now = CFAbsoluteTimeGetCurrent()
+                        self.onStepScrub(direction, now - start, now - lastTick)
+                        lastTick = now
+                        try? await Task.sleep(nanoseconds: 33_000_000)
+                    }
+                }
+            case .ended, .cancelled, .failed:
+                holdTask?.cancel()
+                holdTask = nil
+                onCommitScrub()
+            default:
+                break
+            }
+        }
+
+        @objc func handlePan(_ recognizer: UIPanGestureRecognizer) {
+            let translation = recognizer.translation(in: recognizer.view)
+            let velocity = recognizer.velocity(in: recognizer.view)
+            switch recognizer.state {
+            case .began:
+                guard abs(velocity.x) > abs(velocity.y) * 1.15 else { return }
+                lastPanTranslationX = translation.x
+            case .changed:
+                guard abs(translation.x) > abs(translation.y) else { return }
+                let dx = translation.x - lastPanTranslationX
+                lastPanTranslationX = translation.x
+                guard abs(dx) >= 2.0 else { return }
+                let width = max(recognizer.view?.bounds.width ?? 1200, 320)
+                let deltaSeconds = ScrubAccelerator.panSeekDeltaSeconds(
+                    translationDeltaX: dx,
+                    velocityX: velocity.x,
+                    surfaceWidth: width,
+                    totalDuration: totalDuration
+                )
+                onApplyPanScrub(deltaSeconds)
+            case .ended, .cancelled, .failed:
+                onCommitScrub()
+            default:
+                break
+            }
+        }
     }
 }
 
@@ -2088,8 +2326,8 @@ final class AVPlayerCoordinator: ObservableObject {
                         let durationSeconds = CMTimeGetSeconds(playerItem.duration)
                         vm.onTransportPlaying(duration: durationSeconds, hasFirstFrame: true)
                     case .failed:
-                        vm.onBufferingEnded()
-                        vm.playbackError = playerItem.error?.localizedDescription ?? "Unable to load this stream."
+                        let msg = playerItem.error?.localizedDescription ?? "Unable to load this stream."
+                        _ = vm.handleStreamFailureOrFatalStall(reason: msg)
                     default: break
                     }
                 }
@@ -2305,16 +2543,11 @@ private struct FloatingPlayerActionOverlayView: View {
                    let nextEp = viewModel.nextEpisode {
                     FloatingEndOfEpisodeCard(
                         episode: nextEp,
-                        timeline: viewModel.timeline,
-                        showSkipCreditsLabel: viewModel.showSkipCreditsPill,
+                        fallbackBackdropPath: viewModel.backdropPath,
                         isSleepAtEndOfEpisode: viewModel.sleepTimerOption == -1,
                         shouldAutoFocus: !viewModel.isHUDVisible && !viewModel.showSkipIntroPill,
                         onPrimaryAction: {
-                            if viewModel.showSkipCreditsPill {
-                                viewModel.skipCredits()
-                            } else {
-                                viewModel.playNextEpisodeNow()
-                            }
+                            viewModel.playNextEpisodeNow()
                         },
                         onDismiss: { viewModel.dismissUpNext() }
                     )
@@ -2388,8 +2621,7 @@ private struct FloatingSkipPillButton: View {
 
 private struct FloatingEndOfEpisodeCard: View {
     let episode: TMDBEpisode
-    let timeline: TimelineState
-    let showSkipCreditsLabel: Bool
+    var fallbackBackdropPath: String? = nil
     let isSleepAtEndOfEpisode: Bool
     let shouldAutoFocus: Bool
     let onPrimaryAction: () -> Void
@@ -2406,80 +2638,87 @@ private struct FloatingEndOfEpisodeCard: View {
         let isPrimaryFocused = focusedButton == .primary
         let isDismissFocused = focusedButton == .dismiss
 
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Text("UP NEXT · S\(episode.seasonNumber) • E\(episode.episodeNumber)")
-                    .font(.system(size: 16, weight: .bold))
-                    .tracking(1.6)
-                    .foregroundStyle(.white.opacity(0.75))
+        HStack(spacing: 16) {
+            // Sleek Apple TV+ style Up Next card (tapping card launches pre-fetched episode immediately; NO countdown)
+            Button(action: onPrimaryAction) {
+                HStack(spacing: 16) {
+                    ZStack(alignment: .center) {
+                        if let path = episode.stillPath ?? fallbackBackdropPath,
+                           let url = TMDBService.shared.imageURL(path: path, size: "w500") {
+                            AuraCachedImage(url: url, targetSize: CGSize(width: 176, height: 99), crossfadeDuration: 0.22) { image in
+                                image
+                                    .resizable()
+                                    .aspectRatio(16/9, contentMode: .fill)
+                                    .frame(width: 176, height: 99)
+                                    .clipped()
+                            } placeholder: {
+                                thumbnailPlaceholder
+                            }
+                        } else {
+                            thumbnailPlaceholder
+                        }
 
-                Spacer()
-
-                if isSleepAtEndOfEpisode {
-                    Text("Sleep After Episode")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 4)
-                        .background(Color.white.opacity(0.14), in: Capsule())
-                } else {
-                    FloatingNextEpisodeCountdownText(timeline: timeline)
-                }
-            }
-
-            Text(episode.name)
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-
-            HStack(spacing: 14) {
-                Button(action: onPrimaryAction) {
-                    HStack(spacing: 10) {
-                        Image(systemName: showSkipCreditsLabel ? "forward.end.fill" : "play.fill")
-                            .font(.system(size: 19, weight: .bold))
-                        Text(showSkipCreditsLabel ? "Skip Credits" : "Next Episode")
-                            .font(.system(size: 22, weight: .bold))
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
+                            .background(Color.black.opacity(0.62), in: Circle())
                     }
-                    .foregroundStyle(isPrimaryFocused ? Color.black : Color.white)
-                    .padding(.horizontal, 28)
-                    .frame(height: 58)
-                    .background(isPrimaryFocused ? Color.white : Color.white.opacity(0.18), in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .stroke(Color.white.opacity(isPrimaryFocused ? 1.0 : 0.28), lineWidth: isPrimaryFocused ? 2 : 1)
-                    )
-                    .scaleEffect(isPrimaryFocused ? 1.06 : 1.0)
-                    .animation(AuraFocusStyle.spring, value: isPrimaryFocused)
-                }
-                .buttonStyle(PlayerPlainButtonStyle())
-                .focusEffectDisabled()
-                .focused($focusedButton, equals: .primary)
+                    .frame(width: 176, height: 99)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(isDismissFocused ? Color.black : Color.white)
-                        .frame(width: 58, height: 58)
-                        .background(isDismissFocused ? Color.white : Color.auraCardSurface, in: Circle())
-                        .overlay(
-                            Circle()
-                                .stroke(Color.white.opacity(isDismissFocused ? 1.0 : 0.22), lineWidth: isDismissFocused ? 2 : 1)
-                        )
-                        .scaleEffect(isDismissFocused ? 1.06 : 1.0)
-                        .animation(AuraFocusStyle.spring, value: isDismissFocused)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("UP NEXT · S\(episode.seasonNumber) • E\(episode.episodeNumber)")
+                            .font(.system(size: 14, weight: .bold))
+                            .tracking(1.4)
+                            .foregroundStyle(isPrimaryFocused ? Color.black.opacity(0.65) : .white.opacity(0.70))
+
+                        Text(episode.name)
+                            .font(.system(size: 21, weight: .bold))
+                            .foregroundStyle(isPrimaryFocused ? Color.black : .white)
+                            .lineLimit(2)
+
+                        if isSleepAtEndOfEpisode {
+                            Text("Sleep After Episode")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(isPrimaryFocused ? Color.black.opacity(0.7) : .white.opacity(0.75))
+                        }
+                    }
+                    .frame(width: 240, alignment: .leading)
                 }
-                .buttonStyle(PlayerPlainButtonStyle())
-                .focusEffectDisabled()
-                .focused($focusedButton, equals: .dismiss)
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(isPrimaryFocused ? Color.white : Color.auraPlayerSurface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(Color.white.opacity(isPrimaryFocused ? 1.0 : 0.22), lineWidth: isPrimaryFocused ? 2.5 : 1)
+                )
+                .scaleEffect(isPrimaryFocused ? 1.04 : 1.0)
+                .animation(AuraFocusStyle.spring, value: isPrimaryFocused)
             }
+            .buttonStyle(PlayerPlainButtonStyle())
+            .focusEffectDisabled()
+            .focused($focusedButton, equals: .primary)
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(isDismissFocused ? Color.black : Color.white)
+                    .frame(width: 50, height: 50)
+                    .background(isDismissFocused ? Color.white : Color.auraCardSurface, in: Circle())
+                    .overlay(
+                        Circle()
+                            .stroke(Color.white.opacity(isDismissFocused ? 1.0 : 0.22), lineWidth: isDismissFocused ? 2 : 1)
+                    )
+                    .scaleEffect(isDismissFocused ? 1.06 : 1.0)
+                    .animation(AuraFocusStyle.spring, value: isDismissFocused)
+            }
+            .buttonStyle(PlayerPlainButtonStyle())
+            .focusEffectDisabled()
+            .focused($focusedButton, equals: .dismiss)
         }
-        .padding(24)
-        .frame(width: 490)
-        .background(Color.auraPlayerSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Color.white.opacity(0.18), lineWidth: 1)
-        )
         .onAppear {
             guard shouldAutoFocus else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
@@ -2497,18 +2736,11 @@ private struct FloatingEndOfEpisodeCard: View {
             }
         }
     }
-}
 
-private struct FloatingNextEpisodeCountdownText: View {
-    @Bindable var timeline: TimelineState
-
-    var body: some View {
-        Text("Starting in \(timeline.upNextCountdownRemaining)s")
-            .font(.system(size: 16, weight: .semibold).monospacedDigit())
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-            .background(Color.white.opacity(0.16), in: Capsule())
+    private var thumbnailPlaceholder: some View {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(Color.auraCardSurface)
+            .frame(width: 176, height: 99)
     }
 }
 

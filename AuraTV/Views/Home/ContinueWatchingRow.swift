@@ -6,6 +6,7 @@ struct ContinueWatchingRow: View {
     let items: [WatchHistory]
     var backdropOverrides: [String: String] = [:]
     var autoPlayTrailersOnFocus: Bool = false
+    var onPlayItem: ((WatchHistory, Bool) -> Void)? = nil
 
     var body: some View {
         if !items.isEmpty {
@@ -30,7 +31,8 @@ struct ContinueWatchingRow: View {
                                 item: item,
                                 overrideBackdropPath: backdropOverrides[key],
                                 autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
-                                isFirstInRow: item.id == firstItemId
+                                isFirstInRow: item.id == firstItemId,
+                                onPlayItem: onPlayItem
                             )
                             .equatable()
                             .id("cw_\(item.mediaType)_\(item.tmdbId)")
@@ -61,6 +63,7 @@ private struct ContinueWatchingCard: View, Equatable {
     var overrideBackdropPath: String? = nil
     var autoPlayTrailersOnFocus: Bool = false
     var isFirstInRow: Bool = false
+    var onPlayItem: ((WatchHistory, Bool) -> Void)? = nil
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
@@ -82,20 +85,22 @@ private struct ContinueWatchingCard: View, Equatable {
     var body: some View {
         NavigationLink(destination: destinationView) {
             VStack(alignment: .leading, spacing: 12) {
-                // 16:9 Image container (415x233pt, cornerRadius 18pt) with thin flush bottom progress bar
+                // 16:9 Image container (415x233pt, cornerRadius 18pt) with slimmer rounded progress bar
                 ZStack(alignment: .bottom) {
                     imageContent
 
                     if item.progress > 0 {
                         ZStack(alignment: .leading) {
-                            Rectangle()
-                                .fill(Color.white.opacity(0.28))
-                                .frame(height: 4)
+                            Capsule()
+                                .fill(Color.white.opacity(0.24))
+                                .frame(height: 3)
 
-                            Rectangle()
-                                .fill(Color.white)
-                                .frame(width: 415 * max(min(item.progress, 1.0), 0.04), height: 4)
+                            Capsule()
+                                .fill(Color.white.opacity(0.95))
+                                .frame(width: max(391 * min(item.progress, 1.0), 10), height: 3)
                         }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 10)
                     }
                 }
                 .frame(width: 415, height: 233)
@@ -106,6 +111,13 @@ private struct ContinueWatchingCard: View, Equatable {
                             isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
                             lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
                         )
+                )
+                .auraCardFocusPolish(
+                    isFocused: isFocused,
+                    cornerRadius: 18,
+                    glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
+                        ? AppThemeCoordinator.shared.focusedGlowColor
+                        : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
                 )
 
                 // Title & remaining time underneath (24pt Semibold / 20pt Regular)
@@ -122,13 +134,19 @@ private struct ContinueWatchingCard: View, Equatable {
                 }
                 .frame(width: 415, alignment: .leading)
             }
-            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .onPlayPauseCommand {
+            onPlayItem?(item, false)
+        }
+        .background {
+            TvOSPlayLongPressBridge(isEnabled: isFocused && onPlayItem != nil) {
+                onPlayItem?(item, true)
+            }
+        }
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: focusId)
@@ -161,7 +179,12 @@ private struct ContinueWatchingCard: View, Equatable {
             title: item.title,
             posterPath: item.posterPath,
             backdropPath: overrideBackdropPath ?? item.backdropPath ?? item.episodeStillPath,
-            initialWatched: item.isCompleted
+            initialWatched: item.isCompleted,
+            seasonNumber: item.seasonNumber,
+            episodeNumber: item.episodeNumber,
+            episodeTitle: item.episodeTitle,
+            episodeStillPath: item.episodeStillPath,
+            resumeTime: item.currentTime
         ))
     }
 
@@ -218,13 +241,7 @@ private struct ContinueWatchingCard: View, Equatable {
     }
 
     private var placeholder: some View {
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .fill(Color.auraCardSurface)
+        AuraShimmerPlaceholderView(cornerRadius: 18, iconName: "play.rectangle")
             .frame(width: 415, height: 233)
-            .overlay {
-                Image(systemName: "play.rectangle")
-                    .font(.system(size: 38))
-                    .foregroundStyle(.white.opacity(0.25))
-            }
     }
 }

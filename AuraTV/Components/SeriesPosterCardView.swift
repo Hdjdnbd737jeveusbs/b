@@ -90,8 +90,14 @@ struct SeriesPosterCardView: View, Equatable {
                         lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
                     )
             )
-            .scaleEffect(isTrailerExpanded ? 1.08 : (isFocused ? AuraFocusStyle.cardScale : 1.0))
-            .animation(AuraFocusStyle.spring, value: isFocused)
+            .auraCardFocusPolish(
+                isFocused: isFocused,
+                cornerRadius: 14,
+                glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
+                    ? AuraFocusStyle.cardStrokeColor
+                    : AppThemeCoordinator.shared.focusedGlowColor
+            )
+            .scaleEffect(isTrailerExpanded ? 1.02 : 1.0)
             .animation(AuraFocusStyle.spring, value: isTrailerExpanded)
         }
         .buttonStyle(AuraButtonStyle())
@@ -138,21 +144,16 @@ struct SeriesPosterCardView: View, Equatable {
     }
 
     private var posterPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 14)
-            .fill(Color.auraSurface)
+        AuraShimmerPlaceholderView(cornerRadius: 14, iconName: "tv")
             .frame(width: posterWidth, height: posterWidth * 1.5)
             .overlay {
-                VStack(spacing: 10) {
-                    Image(systemName: "tv")
-                        .font(.system(size: 36))
-                        .foregroundStyle(.white.opacity(0.25))
-                    Text(series.name)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.45))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 12)
-                }
+                Text(series.name)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+                    .offset(y: 44)
             }
     }
 }

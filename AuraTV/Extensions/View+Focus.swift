@@ -8,6 +8,15 @@ struct AuraContextNavigationTarget: Identifiable, Hashable {
     let tmdbId: Int
     let mediaType: String // "movie" or "series"
     let autoPlay: Bool
+    var forcePicker: Bool = false
+    var title: String? = nil
+    var posterPath: String? = nil
+    var backdropPath: String? = nil
+    var seasonNumber: Int? = nil
+    var episodeNumber: Int? = nil
+    var episodeTitle: String? = nil
+    var episodeStillPath: String? = nil
+    var resumeTime: Double = 0
 }
 
 @Observable
@@ -23,6 +32,9 @@ final class AuraNavigationMemory {
 
     /// Reactive detail stack depth so overlays (like ContentView's top-left pill) hide cleanly inside Detail screens.
     var detailStackDepth: Int = 0
+
+    /// Auto-hides the floating top navigation bar when scrolled down into catalog rows, reveals smoothly on return to top.
+    var isTopNavHidden: Bool = false
 
     /// Root-level destination pushed from Hold-OK quick action menus anywhere in the app.
     var pendingContextNavigation: AuraContextNavigationTarget?
@@ -64,6 +76,15 @@ final class AuraNavigationMemory {
 
     func setHomeScrolledPastHero(_ scrolled: Bool) {
         isHomeScrolledPastHero = scrolled
+        if isTopNavHidden != scrolled {
+            isTopNavHidden = scrolled
+        }
+    }
+
+    func setTopNavHidden(_ hidden: Bool) {
+        if isTopNavHidden != hidden {
+            isTopNavHidden = hidden
+        }
     }
 
     func homeScrolledPastHero() -> Bool {
@@ -138,6 +159,19 @@ extension View {
         self.modifier(GlassMaterialModifier(cornerRadius: cornerRadius))
     }
 
+    /// Applies native tvOS 3D parallax tilt, specular sheen, soft drop shadow, and subtle color-matched glow ONLY while focused.
+    func auraCardFocusPolish(
+        isFocused: Bool,
+        cornerRadius: CGFloat = 14,
+        glowColor: Color = Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
+    ) -> some View {
+        self.modifier(AuraCardFocusPolishModifier(
+            isFocused: isFocused,
+            cornerRadius: cornerRadius,
+            glowColor: glowColor
+        ))
+    }
+
     /// Triggers opening the left navigation sidebar when pressing Left on leftmost elements.
     func auraLeftEdgeSidebarTrigger(_ enabled: Bool = true) -> some View {
         self.modifier(AuraLeftEdgeSidebarModifier(enabled: enabled))
@@ -197,6 +231,54 @@ private struct FocusableCardModifier: ViewModifier {
                         isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
                         lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
                     )
+            )
+            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
+    }
+}
+
+// MARK: - Native 3D Parallax, Sheen, Drop Shadow & Color-Matched Glow (Zero Unfocused Overhead)
+
+private struct AuraCardFocusPolishModifier: ViewModifier {
+    let isFocused: Bool
+    let cornerRadius: CGFloat
+    let glowColor: Color
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(
+                Group {
+                    if isFocused {
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.white.opacity(0.20), location: 0.0),
+                                .init(color: Color.white.opacity(0.05), location: 0.34),
+                                .init(color: .clear, location: 0.62)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                        .allowsHitTesting(false)
+                    }
+                }
+            )
+            .rotation3DEffect(
+                .degrees(isFocused ? 1.6 : 0),
+                axis: (x: 0.25, y: -1.0, z: 0),
+                perspective: 0.55
+            )
+            .shadow(
+                color: isFocused ? glowColor.opacity(0.32) : .clear,
+                radius: isFocused ? 20 : 0,
+                x: 0,
+                y: isFocused ? 6 : 0
+            )
+            .shadow(
+                color: isFocused ? Color.black.opacity(0.48) : .clear,
+                radius: isFocused ? 14 : 0,
+                x: 0,
+                y: isFocused ? 10 : 0
             )
             .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
             .animation(AuraFocusStyle.spring, value: isFocused)

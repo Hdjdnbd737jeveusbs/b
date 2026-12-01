@@ -12,9 +12,12 @@ final class DetailViewModel {
     var seasonDetail: TMDBSeasonDetail?
     var collectionName: String?
     var collectionParts: [TMDBMovie] = []
+    var similarMovies: [TMDBMovie] = []
+    var similarSeries: [TMDBSeries] = []
     var selectedSeasonNumber: Int = 1
     var logoPath: String?
     var cast: [TMDBCastMember] = []
+    var crew: [TMDBCrewMember] = []
     var certification: String?
     var mdblistRatings: MDBListRatingsSummary?
     var addonMeta: StremioMeta?
@@ -55,8 +58,11 @@ final class DetailViewModel {
         seasonDetail = nil
         collectionName = nil
         collectionParts = []
+        similarMovies = []
+        similarSeries = []
         logoPath = nil
         cast = []
+        crew = []
         certification = nil
         mdblistRatings = nil
         addonMeta = nil
@@ -76,10 +82,26 @@ final class DetailViewModel {
                 let svc = self.service
                 let hasMetaAddons = !AIOStreamsService.shared.enabledMetaAddons.isEmpty
                 let resolved = try await Task.detached(priority: .userInitiated) {
-                    let detail = try await svc.fetchMovieDetails(id: id)
-                    let resolvedLogo = await svc.fetchBestLogoPath(mediaType: "movie", id: id)
-                    let resolvedRatings = await MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "movie")
-                    let extIds = try? await svc.fetchMovieExternalIds(id: id)
+                    let detailTask = Task { try await svc.fetchMovieDetails(id: id) }
+                    let logoTask = Task { await svc.fetchBestLogoPath(mediaType: "movie", id: id) }
+                    let ratingsTask = Task { await MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "movie") }
+                    let extTask = Task { try? await svc.fetchMovieExternalIds(id: id) }
+                    let similarTask = Task { (try? await svc.fetchSimilarMovies(id: id)) ?? [] }
+
+                    let detail: TMDBMovieDetail
+                    do {
+                        detail = try await detailTask.value
+                    } catch {
+                        logoTask.cancel()
+                        ratingsTask.cancel()
+                        extTask.cancel()
+                        similarTask.cancel()
+                        throw error
+                    }
+                    let resolvedLogo = await logoTask.value
+                    let resolvedRatings = await ratingsTask.value
+                    let extIds = await extTask.value
+                    let resolvedSimilar = await similarTask.value
                     let cert = Self.extractMovieCertification(from: detail)
 
                     var resolvedCollection: TMDBCollectionDetail? = nil
@@ -95,17 +117,19 @@ final class DetailViewModel {
                             stremioId: stremioId
                         )
                     }
-                    return (detail, resolvedLogo, resolvedRatings, cert, extIds?.imdbId, resolvedAddonMeta, resolvedCollection)
+                    return (detail, resolvedLogo, resolvedRatings, cert, extIds?.imdbId, resolvedAddonMeta, resolvedCollection, resolvedSimilar)
                 }.value
 
                 self.movieDetail = resolved.0
                 self.logoPath = resolved.1
                 self.mdblistRatings = resolved.2
                 self.cast = resolved.0.credits?.cast ?? []
+                self.crew = Self.keyCrewMembers(from: resolved.0.credits?.crew ?? [])
                 self.certification = resolved.3
                 self.resolvedImdbId = resolved.4
                 self.addonMeta = resolved.5?.meta
                 self.addonMetaSourceName = resolved.5?.addonName
+                self.similarMovies = resolved.7
                 if let col = resolved.6 {
                     self.collectionName = col.name
                     self.collectionParts = Self.chronologicalCollectionParts(col.parts ?? [])
@@ -116,7 +140,8 @@ final class DetailViewModel {
                     backdropPath: resolved.0.backdropPath,
                     posterPath: resolved.0.posterPath,
                     cast: self.cast,
-                    collectionParts: self.collectionParts
+                    collectionParts: self.collectionParts,
+                    similarMovieParts: self.similarMovies
                 )
             } catch {
                 self.error = error.localizedDescription
@@ -140,8 +165,11 @@ final class DetailViewModel {
         seasonDetail = nil
         collectionName = nil
         collectionParts = []
+        similarMovies = []
+        similarSeries = []
         logoPath = nil
         cast = []
+        crew = []
         certification = nil
         mdblistRatings = nil
         addonMeta = nil
@@ -161,10 +189,26 @@ final class DetailViewModel {
                 let svc = self.service
                 let hasMetaAddons = !AIOStreamsService.shared.enabledMetaAddons.isEmpty
                 let resolved = try await Task.detached(priority: .userInitiated) {
-                    let detail = try await svc.fetchSeriesDetails(id: id)
-                    let resolvedLogo = await svc.fetchBestLogoPath(mediaType: "tv", id: id)
-                    let resolvedRatings = await MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "series")
-                    let extIds = try? await svc.fetchSeriesExternalIds(id: id)
+                    let detailTask = Task { try await svc.fetchSeriesDetails(id: id) }
+                    let logoTask = Task { await svc.fetchBestLogoPath(mediaType: "tv", id: id) }
+                    let ratingsTask = Task { await MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "series") }
+                    let extTask = Task { try? await svc.fetchSeriesExternalIds(id: id) }
+                    let similarTask = Task { (try? await svc.fetchSimilarSeries(id: id)) ?? [] }
+
+                    let detail: TMDBSeriesDetail
+                    do {
+                        detail = try await detailTask.value
+                    } catch {
+                        logoTask.cancel()
+                        ratingsTask.cancel()
+                        extTask.cancel()
+                        similarTask.cancel()
+                        throw error
+                    }
+                    let resolvedLogo = await logoTask.value
+                    let resolvedRatings = await ratingsTask.value
+                    let extIds = await extTask.value
+                    let resolvedSimilar = await similarTask.value
                     let cert = Self.extractSeriesCertification(from: detail)
 
                     var resolvedAddonMeta: (addonName: String, meta: StremioMeta)? = nil
@@ -175,21 +219,23 @@ final class DetailViewModel {
                             stremioId: stremioId
                         )
                     }
-                    return (detail, resolvedLogo, resolvedRatings, cert, extIds?.imdbId, resolvedAddonMeta)
+                    return (detail, resolvedLogo, resolvedRatings, cert, extIds?.imdbId, resolvedAddonMeta, resolvedSimilar)
                 }.value
 
                 self.seriesDetail = resolved.0
                 self.logoPath = resolved.1
                 self.mdblistRatings = resolved.2
                 self.cast = resolved.0.credits?.cast ?? []
+                self.crew = Self.keyCrewMembers(from: resolved.0.credits?.crew ?? [])
                 self.certification = resolved.3
                 self.resolvedImdbId = resolved.4
                 self.addonMeta = resolved.5?.meta
                 self.addonMetaSourceName = resolved.5?.addonName
+                self.similarSeries = resolved.6
 
-                if let seasons = resolved.0.seasons, !seasons.isEmpty {
-                    let targetSeason = self.watchProgress?.seasonNumber
-                        ?? (seasons.first(where: { $0.seasonNumber > 0 }) ?? seasons.first!).seasonNumber
+                if let seasons = resolved.0.seasons, !seasons.isEmpty,
+                   let fallbackSeason = seasons.first(where: { $0.seasonNumber > 0 }) ?? seasons.first {
+                    let targetSeason = self.watchProgress?.seasonNumber ?? fallbackSeason.seasonNumber
                     self.selectedSeasonNumber = targetSeason
                     await self.loadSeasonDetail(seriesId: id, seasonNumber: targetSeason)
                 }
@@ -197,7 +243,8 @@ final class DetailViewModel {
                     backdropPath: resolved.0.backdropPath,
                     posterPath: resolved.0.posterPath,
                     cast: self.cast,
-                    episodes: self.seasonDetail?.episodes ?? []
+                    episodes: self.seasonDetail?.episodes ?? [],
+                    similarSeriesParts: self.similarSeries
                 )
             } catch {
                 self.error = error.localizedDescription
@@ -228,7 +275,9 @@ final class DetailViewModel {
         posterPath: String? = nil,
         cast: [TMDBCastMember] = [],
         episodes: [TMDBEpisode] = [],
-        collectionParts: [TMDBMovie] = []
+        collectionParts: [TMDBMovie] = [],
+        similarMovieParts: [TMDBMovie] = [],
+        similarSeriesParts: [TMDBSeries] = []
     ) {
         if let backdrop = service.imageURL(path: backdropPath, size: "w1280") {
             AuraImageCache.shared.prefetch(urls: [backdrop], targetSize: CGSize(width: 1920, height: 950))
@@ -243,6 +292,28 @@ final class DetailViewModel {
             service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
         }
         AuraImageCache.shared.prefetch(urls: collectionURLs, targetSize: CGSize(width: 415, height: 233))
+
+        let similarMovieURLs = similarMovieParts.prefix(6).compactMap {
+            service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+        }
+        AuraImageCache.shared.prefetch(urls: similarMovieURLs, targetSize: CGSize(width: 415, height: 233))
+
+        let similarSeriesURLs = similarSeriesParts.prefix(6).compactMap {
+            service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+        }
+        AuraImageCache.shared.prefetch(urls: similarSeriesURLs, targetSize: CGSize(width: 415, height: 233))
+    }
+
+    nonisolated static func keyCrewMembers(from crew: [TMDBCrewMember]) -> [TMDBCrewMember] {
+        let priorityJobs: Set<String> = ["Director", "Creator", "Executive Producer", "Writer", "Screenplay"]
+        var seenIds = Set<Int>()
+        return crew
+            .filter { member in
+                guard let job = member.job, priorityJobs.contains(job) else { return false }
+                return seenIds.insert(member.id).inserted
+            }
+            .prefix(8)
+            .map { $0 }
     }
 
     @MainActor

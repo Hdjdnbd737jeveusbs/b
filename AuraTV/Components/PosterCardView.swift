@@ -96,8 +96,14 @@ struct PosterCardView: View, Equatable {
                         lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
                     )
             )
-            .scaleEffect(isTrailerExpanded ? 1.08 : (isFocused ? AuraFocusStyle.cardScale : 1.0))
-            .animation(AuraFocusStyle.spring, value: isFocused)
+            .auraCardFocusPolish(
+                isFocused: isFocused,
+                cornerRadius: 14,
+                glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
+                    ? AuraFocusStyle.cardStrokeColor
+                    : AppThemeCoordinator.shared.focusedGlowColor
+            )
+            .scaleEffect(isTrailerExpanded ? 1.02 : 1.0)
             .animation(AuraFocusStyle.spring, value: isTrailerExpanded)
         }
         .buttonStyle(AuraButtonStyle())
@@ -155,21 +161,16 @@ struct PosterCardView: View, Equatable {
     }
 
     private var posterPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 14)
-            .fill(Color.auraCardSurface)
+        AuraShimmerPlaceholderView(cornerRadius: 14, iconName: "film")
             .frame(width: posterWidth, height: posterWidth * 1.5)
-            .overlay {
-                VStack(spacing: 10) {
-                    Image(systemName: "film")
-                        .font(.system(size: 36))
-                        .foregroundStyle(.white.opacity(0.25))
-                    Text(movie.title)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.45))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 12)
-                }
+            .overlay(alignment: .bottom) {
+                Text(movie.title)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 16)
             }
     }
 }
@@ -183,6 +184,11 @@ struct MediaPosterContextMenuModifier: ViewModifier {
     let posterPath: String?
     let backdropPath: String?
     var initialWatched: Bool = false
+    var seasonNumber: Int? = nil
+    var episodeNumber: Int? = nil
+    var episodeTitle: String? = nil
+    var episodeStillPath: String? = nil
+    var resumeTime: Double = 0
 
     @Environment(\.modelContext) private var modelContext
     @State private var showChangeArtwork = false
@@ -204,10 +210,38 @@ struct MediaPosterContextMenuModifier: ViewModifier {
                     AuraNavigationMemory.shared.pendingContextNavigation = AuraContextNavigationTarget(
                         tmdbId: tmdbId,
                         mediaType: mediaType,
-                        autoPlay: true
+                        autoPlay: true,
+                        forcePicker: false,
+                        title: title,
+                        posterPath: posterPath,
+                        backdropPath: backdropPath,
+                        seasonNumber: seasonNumber,
+                        episodeNumber: episodeNumber,
+                        episodeTitle: episodeTitle,
+                        episodeStillPath: episodeStillPath,
+                        resumeTime: resumeTime
                     )
                 } label: {
-                    Label("Play", systemImage: "play.fill")
+                    Label("Play Best Stream", systemImage: "play.fill")
+                }
+
+                Button {
+                    AuraNavigationMemory.shared.pendingContextNavigation = AuraContextNavigationTarget(
+                        tmdbId: tmdbId,
+                        mediaType: mediaType,
+                        autoPlay: true,
+                        forcePicker: true,
+                        title: title,
+                        posterPath: posterPath,
+                        backdropPath: backdropPath,
+                        seasonNumber: seasonNumber,
+                        episodeNumber: episodeNumber,
+                        episodeTitle: episodeTitle,
+                        episodeStillPath: episodeStillPath,
+                        resumeTime: resumeTime
+                    )
+                } label: {
+                    Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
                 }
 
                 Button {

@@ -1175,9 +1175,24 @@ struct SettingsView: View {
                 viewModel.saveSettings(context: modelContext)
             }
             toggleSettingRow(
+                title: "Smart Auto-Play Best Stream",
+                subtitle: "Short-press Play picks the best HDR10+ / Remux stream automatically. Long-press Play opens manual picker.",
+                isOn: $viewModel.autoPlayBestStream
+            )
+            toggleSettingRow(
                 title: "Play at Once (Auto-Play First Stream)",
                 subtitle: "Preserves exact AIOStreams order and starts playing the first returned stream automatically.",
                 isOn: $viewModel.playAtOnce
+            )
+            toggleSettingRow(
+                title: "Dialogue Boost",
+                subtitle: "Boosts speech clarity (1–4 kHz), softens heavy bass (< 150 Hz), and applies gentle dynamics compression.",
+                isOn: $viewModel.dialogueBoostEnabled
+            )
+            toggleSettingRow(
+                title: "Seek Preview Thumbnails",
+                subtitle: "Displays lightweight on-demand keyframe thumbnails while scrubbing the playback timeline.",
+                isOn: $viewModel.seekPreviewThumbnailsEnabled
             )
             cycleSettingRow(title: "Player Engine", value: viewModel.playerEngineName) {
                 viewModel.playerEngineName = viewModel.nextValue(after: viewModel.playerEngineName, in: SettingsViewModel.playerEngineOptions)

@@ -193,6 +193,51 @@ final class TMDBService {
         )
     }
 
+    func fetchSimilarSeries(id: Int) async throws -> [TMDBSeries] {
+        do {
+            let recs: TMDBResponse<TMDBSeries> = try await request(
+                endpoint: "tv/\(id)/recommendations",
+                queryItems: [.init(name: "page", value: "1")]
+            )
+            let primary = Self.filterRecommendedSeries(recs.results, excludingSeriesId: id, limit: 10)
+            if primary.count >= 5 {
+                return primary
+            }
+            let fallback: TMDBResponse<TMDBSeries>? = try? await request(
+                endpoint: "tv/\(id)/similar",
+                queryItems: [.init(name: "page", value: "1")]
+            )
+            return Self.filterRecommendedSeries(
+                primary + (fallback?.results ?? []),
+                excludingSeriesId: id,
+                limit: 10
+            )
+        } catch {
+            let fallback: TMDBResponse<TMDBSeries> = try await request(
+                endpoint: "tv/\(id)/similar",
+                queryItems: [.init(name: "page", value: "1")]
+            )
+            return Self.filterRecommendedSeries(fallback.results, excludingSeriesId: id, limit: 10)
+        }
+    }
+
+    nonisolated static func filterRecommendedSeries(
+        _ candidates: [TMDBSeries],
+        excludingSeriesId: Int,
+        limit: Int = 10
+    ) -> [TMDBSeries] {
+        var seen = Set<Int>([excludingSeriesId])
+        var result: [TMDBSeries] = []
+        result.reserveCapacity(min(limit, candidates.count))
+        for series in candidates {
+            let hasArtwork = (series.backdropPath?.isEmpty == false) || (series.posterPath?.isEmpty == false)
+            guard hasArtwork, !series.name.isEmpty, seen.insert(series.id).inserted else { continue }
+            result.append(series)
+            if result.count >= limit { break }
+        }
+        return result
+    }
+
     func fetchSeasonDetails(seriesId: Int, seasonNumber: Int) async throws -> TMDBSeasonDetail {
         try await request(endpoint: "tv/\(seriesId)/season/\(seasonNumber)")
     }

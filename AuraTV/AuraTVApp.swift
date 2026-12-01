@@ -6,20 +6,68 @@ import os
 struct AuraTVApp: App {
     private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "App")
 
-    var sharedModelContainer: ModelContainer = {
+    var sharedModelContainer: ModelContainer = AuraTVApp.makeResilientModelContainer()
+
+    nonisolated static func makeResilientModelContainer(storeURL: URL? = nil) -> ModelContainer {
         let schema = Schema([
             WatchHistory.self,
             WatchlistItem.self,
             AppSettings.self,
             CustomArtwork.self
         ])
-        let configuration = ModelConfiguration(isStoredInMemoryOnly: false)
-        do {
-            return try ModelContainer(for: schema, configurations: [configuration])
-        } catch {
-            fatalError("Could not create ModelContainer: \(error)")
+
+        let persistentConfig: ModelConfiguration
+        if let storeURL {
+            persistentConfig = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true)
+        } else {
+            persistentConfig = ModelConfiguration(isStoredInMemoryOnly: false)
         }
-    }()
+
+        do {
+            return try ModelContainer(for: schema, configurations: [persistentConfig])
+        } catch {
+            logger.error("Initial ModelContainer open failed: \(error.localizedDescription, privacy: .public). Attempting store recovery...")
+            print("[AuraTV] Initial ModelContainer open failed: \(error). Removing store and retrying.")
+            removeCorruptStoreArtifacts(at: persistentConfig.url)
+
+            do {
+                let recoveredConfig: ModelConfiguration
+                if let storeURL {
+                    recoveredConfig = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true)
+                } else {
+                    recoveredConfig = ModelConfiguration(isStoredInMemoryOnly: false)
+                }
+                return try ModelContainer(for: schema, configurations: [recoveredConfig])
+            } catch {
+                logger.error("Recovered ModelContainer open failed: \(error.localizedDescription, privacy: .public). Falling back to in-memory store.")
+                print("[AuraTV] Recovered ModelContainer failed: \(error). Falling back to in-memory store.")
+                let memoryConfig = ModelConfiguration(isStoredInMemoryOnly: true)
+                if let memoryContainer = try? ModelContainer(for: schema, configurations: [memoryConfig]) {
+                    return memoryContainer
+                }
+                // Guaranteed minimal in-memory schema fallback without crashing
+                let fallbackSchema = Schema([AppSettings.self])
+                let minimalMemory = ModelConfiguration(isStoredInMemoryOnly: true)
+                return try! ModelContainer(for: fallbackSchema, configurations: [minimalMemory])
+            }
+        }
+    }
+
+    private nonisolated static func removeCorruptStoreArtifacts(at storeURL: URL) {
+        let fm = FileManager.default
+        let basePath = storeURL.path
+        let candidates = [
+            storeURL,
+            URL(fileURLWithPath: basePath + "-shm"),
+            URL(fileURLWithPath: basePath + "-wal"),
+            URL(fileURLWithPath: basePath + "-journal")
+        ]
+        for candidate in candidates {
+            if fm.fileExists(atPath: candidate.path) {
+                try? fm.removeItem(at: candidate)
+            }
+        }
+    }
 
     init() {
         // Load API key from persisted settings into the shared service.

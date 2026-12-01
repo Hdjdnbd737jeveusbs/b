@@ -337,7 +337,7 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
     var targetSize: CGSize? = nil
     var cropToFill: Bool = true
     var keepPreviousWhileLoading: Bool = false
-    var crossfadeDuration: Double = 0
+    var crossfadeDuration: Double = 0.22
     var onImageLoaded: ((UIImage) -> Void)? = nil
     @ViewBuilder let content: (Image) -> Content
     @ViewBuilder let placeholder: () -> Placeholder
@@ -420,7 +420,7 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
             }
 
             if let fetched = await AuraImageCache.shared.loadUIImage(for: targetURL, targetSize: targetSize, cropToFill: cropToFill), !Task.isCancelled {
-                if crossfadeDuration > 0, (keepPreviousWhileLoading || previousImage != nil) {
+                if crossfadeDuration > 0 {
                     imageOpacity = 0.0
                     loadedImage = fetched
                     loadedKey = currentKey
@@ -440,5 +440,45 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
                 onImageLoaded?(fetched)
             }
         }
+    }
+}
+
+// MARK: - Lightweight Poster Shimmer Placeholder
+
+struct AuraShimmerPlaceholderView: View {
+    var cornerRadius: CGFloat = 14
+    var iconName: String? = nil
+
+    @State private var pulse: Bool = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(Color.auraCardSurface)
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.02),
+                                Color.white.opacity(pulse ? 0.09 : 0.03),
+                                Color.white.opacity(0.02)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            )
+            .overlay {
+                if let iconName {
+                    Image(systemName: iconName)
+                        .font(.system(size: 36))
+                        .foregroundStyle(.white.opacity(0.20))
+                }
+            }
+            .onAppear {
+                withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+                    pulse = true
+                }
+            }
     }
 }

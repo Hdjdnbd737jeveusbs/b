@@ -40,6 +40,9 @@ class AppSettings {
     var resumePlaybackBehavior: String = "Ask"
     var nextEpisodeBehavior: String = "On · 10 s"
     var playAtOnce: Bool = false
+    var autoPlayBestStream: Bool = true
+    var dialogueBoostEnabled: Bool = false
+    var seekPreviewThumbnailsEnabled: Bool = true
     var playerEngineName: String = "AetherEngine"
     var audioOutputMode: String = "Dolby Digital Plus 5.1"
     var dolbyVisionEnabled: Bool = true
@@ -111,6 +114,9 @@ class AppSettings {
         resumePlaybackBehavior: String = "Ask",
         nextEpisodeBehavior: String = "On · 10 s",
         playAtOnce: Bool = false,
+        autoPlayBestStream: Bool = true,
+        dialogueBoostEnabled: Bool = false,
+        seekPreviewThumbnailsEnabled: Bool = true,
         playerEngineName: String = "AetherEngine",
         audioOutputMode: String = "Dolby Digital Plus 5.1",
         dolbyVisionEnabled: Bool = true,
@@ -173,6 +179,9 @@ class AppSettings {
         self.resumePlaybackBehavior = resumePlaybackBehavior
         self.nextEpisodeBehavior = nextEpisodeBehavior
         self.playAtOnce = playAtOnce
+        self.autoPlayBestStream = autoPlayBestStream
+        self.dialogueBoostEnabled = dialogueBoostEnabled
+        self.seekPreviewThumbnailsEnabled = seekPreviewThumbnailsEnabled
         self.playerEngineName = playerEngineName
         self.audioOutputMode = audioOutputMode
         self.dolbyVisionEnabled = dolbyVisionEnabled

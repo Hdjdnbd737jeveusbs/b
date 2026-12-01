@@ -19,6 +19,7 @@ struct PlayerHUDView: View {
                     title: viewModel.title,
                     mediaType: viewModel.mediaType,
                     tmdbId: viewModel.tmdbId,
+                    logoPath: viewModel.logoPath,
                     seasonNumber: viewModel.seasonNumber,
                     episodeNumber: viewModel.episodeNumber,
                     episodeTitle: viewModel.episodeTitle
@@ -101,6 +102,7 @@ private struct PlayerHUDTopBar: View {
     let title: String
     let mediaType: String
     let tmdbId: Int
+    var logoPath: String? = nil
     let seasonNumber: Int?
     let episodeNumber: Int?
     let episodeTitle: String?
@@ -118,10 +120,11 @@ private struct PlayerHUDTopBar: View {
                 if tmdbId > 0 {
                     TitleLogoView(
                         title: title,
-                        mediaType: mediaType,
+                        mediaType: mediaType == "series" ? "tv" : mediaType,
                         tmdbId: tmdbId,
+                        preloadedLogoPath: logoPath,
                         maxWidth: 440,
-                        maxHeight: 38,
+                        maxHeight: 42,
                         fallbackFontSize: 36,
                         alignment: .leading
                     )
@@ -269,11 +272,26 @@ private struct PlayerHUDBottomBar: View {
                 // Isolated leaf scrubber bar + playhead-tracked elapsed & fixed remaining timestamps
                 PlayerTimelineScrubberBar(
                     timeline: viewModel.timeline,
+                    seekPreviewThumbnailsEnabled: viewModel.seekPreviewThumbnailsEnabled,
                     isFocused: focusedControl.wrappedValue == .timeline,
                     focusedControl: focusedControl,
-                    onTogglePlayPause: { viewModel.togglePlayPause() },
-                    onSeekBackward: { viewModel.seekBackward(seconds: 15) },
-                    onSeekForward: { viewModel.seekForward(seconds: 15) }
+                    onTogglePlayPause: {
+                        if viewModel.timeline.isScrubbing {
+                            viewModel.commitScrubSeek()
+                        } else {
+                            viewModel.togglePlayPause()
+                        }
+                    },
+                    onSeekBackward: { viewModel.seekBackward(seconds: 10) },
+                    onSeekForward: { viewModel.seekForward(seconds: 10) },
+                    onStepScrub: { direction, elapsed, delta in
+                        viewModel.stepAcceleratingScrub(direction: direction, holdElapsed: elapsed, tickDelta: delta)
+                    },
+                    onApplyPanScrub: { deltaSeconds in
+                        viewModel.applyScrubPan(deltaSeconds: deltaSeconds)
+                    },
+                    onCommitScrub: { viewModel.commitScrubSeek() },
+                    onCancelScrub: { viewModel.cancelScrubbing() }
                 )
             }
             .padding(.horizontal, 80)
@@ -330,9 +348,9 @@ private struct SubtitlePickerPopover: View {
 
     private var estimatedContentHeight: CGFloat {
         let trackRows = viewModel.isFetchingSubtitles ? 1 : viewModel.filteredSubtitleTracks.count
-        let totalRows = 5 + trackRows + viewModel.availableSubtitleTracks.count // Search + Off + 3 actions + tracks
+        let totalRows = 7 + trackRows + viewModel.availableSubtitleTracks.count // Search + Off + Auto Sync + Offset + 3 actions + tracks
         let spacingHeight = CGFloat(max(0, totalRows)) * 4
-        return min(584, CGFloat(totalRows) * 62 + spacingHeight + 14)
+        return min(620, CGFloat(totalRows) * 62 + spacingHeight + 14)
     }
 
     var body: some View {
@@ -423,6 +441,29 @@ private struct SubtitlePickerPopover: View {
                     Divider()
                         .background(Color.white.opacity(0.10))
                         .padding(.vertical, 6)
+
+                    PlayerMenuOptionRow(
+                        icon: "wand.and.stars",
+                        title: viewModel.isSyncingSubtitles ? "Auto Sync (Syncing...)" : "Auto Sync",
+                        value: viewModel.subtitleSyncSettings.autoSyncEnabled ? "On" : "Off"
+                    ) {
+                        viewModel.subtitleSyncSettings.autoSyncEnabled.toggle()
+                        if viewModel.subtitleSyncSettings.autoSyncEnabled {
+                            Task {
+                                await viewModel.performSyncNow()
+                            }
+                        }
+                    }
+
+                    PlayerMenuSubtitleOffsetRow(
+                        manualOffset: viewModel.subtitleSyncSettings.manualOffset,
+                        onAdjust: { delta in
+                            viewModel.adjustManualSubtitleOffset(by: delta)
+                        },
+                        onReset: {
+                            viewModel.resetManualSubtitleOffset()
+                        }
+                    )
 
                     PlayerMenuActionRow(
                         icon: "clock.arrow.circlepath",
@@ -515,7 +556,7 @@ private struct AudioPickerPopover: View {
             return viewModel.availableAudioTracks.first?.id
         }()
 
-        let trackCount = max(1, viewModel.availableAudioTracks.count)
+        let trackCount = max(1, viewModel.availableAudioTracks.count) + 2 // Audio tracks + Divider + Dialogue Boost
         let listHeight = min(584, CGFloat(trackCount) * 62 + CGFloat(max(0, trackCount - 1)) * 4)
 
         VStack(alignment: .trailing) {
@@ -545,6 +586,18 @@ private struct AudioPickerPopover: View {
                                     viewModel.dismissHUDPopover(defaultControl: .audio)
                                 }
                             }
+                        }
+
+                        Divider()
+                            .background(Color.white.opacity(0.10))
+                            .padding(.vertical, 6)
+
+                        PlayerMenuOptionRow(
+                            icon: "waveform.and.magnifyingglass",
+                            title: "Dialogue Boost",
+                            value: viewModel.dialogueBoostEnabled ? "On" : "Off"
+                        ) {
+                            viewModel.toggleDialogueBoost()
                         }
                     }
                 }
@@ -589,7 +642,7 @@ private struct OptionsMenuPopover: View {
         let _ = Self._printChanges()
         #endif
 
-        let optionCount = viewModel.availableStreams.isEmpty ? 4 : 5
+        let optionCount = 5
         let listHeight = min(584, CGFloat(optionCount) * 62 + CGFloat(max(0, optionCount - 1)) * 4)
 
         VStack(alignment: .trailing) {
@@ -630,17 +683,15 @@ private struct OptionsMenuPopover: View {
                         viewModel.showLiveStatsHUD.toggle()
                     }
 
-                    if !viewModel.availableStreams.isEmpty {
-                        PlayerMenuOptionRow(
-                            icon: "rectangle.stack",
-                            title: "Streams...",
-                            value: viewModel.selectedStream?.parsedInfo.resolution.displayName ?? "Switch"
-                        ) {
-                            viewModel.lastOpenedModalControl = .chapters
-                            viewModel.pauseHUDTimer()
-                            viewModel.showOptionsMenu = false
-                            viewModel.showStreamPicker = true
-                        }
+                    PlayerMenuOptionRow(
+                        icon: "rectangle.stack",
+                        title: "Switch Source / Streams",
+                        value: viewModel.selectedStream?.parsedInfo.resolution.displayName ?? "Pick"
+                    ) {
+                        viewModel.lastOpenedModalControl = .chapters
+                        viewModel.pauseHUDTimer()
+                        viewModel.showOptionsMenu = false
+                        viewModel.showStreamPicker = true
                     }
                 }
             }
@@ -939,6 +990,71 @@ private struct PlayerMenuOptionRow: View {
     }
 }
 
+private struct PlayerMenuSubtitleOffsetRow: View {
+    let manualOffset: Double
+    let onAdjust: (Double) -> Void
+    let onReset: () -> Void
+
+    private enum OffsetPillFocus: Hashable {
+        case minusHalf
+        case minusQuarter
+        case valueReset
+        case plusQuarter
+        case plusHalf
+    }
+
+    @FocusState private var focusedPill: OffsetPillFocus?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            offsetButton(title: "-0.5s", target: .minusHalf) { onAdjust(-0.5) }
+            offsetButton(title: "-0.25s", target: .minusQuarter) { onAdjust(-0.25) }
+
+            Button(action: onReset) {
+                Text(SubtitleSyncEngine.formatOffset(manualOffset))
+                    .font(.system(size: 19, weight: .bold).monospacedDigit())
+                    .foregroundStyle(focusedPill == .valueReset ? popoverFocusedInk : Color.white)
+                    .frame(maxWidth: .infinity, minHeight: 46, maxHeight: 46)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(focusedPill == .valueReset ? popoverFocusedFill : Color.white.opacity(0.08))
+                    )
+            }
+            .buttonStyle(PlayerPlainButtonStyle())
+            .focusEffectDisabled()
+            .focused($focusedPill, equals: .valueReset)
+
+            offsetButton(title: "+0.25s", target: .plusQuarter) { onAdjust(0.25) }
+            offsetButton(title: "+0.5s", target: .plusHalf) { onAdjust(0.5) }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 62, maxHeight: 62)
+        .focusSection()
+    }
+
+    private func offsetButton(
+        title: String,
+        target: OffsetPillFocus,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isFocused = focusedPill == target
+        return Button(action: action) {
+            Text(title)
+                .font(.system(size: 18, weight: .semibold).monospacedDigit())
+                .foregroundStyle(isFocused ? popoverFocusedInk : Color.white.opacity(0.92))
+                .padding(.horizontal, 12)
+                .frame(minHeight: 46, maxHeight: 46)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(isFocused ? popoverFocusedFill : Color.white.opacity(0.12))
+                )
+        }
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
+        .focused($focusedPill, equals: target)
+    }
+}
+
 private struct PlayerMenuTrackRow: View {
     let name: String
     let isSelected: Bool
@@ -987,15 +1103,25 @@ private struct PlayerMenuTrackRow: View {
     }
 }
 
-// MARK: - Isolated 4Hz Timeline Scrubber Subview (Observed ONLY by This Leaf View)
+// MARK: - Isolated 4Hz / 60fps-Scrub Timeline Scrubber Subview (Observed ONLY by This Leaf View)
 
 private struct PlayerTimelineScrubberBar: View {
     @Bindable var timeline: TimelineState
+    let seekPreviewThumbnailsEnabled: Bool
     let isFocused: Bool
     var focusedControl: FocusState<HUDFocusTarget?>.Binding
     let onTogglePlayPause: () -> Void
     let onSeekBackward: () -> Void
     let onSeekForward: () -> Void
+    let onStepScrub: (_ direction: Int, _ holdElapsed: TimeInterval, _ tickDelta: TimeInterval) -> Void
+    let onApplyPanScrub: (_ deltaSeconds: Double) -> Void
+    let onCommitScrub: () -> Void
+    let onCancelScrub: () -> Void
+
+    @State private var lastMoveDirection: Int = 0
+    @State private var lastMoveTimestamp: CFAbsoluteTime = 0
+    @State private var moveHoldStartTimestamp: CFAbsoluteTime = 0
+    @State private var idleCommitTask: Task<Void, Never>?
 
     private static let timestampUIFont = UIFont.monospacedDigitSystemFont(ofSize: 24, weight: .semibold)
 
@@ -1010,12 +1136,12 @@ private struct PlayerTimelineScrubberBar: View {
 
         GeometryReader { geometry in
             let width = max(geometry.size.width, 1)
-            let progress = timeline.progress
+            let progress = timeline.displayProgress
             let playheadX = width * progress
             let tickX = max(0, min(width - 4, playheadX - 2))
 
-            let elapsedText = timeline.currentTimeFormatted
-            let remainingText = timeline.remainingTimeFormatted
+            let elapsedText = timeline.displayCurrentTimeFormatted
+            let remainingText = timeline.displayRemainingTimeFormatted
             let elapsedWidth = Self.measureWidth(elapsedText)
             let remainingWidth = Self.measureWidth(remainingText)
 
@@ -1023,59 +1149,377 @@ private struct PlayerTimelineScrubberBar: View {
             let maxElapsedX = max(0, width - remainingWidth - elapsedWidth - 20)
             let clampedElapsedX = min(max(0, idealElapsedX), maxElapsedX)
 
-            VStack(alignment: .leading, spacing: 12) {
-                Button(action: onTogglePlayPause) {
+            let cardWidth: CGFloat = 280
+            let previewClampedX = min(max(0, playheadX - (cardWidth * 0.5)), max(0, width - cardWidth))
+
+            ZStack(alignment: .topLeading) {
+                if timeline.isScrubbing {
+                    SeekPreviewThumbnailCard(
+                        timestampText: elapsedText,
+                        thumbnail: seekPreviewThumbnailsEnabled ? timeline.scrubThumbnailImage : nil
+                    )
+                    .offset(x: previewClampedX, y: -182)
+                    .allowsHitTesting(false)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
+                }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Button(action: onTogglePlayPause) {
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(Color.white.opacity(0.28))
+                                .frame(height: 8)
+
+                            if timeline.bufferedProgress > progress {
+                                Capsule()
+                                    .fill(Color.white.opacity(0.18))
+                                    .frame(width: width * timeline.bufferedProgress, height: 8)
+                            }
+
+                            Capsule()
+                                .fill(Color.white)
+                                .frame(width: max(playheadX, progress > 0 ? 4 : 0), height: 8)
+
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(Color.white)
+                                .frame(width: 4, height: isFocused || timeline.isScrubbing ? 22 : 18)
+                                .offset(x: tickX)
+                        }
+                        .frame(height: 22, alignment: .center)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PlayerPlainButtonStyle())
+                    .focusEffectDisabled()
+                    .focused(focusedControl, equals: .timeline)
+                    .background(
+                        HUDTimelineScrubGestureBridge(
+                            isEnabled: isFocused || timeline.isScrubbing,
+                            totalDuration: timeline.totalDuration,
+                            onStepScrub: onStepScrub,
+                            onApplyPanScrub: onApplyPanScrub,
+                            onCommitScrub: onCommitScrub
+                        )
+                    )
+                    .onMoveCommand { direction in
+                        guard isFocused || timeline.isScrubbing else { return }
+                        switch direction {
+                        case .left:
+                            handleDirectionalScrubMove(direction: -1)
+                        case .right:
+                            handleDirectionalScrubMove(direction: 1)
+                        default:
+                            break
+                        }
+                    }
+                    .onExitCommand {
+                        if timeline.isScrubbing {
+                            idleCommitTask?.cancel()
+                            onCancelScrub()
+                        }
+                    }
+
+                    // 24pt Semibold Monospaced Timestamps: Elapsed Tracks Playhead (Clamped), Remaining Fixed Right
                     ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.white.opacity(0.28))
-                            .frame(height: 8)
-
-                        Capsule()
-                            .fill(Color.white)
-                            .frame(width: max(playheadX, progress > 0 ? 4 : 0), height: 8)
-
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .fill(Color.white)
-                            .frame(width: 4, height: isFocused ? 22 : 18)
-                            .offset(x: tickX)
-                    }
-                    .frame(height: 22, alignment: .center)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PlayerPlainButtonStyle())
-                .focusEffectDisabled()
-                .focused(focusedControl, equals: .timeline)
-                .onMoveCommand { direction in
-                    guard isFocused else { return }
-                    switch direction {
-                    case .left:
-                        onSeekBackward()
-                    case .right:
-                        onSeekForward()
-                    default:
-                        break
-                    }
-                }
-
-                // 24pt Semibold Monospaced Timestamps: Elapsed Tracks Playhead (Clamped), Remaining Fixed Right
-                ZStack(alignment: .leading) {
-                    Text(elapsedText)
-                        .font(.system(size: 24, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .fixedSize()
-                        .offset(x: clampedElapsedX)
-
-                    HStack {
-                        Spacer()
-                        Text(remainingText)
+                        Text(elapsedText)
                             .font(.system(size: 24, weight: .semibold).monospacedDigit())
                             .foregroundStyle(.white)
                             .fixedSize()
+                            .offset(x: clampedElapsedX)
+
+                        HStack {
+                            Spacer()
+                            Text(remainingText)
+                                .font(.system(size: 24, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .fixedSize()
+                        }
                     }
+                    .frame(width: width, alignment: .leading)
                 }
-                .frame(width: width, alignment: .leading)
             }
         }
         .frame(height: 64)
+        .onDisappear {
+            idleCommitTask?.cancel()
+            idleCommitTask = nil
+        }
+    }
+
+    private func handleDirectionalScrubMove(direction: Int) {
+        let now = CFAbsoluteTimeGetCurrent()
+        let isRapidRepeat = (lastMoveDirection == direction) && ((now - lastMoveTimestamp) < 0.38)
+        if !isRapidRepeat && !timeline.isScrubbing {
+            moveHoldStartTimestamp = now
+            lastMoveTimestamp = now
+            lastMoveDirection = direction
+            if direction < 0 {
+                onSeekBackward()
+            } else {
+                onSeekForward()
+            }
+            return
+        }
+
+        if !timeline.isScrubbing || lastMoveDirection != direction {
+            moveHoldStartTimestamp = now
+        }
+        let elapsed = max(0, now - moveHoldStartTimestamp)
+        let tickDelta = max(0.032, min(0.25, now - lastMoveTimestamp))
+        lastMoveTimestamp = now
+        lastMoveDirection = direction
+        onStepScrub(direction, elapsed, tickDelta)
+
+        idleCommitTask?.cancel()
+        idleCommitTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 520_000_000)
+            guard !Task.isCancelled else { return }
+            onCommitScrub()
+        }
+    }
+}
+
+// MARK: - Infuse-Style Compact 280x158 Scrub Preview Card
+
+struct SeekPreviewThumbnailCard: View {
+    let timestampText: String
+    let thumbnail: CGImage?
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let thumbnail {
+                ZStack(alignment: .bottomLeading) {
+                    Image(decorative: thumbnail, scale: 1.0)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 280, height: 158)
+                        .clipped()
+
+                    LinearGradient(
+                        colors: [.clear, Color.black.opacity(0.68)],
+                        startPoint: .center,
+                        endPoint: .bottom
+                    )
+                    .frame(width: 280, height: 64)
+
+                    Text(timestampText)
+                        .font(.system(size: 19, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Color.black.opacity(0.62), in: Capsule())
+                        .padding(10)
+                }
+                .frame(width: 280, height: 158)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color.white.opacity(0.85), lineWidth: 2)
+                )
+            } else {
+                // Silent clean timestamp pill fallback (when thumbnail unavailable, timed out, or disabled)
+                VStack {
+                    Spacer()
+                    Text(timestampText)
+                        .font(.system(size: 22, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                        .background(Color.auraPopoverSurface, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .stroke(Color.white.opacity(0.24), lineWidth: 1.5)
+                        )
+                }
+                .frame(width: 280, height: 158)
+            }
+        }
+        .frame(width: 280, height: 158)
+    }
+}
+
+// MARK: - Non-Focus-Stealing Hold & Pan Gesture Bridge for Timeline Scrubbing
+
+private struct HUDTimelineScrubGestureBridge: UIViewRepresentable {
+    let isEnabled: Bool
+    let totalDuration: Double
+    let onStepScrub: (_ direction: Int, _ holdElapsed: TimeInterval, _ tickDelta: TimeInterval) -> Void
+    let onApplyPanScrub: (_ deltaSeconds: Double) -> Void
+    let onCommitScrub: () -> Void
+
+    func makeUIView(context: Context) -> BridgeView {
+        let view = BridgeView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        view.coordinator = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ uiView: BridgeView, context: Context) {
+        context.coordinator.isEnabled = isEnabled
+        context.coordinator.totalDuration = totalDuration
+        context.coordinator.onStepScrub = onStepScrub
+        context.coordinator.onApplyPanScrub = onApplyPanScrub
+        context.coordinator.onCommitScrub = onCommitScrub
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            isEnabled: isEnabled,
+            totalDuration: totalDuration,
+            onStepScrub: onStepScrub,
+            onApplyPanScrub: onApplyPanScrub,
+            onCommitScrub: onCommitScrub
+        )
+    }
+
+    final class BridgeView: UIView {
+        weak var coordinator: Coordinator?
+        private weak var attachedHost: UIView?
+
+        override var canBecomeFocused: Bool { false }
+
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            if superview == nil {
+                coordinator?.detach(from: attachedHost)
+                attachedHost = nil
+            } else {
+                coordinator?.attach(to: superview, previousHost: attachedHost)
+                attachedHost = superview
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var isEnabled: Bool
+        var totalDuration: Double
+        var onStepScrub: (_ direction: Int, _ holdElapsed: TimeInterval, _ tickDelta: TimeInterval) -> Void
+        var onApplyPanScrub: (_ deltaSeconds: Double) -> Void
+        var onCommitScrub: () -> Void
+
+        private var holdTask: Task<Void, Never>?
+        private var lastPanTranslationX: CGFloat = 0
+        private var attachedRecognizers: [UIGestureRecognizer] = []
+
+        init(
+            isEnabled: Bool,
+            totalDuration: Double,
+            onStepScrub: @escaping (_ direction: Int, _ holdElapsed: TimeInterval, _ tickDelta: TimeInterval) -> Void,
+            onApplyPanScrub: @escaping (_ deltaSeconds: Double) -> Void,
+            onCommitScrub: @escaping () -> Void
+        ) {
+            self.isEnabled = isEnabled
+            self.totalDuration = totalDuration
+            self.onStepScrub = onStepScrub
+            self.onApplyPanScrub = onApplyPanScrub
+            self.onCommitScrub = onCommitScrub
+        }
+
+        func detach(from host: UIView?) {
+            holdTask?.cancel()
+            holdTask = nil
+            if let host {
+                for recognizer in attachedRecognizers {
+                    host.removeGestureRecognizer(recognizer)
+                }
+            }
+            attachedRecognizers.removeAll()
+        }
+
+        func attach(to host: UIView?, previousHost: UIView?) {
+            detach(from: previousHost)
+            guard let host else { return }
+
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+            pan.cancelsTouchesInView = false
+            pan.delegate = self
+            host.addGestureRecognizer(pan)
+
+            let leftHold = UILongPressGestureRecognizer(target: self, action: #selector(handleLeftHold(_:)))
+            leftHold.allowedPressTypes = [NSNumber(value: UIPress.PressType.leftArrow.rawValue)]
+            leftHold.minimumPressDuration = 0.24
+            leftHold.cancelsTouchesInView = false
+            leftHold.delegate = self
+            host.addGestureRecognizer(leftHold)
+
+            let rightHold = UILongPressGestureRecognizer(target: self, action: #selector(handleRightHold(_:)))
+            rightHold.allowedPressTypes = [NSNumber(value: UIPress.PressType.rightArrow.rawValue)]
+            rightHold.minimumPressDuration = 0.24
+            rightHold.cancelsTouchesInView = false
+            rightHold.delegate = self
+            host.addGestureRecognizer(rightHold)
+
+            attachedRecognizers = [pan, leftHold, rightHold]
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            isEnabled
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+
+        @objc private func handleLeftHold(_ recognizer: UILongPressGestureRecognizer) {
+            handleHold(direction: -1, state: recognizer.state)
+        }
+
+        @objc private func handleRightHold(_ recognizer: UILongPressGestureRecognizer) {
+            handleHold(direction: 1, state: recognizer.state)
+        }
+
+        private func handleHold(direction: Int, state: UIGestureRecognizer.State) {
+            switch state {
+            case .began:
+                holdTask?.cancel()
+                let start = CFAbsoluteTimeGetCurrent()
+                holdTask = Task { @MainActor [weak self] in
+                    var lastTick = start
+                    while !Task.isCancelled {
+                        guard let self, self.isEnabled else { return }
+                        let now = CFAbsoluteTimeGetCurrent()
+                        self.onStepScrub(direction, now - start, now - lastTick)
+                        lastTick = now
+                        try? await Task.sleep(nanoseconds: 33_000_000)
+                    }
+                }
+            case .ended, .cancelled, .failed:
+                holdTask?.cancel()
+                holdTask = nil
+                onCommitScrub()
+            default:
+                break
+            }
+        }
+
+        @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
+            guard isEnabled else { return }
+            let translation = recognizer.translation(in: recognizer.view)
+            let velocity = recognizer.velocity(in: recognizer.view)
+            switch recognizer.state {
+            case .began:
+                lastPanTranslationX = translation.x
+            case .changed:
+                let dx = translation.x - lastPanTranslationX
+                lastPanTranslationX = translation.x
+                guard abs(dx) >= 2.0 else { return }
+                let width = max(recognizer.view?.bounds.width ?? 1200, 320)
+                let deltaSeconds = ScrubAccelerator.panSeekDeltaSeconds(
+                    translationDeltaX: dx,
+                    velocityX: velocity.x,
+                    surfaceWidth: width,
+                    totalDuration: totalDuration
+                )
+                onApplyPanScrub(deltaSeconds)
+            case .ended, .cancelled, .failed:
+                onCommitScrub()
+            default:
+                break
+            }
+        }
     }
 }

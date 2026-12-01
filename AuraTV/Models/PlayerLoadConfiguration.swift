@@ -32,6 +32,7 @@ struct AuraPlaybackLoadSpec: Equatable, Sendable {
     let sessionCacheFreeReserveBytes: Int
     let forwardBufferSegments: Int?
     let audioDelaySeconds: Double
+    let dialogueBoostEnabled: Bool
 
     static func resolve(
         seekCacheEnabled: Bool,
@@ -41,7 +42,8 @@ struct AuraPlaybackLoadSpec: Equatable, Sendable {
         hdrEnabled: Bool,
         dolbyVisionEnabled: Bool,
         dolbyVisionP7ToHDR10Fallback: Bool,
-        audioSyncOffsetMs: Int
+        audioSyncOffsetMs: Int,
+        dialogueBoostEnabled: Bool = false
     ) -> AuraPlaybackLoadSpec {
         let byteBudget: Int?
         let hardLimit: Int?
@@ -79,7 +81,8 @@ struct AuraPlaybackLoadSpec: Equatable, Sendable {
             sessionCacheHardLimitBytes: hardLimit,
             sessionCacheFreeReserveBytes: defaultFreeReserveBytes,
             forwardBufferSegments: forwardSegments,
-            audioDelaySeconds: Double(audioSyncOffsetMs) / 1000.0
+            audioDelaySeconds: Double(audioSyncOffsetMs) / 1000.0,
+            dialogueBoostEnabled: dialogueBoostEnabled
         )
     }
 
@@ -101,6 +104,7 @@ struct AuraPlaybackLoadSpec: Equatable, Sendable {
         options.audioBridgeMode = losslessMultichannelAudio ? .lossless : .surroundCompat
         options.confirmAtmos = objectAudioEnabled
         options.objectAudioRendering = objectAudioEnabled ? .render(.l714) : .off
+        options.audioShaping = DialogueBoostConfiguration.aetherShaping(enabled: dialogueBoostEnabled)
         options.retainsSessionCacheAfterStop = retainsSessionCacheAfterStop
         options.sessionCacheByteBudget = sessionCacheByteBudget
         options.sessionCacheHardLimitBytes = sessionCacheHardLimitBytes

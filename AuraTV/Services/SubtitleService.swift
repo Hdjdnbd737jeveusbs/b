@@ -38,9 +38,10 @@ final class SubtitleService: @unchecked Sendable {
         config.timeoutIntervalForResource = 30
         self.session = URLSession(configuration: config)
 
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let fm = FileManager.default
+        let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
         self.cacheDirectory = caches.appendingPathComponent("AuraSubtitles", isDirectory: true)
-        try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
     }
 
     // MARK: - Search All Subtitles
@@ -72,29 +73,33 @@ final class SubtitleService: @unchecked Sendable {
         let addonStremioId = trimmedId
         let addonMediaType = (season != nil && episode != nil) ? "series" : "movie"
 
-        // Fetch configured subtitle providers & installed JSON subtitle addons concurrently.
-        async let addonTask: [SubtitleTrackItem] = addonStremioId.isEmpty
-            ? []
-            : AIOStreamsService.shared.fetchAddonSubtitles(
-                type: addonMediaType,
-                stremioId: addonStremioId,
-                season: season,
-                episode: episode
-            )
-        async let wyzieTask: [SubtitleTrackItem] = {
+        // Fetch configured subtitle providers & installed JSON subtitle addons concurrently using explicit Task handles.
+        let subdlKey = subdlApiKey
+        let openSubKey = openSubtitlesApiKey
+        let addonTask = Task {
+            addonStremioId.isEmpty
+                ? []
+                : await AIOStreamsService.shared.fetchAddonSubtitles(
+                    type: addonMediaType,
+                    stremioId: addonStremioId,
+                    season: season,
+                    episode: episode
+                )
+        }
+        let wyzieTask = Task { () -> [SubtitleTrackItem] in
             guard let cleanImdb else { return [] }
-            return await fetchFromWyzie(imdbId: cleanImdb, season: season, episode: episode)
-        }()
-        async let subdlTask: [SubtitleTrackItem] = {
-            guard let cleanImdb, !subdlApiKey.isEmpty else { return [] }
-            return await fetchFromSubDL(imdbId: cleanImdb, season: season, episode: episode)
-        }()
-        async let openSubTask: [SubtitleTrackItem] = {
-            guard let cleanImdb, !openSubtitlesApiKey.isEmpty else { return [] }
-            return await fetchFromOpenSubtitles(imdbId: cleanImdb, season: season, episode: episode)
-        }()
+            return await self.fetchFromWyzie(imdbId: cleanImdb, season: season, episode: episode)
+        }
+        let subdlTask = Task { () -> [SubtitleTrackItem] in
+            guard let cleanImdb, !subdlKey.isEmpty else { return [] }
+            return await self.fetchFromSubDL(imdbId: cleanImdb, season: season, episode: episode)
+        }
+        let openSubTask = Task { () -> [SubtitleTrackItem] in
+            guard let cleanImdb, !openSubKey.isEmpty else { return [] }
+            return await self.fetchFromOpenSubtitles(imdbId: cleanImdb, season: season, episode: episode)
+        }
 
-        let combined = await addonTask + wyzieTask + subdlTask + openSubTask
+        let combined = await addonTask.value + wyzieTask.value + subdlTask.value + openSubTask.value
 
         // Sort off MainActor: Preferred language first (e.g. Arabic), then English, then others
         let sorted = await Task.detached(priority: .userInitiated) {
@@ -136,26 +141,30 @@ final class SubtitleService: @unchecked Sendable {
         }()
         let addonMediaType = (season != nil && episode != nil) ? "series" : "movie"
 
-        async let addonTask: [SubtitleTrackItem] = AIOStreamsService.shared.fetchAddonSubtitles(
-            type: addonMediaType,
-            stremioId: trimmedId,
-            season: season,
-            episode: episode
-        )
-        async let subdlTask: [SubtitleTrackItem] = {
-            guard let cleanImdb, !subdlApiKey.isEmpty else { return [] }
-            return await fetchFromSubDL(imdbId: cleanImdb, season: season, episode: episode)
-        }()
-        async let openSubTask: [SubtitleTrackItem] = {
-            guard let cleanImdb, !openSubtitlesApiKey.isEmpty else { return [] }
-            return await fetchFromOpenSubtitles(imdbId: cleanImdb, season: season, episode: episode)
-        }()
-        async let wyzieTask: [SubtitleTrackItem] = {
+        let subdlKey = subdlApiKey
+        let openSubKey = openSubtitlesApiKey
+        let addonTask = Task {
+            await AIOStreamsService.shared.fetchAddonSubtitles(
+                type: addonMediaType,
+                stremioId: trimmedId,
+                season: season,
+                episode: episode
+            )
+        }
+        let subdlTask = Task { () -> [SubtitleTrackItem] in
+            guard let cleanImdb, !subdlKey.isEmpty else { return [] }
+            return await self.fetchFromSubDL(imdbId: cleanImdb, season: season, episode: episode)
+        }
+        let openSubTask = Task { () -> [SubtitleTrackItem] in
+            guard let cleanImdb, !openSubKey.isEmpty else { return [] }
+            return await self.fetchFromOpenSubtitles(imdbId: cleanImdb, season: season, episode: episode)
+        }
+        let wyzieTask = Task { () -> [SubtitleTrackItem] in
             guard let cleanImdb else { return [] }
-            return await fetchFromWyzie(imdbId: cleanImdb, season: season, episode: episode)
-        }()
+            return await self.fetchFromWyzie(imdbId: cleanImdb, season: season, episode: episode)
+        }
 
-        let combined = await addonTask + subdlTask + openSubTask + wyzieTask
+        let combined = await addonTask.value + subdlTask.value + openSubTask.value + wyzieTask.value
         return await Task.detached(priority: .userInitiated) {
             combined
                 .filter {
@@ -381,8 +390,9 @@ final class SubtitleService: @unchecked Sendable {
             var downloadData: Data
 
             // OpenSubtitles 2-step download flow
-            if track.source == .openSubtitles, let fileId = track.openSubtitlesFileId, !openSubtitlesApiKey.isEmpty {
-                var postReq = URLRequest(url: URL(string: "https://api.opensubtitles.com/api/v1/download")!)
+            if track.source == .openSubtitles, let fileId = track.openSubtitlesFileId, !openSubtitlesApiKey.isEmpty,
+               let downloadEndpoint = URL(string: "https://api.opensubtitles.com/api/v1/download") {
+                var postReq = URLRequest(url: downloadEndpoint)
                 postReq.httpMethod = "POST"
                 postReq.addValue(openSubtitlesApiKey, forHTTPHeaderField: "Api-Key")
                 postReq.addValue("AuraTV v1.0", forHTTPHeaderField: "User-Agent")

@@ -134,9 +134,23 @@ struct ContentView: View {
                                 set: { navMemory.pendingContextNavigation = $0 }
                             )) { target in
                                 if target.mediaType == "series" {
-                                    SeriesDetailView(tmdbId: target.tmdbId, autoPlayOnAppear: target.autoPlay)
+                                    SeriesDetailView(
+                                        tmdbId: target.tmdbId,
+                                        autoPlayOnAppear: target.autoPlay && !target.forcePicker,
+                                        forceStreamPickerOnAppear: target.forcePicker,
+                                        initialTitle: target.title,
+                                        initialPosterPath: target.posterPath,
+                                        initialBackdropPath: target.backdropPath
+                                    )
                                 } else {
-                                    MovieDetailView(tmdbId: target.tmdbId, autoPlayOnAppear: target.autoPlay)
+                                    MovieDetailView(
+                                        tmdbId: target.tmdbId,
+                                        autoPlayOnAppear: target.autoPlay && !target.forcePicker,
+                                        forceStreamPickerOnAppear: target.forcePicker,
+                                        initialTitle: target.title,
+                                        initialPosterPath: target.posterPath,
+                                        initialBackdropPath: target.backdropPath
+                                    )
                                 }
                             }
                     }
@@ -183,6 +197,7 @@ struct ContentView: View {
         }
         .onChange(of: selectedTab) { _, newTab in
             AuraNavigationMemory.shared.activeTabKey = newTab.rawValue
+            AuraNavigationMemory.shared.setTopNavHidden(false)
             if newTab != .home {
                 AppThemeCoordinator.shared.clearHomePreview()
             }
@@ -290,6 +305,7 @@ private struct FloatingSidebarOverlay: View {
 
     @FocusState private var isCollapsedPillFocused: Bool
     @FocusState private var focusedSidebarTab: ContentView.AppTab?
+    @State private var navMemory = AuraNavigationMemory.shared
 
     private static let sidebarFill = Color(red: 0.04, green: 0.04, blue: 0.043).opacity(0.90)
     private static let focusedRowFill = Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255) // #ECECEE
@@ -367,6 +383,8 @@ private struct FloatingSidebarOverlay: View {
                     }
                 }
             } else if selectedTab != .settings {
+                let isHiddenByScroll = navMemory.isTopNavHidden && !isCollapsedPillFocused
+
                 Button {
                     if !AuraNavigationMemory.shared.dismissTopDetail() {
                         onOpenSidebar()
@@ -403,6 +421,10 @@ private struct FloatingSidebarOverlay: View {
                 .auraLeftEdgeSidebarTrigger()
                 .padding(.top, 40)
                 .padding(.leading, 48)
+                .opacity(isHiddenByScroll ? 0.0 : 1.0)
+                .offset(y: isHiddenByScroll ? -28 : 0)
+                .allowsHitTesting(!isHiddenByScroll)
+                .animation(.easeInOut(duration: 0.24), value: isHiddenByScroll)
             }
         }
     }

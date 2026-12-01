@@ -65,7 +65,7 @@ struct TMDBMovieDetail: Codable, Identifiable, Sendable {
 
 // MARK: - Series
 
-struct TMDBSeries: Codable, Identifiable, Hashable {
+struct TMDBSeries: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let overview: String?
@@ -78,7 +78,7 @@ struct TMDBSeries: Codable, Identifiable, Hashable {
     let originCountry: [String]?
 }
 
-struct TMDBSeriesDetail: Codable, Identifiable {
+struct TMDBSeriesDetail: Codable, Identifiable, Sendable {
     let id: Int
     let name: String
     let overview: String?
@@ -112,8 +112,17 @@ struct TMDBCastMember: Codable, Identifiable, Hashable, Sendable {
     let order: Int?
 }
 
+struct TMDBCrewMember: Codable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let name: String
+    let job: String?
+    let department: String?
+    let profilePath: String?
+}
+
 struct TMDBCredits: Codable, Hashable, Sendable {
     let cast: [TMDBCastMember]?
+    let crew: [TMDBCrewMember]?
 }
 
 struct TMDBImageAsset: Codable, Hashable {
@@ -131,7 +140,7 @@ struct TMDBImagesResponse: Codable, Hashable {
     let posters: [TMDBImageAsset]?
 }
 
-struct TMDBSeason: Codable, Identifiable, Hashable {
+struct TMDBSeason: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let seasonNumber: Int
@@ -141,7 +150,7 @@ struct TMDBSeason: Codable, Identifiable, Hashable {
     let airDate: String?
 }
 
-struct TMDBEpisode: Codable, Identifiable, Hashable {
+struct TMDBEpisode: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let name: String
     let overview: String?
@@ -186,30 +195,30 @@ struct TMDBReleaseDate: Codable, Sendable {
     let type: Int?
 }
 
-struct TMDBContentRatingsResponse: Codable {
+struct TMDBContentRatingsResponse: Codable, Sendable {
     let results: [TMDBContentRating]?
 }
 
-struct TMDBContentRating: Codable {
+struct TMDBContentRating: Codable, Sendable {
     let iso31661: String?
     let rating: String?
 }
 
 // MARK: - Multi-Search
 
-struct TMDBSearchResponse: Codable {
+struct TMDBSearchResponse: Codable, Sendable {
     let page: Int
     let results: [TMDBSearchResult]
     let totalPages: Int
     let totalResults: Int
 }
 
-struct TMDBFindResponse: Codable {
+struct TMDBFindResponse: Codable, Sendable {
     let movieResults: [TMDBMovie]?
     let tvResults: [TMDBSeries]?
 }
 
-struct TMDBSearchResult: Codable, Identifiable, Hashable {
+struct TMDBSearchResult: Codable, Identifiable, Hashable, Sendable {
     let id: Int
     let mediaType: String?
     let title: String?

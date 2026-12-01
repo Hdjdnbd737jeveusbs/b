@@ -45,16 +45,24 @@ final class SearchViewModel {
 
         do {
             let svc = self.service
-            async let tmdbTask: [TMDBSearchResult] = Task.detached(priority: .userInitiated) {
+            let tmdbTask = Task.detached(priority: .userInitiated) {
                 let response = try await svc.searchMulti(query: trimmed, page: 1)
                 return response.results.filter { result in
                     result.mediaType == "movie" || result.mediaType == "tv"
                 }
-            }.value
-            async let addonTask: [StremioMetaPreview] = AIOStreamsService.shared.searchEnabledCatalogs(query: trimmed)
+            }
+            let addonTask = Task.detached(priority: .userInitiated) {
+                await AIOStreamsService.shared.searchEnabledCatalogs(query: trimmed)
+            }
 
-            let filtered = try await tmdbTask
-            let addonMatches = await addonTask
+            let filtered: [TMDBSearchResult]
+            do {
+                filtered = try await tmdbTask.value
+            } catch {
+                addonTask.cancel()
+                throw error
+            }
+            let addonMatches = await addonTask.value
             guard query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
             searchResults = filtered
             addonSearchResults = addonMatches

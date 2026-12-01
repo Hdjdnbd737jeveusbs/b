@@ -62,6 +62,9 @@ final class SettingsViewModel {
     var resumePlaybackBehavior: String = "Ask"
     var nextEpisodeBehavior: String = "On · 10 s"
     var playAtOnce: Bool = false
+    var autoPlayBestStream: Bool = true
+    var dialogueBoostEnabled: Bool = false
+    var seekPreviewThumbnailsEnabled: Bool = true
     var playerEngineName: String = "AetherEngine"
     var audioOutputMode: String = "Dolby Digital Plus 5.1"
     var dolbyVisionEnabled: Bool = true
@@ -248,6 +251,9 @@ final class SettingsViewModel {
                 resumePlaybackBehavior = settings.resumePlaybackBehavior
                 nextEpisodeBehavior = settings.nextEpisodeBehavior
                 playAtOnce = settings.playAtOnce
+                autoPlayBestStream = settings.autoPlayBestStream
+                dialogueBoostEnabled = settings.dialogueBoostEnabled
+                seekPreviewThumbnailsEnabled = settings.seekPreviewThumbnailsEnabled
                 playerEngineName = Self.playerEngineOptions.contains(settings.playerEngineName) ? settings.playerEngineName : "AetherEngine"
                 audioOutputMode = settings.audioOutputMode
                 dolbyVisionEnabled = settings.dolbyVisionEnabled
@@ -356,6 +362,9 @@ final class SettingsViewModel {
             settings.resumePlaybackBehavior = resumePlaybackBehavior
             settings.nextEpisodeBehavior = nextEpisodeBehavior
             settings.playAtOnce = playAtOnce
+            settings.autoPlayBestStream = autoPlayBestStream
+            settings.dialogueBoostEnabled = dialogueBoostEnabled
+            settings.seekPreviewThumbnailsEnabled = seekPreviewThumbnailsEnabled
             settings.playerEngineName = playerEngineName
             settings.audioOutputMode = audioOutputMode
             settings.dolbyVisionEnabled = dolbyVisionEnabled

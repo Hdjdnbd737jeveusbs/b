@@ -27,8 +27,11 @@ struct SpotlightCarouselView: View {
     var customBackdrops: [Int: String] = [:]
     var showLogos: Bool = true
     var autoPlayTrailersOnFocus: Bool = false
+    var onPlayItem: ((TMDBMovie, Bool) -> Void)? = nil
+    var onPlayPreview: ((HomeFocusedTrailerPreview, Bool) -> Void)? = nil
 
     @State private var currentIndex: Int = 0
+    @State private var kenBurnsExpanded: Bool = false
     @State private var previewStore = HeroTrailerPreviewStore.shared
     @State private var navMemory = AuraNavigationMemory.shared
     @FocusState private var isHeroFocused: Bool
@@ -58,10 +61,40 @@ struct SpotlightCarouselView: View {
                     currentIndex = nextIdx
                 }
                 prefetchUpcomingSlides(from: nextIdx)
+                updateHeroAmbientTheme(for: items[nextIdx])
             }
             .onAppear {
                 prefetchUpcomingSlides(from: currentIndex)
+                if !items.isEmpty {
+                    updateHeroAmbientTheme(for: currentItem)
+                }
+                triggerKenBurnsCycle()
             }
+            .onChange(of: currentIndex) { _, _ in
+                triggerKenBurnsCycle()
+            }
+        }
+    }
+
+    private func triggerKenBurnsCycle() {
+        kenBurnsExpanded = false
+        withAnimation(.easeInOut(duration: 9.0).repeatForever(autoreverses: true)) {
+            kenBurnsExpanded = true
+        }
+    }
+
+    private func updateHeroAmbientTheme(for item: TMDBMovie) {
+        AppThemeCoordinator.shared.updateFocusedArtwork(
+            posterPath: item.posterPath,
+            backdropPath: customBackdrops[item.id] ?? item.backdropPath
+        )
+    }
+
+    private func handlePlayAction(forcePicker: Bool) {
+        if let preview = trailerPreview, let onPlayPreview {
+            onPlayPreview(preview, forcePicker)
+        } else if !items.isEmpty {
+            onPlayItem?(currentItem, forcePicker)
         }
     }
 
@@ -117,23 +150,24 @@ struct SpotlightCarouselView: View {
                         )
                     )
 
-                // Hero Metadata Block (leading: 80pt, maxWidth: 860pt) + Right-aligned horizontal thin bars
+                // Hero Metadata Block (leading: 80pt) + Right-aligned horizontal thin bars
                 HStack(alignment: .bottom, spacing: 40) {
                     VStack(alignment: .leading, spacing: 14) {
-                        activeEyebrowView
+                        if let preview = trailerPreview {
+                            HStack(spacing: 8) {
+                                Image(systemName: preview.trailerStreamURL != nil ? "speaker.slash.fill" : "play.tv.fill")
+                                    .font(.system(size: 12, weight: .bold))
+                                Text(preview.trailerName.map { "TRAILER PREVIEW · \($0.uppercased())" } ?? "TRAILER PREVIEW")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .tracking(2.4)
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(Color.auraAccent)
+                        }
 
-                        activeTitleView(maxWidth: 680, maxHeight: 140, fallbackSize: 56)
+                        activeTitleView(maxWidth: 680, maxHeight: 150, fallbackSize: 58)
 
                         activeMetadataRow
-
-                        if let overview = activeOverview, !overview.isEmpty {
-                            Text(overview)
-                                .font(.system(size: 24, weight: .regular))
-                                .foregroundStyle(Color.white.opacity(0.80))
-                                .lineLimit(3)
-                                .lineSpacing(5)
-                                .frame(maxWidth: 860, alignment: .leading)
-                        }
                     }
 
                     Spacer()
@@ -155,10 +189,21 @@ struct SpotlightCarouselView: View {
         .focusEffectDisabled()
         .focused($isHeroFocused)
         .auraLeftEdgeSidebarTrigger()
+        .onPlayPauseCommand {
+            handlePlayAction(forcePicker: false)
+        }
+        .background {
+            TvOSPlayLongPressBridge(isEnabled: isHeroFocused && (onPlayItem != nil || onPlayPreview != nil)) {
+                handlePlayAction(forcePicker: true)
+            }
+        }
         .onChange(of: isHeroFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: "home_hero", scrollId: "home_top_anchor")
                 AuraNavigationMemory.shared.setHomeScrolledPastHero(false)
+                if !items.isEmpty {
+                    updateHeroAmbientTheme(for: currentItem)
+                }
             }
         }
         .onChange(of: navMemory.restoreTick(for: "Home")) { _, _ in
@@ -215,19 +260,21 @@ struct SpotlightCarouselView: View {
                             )
 
                             VStack(alignment: .leading, spacing: 12) {
-                                activeEyebrowView
+                                if let preview = trailerPreview {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: preview.trailerStreamURL != nil ? "speaker.slash.fill" : "play.tv.fill")
+                                            .font(.system(size: 12, weight: .bold))
+                                        Text(preview.trailerName.map { "TRAILER PREVIEW · \($0.uppercased())" } ?? "TRAILER PREVIEW")
+                                            .font(.system(size: 13, weight: .bold))
+                                            .tracking(2.4)
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundStyle(Color.auraAccent)
+                                }
 
-                                activeTitleView(maxWidth: 520, maxHeight: 120, fallbackSize: 52)
+                                activeTitleView(maxWidth: 520, maxHeight: 130, fallbackSize: 54)
 
                                 activeMetadataRow
-
-                                if let overview = activeOverview, !overview.isEmpty {
-                                    Text(overview)
-                                        .font(.system(size: 17))
-                                        .foregroundStyle(.white.opacity(0.75))
-                                        .lineLimit(2)
-                                        .frame(maxWidth: 620, alignment: .leading)
-                                }
                             }
                             .padding(.horizontal, 52)
                             .padding(.bottom, 38)
@@ -248,10 +295,21 @@ struct SpotlightCarouselView: View {
                     .focusEffectDisabled()
                     .focused($isHeroFocused)
                     .auraLeftEdgeSidebarTrigger()
+                    .onPlayPauseCommand {
+                        handlePlayAction(forcePicker: false)
+                    }
+                    .background {
+                        TvOSPlayLongPressBridge(isEnabled: isHeroFocused && (onPlayItem != nil || onPlayPreview != nil)) {
+                            handlePlayAction(forcePicker: true)
+                        }
+                    }
                     .onChange(of: isHeroFocused) { _, focused in
                         if focused {
                             AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: "home_hero", scrollId: "home_top_anchor")
                             AuraNavigationMemory.shared.setHomeScrolledPastHero(false)
+                            if !items.isEmpty {
+                                updateHeroAmbientTheme(for: currentItem)
+                            }
                         }
                     }
                     .onChange(of: navMemory.restoreTick(for: "Home")) { _, _ in
@@ -288,11 +346,6 @@ struct SpotlightCarouselView: View {
                             )
 
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("RECENTLY ADDED")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .tracking(2.5)
-                                    .foregroundStyle(.white.opacity(0.65))
-
                                 heroTitleView(for: nextItem, maxWidth: 360, maxHeight: 80, fallbackSize: 36)
                             }
                             .padding(.leading, 36)
@@ -357,30 +410,6 @@ struct SpotlightCarouselView: View {
         }
     }
 
-    private var activeOverview: String? {
-        trailerPreview?.overview ?? (items.isEmpty ? nil : currentItem.overview)
-    }
-
-    @ViewBuilder
-    private var activeEyebrowView: some View {
-        if let preview = trailerPreview {
-            HStack(spacing: 8) {
-                Image(systemName: preview.trailerStreamURL != nil ? "speaker.slash.fill" : "play.tv.fill")
-                    .font(.system(size: 12, weight: .bold))
-                Text(preview.trailerName.map { "TRAILER PREVIEW · \($0.uppercased())" } ?? "TRAILER PREVIEW")
-                    .font(.system(size: 13, weight: .bold))
-                    .tracking(2.4)
-                    .lineLimit(1)
-            }
-            .foregroundStyle(Color.auraAccent)
-        } else {
-            Text("RECENTLY ADDED")
-                .font(.system(size: 18, weight: .semibold))
-                .tracking(3.5)
-                .foregroundStyle(Color.white.opacity(0.90))
-        }
-    }
-
     @ViewBuilder
     private func activeTitleView(maxWidth: CGFloat, maxHeight: CGFloat, fallbackSize: CGFloat) -> some View {
         if let preview = trailerPreview {
@@ -402,31 +431,27 @@ struct SpotlightCarouselView: View {
     @ViewBuilder
     private var activeMetadataRow: some View {
         if let preview = trailerPreview {
-            HStack(spacing: 10) {
-                BadgeView(text: preview.mediaType == "series" ? "SERIES" : "MOVIE", style: .outlined, fontSize: 12)
-
+            HStack(spacing: 14) {
                 if let year = preview.releaseYear, !year.isEmpty {
-                    Text("•")
-                        .foregroundStyle(.white.opacity(0.5))
                     Text(year)
                 }
 
                 let displayVote = (preview.mediaType == "movie" ? ratings[preview.tmdbId] : nil) ?? preview.voteAverage
                 if let vote = displayVote, vote > 0 {
-                    Text("•")
-                        .foregroundStyle(.white.opacity(0.5))
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: "star.fill")
                             .foregroundStyle(Color(red: 174 / 255, green: 174 / 255, blue: 178 / 255))
-                            .font(.system(size: 14))
+                            .font(.system(size: 15))
                         Text(String(format: "%.1f", vote))
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
                     }
                 }
+
+                UnifiedGlassTechBadgesRow(badges: ["4K", "HDR10+", "Atmos"], fontSize: 13)
             }
             .font(.system(size: 20, weight: .medium))
-            .foregroundStyle(.white.opacity(0.88))
+            .foregroundStyle(.white.opacity(0.90))
         } else {
             metadataRow(for: currentItem)
         }
@@ -465,31 +490,15 @@ struct SpotlightCarouselView: View {
 
     @ViewBuilder
     private func metadataRow(for item: TMDBMovie) -> some View {
-        let cert = certifications[item.id] ?? (item.adult == true ? "R" : "PG-13")
+        let cert = certifications[item.id]
         let year = item.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
-        let runtime = runtimes[item.id].flatMap { $0 > 0 ? formatRuntime($0) : nil }
-        let genres = item.genreIds.flatMap {
-            let names = TMDBGenres.movieGenreNames(for: $0).prefix(2).joined(separator: ", ")
-            return names.isEmpty ? nil : names
-        }
-        let metaText = [year, runtime, genres].compactMap { $0 }.joined(separator: " · ")
 
-        HStack(spacing: 12) {
-            Text(cert)
-                .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-            if !metaText.isEmpty {
-                Text(metaText)
+        HStack(spacing: 14) {
+            if let year, !year.isEmpty {
+                Text(year)
             }
 
             if let vote = (ratings[item.id] ?? item.voteAverage), vote > 0 {
-                if !metaText.isEmpty {
-                    Text("·")
-                }
                 HStack(spacing: 5) {
                     Image(systemName: "star.fill")
                         .font(.system(size: 16))
@@ -498,9 +507,14 @@ struct SpotlightCarouselView: View {
                         .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
                 }
             }
+
+            UnifiedGlassTechBadgesRow(
+                badges: cert.map { [$0, "4K", "HDR10+"] } ?? ["4K", "HDR10+", "Atmos"],
+                fontSize: 13
+            )
         }
         .font(.system(size: 22, weight: .medium))
-        .foregroundStyle(Color.white.opacity(0.88))
+        .foregroundStyle(Color.white.opacity(0.90))
     }
 
     @ViewBuilder
@@ -510,6 +524,7 @@ struct SpotlightCarouselView: View {
 
     @ViewBuilder
     private func backdropPathImage(path: String?, width: CGFloat?, height: CGFloat) -> some View {
+        let shouldKenBurns = trailerPreview?.trailerStreamURL == nil
         if let path,
            let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
             AuraCachedImage(
@@ -521,6 +536,7 @@ struct SpotlightCarouselView: View {
                 image
                     .resizable()
                     .scaledToFill()
+                    .scaleEffect(shouldKenBurns ? (kenBurnsExpanded ? 1.065 : 1.0) : 1.0, anchor: .center)
                     .frame(maxWidth: width ?? .infinity, minHeight: height, maxHeight: height)
                     .clipped()
             } placeholder: {
@@ -533,14 +549,8 @@ struct SpotlightCarouselView: View {
 
     @ViewBuilder
     private func backdropPlaceholder(width: CGFloat?, height: CGFloat) -> some View {
-        Rectangle()
-            .fill(Color.auraSurface)
+        AuraShimmerPlaceholderView(cornerRadius: 0, iconName: "film")
             .frame(maxWidth: width ?? .infinity, minHeight: height, maxHeight: height)
-            .overlay {
-                Image(systemName: "film")
-                    .font(.system(size: 56))
-                    .foregroundStyle(.white.opacity(0.18))
-            }
     }
 
     private func paginationDots(

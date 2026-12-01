@@ -6,6 +6,7 @@ import SwiftData
 struct MovieDetailView: View {
     let tmdbId: Int
     var autoPlayOnAppear: Bool = false
+    var forceStreamPickerOnAppear: Bool = false
     var initialTitle: String? = nil
     var initialOverview: String? = nil
     var initialPosterPath: String? = nil
@@ -22,6 +23,8 @@ struct MovieDetailView: View {
     @State private var detailToken = UUID()
     @State private var didTriggerAutoPlay = false
     @State private var prefetchTask: Task<Void, Never>?
+    @State private var headerBlurProgress: CGFloat = 0
+    @State private var detailEntered = false
 
     // Streaming & Subtitles state
     @State private var showStreamPicker = false
@@ -64,6 +67,14 @@ struct MovieDetailView: View {
         settingsList.first?.playAtOnce ?? false
     }
 
+    private var autoPlayBestStreamEnabled: Bool {
+        settingsList.first?.autoPlayBestStream ?? true
+    }
+
+    private var backgroundStyle: String {
+        settingsList.first?.backgroundStyle ?? "Soft Glow"
+    }
+
     private var effectiveResumeTime: Double {
         let settings = settingsList.first
         return ExternalPlayerService.adjustedResumeTime(
@@ -87,14 +98,32 @@ struct MovieDetailView: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .topLeading) {
-                Color.black.ignoresSafeArea()
+                AuraDynamicBackgroundView(
+                    styleSetting: backgroundStyle,
+                    fallbackBackdropURL: TMDBService.shared.imageURL(path: effectiveBackdropPath, size: "w780")
+                )
 
-                // Full-bleed dark cinema backdrop fading seamlessly into #000000 black
+                // Full-bleed dark cinema backdrop fading seamlessly into dynamic theme
                 backdropLayer(geometry: geometry)
 
                 // Scrollable foreground content
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 0) {
+                        Color.clear
+                            .frame(height: 1)
+                            .background(
+                                GeometryReader { scrollGeo in
+                                    let minY = scrollGeo.frame(in: .named("detailScroll")).minY
+                                    Color.clear
+                                        .onChange(of: minY) { _, newY in
+                                            let progress = min(max((-newY - 260) / 140, 0), 1)
+                                            if abs(progress - headerBlurProgress) > 0.02 {
+                                                headerBlurProgress = progress
+                                            }
+                                        }
+                                }
+                            )
+
                         // Left hero metadata column (aligned at leading: 80pt)
                         VStack(alignment: .leading, spacing: 18) {
                             Spacer().frame(height: 120)
@@ -123,15 +152,32 @@ struct MovieDetailView: View {
                             .padding(.top, 26)
                             .focusSection()
 
+                        similarMoviesSection
+                            .padding(.top, 26)
+                            .focusSection()
+
                         Spacer().frame(height: 60)
                     }
                 }
+                .coordinateSpace(name: "detailScroll")
+
+                if headerBlurProgress > 0.02 {
+                    detailStickyHeaderBar
+                        .opacity(headerBlurProgress)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
             }
+            .scaleEffect(detailEntered ? 1.0 : 0.97)
+            .opacity(detailEntered ? 1.0 : 0.0)
         }
         .ignoresSafeArea()
         .defaultFocus($focusedButton, .play)
         .onAppear {
             AuraNavigationMemory.shared.pushDetail(id: detailToken) { dismiss() }
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                detailEntered = true
+            }
             if focusedButton == nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                     if focusedButton == nil {
@@ -193,9 +239,12 @@ struct MovieDetailView: View {
             if focusedButton == nil {
                 focusedButton = .play
             }
-            if autoPlayOnAppear && !didTriggerAutoPlay {
+            if forceStreamPickerOnAppear && !didTriggerAutoPlay {
                 didTriggerAutoPlay = true
-                playMovie()
+                playMovie(forcePicker: true)
+            } else if autoPlayOnAppear && !didTriggerAutoPlay {
+                didTriggerAutoPlay = true
+                playMovie(forcePicker: false)
             }
         }
         .onChange(of: showPlayer) { _, isPresented in
@@ -235,10 +284,10 @@ struct MovieDetailView: View {
         }) {
             StreamPickerSheet(
                 title: viewModel.movieDetail?.title ?? "Movie",
-                streams: availableStreams,
+                streams: StreamAutoSelector.rankedCandidates(from: availableStreams, includeIncompatibleDVFallback: true),
                 selectedStream: selectedStream,
                 preferredQuality: preferredQuality,
-                isLoadingMore: isLoadingMoreStreams,
+                isLoadingMore: isLoadingMoreStreams || isLoadingStreams,
                 onSelect: { stream in
                     activeStreamFetchTask?.cancel()
                     isLoadingMoreStreams = false
@@ -469,28 +518,55 @@ struct MovieDetailView: View {
     // MARK: - Solid 4K + Dolby Vision + Outlined Technical Badges + Score
 
     @ViewBuilder
+    private var detailStickyHeaderBar: some View {
+        HStack(spacing: 18) {
+            TitleLogoView(
+                title: viewModel.movieDetail?.title ?? initialTitle ?? "",
+                mediaType: "movie",
+                tmdbId: tmdbId,
+                preloadedLogoPath: effectiveLogoPath,
+                maxWidth: 260,
+                maxHeight: 54,
+                fallbackFontSize: 28,
+                alignment: .leading
+            )
+
+            Spacer()
+
+            HStack(spacing: 12) {
+                if let year = viewModel.movieDetail?.releaseDate.flatMap({ $0.count >= 4 ? String($0.prefix(4)) : nil }) ?? initialYear, !year.isEmpty {
+                    Text(year)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.84))
+                }
+                if let rating = preferredMovieRating, rating > 0 {
+                    HStack(spacing: 5) {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Color(red: 174 / 255, green: 174 / 255, blue: 178 / 255))
+                        Text(String(format: "%.1f", rating))
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 80)
+        .frame(maxWidth: .infinity)
+        .frame(height: 102)
+        .background(.ultraThinMaterial)
+        .background(Color.black.opacity(0.45))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.white.opacity(0.10))
+                .frame(height: 1)
+        }
+    }
+
+    @ViewBuilder
     private var technicalBadgesRow: some View {
         HStack(spacing: 12) {
-            Text("4K")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255), in: RoundedRectangle(cornerRadius: 5))
-
-            DolbyVisionBadgeView()
-
-            ForEach(["5.1", "CC", "SDH", "AR"], id: \.self) { label in
-                Text(label)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color(red: 229 / 255, green: 229 / 255, blue: 234 / 255))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5)
-                            .stroke(Color(red: 174 / 255, green: 174 / 255, blue: 178 / 255), lineWidth: 1)
-                    )
-            }
+            UnifiedGlassTechBadgesRow(badges: ["4K", "HDR10+", "Atmos", "5.1"], fontSize: 15)
 
             if let rating = preferredMovieRating, rating > 0 {
                 HStack(spacing: 5) {
@@ -554,7 +630,11 @@ struct MovieDetailView: View {
 
             DetailPlayPillButton(
                 title: playLabel,
-                progress: hasProgress ? viewModel.watchProgress?.progress : nil
+                progress: hasProgress ? viewModel.watchProgress?.progress : nil,
+                onLongPress: {
+                    lastActionButton = .play
+                    playMovie(forcePicker: true)
+                }
             ) {
                 lastActionButton = .play
                 playMovie()
@@ -673,6 +753,48 @@ struct MovieDetailView: View {
         }
     }
 
+    // MARK: - Similar Movies Row
+
+    @ViewBuilder
+    private var similarMoviesSection: some View {
+        let collectionIds = Set(viewModel.collectionParts.map(\.id))
+        let similar = viewModel.similarMovies.filter { $0.id != tmdbId && !collectionIds.contains($0.id) }
+        if !similar.isEmpty {
+            let urls: [URL] = similar.compactMap {
+                TMDBService.shared.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+            }
+            VStack(alignment: .leading, spacing: 18) {
+                Text("More Like This")
+                    .font(.system(size: 32, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 80)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 32) {
+                        ForEach(Array(similar.enumerated()), id: \.element.id) { idx, item in
+                            CollectionMovieCardView(
+                                movie: item,
+                                isCurrentTitle: false
+                            )
+                            .equatable()
+                            .onAppear {
+                                AuraImageCache.shared.prefetchWindow(
+                                    urls: urls,
+                                    currentIndex: idx,
+                                    lookahead: 4,
+                                    targetSize: CGSize(width: 415, height: 233)
+                                )
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 80)
+                    .padding(.vertical, 14)
+                }
+                .scrollClipDisabled()
+            }
+        }
+    }
+
     // MARK: - Helpers & Playback
 
     private func formatRuntime(_ minutes: Int) -> String {
@@ -688,14 +810,54 @@ struct MovieDetailView: View {
     }
 
     private func playMovie(forcePicker: Bool = false) {
+        let externalName = settingsList.first?.externalPlayer ?? "Built-in AetherEngine"
+        let detail = viewModel.movieDetail
+        let movieTitle = detail?.title ?? initialTitle ?? "Movie"
+
+        if !forcePicker && (autoPlayBestStreamEnabled || playAtOnceEnabled) && externalName == "Built-in AetherEngine" {
+            activeStreamFetchTask?.cancel()
+            isLoadingStreams = false
+            isLoadingMoreStreams = false
+            streamError = nil
+
+            let playerVM = PlayerViewModel()
+            playerVM.loadSubtitleSettingsFromPreferences(context: modelContext)
+            playerVM.configureForBackgroundResolution(
+                title: movieTitle,
+                overview: detail?.overview ?? initialOverview ?? "",
+                backdropPath: effectiveBackdropPath,
+                posterPath: effectivePosterPath,
+                logoPath: effectiveLogoPath,
+                tmdbId: tmdbId,
+                mediaType: "movie",
+                resumeFrom: effectiveResumeTime,
+                imdbId: movieImdbId ?? viewModel.resolvedImdbId ?? "",
+                prefetchedStreams: availableStreams,
+                onSelectRecommendedMovie: { selectedMovie in
+                    showPlayer = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                        recommendedMovieTarget = selectedMovie
+                    }
+                }
+            )
+            playerViewModel = playerVM
+            showPlayer = true
+            playerVM.beginBackgroundStreamResolution(context: modelContext)
+            return
+        }
+
         activeStreamFetchTask?.cancel()
         activeStreamFetchTask = Task {
-            isLoadingStreams = true
+            isLoadingStreams = !forcePicker
             isLoadingMoreStreams = true
             streamError = nil
             availableStreams = []
 
-            var didOpenOrLaunch = false
+            if forcePicker {
+                showStreamPicker = true
+            }
+
+            var didOpenOrLaunch = forcePicker
             do {
                 if movieImdbId == nil {
                     let ext = try? await TMDBService.shared.fetchMovieExternalIds(id: tmdbId)
@@ -708,17 +870,19 @@ struct MovieDetailView: View {
                     guard !Task.isCancelled else { return }
                     availableStreams = partialStreams
                     isLoadingMoreStreams = stillLoading
+                    isLoadingStreams = false
                     guard !didOpenOrLaunch,
-                          let firstPlayable = partialStreams.first(where: { $0.url != nil && !($0.url?.isEmpty ?? true) }) ?? partialStreams.first else {
+                          let best = StreamAutoSelector.selectBestStream(from: partialStreams)
+                            ?? partialStreams.first(where: { $0.url != nil && !($0.url?.isEmpty ?? true) })
+                            ?? partialStreams.first else {
                         return
                     }
-                    selectedStream = firstPlayable
-                    isLoadingStreams = false
+                    selectedStream = best
                     if !forcePicker && (playAtOnceEnabled || (!stillLoading && partialStreams.count == 1)),
-                       let url = URL(string: firstPlayable.url ?? "") {
+                       let url = URL(string: best.url ?? "") {
                         didOpenOrLaunch = true
                         activeStreamFetchTask?.cancel()
-                        startPlayback(url: url, stream: firstPlayable, resumeFrom: effectiveResumeTime)
+                        startPlayback(url: url, stream: best, resumeFrom: effectiveResumeTime)
                     } else if !forcePicker && playAtOnceEnabled {
                         return
                     } else {
@@ -731,15 +895,22 @@ struct MovieDetailView: View {
                 isLoadingMoreStreams = false
                 availableStreams = streams
                 if !didOpenOrLaunch {
-                    let firstPlayable = streams.first(where: { $0.url != nil && !($0.url?.isEmpty ?? true) }) ?? streams.first
-                    selectedStream = firstPlayable
+                    let best = StreamAutoSelector.selectBestStream(from: streams)
+                        ?? streams.first(where: { $0.url != nil && !($0.url?.isEmpty ?? true) })
+                        ?? streams.first
+                    selectedStream = best
                     if !forcePicker && (playAtOnceEnabled || streams.count == 1),
-                       let chosen = firstPlayable,
+                       let chosen = best,
                        let url = URL(string: chosen.url ?? "") {
                         startPlayback(url: url, stream: chosen, resumeFrom: effectiveResumeTime)
+                    } else if streams.isEmpty {
+                        streamError = "No playable streams found for \(movieTitle)."
                     } else {
                         showStreamPicker = true
                     }
+                } else if forcePicker && streams.isEmpty {
+                    showStreamPicker = false
+                    streamError = "No playable streams found for \(movieTitle)."
                 }
             } catch is CancellationError {
                 isLoadingStreams = false
@@ -747,9 +918,10 @@ struct MovieDetailView: View {
             } catch {
                 isLoadingStreams = false
                 isLoadingMoreStreams = false
-                if !didOpenOrLaunch {
-                    streamError = error.localizedDescription
+                if forcePicker {
+                    showStreamPicker = false
                 }
+                streamError = error.localizedDescription
             }
         }
     }
@@ -894,6 +1066,13 @@ private struct CollectionMovieCardView: View, Equatable {
                         lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
                     )
             )
+            .auraCardFocusPolish(
+                isFocused: isFocused,
+                cornerRadius: 18,
+                glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
+                    ? AppThemeCoordinator.shared.focusedGlowColor
+                    : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
+            )
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(movie.title)
@@ -908,18 +1087,10 @@ private struct CollectionMovieCardView: View, Equatable {
             }
             .frame(width: 415, alignment: .leading)
         }
-        .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-        .animation(AuraFocusStyle.spring, value: isFocused)
     }
 
     private var placeholderCard: some View {
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .fill(Color.auraCardSurface)
+        AuraShimmerPlaceholderView(cornerRadius: 18, iconName: "film")
             .frame(width: 415, height: 233)
-            .overlay {
-                Image(systemName: "film")
-                    .font(.system(size: 38))
-                    .foregroundStyle(.white.opacity(0.25))
-            }
     }
 }

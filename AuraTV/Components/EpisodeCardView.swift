@@ -13,6 +13,7 @@ struct EpisodeCardView: View, Equatable {
     var onToggleWatched: (() -> Void)? = nil
     var onToggleSpoilerReveal: (() -> Void)? = nil
     var onPlay: (() -> Void)? = nil
+    var onChooseSource: (() -> Void)? = nil
 
     @FocusState private var isFocused: Bool
 
@@ -37,7 +38,8 @@ struct EpisodeCardView: View, Equatable {
         restoreFocusTick: Int = 0,
         onToggleWatched: (() -> Void)? = nil,
         onToggleSpoilerReveal: (() -> Void)? = nil,
-        onPlay: (() -> Void)? = nil
+        onPlay: (() -> Void)? = nil,
+        onChooseSource: (() -> Void)? = nil
     ) {
         self.episode = episode
         self.isWatched = isWatched
@@ -49,6 +51,7 @@ struct EpisodeCardView: View, Equatable {
         self.onToggleWatched = onToggleWatched
         self.onToggleSpoilerReveal = onToggleSpoilerReveal
         self.onPlay = onPlay
+        self.onChooseSource = onChooseSource
     }
 
     private var shouldBlurThumbnail: Bool {
@@ -165,8 +168,13 @@ struct EpisodeCardView: View, Equatable {
                     .frame(width: 400, height: 225),
                 alignment: .top
             )
-            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
+            .auraCardFocusPolish(
+                isFocused: isFocused,
+                cornerRadius: 14,
+                glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
+                    ? AuraFocusStyle.cardStrokeColor
+                    : AppThemeCoordinator.shared.focusedGlowColor
+            )
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -183,6 +191,11 @@ struct EpisodeCardView: View, Equatable {
             Button("Play Episode") {
                 onPlay?()
             }
+            if let onChooseSource {
+                Button("Choose Stream Source...") {
+                    onChooseSource()
+                }
+            }
             if let onToggleWatched {
                 Button(isWatched ? "Mark Episode as Unwatched" : "Mark Episode as Watched") {
                     onToggleWatched()
@@ -197,18 +210,13 @@ struct EpisodeCardView: View, Equatable {
     }
 
     private var episodePlaceholder: some View {
-        RoundedRectangle(cornerRadius: 14)
-            .fill(Color.auraCardSurface)
+        AuraShimmerPlaceholderView(cornerRadius: 14, iconName: "play.rectangle")
             .frame(width: 400, height: 225)
-            .overlay {
-                VStack(spacing: 8) {
-                    Image(systemName: "play.rectangle")
-                        .font(.system(size: 36))
-                        .foregroundStyle(.white.opacity(0.25))
-                    Text("Episode \(episode.episodeNumber)")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.white.opacity(0.35))
-                }
+            .overlay(alignment: .bottom) {
+                Text("Episode \(episode.episodeNumber)")
+                    .font(.system(size: 16))
+                    .foregroundStyle(.white.opacity(0.35))
+                    .padding(.bottom, 16)
             }
     }
 

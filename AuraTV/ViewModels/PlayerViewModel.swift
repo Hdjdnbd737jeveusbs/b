@@ -53,12 +53,25 @@ final class TimelineState {
     var bufferedTime: Double = 0
     var isSeekingActive: Bool = false
     var seekTargetTime: Double?
+    var isScrubbing: Bool = false
+    var scrubPreviewTime: Double = 0
+    var scrubThumbnailImage: CGImage? = nil
+    var scrubThumbnailBucket: Int? = nil
     var skipIntroCountdownRemaining: Int? = nil
     var upNextCountdownRemaining: Int = 10
+
+    var displayTime: Double {
+        isScrubbing ? scrubPreviewTime : currentTime
+    }
 
     var progress: Double {
         guard totalDuration > 0 else { return 0 }
         return min(max(currentTime / totalDuration, 0), 1)
+    }
+
+    var displayProgress: Double {
+        guard totalDuration > 0 else { return 0 }
+        return min(max(displayTime / totalDuration, 0), 1)
     }
 
     var bufferedProgress: Double {
@@ -70,12 +83,21 @@ final class TimelineState {
         Self.formatTime(currentTime)
     }
 
+    var displayCurrentTimeFormatted: String {
+        Self.formatTime(displayTime)
+    }
+
     var totalTimeFormatted: String {
         Self.formatTime(totalDuration)
     }
 
     var remainingTimeFormatted: String {
         let remaining = max(totalDuration - currentTime, 0)
+        return "-\(Self.formatTime(remaining))"
+    }
+
+    var displayRemainingTimeFormatted: String {
+        let remaining = max(totalDuration - displayTime, 0)
         return "-\(Self.formatTime(remaining))"
     }
 
@@ -118,6 +140,10 @@ final class TimelineState {
         if bufferedTime != 0 { bufferedTime = 0 }
         if isSeekingActive { isSeekingActive = false }
         if seekTargetTime != nil { seekTargetTime = nil }
+        if isScrubbing { isScrubbing = false }
+        if scrubPreviewTime != 0 { scrubPreviewTime = 0 }
+        if scrubThumbnailImage != nil { scrubThumbnailImage = nil }
+        if scrubThumbnailBucket != nil { scrubThumbnailBucket = nil }
         if skipIntroCountdownRemaining != nil { skipIntroCountdownRemaining = nil }
         if upNextCountdownRemaining != 10 { upNextCountdownRemaining = 10 }
     }
@@ -247,8 +273,14 @@ final class PlayerViewModel {
     var hasPlaybackEverStarted: Bool = false
     var isPreviewMode: Bool = false
     var isEnginePreferenceResolved: Bool = false
+    var isResolvingStreams: Bool = false
+    var resolvingStatusLabel: String? = nil
+    var isFadingToBlackForExit: Bool = false
     var playerEngineName: String = "AetherEngine"
     var audioOutputMode: String = "Dolby Digital Plus 5.1"
+    var dialogueBoostEnabled: Bool = false
+    var autoPlayBestStream: Bool = true
+    var seekPreviewThumbnailsEnabled: Bool = true
     var dolbyVisionEnabled: Bool = true
     var dolbyVisionP7ToHDR10Fallback: Bool = true
     var hdrEnabled: Bool = true
@@ -266,8 +298,16 @@ final class PlayerViewModel {
     @ObservationIgnored private var startupGate = StartupPlaybackGate()
     @ObservationIgnored private var didReportFirstFrameFromEngine: Bool = false
     @ObservationIgnored private var startupTimeoutTask: Task<Void, Never>?
+    @ObservationIgnored private var stallWatchdogTask: Task<Void, Never>?
+    @ObservationIgnored private var stallAnchorTime: Double = -1
+    @ObservationIgnored private var streamResolutionTask: Task<Void, Never>?
     @ObservationIgnored private var exitConfirmationState = ExitConfirmationState()
     @ObservationIgnored private var exitConfirmationTimeoutTask: Task<Void, Never>?
+    @ObservationIgnored private var preScrubTargetTime: Double? = nil
+    @ObservationIgnored var onRequestSeekThumbnail: (@MainActor (_ seconds: Double, _ completion: @escaping @MainActor (Int, CGImage?) -> Void) -> Void)?
+    @ObservationIgnored var onNotifyScrubEnded: (@MainActor () -> Void)?
+    @ObservationIgnored var onClearSeekThumbnails: (@MainActor () -> Void)?
+    @ObservationIgnored var onDialogueBoostChanged: (@MainActor (Bool) -> Void)?
 
     // Static stream summary labels (mutated ONLY on stream/format changes, never on stats ticks)
     var streamEngineLabel: String = "AetherEngine"
@@ -306,6 +346,10 @@ final class PlayerViewModel {
     var showStreamPicker: Bool = false
     var preferredQuality: String = "4K"
     var previewBadges: [String]?
+    @ObservationIgnored var rankedFallbackStreams: [StremioStream] = []
+    @ObservationIgnored private var failedStreamIdentifiers: Set<String> = []
+    @ObservationIgnored private var autoFallbackAttemptsCount: Int = 0
+    @ObservationIgnored var playAtOnceEnabled: Bool = false
 
     var activeTechBadges: [String] {
         if let previewBadges, !previewBadges.isEmpty {
@@ -435,10 +479,24 @@ final class PlayerViewModel {
     var skipDelaySeconds: Int = 8
     var nextEpisodeBehavior: String = "On · 10 s"
 
+    struct PrefetchedNextEpisodeResult: Sendable {
+        let season: Int
+        let episode: Int
+        let streams: [StremioStream]
+        let rankedStreams: [StremioStream]
+        let selectedStream: StremioStream
+        let streamURL: URL
+    }
+
     var skipIntroDismissed: Bool = false
     var skipCreditsDismissed: Bool = false
     var upNextDismissed: Bool = false
     var nextEpisode: TMDBEpisode?
+    @ObservationIgnored var seasonEpisodes: [TMDBEpisode] = []
+    @ObservationIgnored var prefetchedNextEpisode: PrefetchedNextEpisodeResult?
+    var isNextEpisodePrefetchStarted: Bool {
+        nextEpisodePrefetchTask != nil || prefetchedNextEpisode != nil
+    }
     @ObservationIgnored var onPlayNextEpisode: ((TMDBEpisode) -> Void)?
     var postMovieRecommendations: [TMDBMovie] = []
     var showPostMovieOverlay: Bool = false
@@ -594,9 +652,14 @@ final class PlayerViewModel {
         selectedStream: StremioStream? = nil,
         nextEpisode: TMDBEpisode? = nil,
         onPlayNextEpisode: ((TMDBEpisode) -> Void)? = nil,
-        onSelectRecommendedMovie: ((TMDBMovie) -> Void)? = nil
+        onSelectRecommendedMovie: ((TMDBMovie) -> Void)? = nil,
+        seasonEpisodes: [TMDBEpisode] = [],
+        rankedStreams: [StremioStream]? = nil
     ) {
         self.isPreviewMode = false
+        self.isFadingToBlackForExit = false
+        self.isResolvingStreams = false
+        self.resolvingStatusLabel = nil
         if !self.isPreferencesLoaded {
             self.isEnginePreferenceResolved = false
         }
@@ -617,14 +680,26 @@ final class PlayerViewModel {
         self.didReportFirstFrameFromEngine = false
         self.startupTimeoutTask?.cancel()
         self.startupTimeoutTask = nil
+        self.stallWatchdogTask?.cancel()
+        self.stallWatchdogTask = nil
+        self.stallAnchorTime = -1
+        self.streamResolutionTask?.cancel()
+        self.streamResolutionTask = nil
+        self.preScrubTargetTime = nil
+        self.onClearSeekThumbnails?()
         self.exitConfirmationTimeoutTask?.cancel()
         self.exitConfirmationTimeoutTask = nil
         self.exitConfirmationState.disarm()
         self.exitConfirmationMessage = nil
         self.imdbId = imdbId
         self.availableStreams = availableStreams
+        self.rankedFallbackStreams = rankedStreams ?? StreamAutoSelector.rankedCandidates(from: availableStreams)
+        self.failedStreamIdentifiers.removeAll()
+        self.autoFallbackAttemptsCount = 0
         self.selectedStream = selectedStream
+        self.seasonEpisodes = seasonEpisodes
         self.nextEpisode = nextEpisode
+        self.prefetchedNextEpisode = nil
         self.onPlayNextEpisode = onPlayNextEpisode
         self.onSelectRecommendedMovie = onSelectRecommendedMovie
         self.postMovieRecommendations = []
@@ -712,6 +787,173 @@ final class PlayerViewModel {
 
         if isPreferencesLoaded {
             didStartSubtitleFetchForCurrentLoad = true
+            subtitleFetchTask = Task { @MainActor [weak self] in
+                await self?.fetchSubtitles()
+            }
+        }
+    }
+
+    /// Launches directly into `PlayerView`'s blurred backdrop + ClearLogo loading state
+    /// while resolving streams in the background and picking via `StreamAutoSelector`.
+    @MainActor
+    func configureForBackgroundResolution(
+        title: String,
+        overview: String = "",
+        backdropPath: String?,
+        posterPath: String?,
+        logoPath: String? = nil,
+        tmdbId: Int,
+        mediaType: String,
+        seasonNumber: Int? = nil,
+        episodeNumber: Int? = nil,
+        episodeTitle: String? = nil,
+        episodeStillPath: String? = nil,
+        resumeFrom: Double = 0,
+        imdbId: String = "",
+        prefetchedStreams: [StremioStream] = [],
+        nextEpisode: TMDBEpisode? = nil,
+        seasonEpisodes: [TMDBEpisode] = [],
+        onPlayNextEpisode: ((TMDBEpisode) -> Void)? = nil,
+        onSelectRecommendedMovie: ((TMDBMovie) -> Void)? = nil
+    ) {
+        guard let placeholderURL = URL(string: "about:blank") else { return }
+        configure(
+            url: placeholderURL,
+            title: title,
+            overview: overview,
+            backdropPath: backdropPath,
+            posterPath: posterPath,
+            logoPath: logoPath,
+            tmdbId: tmdbId,
+            mediaType: mediaType,
+            seasonNumber: seasonNumber,
+            episodeNumber: episodeNumber,
+            episodeTitle: episodeTitle,
+            episodeStillPath: episodeStillPath,
+            resumeFrom: resumeFrom,
+            imdbId: imdbId,
+            availableStreams: prefetchedStreams,
+            selectedStream: nil,
+            nextEpisode: nextEpisode,
+            onPlayNextEpisode: onPlayNextEpisode,
+            onSelectRecommendedMovie: onSelectRecommendedMovie,
+            seasonEpisodes: seasonEpisodes
+        )
+        self.streamURL = nil
+        self.isResolvingStreams = true
+        self.resolvingStatusLabel = "Selecting best HDR10+ / Remux stream..."
+        self.isBuffering = true
+    }
+
+    @MainActor
+    func beginBackgroundStreamResolution(context: ModelContext? = nil) {
+        if let context {
+            loadSubtitleSettingsFromPreferences(context: context)
+        }
+        guard streamURL == nil, isResolvingStreams, tmdbId > 0 else { return }
+
+        if !availableStreams.isEmpty,
+           let best = pickWinningAutoStream(from: availableStreams),
+           let urlString = best.url,
+           let url = URL(string: urlString) {
+            activateResolvedStream(best, url: url, allStreams: availableStreams)
+            return
+        }
+
+        let targetId = tmdbId
+        let type = mediaType
+        let targetSeason = seasonNumber ?? 1
+        let targetEpisode = episodeNumber ?? 1
+        let quality = preferredQuality
+
+        streamResolutionTask?.cancel()
+        streamResolutionTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                if self.imdbId.isEmpty {
+                    if type == "series" {
+                        if let ext = try? await TMDBService.shared.fetchSeriesExternalIds(id: targetId),
+                           let imdb = ext.imdbId {
+                            self.imdbId = imdb
+                        }
+                    } else {
+                        if let ext = try? await TMDBService.shared.fetchMovieExternalIds(id: targetId),
+                           let imdb = ext.imdbId {
+                            self.imdbId = imdb
+                        }
+                    }
+                }
+                guard !Task.isCancelled else { return }
+
+                let fetched: [StremioStream]
+                if type == "series" {
+                    let pref = SeriesPlaybackPreferencesStore.load(seriesId: targetId)
+                    fetched = try await AIOStreamsService.shared.fetchStreamsForEpisode(
+                        tmdbId: targetId,
+                        season: targetSeason,
+                        episode: targetEpisode,
+                        preferredQuality: pref?.preferredResolution ?? quality
+                    )
+                } else {
+                    fetched = try await AIOStreamsService.shared.fetchStreamsForMovie(
+                        tmdbId: targetId,
+                        preferredQuality: quality
+                    )
+                }
+                guard !Task.isCancelled else { return }
+
+                self.availableStreams = fetched
+                let ranked = StreamAutoSelector.rankedCandidates(from: fetched)
+                self.rankedFallbackStreams = ranked
+
+                if let winner = self.pickWinningAutoStream(from: fetched),
+                   let urlString = winner.url,
+                   let resolvedURL = URL(string: urlString) {
+                    self.activateResolvedStream(winner, url: resolvedURL, allStreams: fetched)
+                } else if !fetched.isEmpty {
+                    self.isResolvingStreams = false
+                    self.resolvingStatusLabel = nil
+                    self.isBuffering = false
+                    self.showStreamPicker = true
+                } else {
+                    self.isResolvingStreams = false
+                    self.resolvingStatusLabel = nil
+                    self.isBuffering = false
+                    self.playbackError = "No playable streams found for this title."
+                }
+            } catch is CancellationError {
+                self.isResolvingStreams = false
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.isResolvingStreams = false
+                self.resolvingStatusLabel = nil
+                self.isBuffering = false
+                self.playbackError = error.localizedDescription
+            }
+        }
+    }
+
+    @MainActor
+    private func pickWinningAutoStream(from streams: [StremioStream]) -> StremioStream? {
+        if playAtOnceEnabled && !autoPlayBestStream {
+            return streams.first(where: { ($0.url?.isEmpty == false) })
+        }
+        return StreamAutoSelector.selectBestStream(from: streams)
+    }
+
+    @MainActor
+    private func activateResolvedStream(_ stream: StremioStream, url: URL, allStreams: [StremioStream]) {
+        self.availableStreams = allStreams
+        self.rankedFallbackStreams = StreamAutoSelector.rankedCandidates(from: allStreams)
+        self.selectedStream = stream
+        self.streamResolutionLabel = stream.parsedInfo.resolution.displayName
+        self.isResolvingStreams = false
+        self.resolvingStatusLabel = nil
+        self.streamURL = url
+        self.isBuffering = true
+        if !didStartSubtitleFetchForCurrentLoad {
+            didStartSubtitleFetchForCurrentLoad = true
+            subtitleFetchTask?.cancel()
             subtitleFetchTask = Task { @MainActor [weak self] in
                 await self?.fetchSubtitles()
             }
@@ -879,20 +1121,176 @@ final class PlayerViewModel {
         seek(to: base - seconds)
     }
 
-    func switchStream(_ stream: StremioStream) {
+    // MARK: - Smooth Accelerating Free Scrubbing & Preview Thumbnails
+
+    @MainActor
+    func beginScrubbing() {
+        let anchor = timeline.isScrubbing
+            ? timeline.scrubPreviewTime
+            : (rawSeekTargetTime ?? rawCurrentTime)
+        if preScrubTargetTime == nil {
+            preScrubTargetTime = anchor
+        }
+        seekCommitTask?.cancel()
+        seekCommitTask = nil
+        rawIsSeekingActive = true
+        timeline.isScrubbing = true
+        timeline.scrubPreviewTime = anchor
+        timeline.isSeekingActive = true
+        timeline.seekTargetTime = anchor
+        pauseHUDTimer()
+        if !isHUDVisible {
+            isHUDVisible = true
+            refreshSubtitleHUDShift()
+        }
+        requestSeekThumbnailIfEnabled(at: anchor)
+    }
+
+    @MainActor
+    func stepAcceleratingScrub(direction: Int, holdElapsed: TimeInterval, tickDelta: TimeInterval) {
+        guard direction != 0 else { return }
+        if !timeline.isScrubbing {
+            beginScrubbing()
+        }
+        let duration = rawTotalDuration > 0 ? rawTotalDuration : max(rawCurrentTime, 60.0)
+        let velocity = ScrubAccelerator.holdVelocitySecondsPerSecond(holdElapsed: holdElapsed, totalDuration: duration)
+        let delta = Double(direction) * max(ScrubAccelerator.minimumStepSeconds, velocity * max(0.016, tickDelta))
+        updateScrubPreview(to: timeline.scrubPreviewTime + delta)
+    }
+
+    @MainActor
+    func applyScrubPan(deltaSeconds: Double) {
+        if !timeline.isScrubbing {
+            beginScrubbing()
+        }
+        updateScrubPreview(to: timeline.scrubPreviewTime + deltaSeconds)
+    }
+
+    @MainActor
+    func updateScrubPreview(to target: Double) {
+        let upperBound = rawTotalDuration > 0 ? rawTotalDuration : max(rawCurrentTime, target)
+        let clamped = max(0, min(target, upperBound))
+        timeline.scrubPreviewTime = clamped
+        timeline.seekTargetTime = clamped
+        rawSeekTargetTime = clamped
+        requestSeekThumbnailIfEnabled(at: clamped)
+    }
+
+    @MainActor
+    func commitScrubSeek() {
+        guard timeline.isScrubbing else { return }
+        let target = timeline.scrubPreviewTime
+        preScrubTargetTime = nil
+        timeline.isScrubbing = false
+        timeline.scrubThumbnailImage = nil
+        timeline.scrubThumbnailBucket = nil
+        onNotifyScrubEnded?()
+        seek(to: target)
+        if isPlaying {
+            resetHUDTimer()
+        }
+    }
+
+    @MainActor
+    func cancelScrubbing() {
+        guard timeline.isScrubbing else { return }
+        let restore = preScrubTargetTime ?? rawCurrentTime
+        preScrubTargetTime = nil
+        timeline.isScrubbing = false
+        timeline.scrubPreviewTime = restore
+        timeline.scrubThumbnailImage = nil
+        timeline.scrubThumbnailBucket = nil
+        rawIsSeekingActive = false
+        rawSeekTargetTime = nil
+        syncClockSnapshot(force: true)
+        onNotifyScrubEnded?()
+        if isPlaying {
+            resetHUDTimer()
+        }
+    }
+
+    @MainActor
+    private func requestSeekThumbnailIfEnabled(at seconds: Double) {
+        guard seekPreviewThumbnailsEnabled, !isPreviewMode else {
+            if timeline.scrubThumbnailImage != nil { timeline.scrubThumbnailImage = nil }
+            return
+        }
+        let requestedBucket = SeekThumbnailCoordinator.bucketKey(for: seconds)
+        if timeline.scrubThumbnailBucket != requestedBucket {
+            // Keep prior frame briefly or clear cleanly if moved to a different region
+            timeline.scrubThumbnailBucket = requestedBucket
+        }
+        onRequestSeekThumbnail?(seconds) { [weak self] bucket, image in
+            guard let self, self.timeline.isScrubbing else { return }
+            let currentBucket = SeekThumbnailCoordinator.bucketKey(for: self.timeline.scrubPreviewTime)
+            guard bucket == currentBucket else { return }
+            self.timeline.scrubThumbnailImage = image
+        }
+    }
+
+    // MARK: - Dialogue Boost & Manual Subtitle Offset
+
+    @MainActor
+    func toggleDialogueBoost() {
+        dialogueBoostEnabled.toggle()
+        onDialogueBoostChanged?(dialogueBoostEnabled)
+        saveDialogueBoostPreference()
+        resetHUDTimer()
+    }
+
+    @MainActor
+    func adjustManualSubtitleOffset(by delta: Double) {
+        let updated = SubtitleSyncEngine.adjustOffset(current: subtitleSyncSettings.manualOffset, delta: delta)
+        subtitleSyncSettings.manualOffset = updated
+        syncStatusMessage = abs(updated) < 0.005
+            ? "Original timing (0.00s)"
+            : "Offset \(SubtitleSyncEngine.formatOffset(updated))"
+        refreshActiveSubtitleAtCurrentTime()
+        onSubtitleOffsetApplied?(updated)
+        saveSubtitlePreferences()
+    }
+
+    @MainActor
+    func resetManualSubtitleOffset() {
+        subtitleSyncSettings.manualOffset = SubtitleSyncEngine.resetOffset()
+        syncStatusMessage = "Offset reset (0.00s)"
+        refreshActiveSubtitleAtCurrentTime()
+        onSubtitleOffsetApplied?(0.0)
+        saveSubtitlePreferences()
+    }
+
+    // MARK: - Stream Switching & Auto-Fallback
+
+    func switchStream(_ stream: StremioStream, preservePosition: Double? = nil, preserveFailedHistory: Bool = false) {
         guard let urlStr = stream.url, let url = URL(string: urlStr) else { return }
-        guard url != streamURL else { showStreamPicker = false; return }
+        if !preserveFailedHistory && url == streamURL {
+            showStreamPicker = false
+            return
+        }
+        let targetResume = preservePosition ?? rawCurrentTime
         playbackError = nil
         hasPlaybackEverStarted = false
         rawIsSeekingActive = false
         rawSeekTargetTime = nil
         rawBufferedTime = 0
+        timeline.isScrubbing = false
+        timeline.scrubThumbnailImage = nil
+        timeline.scrubThumbnailBucket = nil
+        preScrubTargetTime = nil
+        onClearSeekThumbnails?()
         lastSubtitleEvalTime = -1
         lastTranslationWindowCheckTime = -10
         lastEmbeddedRawText = nil
         lastEmbeddedCueId = nil
         seekCommitTask?.cancel()
         seekCommitTask = nil
+        stallWatchdogTask?.cancel()
+        stallWatchdogTask = nil
+        stallAnchorTime = -1
+        if !preserveFailedHistory {
+            failedStreamIdentifiers.removeAll()
+            autoFallbackAttemptsCount = 0
+        }
         syncTask?.cancel()
         syncTask = nil
         activeSyncRunID &+= 1
@@ -916,8 +1314,9 @@ final class PlayerViewModel {
         translationTask = nil
         activeEmbeddedTrackLanguageCode = nil
         selectedStream = stream
-        resumeFromTime = rawCurrentTime
-        startupGate.reset(resumeFromTime: rawCurrentTime)
+        resumeFromTime = targetResume
+        rawCurrentTime = targetResume
+        startupGate.reset(resumeFromTime: targetResume)
         didReportFirstFrameFromEngine = false
         startupTimeoutTask?.cancel()
         startupTimeoutTask = nil
@@ -929,6 +1328,128 @@ final class PlayerViewModel {
         showStreamPicker = false
         syncClockSnapshot(force: true)
         refreshSubtitleHUDShift()
+    }
+
+    @MainActor
+    func refreshStreamsForManualPicker() {
+        guard availableStreams.isEmpty, tmdbId > 0, !isResolvingStreams else { return }
+        let targetId = tmdbId
+        let type = mediaType
+        let targetSeason = seasonNumber ?? 1
+        let targetEpisode = episodeNumber ?? 1
+        let quality = preferredQuality
+
+        isResolvingStreams = true
+        streamResolutionTask?.cancel()
+        streamResolutionTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isResolvingStreams = false }
+            let fetched: [StremioStream]
+            if type == "series" {
+                fetched = (try? await AIOStreamsService.shared.fetchStreamsForEpisode(
+                    tmdbId: targetId,
+                    season: targetSeason,
+                    episode: targetEpisode,
+                    preferredQuality: quality
+                )) ?? []
+            } else {
+                fetched = (try? await AIOStreamsService.shared.fetchStreamsForMovie(
+                    tmdbId: targetId,
+                    preferredQuality: quality
+                )) ?? []
+            }
+            guard !Task.isCancelled else { return }
+            if !fetched.isEmpty {
+                self.availableStreams = fetched
+                self.rankedFallbackStreams = StreamAutoSelector.rankedCandidates(from: fetched)
+            }
+        }
+    }
+
+    /// Attempts automatic fallback to the next ranked compatible `StreamAutoSelector` candidate
+    /// preserving the exact playback timestamp. Opens the manual source picker when all fail.
+    @MainActor
+    @discardableResult
+    func handleStreamFailureOrFatalStall(reason: String) -> Bool {
+        guard !isPreviewMode else { return false }
+        stallWatchdogTask?.cancel()
+        stallWatchdogTask = nil
+
+        if let currentID = selectedStream?.id, !currentID.isEmpty {
+            failedStreamIdentifiers.insert(currentID)
+        }
+        if let currentURL = streamURL?.absoluteString, !currentURL.isEmpty {
+            failedStreamIdentifiers.insert(currentURL)
+        }
+
+        let candidatePool = rankedFallbackStreams.isEmpty
+            ? StreamAutoSelector.rankedCandidates(from: availableStreams)
+            : rankedFallbackStreams
+
+        let resumeTimestamp = max(rawCurrentTime, resumeFromTime)
+        if autoFallbackAttemptsCount < 6,
+           let nextStream = StreamAutoSelector.nextFallbackCandidate(
+               from: candidatePool,
+               excludingIds: failedStreamIdentifiers,
+               currentStream: selectedStream
+           ) {
+            autoFallbackAttemptsCount += 1
+            showSyncToast(
+                message: "Source issue — trying next stream...",
+                isBusy: true,
+                isError: false,
+                autoDismissSeconds: 3.0
+            )
+            switchStream(nextStream, preservePosition: resumeTimestamp, preserveFailedHistory: true)
+            return true
+        }
+
+        onBufferingEnded()
+        isResolvingStreams = false
+        if isPlaying { isPlaying = false }
+        if !availableStreams.isEmpty {
+            playbackError = nil
+            showStreamPicker = true
+            showSyncToast(
+                message: "Auto-streams unavailable — choose a source",
+                isBusy: false,
+                isError: true,
+                autoDismissSeconds: 3.5
+            )
+        } else {
+            playbackError = reason
+        }
+        return false
+    }
+
+    @MainActor
+    func startStallWatchdogIfNeeded(timeoutSeconds: TimeInterval = 12.0) {
+        guard !isPreviewMode,
+              hasPlaybackEverStarted,
+              isPlaying,
+              !timeline.isScrubbing,
+              playbackError == nil,
+              stallWatchdogTask == nil else { return }
+
+        let anchor = rawCurrentTime
+        stallAnchorTime = anchor
+        stallWatchdogTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64((timeoutSeconds * 1_000_000_000).rounded()))
+            guard !Task.isCancelled, let self else { return }
+            self.stallWatchdogTask = nil
+            guard self.isBuffering,
+                  self.isPlaying,
+                  !self.timeline.isScrubbing,
+                  self.playbackError == nil,
+                  abs(self.rawCurrentTime - anchor) < 0.25 else { return }
+            _ = self.handleStreamFailureOrFatalStall(reason: "Playback stalled")
+        }
+    }
+
+    @MainActor
+    func cancelStallWatchdog() {
+        stallWatchdogTask?.cancel()
+        stallWatchdogTask = nil
     }
 
     // MARK: - Skip Intro / Up Next
@@ -995,7 +1516,120 @@ final class PlayerViewModel {
         upNextDismissed = true
         updateDiscreteOverlayStates()
         saveProgress()
-        onPlayNextEpisode?(nextEpisode)
+
+        if let prefetched = prefetchedNextEpisode,
+           prefetched.season == nextEpisode.seasonNumber,
+           prefetched.episode == nextEpisode.episodeNumber {
+            transitionInPlace(to: nextEpisode, prefetched: prefetched)
+            return
+        }
+
+        if let onPlayNextEpisode {
+            onPlayNextEpisode(nextEpisode)
+            return
+        }
+
+        if !seasonEpisodes.isEmpty || tmdbId > 0 {
+            transitionInPlace(to: nextEpisode, prefetched: nil)
+        }
+    }
+
+    @MainActor
+    private func transitionInPlace(to nextEp: TMDBEpisode, prefetched: PrefetchedNextEpisodeResult?) {
+        let followingEpisode = seasonEpisodes.first(where: {
+            $0.seasonNumber == nextEp.seasonNumber && $0.episodeNumber == nextEp.episodeNumber + 1
+        })
+
+        nextEpisodePrefetchTask?.cancel()
+        nextEpisodePrefetchTask = nil
+        prefetchedNextEpisode = nil
+        stallWatchdogTask?.cancel()
+        stallWatchdogTask = nil
+        streamResolutionTask?.cancel()
+        streamResolutionTask = nil
+        onClearSeekThumbnails?()
+
+        seasonNumber = nextEp.seasonNumber
+        episodeNumber = nextEp.episodeNumber
+        episodeTitle = nextEp.name
+        episodeStillPath = nextEp.stillPath
+        nextEpisode = followingEpisode
+        upNextTriggered = false
+        upNextDismissed = false
+        skipIntroDismissed = false
+        skipCreditsDismissed = false
+        didAutoSkipIntro = false
+        playbackError = nil
+        hasPlaybackEverStarted = false
+        rawCurrentTime = 0
+        rawTotalDuration = 0
+        rawBufferedTime = 0
+        resumeFromTime = 0
+        startupGate.reset(resumeFromTime: 0)
+        didReportFirstFrameFromEngine = false
+        startupTimeoutTask?.cancel()
+        startupTimeoutTask = nil
+        mediaChapters.removeAll()
+        activeIntroWindow = nil
+        activeCreditsWindow = nil
+        availableAudioTracks = []
+        availableSubtitleTracks = []
+        selectedSubtitleTrackId = -1
+        externalSubtitleTracks = []
+        selectedExternalSubtitle = nil
+        externalASSContent = nil
+        isActiveEmbeddedASS = false
+        activeCues = []
+        embeddedPlainCuesForSync = []
+        referenceEmbeddedCues = []
+        subtitleSyncSettings.manualOffset = 0
+        syncStatusMessage = nil
+        translatedCueTexts = [:]
+        inFlightTranslationIds = []
+        didStartSubtitleFetchForCurrentLoad = false
+        subtitleState.reset()
+        timeline.reset()
+
+        if let prefetched {
+            availableStreams = prefetched.streams
+            rankedFallbackStreams = prefetched.rankedStreams
+            selectedStream = prefetched.selectedStream
+            streamResolutionLabel = prefetched.selectedStream.parsedInfo.resolution.displayName
+            failedStreamIdentifiers.removeAll()
+            autoFallbackAttemptsCount = 0
+            isResolvingStreams = false
+            resolvingStatusLabel = nil
+            streamURL = prefetched.streamURL
+            isBuffering = true
+            subtitleFetchTask?.cancel()
+            didStartSubtitleFetchForCurrentLoad = true
+            subtitleFetchTask = Task { @MainActor [weak self] in
+                await self?.fetchSubtitles()
+            }
+        } else {
+            streamURL = nil
+            isResolvingStreams = true
+            resolvingStatusLabel = "Loading S\(nextEp.seasonNumber) · E\(nextEp.episodeNumber)..."
+            isBuffering = true
+            beginBackgroundStreamResolution()
+        }
+    }
+
+    static func shouldTriggerNextEpisodePrefetch(
+        mediaType: String,
+        currentTime: Double,
+        totalDuration: Double,
+        hasNextEpisode: Bool,
+        hasPrefetchedOrInFlight: Bool
+    ) -> Bool {
+        guard mediaType == "series",
+              hasNextEpisode,
+              !hasPrefetchedOrInFlight,
+              totalDuration.isFinite, totalDuration > 120,
+              currentTime.isFinite, currentTime >= 0 else {
+            return false
+        }
+        return (totalDuration - currentTime) <= 120
     }
 
     @MainActor
@@ -1374,12 +2008,14 @@ final class PlayerViewModel {
         if !isBuffering {
             isBuffering = true
         }
+        startStallWatchdogIfNeeded()
     }
 
     func onBufferingEnded() {
         if isBuffering {
             isBuffering = false
         }
+        cancelStallWatchdog()
     }
 
     @MainActor
@@ -1593,40 +2229,46 @@ final class PlayerViewModel {
 
         updateDiscreteOverlayStates()
 
-        // Auto-advance to next episode if Up Next countdown reaches 0 (unless Sleep Timer is set to End of Episode)
-        if mediaType == "series",
-           nextEpisode != nil,
-           nextEpisodeBehavior != "Off",
-           !upNextDismissed,
-           !upNextTriggered,
-           sleepTimerOption != -1,
-           timeline.upNextCountdownRemaining == 0 {
-            let atMediaEnd = rawTotalDuration > 0 && (rawTotalDuration - rawCurrentTime) <= 2
-            let atCreditsEnd = activeCreditsWindow.map {
-                $0.isChapterBacked && rawCurrentTime >= ($0.endSeconds - 0.5)
-            } ?? false
-            if atMediaEnd || atCreditsEnd {
-                playNextEpisodeNow()
-            }
-        }
-
-        // Silently pre-resolve streams for the next episode when nearing the end
-        if mediaType == "series",
-           let nextEp = nextEpisode,
-           totalDuration > 180,
-           (totalDuration - currentTime) <= 120,
-           nextEpisodePrefetchTask == nil {
+        // Silently pre-resolve next episode streams via StreamAutoSelector when entering final 2 minutes (<= 120s)
+        if let nextEp = nextEpisode,
+           Self.shouldTriggerNextEpisodePrefetch(
+               mediaType: mediaType,
+               currentTime: currentTime,
+               totalDuration: totalDuration,
+               hasNextEpisode: true,
+               hasPrefetchedOrInFlight: isNextEpisodePrefetchStarted
+           ) {
             let showId = tmdbId
+            let targetSeason = nextEp.seasonNumber
+            let targetEpisode = nextEp.episodeNumber
             let quality = preferredQuality
             let provider = SeriesPlaybackPreferencesStore.load(seriesId: showId)?.preferredProvider
-            nextEpisodePrefetchTask = Task.detached(priority: .utility) {
-                _ = await AIOStreamsService.shared.prefetchStreamsForEpisode(
-                    tmdbId: showId,
-                    season: nextEp.seasonNumber,
-                    episode: nextEp.episodeNumber,
-                    preferredQuality: quality,
-                    preferredProvider: provider
-                )
+            nextEpisodePrefetchTask = Task { @MainActor [weak self] in
+                let streams = await Task.detached(priority: .utility) {
+                    await AIOStreamsService.shared.prefetchStreamsForEpisode(
+                        tmdbId: showId,
+                        season: targetSeason,
+                        episode: targetEpisode,
+                        preferredQuality: quality,
+                        preferredProvider: provider
+                    )
+                }.value
+                guard !Task.isCancelled, let self,
+                      self.seasonNumber != targetSeason || self.episodeNumber != targetEpisode else { return }
+                let ranked = StreamAutoSelector.rankedCandidates(from: streams)
+                if let best = StreamAutoSelector.selectBestStream(from: ranked) ?? ranked.first,
+                   let urlStr = best.url,
+                   let resolvedURL = URL(string: urlStr) {
+                    self.prefetchedNextEpisode = PrefetchedNextEpisodeResult(
+                        season: targetSeason,
+                        episode: targetEpisode,
+                        streams: streams,
+                        rankedStreams: ranked,
+                        selectedStream: best,
+                        streamURL: resolvedURL
+                    )
+                }
+                self.nextEpisodePrefetchTask = nil
             }
         }
     }
@@ -2236,6 +2878,10 @@ final class PlayerViewModel {
             skipCreditsMode = settings.skipCreditsMode
             skipDelaySeconds = settings.skipDelaySeconds
             nextEpisodeBehavior = settings.nextEpisodeBehavior
+            playAtOnceEnabled = settings.playAtOnce
+            autoPlayBestStream = settings.autoPlayBestStream
+            dialogueBoostEnabled = settings.dialogueBoostEnabled
+            seekPreviewThumbnailsEnabled = settings.seekPreviewThumbnailsEnabled
             playerEngineName = SettingsViewModel.playerEngineOptions.contains(settings.playerEngineName)
                 ? settings.playerEngineName
                 : "AetherEngine"
@@ -2329,8 +2975,19 @@ final class PlayerViewModel {
         settings.fixArabicRTL = subtitleSyncSettings.fixRTL
         settings.fixReversedPunctuation = subtitleSyncSettings.fixReversedPunctuation
         settings.autoSyncSubtitles = subtitleSyncSettings.autoSyncEnabled
+        settings.dialogueBoostEnabled = dialogueBoostEnabled
 
         try? context.save()
+    }
+
+    @MainActor
+    func saveDialogueBoostPreference() {
+        guard let context = saveContext, !isPreviewMode else { return }
+        let descriptor = FetchDescriptor<AppSettings>()
+        if let existing = try? context.fetch(descriptor).first {
+            existing.dialogueBoostEnabled = dialogueBoostEnabled
+            try? context.save()
+        }
     }
 
     // MARK: - Progress Saving
@@ -2470,6 +3127,10 @@ final class PlayerViewModel {
     func cleanup() {
         startupTimeoutTask?.cancel()
         startupTimeoutTask = nil
+        stallWatchdogTask?.cancel()
+        stallWatchdogTask = nil
+        streamResolutionTask?.cancel()
+        streamResolutionTask = nil
         cancelExitConfirmation()
         subtitleFetchTask?.cancel()
         subtitleFetchTask = nil
@@ -2477,12 +3138,19 @@ final class PlayerViewModel {
         translationTask = nil
         nextEpisodePrefetchTask?.cancel()
         nextEpisodePrefetchTask = nil
+        prefetchedNextEpisode = nil
         postMoviePrefetchTask?.cancel()
         postMoviePrefetchTask = nil
         showPostMovieOverlay = false
         onSelectRecommendedMovie = nil
         seekCommitTask?.cancel()
         seekCommitTask = nil
+        onClearSeekThumbnails?()
+        onRequestSeekThumbnail = nil
+        onNotifyScrubEnded = nil
+        onClearSeekThumbnails = nil
+        onDialogueBoostChanged = nil
+        preScrubTargetTime = nil
         syncTask?.cancel()
         syncTask = nil
         toastDismissTask?.cancel()
@@ -2519,6 +3187,10 @@ final class PlayerViewModel {
         lastTranslationWindowCheckTime = -10
         externalSubtitleTracks.removeAll()
         availableStreams.removeAll()
+        rankedFallbackStreams.removeAll()
+        failedStreamIdentifiers.removeAll()
+        autoFallbackAttemptsCount = 0
+        seasonEpisodes.removeAll()
         availableAudioTracks.removeAll()
         availableSubtitleTracks.removeAll()
         streamURL = nil

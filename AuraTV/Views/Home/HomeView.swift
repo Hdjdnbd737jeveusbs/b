@@ -3,6 +3,21 @@ import SwiftData
 
 // MARK: - Home View
 
+private struct HomePlaybackRequest: Sendable {
+    let tmdbId: Int
+    let mediaType: String // "movie" or "series"
+    let title: String
+    let overview: String
+    let posterPath: String?
+    let backdropPath: String?
+    let logoPath: String?
+    let seasonNumber: Int?
+    let episodeNumber: Int?
+    let episodeTitle: String?
+    let episodeStillPath: String?
+    let resumeFrom: Double
+}
+
 struct HomeView: View {
     @Environment(\.modelContext) private var modelContext
     @Query private var settingsList: [AppSettings]
@@ -16,6 +31,19 @@ struct HomeView: View {
     @State private var artworkDate = Date()
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var layoutStore = HomeCatalogLayoutStore.shared
+
+    @State private var homePlayerViewModel: PlayerViewModel?
+    @State private var showHomePlayer = false
+    @State private var pendingHomePlayerPresentation = false
+    @State private var showHomeStreamPicker = false
+    @State private var pendingHomePlaybackRequest: HomePlaybackRequest?
+    @State private var homeAvailableStreams: [StremioStream] = []
+    @State private var homeSelectedStream: StremioStream?
+    @State private var homeResolvedImdbId: String = ""
+    @State private var isLoadingHomeStreams = false
+    @State private var isLoadingMoreHomeStreams = false
+    @State private var homeStreamError: String?
+    @State private var homeStreamFetchTask: Task<Void, Never>?
 
     private var heroStyle: HomeHeroStyle {
         HomeHeroStyle(settingValue: settingsList.first?.homeHeroStyle ?? "Ambient")
@@ -44,6 +72,20 @@ struct HomeView: View {
 
     private var includeLogos: Bool {
         settingsList.first?.includeLogosInHome ?? true
+    }
+
+    private var autoPlayBestStreamEnabled: Bool {
+        settingsList.first?.autoPlayBestStream ?? true
+    }
+
+    private var preferredQuality: String {
+        settingsList.first?.preferredQuality ?? "4K"
+    }
+
+    private var homeFallbackBackdropURL: URL? {
+        guard let first = viewModel.spotlightItems.first else { return nil }
+        let path = customMovieBackdrops[first.id] ?? first.backdropPath ?? first.posterPath
+        return TMDBService.shared.imageURL(path: path, size: "w780")
     }
 
     private var customMovieBackdrops: [Int: String] {
@@ -98,7 +140,10 @@ struct HomeView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            AuraDynamicBackgroundView(
+                styleSetting: backgroundStyle,
+                fallbackBackdropURL: homeFallbackBackdropURL
+            )
 
             if viewModel.isLoading && viewModel.trendingMovies.isEmpty {
                 ProgressView()
@@ -129,7 +174,29 @@ struct HomeView: View {
                                     ratings: viewModel.spotlightRatings,
                                     customBackdrops: customMovieBackdrops,
                                     showLogos: includeLogos,
-                                    autoPlayTrailersOnFocus: autoPlayTrailersOnFocus
+                                    autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
+                                    onPlayItem: { movie, forcePicker in
+                                        launchPlayback(
+                                            HomePlaybackRequest(
+                                                tmdbId: movie.id,
+                                                mediaType: "movie",
+                                                title: movie.title,
+                                                overview: movie.overview ?? "",
+                                                posterPath: movie.posterPath,
+                                                backdropPath: customMovieBackdrops[movie.id] ?? movie.backdropPath,
+                                                logoPath: includeLogos ? (customMovieLogos[movie.id] ?? viewModel.spotlightLogos[movie.id]) : nil,
+                                                seasonNumber: nil,
+                                                episodeNumber: nil,
+                                                episodeTitle: nil,
+                                                episodeStillPath: nil,
+                                                resumeFrom: 0
+                                            ),
+                                            forcePicker: forcePicker
+                                        )
+                                    },
+                                    onPlayPreview: { preview, forcePicker in
+                                        launchPlaybackForPreview(preview, forcePicker: forcePicker)
+                                    }
                                 )
                                 .id("home_top_anchor")
                                 .background(
@@ -146,13 +213,45 @@ struct HomeView: View {
                                 Color.clear
                                     .frame(height: 1)
                                     .id("home_top_anchor")
+                                    .background(
+                                        GeometryReader { geo in
+                                            let y = geo.frame(in: .named("homeScroll")).minY
+                                            Color.clear
+                                                .onChange(of: y) { _, newY in
+                                                    AuraNavigationMemory.shared.setTopNavHidden(newY < -36)
+                                                }
+                                        }
+                                    )
                             }
 
                             // Continue Watching Row (16:9 415x233 cards)
                             ContinueWatchingRow(
                                 items: viewModel.continueWatching,
                                 backdropOverrides: customContinueBackdrops,
-                                autoPlayTrailersOnFocus: autoPlayTrailersOnFocus
+                                autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
+                                onPlayItem: { historyItem, forcePicker in
+                                    let artworkKey = CustomArtwork.makeKey(tmdbId: historyItem.tmdbId, mediaType: historyItem.mediaType)
+                                    let logoOverride = historyItem.mediaType == "series"
+                                        ? (customSeriesLogos[historyItem.tmdbId] ?? viewModel.rowLogos["series_\(historyItem.tmdbId)"])
+                                        : (customMovieLogos[historyItem.tmdbId] ?? viewModel.rowLogos["movie_\(historyItem.tmdbId)"])
+                                    launchPlayback(
+                                        HomePlaybackRequest(
+                                            tmdbId: historyItem.tmdbId,
+                                            mediaType: historyItem.mediaType,
+                                            title: historyItem.title,
+                                            overview: "",
+                                            posterPath: historyItem.posterPath,
+                                            backdropPath: customContinueBackdrops[artworkKey] ?? historyItem.backdropPath,
+                                            logoPath: includeLogos ? logoOverride : nil,
+                                            seasonNumber: historyItem.seasonNumber,
+                                            episodeNumber: historyItem.episodeNumber,
+                                            episodeTitle: historyItem.episodeTitle,
+                                            episodeStillPath: historyItem.episodeStillPath,
+                                            resumeFrom: forcePicker ? historyItem.currentTime : historyItem.currentTime
+                                        ),
+                                        forcePicker: forcePicker
+                                    )
+                                }
                             )
 
                             // Ordered, Renameable, Hideable Built-In & JSON Addon Shelves
@@ -216,6 +315,377 @@ struct HomeView: View {
             AppThemeCoordinator.shared.clearHomePreview()
             viewModel.stopPrefetchingHomeImages()
         }
+        .fullScreenCover(isPresented: $showHomePlayer) {
+            if let playerVM = homePlayerViewModel {
+                PlayerView(viewModel: playerVM)
+            }
+        }
+        .onChange(of: showHomePlayer) { _, showing in
+            if !showing {
+                homeStreamFetchTask?.cancel()
+                homePlayerViewModel = nil
+                viewModel.loadWatchedState(context: modelContext)
+            }
+        }
+        .sheet(isPresented: $showHomeStreamPicker, onDismiss: {
+            if !pendingHomePlayerPresentation {
+                homeStreamFetchTask?.cancel()
+            } else {
+                pendingHomePlayerPresentation = false
+                DispatchQueue.main.async {
+                    showHomePlayer = true
+                }
+            }
+        }) {
+            StreamPickerSheet(
+                title: pendingHomePlaybackRequest?.title ?? "Streams",
+                streams: StreamAutoSelector.rankedCandidates(from: homeAvailableStreams, includeIncompatibleDVFallback: true),
+                selectedStream: homeSelectedStream,
+                preferredQuality: preferredQuality,
+                isLoadingMore: isLoadingMoreHomeStreams || isLoadingHomeStreams,
+                onSelect: { stream in
+                    homeStreamFetchTask?.cancel()
+                    homeSelectedStream = stream
+                    guard let request = pendingHomePlaybackRequest,
+                          let urlString = stream.url,
+                          let url = URL(string: urlString) else { return }
+                    startHomePlayerWithResolvedStream(request: request, stream: stream, url: url)
+                },
+                onDismiss: {
+                    homeStreamFetchTask?.cancel()
+                    pendingHomePlayerPresentation = false
+                    showHomeStreamPicker = false
+                }
+            )
+        }
+        .alert("Stream Unavailable", isPresented: .init(
+            get: { homeStreamError != nil },
+            set: { if !$0 { homeStreamError = nil } }
+        )) {
+            Button("OK", role: .cancel) { homeStreamError = nil }
+        } message: {
+            Text(homeStreamError ?? "No streams available.")
+        }
+    }
+
+    private func launchPlaybackForPreview(_ preview: HomeFocusedTrailerPreview, forcePicker: Bool) {
+        let historyMatch = viewModel.continueWatching.first(where: {
+            $0.tmdbId == preview.tmdbId && $0.mediaType == preview.mediaType
+        })
+        let artworkKey = CustomArtwork.makeKey(tmdbId: preview.tmdbId, mediaType: preview.mediaType)
+        let logoOverride = preview.mediaType == "series"
+            ? (customSeriesLogos[preview.tmdbId] ?? viewModel.rowLogos["series_\(preview.tmdbId)"])
+            : (customMovieLogos[preview.tmdbId] ?? viewModel.spotlightLogos[preview.tmdbId] ?? viewModel.rowLogos["movie_\(preview.tmdbId)"])
+
+        launchPlayback(
+            HomePlaybackRequest(
+                tmdbId: preview.tmdbId,
+                mediaType: preview.mediaType,
+                title: preview.title,
+                overview: preview.overview ?? "",
+                posterPath: preview.posterPath,
+                backdropPath: customContinueBackdrops[artworkKey] ?? preview.backdropPath,
+                logoPath: includeLogos ? logoOverride : nil,
+                seasonNumber: historyMatch?.seasonNumber,
+                episodeNumber: historyMatch?.episodeNumber,
+                episodeTitle: historyMatch?.episodeTitle,
+                episodeStillPath: historyMatch?.episodeStillPath,
+                resumeFrom: historyMatch?.currentTime ?? 0
+            ),
+            forcePicker: forcePicker
+        )
+    }
+
+    private func launchPlayback(_ request: HomePlaybackRequest, forcePicker: Bool) {
+        let externalName = settingsList.first?.externalPlayer ?? "Built-in AetherEngine"
+        let historyMatch = viewModel.continueWatching.first(where: {
+            $0.tmdbId == request.tmdbId && $0.mediaType == request.mediaType
+        })
+        let resolvedSeason = request.mediaType == "series" ? (request.seasonNumber ?? historyMatch?.seasonNumber ?? 1) : nil
+        let resolvedEpisode = request.mediaType == "series" ? (request.episodeNumber ?? historyMatch?.episodeNumber ?? 1) : nil
+        let resolvedResume = request.resumeFrom > 0 ? request.resumeFrom : (historyMatch?.currentTime ?? 0)
+        let resolvedEpisodeTitle = request.episodeTitle ?? historyMatch?.episodeTitle
+        let resolvedStillPath = request.episodeStillPath ?? historyMatch?.episodeStillPath
+
+        let normalizedRequest = HomePlaybackRequest(
+            tmdbId: request.tmdbId,
+            mediaType: request.mediaType,
+            title: request.title,
+            overview: request.overview,
+            posterPath: request.posterPath,
+            backdropPath: request.backdropPath,
+            logoPath: request.logoPath,
+            seasonNumber: resolvedSeason,
+            episodeNumber: resolvedEpisode,
+            episodeTitle: resolvedEpisodeTitle,
+            episodeStillPath: resolvedStillPath,
+            resumeFrom: resolvedResume
+        )
+
+        if !forcePicker && autoPlayBestStreamEnabled && externalName == "Built-in AetherEngine" {
+            let playerVM = PlayerViewModel()
+            playerVM.loadSubtitleSettingsFromPreferences(context: modelContext)
+            playerVM.configureForBackgroundResolution(
+                title: normalizedRequest.title,
+                overview: normalizedRequest.overview,
+                backdropPath: normalizedRequest.backdropPath,
+                posterPath: normalizedRequest.posterPath,
+                logoPath: normalizedRequest.logoPath,
+                tmdbId: normalizedRequest.tmdbId,
+                mediaType: normalizedRequest.mediaType,
+                seasonNumber: normalizedRequest.seasonNumber,
+                episodeNumber: normalizedRequest.episodeNumber,
+                episodeTitle: normalizedRequest.episodeTitle,
+                episodeStillPath: normalizedRequest.episodeStillPath,
+                resumeFrom: normalizedRequest.resumeFrom,
+                onPlayNextEpisode: normalizedRequest.mediaType == "series" ? { ep in
+                    showHomePlayer = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        launchPlayback(
+                            HomePlaybackRequest(
+                                tmdbId: normalizedRequest.tmdbId,
+                                mediaType: "series",
+                                title: normalizedRequest.title,
+                                overview: normalizedRequest.overview,
+                                posterPath: normalizedRequest.posterPath,
+                                backdropPath: normalizedRequest.backdropPath,
+                                logoPath: normalizedRequest.logoPath,
+                                seasonNumber: ep.seasonNumber,
+                                episodeNumber: ep.episodeNumber,
+                                episodeTitle: ep.name,
+                                episodeStillPath: ep.stillPath,
+                                resumeFrom: 0
+                            ),
+                            forcePicker: false
+                        )
+                    }
+                } : nil,
+                onSelectRecommendedMovie: { rec in
+                    showHomePlayer = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        launchPlayback(
+                            HomePlaybackRequest(
+                                tmdbId: rec.id,
+                                mediaType: "movie",
+                                title: rec.title,
+                                overview: rec.overview ?? "",
+                                posterPath: rec.posterPath,
+                                backdropPath: customMovieBackdrops[rec.id] ?? rec.backdropPath,
+                                logoPath: includeLogos ? (customMovieLogos[rec.id] ?? viewModel.rowLogos["movie_\(rec.id)"]) : nil,
+                                seasonNumber: nil,
+                                episodeNumber: nil,
+                                episodeTitle: nil,
+                                episodeStillPath: nil,
+                                resumeFrom: 0
+                            ),
+                            forcePicker: false
+                        )
+                    }
+                }
+            )
+            homePlayerViewModel = playerVM
+            showHomePlayer = true
+            playerVM.beginBackgroundStreamResolution(context: modelContext)
+
+            if normalizedRequest.mediaType == "series", let seasonNum = normalizedRequest.seasonNumber, let epNum = normalizedRequest.episodeNumber {
+                Task { @MainActor [weak playerVM] in
+                    guard let seasonDetail = try? await TMDBService.shared.fetchSeasonDetails(
+                        seriesId: normalizedRequest.tmdbId,
+                        seasonNumber: seasonNum
+                    ), let episodes = seasonDetail.episodes, let playerVM else { return }
+                    playerVM.seasonEpisodes = episodes
+                    if let matched = episodes.first(where: { $0.episodeNumber == epNum }) {
+                        playerVM.episodeTitle = playerVM.episodeTitle ?? matched.name
+                        playerVM.episodeStillPath = playerVM.episodeStillPath ?? matched.stillPath
+                    }
+                    playerVM.nextEpisode = episodes.first(where: {
+                        $0.seasonNumber == seasonNum && $0.episodeNumber == epNum + 1
+                    })
+                }
+            }
+            return
+        }
+
+        // Manual stream picker path (or non-built-in external player)
+        pendingHomePlaybackRequest = normalizedRequest
+        homeAvailableStreams = []
+        homeSelectedStream = nil
+        homeResolvedImdbId = ""
+        homeStreamError = nil
+        isLoadingHomeStreams = true
+        isLoadingMoreHomeStreams = true
+
+        if forcePicker || !autoPlayBestStreamEnabled {
+            showHomeStreamPicker = true
+        }
+
+        homeStreamFetchTask?.cancel()
+        homeStreamFetchTask = Task { @MainActor in
+            do {
+                if normalizedRequest.mediaType == "series" {
+                    let ext = try? await TMDBService.shared.fetchSeriesExternalIds(id: normalizedRequest.tmdbId)
+                    homeResolvedImdbId = ext?.imdbId ?? ""
+                    let s = normalizedRequest.seasonNumber ?? 1
+                    let e = normalizedRequest.episodeNumber ?? 1
+                    let pref = SeriesPlaybackPreferencesStore.load(seriesId: normalizedRequest.tmdbId)
+                    let streams = try await AIOStreamsService.shared.fetchStreamsProgressiveForEpisode(
+                        tmdbId: normalizedRequest.tmdbId,
+                        season: s,
+                        episode: e,
+                        preferredQuality: pref?.preferredResolution ?? preferredQuality,
+                        preferredProvider: pref?.preferredProvider
+                    ) { partial, stillLoading in
+                        guard !Task.isCancelled else { return }
+                        homeAvailableStreams = partial
+                        isLoadingHomeStreams = false
+                        isLoadingMoreHomeStreams = stillLoading
+                    }
+                    guard !Task.isCancelled else { return }
+                    homeAvailableStreams = streams
+                    isLoadingHomeStreams = false
+                    isLoadingMoreHomeStreams = false
+                    if externalName != "Built-in AetherEngine" && !forcePicker,
+                       let winner = StreamAutoSelector.selectBestStream(from: streams),
+                       let urlString = winner.url,
+                       let url = URL(string: urlString) {
+                        startHomePlayerWithResolvedStream(request: normalizedRequest, stream: winner, url: url)
+                    } else if streams.isEmpty {
+                        showHomeStreamPicker = false
+                        homeStreamError = "No playable streams found for \(normalizedRequest.title)."
+                    }
+                } else {
+                    let ext = try? await TMDBService.shared.fetchMovieExternalIds(id: normalizedRequest.tmdbId)
+                    homeResolvedImdbId = ext?.imdbId ?? ""
+                    let streams = try await AIOStreamsService.shared.fetchStreamsProgressiveForMovie(
+                        tmdbId: normalizedRequest.tmdbId,
+                        preferredQuality: preferredQuality
+                    ) { partial, stillLoading in
+                        guard !Task.isCancelled else { return }
+                        homeAvailableStreams = partial
+                        isLoadingHomeStreams = false
+                        isLoadingMoreHomeStreams = stillLoading
+                    }
+                    guard !Task.isCancelled else { return }
+                    homeAvailableStreams = streams
+                    isLoadingHomeStreams = false
+                    isLoadingMoreHomeStreams = false
+                    if externalName != "Built-in AetherEngine" && !forcePicker,
+                       let winner = StreamAutoSelector.selectBestStream(from: streams),
+                       let urlString = winner.url,
+                       let url = URL(string: urlString) {
+                        startHomePlayerWithResolvedStream(request: normalizedRequest, stream: winner, url: url)
+                    } else if streams.isEmpty {
+                        showHomeStreamPicker = false
+                        homeStreamError = "No playable streams found for \(normalizedRequest.title)."
+                    }
+                }
+            } catch is CancellationError {
+                isLoadingHomeStreams = false
+                isLoadingMoreHomeStreams = false
+            } catch {
+                isLoadingHomeStreams = false
+                isLoadingMoreHomeStreams = false
+                homeStreamError = error.localizedDescription
+            }
+        }
+    }
+
+    private func startHomePlayerWithResolvedStream(request: HomePlaybackRequest, stream: StremioStream, url: URL) {
+        let externalName = settingsList.first?.externalPlayer ?? "Built-in AetherEngine"
+        ExternalPlayerService.openExternalPlayerIfConfigured(
+            playerName: externalName,
+            streamURL: url,
+            title: request.title
+        ) { openedExternally in
+            if openedExternally {
+                showHomeStreamPicker = false
+                return
+            }
+
+            let playerVM = PlayerViewModel()
+            playerVM.configure(
+                url: url,
+                title: request.title,
+                overview: request.overview,
+                backdropPath: request.backdropPath,
+                posterPath: request.posterPath,
+                logoPath: request.logoPath,
+                tmdbId: request.tmdbId,
+                mediaType: request.mediaType,
+                seasonNumber: request.seasonNumber,
+                episodeNumber: request.episodeNumber,
+                episodeTitle: request.episodeTitle,
+                episodeStillPath: request.episodeStillPath,
+                resumeFrom: request.resumeFrom,
+                imdbId: homeResolvedImdbId,
+                availableStreams: homeAvailableStreams,
+                selectedStream: stream,
+                onPlayNextEpisode: request.mediaType == "series" ? { ep in
+                    showHomePlayer = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        launchPlayback(
+                            HomePlaybackRequest(
+                                tmdbId: request.tmdbId,
+                                mediaType: "series",
+                                title: request.title,
+                                overview: request.overview,
+                                posterPath: request.posterPath,
+                                backdropPath: request.backdropPath,
+                                logoPath: request.logoPath,
+                                seasonNumber: ep.seasonNumber,
+                                episodeNumber: ep.episodeNumber,
+                                episodeTitle: ep.name,
+                                episodeStillPath: ep.stillPath,
+                                resumeFrom: 0
+                            ),
+                            forcePicker: false
+                        )
+                    }
+                } : nil,
+                onSelectRecommendedMovie: { rec in
+                    showHomePlayer = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        launchPlayback(
+                            HomePlaybackRequest(
+                                tmdbId: rec.id,
+                                mediaType: "movie",
+                                title: rec.title,
+                                overview: rec.overview ?? "",
+                                posterPath: rec.posterPath,
+                                backdropPath: customMovieBackdrops[rec.id] ?? rec.backdropPath,
+                                logoPath: includeLogos ? (customMovieLogos[rec.id] ?? viewModel.rowLogos["movie_\(rec.id)"]) : nil,
+                                seasonNumber: nil,
+                                episodeNumber: nil,
+                                episodeTitle: nil,
+                                episodeStillPath: nil,
+                                resumeFrom: 0
+                            ),
+                            forcePicker: false
+                        )
+                    }
+                }
+            )
+            playerVM.loadSubtitleSettingsFromPreferences(context: modelContext)
+            if request.mediaType == "series", let seasonNum = request.seasonNumber, let epNum = request.episodeNumber {
+                Task { @MainActor [weak playerVM] in
+                    guard let seasonDetail = try? await TMDBService.shared.fetchSeasonDetails(
+                        seriesId: request.tmdbId,
+                        seasonNumber: seasonNum
+                    ), let episodes = seasonDetail.episodes, let playerVM else { return }
+                    playerVM.seasonEpisodes = episodes
+                    playerVM.nextEpisode = episodes.first(where: {
+                        $0.seasonNumber == seasonNum && $0.episodeNumber == epNum + 1
+                    })
+                }
+            }
+            homePlayerViewModel = playerVM
+            if showHomeStreamPicker {
+                pendingHomePlayerPresentation = true
+                showHomeStreamPicker = false
+            } else {
+                showHomePlayer = true
+            }
+        }
     }
 
     @ViewBuilder
@@ -235,7 +705,26 @@ struct HomeView: View {
                     showWatchedBadge: showWatchedIndicators,
                     includeLogo: includeLogos,
                     autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
-                    isFirstInRow: series.id == firstSeriesId
+                    isFirstInRow: series.id == firstSeriesId,
+                    onPlayItem: { selectedSeries, forcePicker in
+                        launchPlayback(
+                            HomePlaybackRequest(
+                                tmdbId: selectedSeries.id,
+                                mediaType: "series",
+                                title: selectedSeries.name,
+                                overview: selectedSeries.overview ?? "",
+                                posterPath: selectedSeries.posterPath,
+                                backdropPath: customSeriesBackdrops[selectedSeries.id] ?? selectedSeries.backdropPath,
+                                logoPath: includeLogos ? (customSeriesLogos[selectedSeries.id] ?? viewModel.rowLogos["series_\(selectedSeries.id)"]) : nil,
+                                seasonNumber: nil,
+                                episodeNumber: nil,
+                                episodeTitle: nil,
+                                episodeStillPath: nil,
+                                resumeFrom: 0
+                            ),
+                            forcePicker: forcePicker
+                        )
+                    }
                 )
                 .equatable()
                 .id("home_series_\(series.id)")
@@ -268,7 +757,26 @@ struct HomeView: View {
                     showWatchedBadge: showWatchedIndicators,
                     includeLogo: includeLogos,
                     autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
-                    isFirstInRow: movie.id == firstMovieId
+                    isFirstInRow: movie.id == firstMovieId,
+                    onPlayItem: { selectedMovie, forcePicker in
+                        launchPlayback(
+                            HomePlaybackRequest(
+                                tmdbId: selectedMovie.id,
+                                mediaType: "movie",
+                                title: selectedMovie.title,
+                                overview: selectedMovie.overview ?? "",
+                                posterPath: selectedMovie.posterPath,
+                                backdropPath: customMovieBackdrops[selectedMovie.id] ?? selectedMovie.backdropPath,
+                                logoPath: includeLogos ? (customMovieLogos[selectedMovie.id] ?? viewModel.rowLogos["movie_\(selectedMovie.id)"] ?? viewModel.spotlightLogos[selectedMovie.id]) : nil,
+                                seasonNumber: nil,
+                                episodeNumber: nil,
+                                episodeTitle: nil,
+                                episodeStillPath: nil,
+                                resumeFrom: 0
+                            ),
+                            forcePicker: forcePicker
+                        )
+                    }
                 )
                 .equatable()
                 .id("home_movie_\(movie.id)")
@@ -296,6 +804,7 @@ private struct HomeLandscapeMovieCard: View, Equatable {
     var includeLogo: Bool = true
     var autoPlayTrailersOnFocus: Bool = false
     var isFirstInRow: Bool = false
+    var onPlayItem: ((TMDBMovie, Bool) -> Void)? = nil
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
@@ -348,6 +857,14 @@ private struct HomeLandscapeMovieCard: View, Equatable {
         .focusEffectDisabled()
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .onPlayPauseCommand {
+            onPlayItem?(movie, false)
+        }
+        .background {
+            TvOSPlayLongPressBridge(isEnabled: isFocused && onPlayItem != nil) {
+                onPlayItem?(movie, true)
+            }
+        }
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: focusId)
@@ -394,6 +911,7 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
     var includeLogo: Bool = true
     var autoPlayTrailersOnFocus: Bool = false
     var isFirstInRow: Bool = false
+    var onPlayItem: ((TMDBSeries, Bool) -> Void)? = nil
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
@@ -446,6 +964,14 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
         .focusEffectDisabled()
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .onPlayPauseCommand {
+            onPlayItem?(series, false)
+        }
+        .background {
+            TvOSPlayLongPressBridge(isEnabled: isFocused && onPlayItem != nil) {
+                onPlayItem?(series, true)
+            }
+        }
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: focusId)
@@ -553,6 +1079,13 @@ private struct HomeLandscapeCardContent: View {
                         lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
                     )
             )
+            .auraCardFocusPolish(
+                isFocused: isFocused,
+                cornerRadius: 18,
+                glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
+                    ? AppThemeCoordinator.shared.focusedGlowColor
+                    : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
+            )
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
@@ -567,19 +1100,11 @@ private struct HomeLandscapeCardContent: View {
             }
             .frame(width: 415, alignment: .leading)
         }
-        .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-        .animation(AuraFocusStyle.spring, value: isFocused)
     }
 
     private var cardPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .fill(Color.auraCardSurface)
+        AuraShimmerPlaceholderView(cornerRadius: 18, iconName: placeholderIcon)
             .frame(width: 415, height: 233)
-            .overlay {
-                Image(systemName: placeholderIcon)
-                    .font(.system(size: 38))
-                    .foregroundStyle(.white.opacity(0.25))
-            }
     }
 }
 
@@ -690,6 +1215,13 @@ struct AddonCatalogMediaCard: View, Equatable {
                             lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
                         )
                 )
+                .auraCardFocusPolish(
+                    isFocused: isFocused,
+                    cornerRadius: 18,
+                    glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
+                        ? AppThemeCoordinator.shared.focusedGlowColor
+                        : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
+                )
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.displayName)
@@ -704,8 +1236,6 @@ struct AddonCatalogMediaCard: View, Equatable {
                 }
                 .frame(width: 415, alignment: .leading)
             }
-            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -729,14 +1259,8 @@ struct AddonCatalogMediaCard: View, Equatable {
     }
 
     private var cardPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .fill(AppPalette.charcoal)
+        AuraShimmerPlaceholderView(cornerRadius: 18, iconName: item.normalizedMediaType == "series" ? "tv" : "film")
             .frame(width: 415, height: 233)
-            .overlay {
-                Image(systemName: item.normalizedMediaType == "series" ? "tv" : "film")
-                    .font(.system(size: 38))
-                    .foregroundStyle(.white.opacity(0.25))
-            }
     }
 }
 

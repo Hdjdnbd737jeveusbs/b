@@ -171,22 +171,50 @@ struct AuraDynamicBackgroundView: View {
                     .ignoresSafeArea()
 
             case .softGlow:
-                Color.auraBackground
+                Color(red: 7 / 255, green: 8 / 255, blue: 12 / 255)
                     .ignoresSafeArea()
 
                 if coordinator.focusedGlowColor != .clear {
-                    RadialGradient(
-                        stops: [
-                            .init(color: coordinator.focusedGlowColor.opacity(0.28), location: 0.0),
-                            .init(color: coordinator.focusedGlowColor.opacity(0.08), location: 0.52),
-                            .init(color: .clear, location: 0.88)
-                        ],
-                        center: UnitPoint(x: 0.72, y: 0.22),
-                        startRadius: 20,
-                        endRadius: 960
-                    )
+                    ZStack {
+                        RadialGradient(
+                            stops: [
+                                .init(color: coordinator.focusedGlowColor.opacity(0.32), location: 0.0),
+                                .init(color: coordinator.focusedGlowColor.opacity(0.11), location: 0.48),
+                                .init(color: .clear, location: 0.88)
+                            ],
+                            center: UnitPoint(x: 0.72, y: 0.20),
+                            startRadius: 20,
+                            endRadius: 980
+                        )
+
+                        RadialGradient(
+                            stops: [
+                                .init(color: coordinator.focusedGlowColor.opacity(0.16), location: 0.0),
+                                .init(color: .clear, location: 0.78)
+                            ],
+                            center: UnitPoint(x: 0.22, y: 0.82),
+                            startRadius: 10,
+                            endRadius: 720
+                        )
+                    }
                     .ignoresSafeArea()
                     .animation(.easeInOut(duration: 0.45), value: coordinator.focusedGlowColor)
+                } else if let url = coordinator.focusedBackdropURL ?? coordinator.focusedPosterURL ?? fallbackBackdropURL {
+                    AuraCachedImage(
+                        url: url,
+                        targetSize: CGSize(width: 240, height: 135),
+                        keepPreviousWhileLoading: true,
+                        crossfadeDuration: 0.35
+                    ) { image in
+                        image
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .blur(radius: 44)
+                            .ignoresSafeArea()
+                            .opacity(0.20)
+                    } placeholder: {
+                        Color.clear
+                    }
                 }
 
             case .posterBehindPage:

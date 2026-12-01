@@ -88,8 +88,13 @@ struct SeriesCardView: View, Equatable {
                 }
                 .frame(width: cardWidth, alignment: .leading)
             }
-            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
+            .auraCardFocusPolish(
+                isFocused: isFocused,
+                cornerRadius: 14,
+                glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
+                    ? AuraFocusStyle.cardStrokeColor
+                    : AppThemeCoordinator.shared.focusedGlowColor
+            )
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -125,13 +130,7 @@ struct SeriesCardView: View, Equatable {
     }
 
     private var backdropPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .fill(Color.auraCardSurface)
+        AuraShimmerPlaceholderView(cornerRadius: 14, iconName: "tv")
             .frame(width: cardWidth, height: cardHeight)
-            .overlay {
-                Image(systemName: "tv")
-                    .font(.system(size: 40))
-                    .foregroundStyle(.white.opacity(0.25))
-            }
     }
 }

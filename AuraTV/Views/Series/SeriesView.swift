@@ -52,6 +52,18 @@ struct SeriesView: View {
                             return TMDBService.shared.imageURL(path: path, size: "w780")
                         }
                         ScrollView(.vertical, showsIndicators: false) {
+                            Color.clear
+                                .frame(height: 1)
+                                .background(
+                                    GeometryReader { geo in
+                                        let y = geo.frame(in: .named("seriesScroll")).minY
+                                        Color.clear
+                                            .onChange(of: y) { _, newY in
+                                                AuraNavigationMemory.shared.setTopNavHidden(newY < -30)
+                                            }
+                                    }
+                                )
+
                             LazyVGrid(columns: gridColumns, spacing: 36) {
                                 ForEach(Array(currentSeries.enumerated()), id: \.element.id) { index, series in
                                     SeriesCardView(
@@ -89,6 +101,7 @@ struct SeriesView: View {
                                 .padding(.bottom, 60)
                             }
                         }
+                        .coordinateSpace(name: "seriesScroll")
                         .focusSection()
                         .onChange(of: navMemory.restoreTick(for: "Series")) { _, _ in
                             if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Series") {
