@@ -412,6 +412,33 @@ final class TMDBService {
         )
     }
 
+    // MARK: - Person / Actor Details & Combined Credits
+
+    func fetchPersonDetails(id: Int) async throws -> TMDBPersonDetail {
+        try await request(
+            endpoint: "person/\(id)",
+            queryItems: [
+                .init(name: "append_to_response", value: "combined_credits")
+            ]
+        )
+    }
+
+    // MARK: - Studio / Network Discover
+
+    func discoverSeriesByNetwork(_ studio: StudioNetworkProvider, page: Int = 1) async throws -> TMDBResponse<TMDBSeries> {
+        try await request(
+            endpoint: studio.discoverEndpoint,
+            queryItems: studio.discoverQueryItems(page: page)
+        )
+    }
+
+    func discoverMoviesByStudio(_ studio: StudioNetworkProvider, page: Int = 1) async throws -> TMDBResponse<TMDBMovie> {
+        try await request(
+            endpoint: studio.discoverEndpoint,
+            queryItems: studio.discoverQueryItems(page: page)
+        )
+    }
+
     // MARK: - Generic Request
 
     private func request<T: Decodable>(

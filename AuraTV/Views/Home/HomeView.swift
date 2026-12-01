@@ -145,7 +145,7 @@ struct HomeView: View {
                 fallbackBackdropURL: homeFallbackBackdropURL
             )
 
-            if viewModel.isLoading && viewModel.trendingMovies.isEmpty {
+            if viewModel.isLoading && viewModel.trendingMovies.isEmpty && viewModel.trendingSeries.isEmpty {
                 ProgressView()
                     .scaleEffect(1.5)
                     .tint(.white)
@@ -224,10 +224,12 @@ struct HomeView: View {
                                     )
                             }
 
-                            // Continue Watching Row (16:9 415x233 cards)
+                            // Continue Watching Row (16:9 415x233 cards with ClearLogo overlay & edge progress)
                             ContinueWatchingRow(
                                 items: viewModel.continueWatching,
                                 backdropOverrides: customContinueBackdrops,
+                                logoOverrides: viewModel.rowLogos,
+                                includeLogos: includeLogos,
                                 newEpisodeSeriesIds: viewModel.newEpisodeSeriesIds,
                                 autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
                                 onPlayItem: { historyItem, forcePicker in
@@ -262,17 +264,41 @@ struct HomeView: View {
                             )
 
                             // Ordered, Renameable, Hideable Built-In & JSON Addon Shelves
-                            ForEach(visibleLayoutRows) { row in
-                                if row.id == HomeCatalogRowConfig.tvShowsID {
-                                    tvShowsShelf(title: row.effectiveTitle)
-                                } else if row.id == HomeCatalogRowConfig.moviesID {
-                                    moviesShelf(title: row.effectiveTitle)
-                                } else if let catalog = catalogsByConfigID[row.id] {
-                                    AddonCatalogShelfView(
-                                        catalog: catalog,
-                                        titleOverride: row.effectiveTitle,
-                                        memoryTabKey: "Home"
+                            ForEach(Array(visibleLayoutRows.enumerated()), id: \.element.id) { rowIndex, row in
+                                Group {
+                                    if row.id == HomeCatalogRowConfig.tvShowsID {
+                                        tvShowsShelf(title: row.effectiveTitle)
+                                    } else if row.id == HomeCatalogRowConfig.moviesID {
+                                        moviesShelf(title: row.effectiveTitle)
+                                    } else if let catalog = catalogsByConfigID[row.id] {
+                                        AddonCatalogShelfView(
+                                            catalog: catalog,
+                                            titleOverride: row.effectiveTitle,
+                                            memoryTabKey: "Home"
+                                        )
+                                    }
+                                }
+                                .onAppear {
+                                    viewModel.prefetchVerticalRowsAhead(
+                                        currentRowIndex: rowIndex,
+                                        visibleRows: visibleLayoutRows,
+                                        catalogsByConfigID: catalogsByConfigID,
+                                        customMovieBackdrops: customMovieBackdrops,
+                                        customSeriesBackdrops: customSeriesBackdrops
                                     )
+                                }
+                            }
+
+                            // Apple TV+ Networks & Studios Horizontal Shelf
+                            MediaRowView(title: "Networks & Studios") {
+                                let providers = StudioNetworkProvider.featured
+                                let firstId = providers.first?.id
+                                ForEach(providers) { provider in
+                                    StudioNetworkCard(
+                                        provider: provider,
+                                        isFirstInRow: provider.id == firstId
+                                    )
+                                    .equatable()
                                 }
                             }
 

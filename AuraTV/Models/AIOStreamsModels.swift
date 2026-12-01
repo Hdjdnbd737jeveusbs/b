@@ -701,7 +701,7 @@ struct StremioMetaResponse: Codable, Sendable {
     let meta: StremioMeta?
 }
 
-struct LoadedAddonCatalog: Identifiable, Hashable, Sendable {
+struct LoadedAddonCatalog: Identifiable, Hashable, Codable, Sendable {
     var id: String { "\(addonURL)::\(mediaType)::\(catalogId)" }
     let addonName: String
     let addonURL: String

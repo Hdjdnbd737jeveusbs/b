@@ -25,6 +25,7 @@ struct MovieDetailView: View {
     @State private var prefetchTask: Task<Void, Never>?
     @State private var headerBlurProgress: CGFloat = 0
     @State private var detailEntered = false
+    @State private var ambientGlowColor: Color? = nil
 
     // Streaming & Subtitles state
     @State private var showStreamPicker = false
@@ -102,6 +103,22 @@ struct MovieDetailView: View {
                     styleSetting: backgroundStyle,
                     fallbackBackdropURL: TMDBService.shared.imageURL(path: effectiveBackdropPath, size: "w780")
                 )
+
+                if let ambientGlowColor {
+                    RadialGradient(
+                        stops: [
+                            .init(color: ambientGlowColor.opacity(0.30), location: 0.0),
+                            .init(color: ambientGlowColor.opacity(0.09), location: 0.48),
+                            .init(color: .clear, location: 0.88)
+                        ],
+                        center: UnitPoint(x: 0.28, y: 0.46),
+                        startRadius: 20,
+                        endRadius: 960
+                    )
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .animation(.easeInOut(duration: 0.55), value: ambientGlowColor)
+                }
 
                 // Full-bleed dark cinema backdrop fading seamlessly into dynamic theme
                 backdropLayer(geometry: geometry)
@@ -211,6 +228,12 @@ struct MovieDetailView: View {
                 }
             } else if !showPlayer && !showStreamPicker && !showChangeArtwork && !showMoreOptions {
                 dismiss()
+            }
+        }
+        .task(id: effectiveBackdropPath ?? effectivePosterPath) {
+            if let artworkPath = effectiveBackdropPath ?? effectivePosterPath,
+               let url = TMDBService.shared.imageURL(path: artworkPath, size: "w300") {
+                ambientGlowColor = await AuraImageCache.shared.extractGlowColor(for: url)
             }
         }
         .task {
@@ -712,11 +735,33 @@ struct MovieDetailView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
+                let castList = Array(viewModel.cast.prefix(20))
+                let castURLs: [URL] = castList.compactMap {
+                    TMDBService.shared.imageURL(path: $0.profilePath, size: "w342")
+                }
+
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 32) {
-                        ForEach(viewModel.cast.prefix(20)) { member in
-                            CastCardView(member: member, imageSize: 150)
-                                .equatable()
+                        ForEach(Array(castList.enumerated()), id: \.element.id) { idx, member in
+                            NavigationLink(
+                                destination: PersonDetailView(
+                                    personId: member.id,
+                                    initialName: member.name,
+                                    initialProfilePath: member.profilePath
+                                )
+                            ) {
+                                CastCardView(member: member, imageSize: 150, wrapInButton: false)
+                                    .equatable()
+                            }
+                            .buttonStyle(AuraButtonStyle())
+                            .onAppear {
+                                AuraImageCache.shared.prefetchWindow(
+                                    urls: castURLs,
+                                    currentIndex: idx,
+                                    lookahead: 6,
+                                    targetSize: CGSize(width: 150, height: 150)
+                                )
+                            }
                         }
                     }
                     .padding(.horizontal, 80)
@@ -758,7 +803,7 @@ struct MovieDetailView: View {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: urls,
                                     currentIndex: idx,
-                                    lookahead: 4,
+                                    lookahead: 6,
                                     targetSize: CGSize(width: 415, height: 233)
                                 )
                             }
@@ -800,7 +845,7 @@ struct MovieDetailView: View {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: urls,
                                     currentIndex: idx,
-                                    lookahead: 4,
+                                    lookahead: 6,
                                     targetSize: CGSize(width: 415, height: 233)
                                 )
                             }
@@ -841,6 +886,8 @@ struct MovieDetailView: View {
 
             let playerVM = PlayerViewModel()
             playerVM.loadSubtitleSettingsFromPreferences(context: modelContext)
+            let releaseYear = detail?.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil } ?? initialYear
+            let genresSummary = (detail?.genres?.prefix(2).map(\.name).joined(separator: ", "))
             playerVM.configureForBackgroundResolution(
                 title: movieTitle,
                 overview: detail?.overview ?? initialOverview ?? "",
@@ -857,7 +904,11 @@ struct MovieDetailView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
                         recommendedMovieTarget = selectedMovie
                     }
-                }
+                },
+                cast: viewModel.cast,
+                releaseYear: releaseYear,
+                runtimeMinutes: detail?.runtime,
+                genresSummary: (genresSummary?.isEmpty == false ? genresSummary : nil)
             )
             playerViewModel = playerVM
             showPlayer = true
@@ -970,6 +1021,8 @@ struct MovieDetailView: View {
             }
 
             let playerVM = PlayerViewModel()
+            let releaseYear = detail?.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil } ?? initialYear
+            let genresSummary = (detail?.genres?.prefix(2).map(\.name).joined(separator: ", "))
             playerVM.configure(
                 url: url,
                 title: movieTitle,
@@ -988,7 +1041,11 @@ struct MovieDetailView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
                         recommendedMovieTarget = selectedMovie
                     }
-                }
+                },
+                cast: viewModel.cast,
+                releaseYear: releaseYear,
+                runtimeMinutes: detail?.runtime,
+                genresSummary: (genresSummary?.isEmpty == false ? genresSummary : nil)
             )
             playerVM.loadSubtitleSettingsFromPreferences(context: modelContext)
             playerViewModel = playerVM

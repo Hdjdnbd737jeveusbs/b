@@ -1189,11 +1189,6 @@ struct SettingsView: View {
                 subtitle: "Boosts speech clarity (1–4 kHz), softens heavy bass (< 150 Hz), and applies gentle dynamics compression.",
                 isOn: $viewModel.dialogueBoostEnabled
             )
-            toggleSettingRow(
-                title: "Seek Preview Thumbnails",
-                subtitle: "Displays lightweight on-demand keyframe thumbnails while scrubbing the playback timeline.",
-                isOn: $viewModel.seekPreviewThumbnailsEnabled
-            )
             cycleSettingRow(title: "Player Engine", value: viewModel.playerEngineName) {
                 viewModel.playerEngineName = viewModel.nextValue(after: viewModel.playerEngineName, in: SettingsViewModel.playerEngineOptions)
                 viewModel.saveSettings(context: modelContext)

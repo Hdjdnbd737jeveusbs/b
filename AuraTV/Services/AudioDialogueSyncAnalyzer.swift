@@ -35,6 +35,7 @@ struct AudioDialogueSyncAnalyzer: Sendable {
     static func collectAndAlign(
         stream: AsyncStream<AudioTapBuffer>,
         targetCues: [AuraSubtitleCue],
+        playbackLatencySeconds: Double = 0.0,
         stopTap: @MainActor @Sendable @escaping () -> Void
     ) async -> AlignmentResult? {
         let cuesSnapshot = targetCues
@@ -59,13 +60,21 @@ struct AudioDialogueSyncAnalyzer: Sendable {
                     let now = Date()
                     if analyzedSeconds >= minimumAnalyzedDuration && now >= nextCorrelationAt {
                         nextCorrelationAt = now.addingTimeInterval(2.0)
-                        if let result = correlate(bins: bins, targetCues: cuesSnapshot) {
+                        if let result = correlate(
+                            bins: bins,
+                            targetCues: cuesSnapshot,
+                            playbackLatencySeconds: playbackLatencySeconds
+                        ) {
                             return result
                         }
                     }
                 }
                 guard !Task.isCancelled else { return nil }
-                return correlate(bins: bins, targetCues: cuesSnapshot)
+                return correlate(
+                    bins: bins,
+                    targetCues: cuesSnapshot,
+                    playbackLatencySeconds: playbackLatencySeconds
+                )
             }
 
             let timeoutWatchdog = Task.detached(priority: .utility) {
@@ -167,36 +176,78 @@ struct AudioDialogueSyncAnalyzer: Sendable {
 
     // MARK: - Adaptive 50ms Speech Envelope & Cross-Correlation (Test-Ready)
 
-    /// Builds adaptive speech activity flags (`true` = dialogue speech) using a 25th-percentile noise floor.
+    /// Builds adaptive dual-threshold hysteresis speech activity flags (`true` = dialogue speech)
+    /// using a 20th-percentile noise floor so soft speech onsets are preserved accurately.
     static func detectSpeechFlags(in bins: [AudioRMSBin]) -> [Bool]? {
         let totalDuration = Double(bins.count) * AudioRMSBin.duration
         guard totalDuration >= minimumAnalyzedDuration, bins.count >= 280 else { return nil }
 
         let sortedDB = bins.map(\.rmsDB).sorted()
-        let p25 = sortedDB[Int(Double(sortedDB.count - 1) * 0.25)]
+        let p20 = sortedDB[Int(Double(sortedDB.count - 1) * 0.20)]
         let p90 = sortedDB[Int(Double(sortedDB.count - 1) * 0.90)]
 
         // Reject silent or flat-noise audio with insufficient speech dynamic range
-        guard p90 > -62.0, (p90 - p25) >= 5.0 else { return nil }
+        guard p90 > -62.0, (p90 - p20) >= 5.0 else { return nil }
 
-        let margin = max(6.5, min(14.0, (p90 - p25) * 0.38))
-        let threshold = p25 + margin
+        let dynamicRange = p90 - p20
+        let enterThreshold = p20 + max(6.0, min(13.0, dynamicRange * 0.34))
+        let sustainThreshold = p20 + max(3.5, min(8.5, dynamicRange * 0.20))
 
-        var rawSpeech = bins.map { $0.rmsDB >= threshold }
+        var rawSpeech = bins.map { $0.rmsDB >= enterThreshold }
 
-        // Morphological 50ms smoothing within contiguous segments
+        // Hysteresis onset/offset extension: capture soft consonants leading into or trailing peaks
+        let anchored = rawSpeech
+        for i in 0..<bins.count where anchored[i] {
+            var b = i - 1
+            var steps = 0
+            while b >= 0 && steps < 7 && isContiguous(bins[b], next: bins[b + 1]) {
+                if bins[b].rmsDB >= sustainThreshold {
+                    rawSpeech[b] = true
+                    b -= 1
+                    steps += 1
+                } else {
+                    break
+                }
+            }
+
+            var f = i + 1
+            steps = 0
+            while f < bins.count && steps < 8 && isContiguous(bins[f - 1], next: bins[f]) {
+                if bins[f].rmsDB >= sustainThreshold {
+                    rawSpeech[f] = true
+                    f += 1
+                    steps += 1
+                } else {
+                    break
+                }
+            }
+        }
+
+        // Fill isolated 1-bin gaps within contiguous segments
         var smoothed = rawSpeech
         for i in 1..<(bins.count - 1) {
-            let sameSegment = bins[i - 1].segmentID == bins[i].segmentID
-                && bins[i + 1].segmentID == bins[i].segmentID
-                && abs(bins[i].startTime - bins[i - 1].startTime - AudioRMSBin.duration) < 0.03
-                && abs(bins[i + 1].startTime - bins[i].startTime - AudioRMSBin.duration) < 0.03
-            guard sameSegment else { continue }
+            guard isContiguous(bins[i - 1], next: bins[i]),
+                  isContiguous(bins[i], next: bins[i + 1]) else { continue }
             if rawSpeech[i - 1] && rawSpeech[i + 1] && !rawSpeech[i] {
                 smoothed[i] = true
-            } else if !rawSpeech[i - 1] && !rawSpeech[i + 1] && rawSpeech[i] {
-                smoothed[i] = false
             }
+        }
+
+        // Prune brief (< 150ms / < 3 bins) impulsive transient clicks
+        var idx = 0
+        while idx < smoothed.count {
+            if !smoothed[idx] {
+                idx += 1
+                continue
+            }
+            var end = idx + 1
+            while end < smoothed.count && smoothed[end] && isContiguous(bins[end - 1], next: bins[end]) {
+                end += 1
+            }
+            if (end - idx) < 3 {
+                for j in idx..<end { smoothed[j] = false }
+            }
+            idx = end
         }
         rawSpeech = smoothed
 
@@ -207,12 +258,29 @@ struct AudioDialogueSyncAnalyzer: Sendable {
         return rawSpeech
     }
 
+    private static func isContiguous(_ prev: AudioRMSBin, next: AudioRMSBin) -> Bool {
+        prev.segmentID == next.segmentID
+            && abs((next.startTime - prev.startTime) - AudioRMSBin.duration) < 0.03
+    }
+
+    private static func extractSpeechOnsets(in bins: [AudioRMSBin], flags: [Bool]) -> [Double] {
+        var onsets: [Double] = []
+        for i in 0..<bins.count where flags[i] {
+            let precededBySpeech = i > 0 && flags[i - 1] && isContiguous(bins[i - 1], next: bins[i])
+            if !precededBySpeech {
+                onsets.append(bins[i].startTime)
+            }
+        }
+        return onsets
+    }
+
     /// Correlates 50ms dialogue audio bins against `targetCues` across `[-30s, +30s]`
-    /// (coarse 0.25s, fine 0.05s, ±0.15s edge tolerance).
-    /// Returns `nil` when noise is flat or correlation peak is ambiguous across distant lags (> 1.5s apart).
+    /// (coarse 0.10s, fine 0.025s, Dice + silence-to-speech onset alignment + optional latency compensation).
+    /// Returns `nil` when noise is flat, fewer than 3 dialogue clusters exist, or peak is ambiguous.
     static func correlate(
         bins: [AudioRMSBin],
-        targetCues: [AuraSubtitleCue]
+        targetCues: [AuraSubtitleCue],
+        playbackLatencySeconds: Double = 0.0
     ) -> AlignmentResult? {
         let sortedBins = bins.sorted { $0.startTime < $1.startTime }
         guard let speechFlags = detectSpeechFlags(in: sortedBins),
@@ -221,11 +289,17 @@ struct AudioDialogueSyncAnalyzer: Sendable {
             return nil
         }
 
+        let speechOnsets = extractSpeechOnsets(in: sortedBins, flags: speechFlags)
+        guard speechOnsets.count >= 3 else { return nil }
+
         let speechCount = speechFlags.reduce(0) { $0 + ($1 ? 1 : 0) }
         let lastAudioEnd = lastAudioStart + AudioRMSBin.duration
 
+        let spokenCues = targetCues.filter { SubtitleSyncEngine.isSpokenDialogueText($0.text) }
+        let usableCues = spokenCues.count >= 6 ? spokenCues : targetCues
+
         // Extract relevant sorted cue intervals around audio window
-        let intervals = targetCues
+        let intervals = usableCues
             .compactMap { cue -> SubtitleTimeInterval? in
                 guard cue.startTime.isFinite, cue.endTime.isFinite,
                       cue.endTime > cue.startTime,
@@ -239,9 +313,9 @@ struct AudioDialogueSyncAnalyzer: Sendable {
 
         guard !intervals.isEmpty else { return nil }
 
-        // Stage 1: Coarse scan across [-30.0s, +30.0s] at 0.25s step
+        // Stage 1: Coarse scan across [-30.0s, +30.0s] at 0.10s (100ms) step
         var coarseScores: [(offset: Double, score: Double)] = []
-        coarseScores.reserveCapacity(241)
+        coarseScores.reserveCapacity(601)
 
         var lag = -maxLagSeconds
         while lag <= maxLagSeconds + 0.001 {
@@ -250,10 +324,11 @@ struct AudioDialogueSyncAnalyzer: Sendable {
                 bins: sortedBins,
                 speechFlags: speechFlags,
                 speechCount: speechCount,
+                speechOnsets: speechOnsets,
                 intervals: intervals
             )
             coarseScores.append((offset: lag, score: s))
-            lag += 0.25
+            lag += 0.10
         }
 
         // Top 6 separated coarse peaks (>= 1.0s apart)
@@ -267,26 +342,27 @@ struct AudioDialogueSyncAnalyzer: Sendable {
         }
         guard !topPeaks.isEmpty else { return nil }
 
-        // Stage 2: Fine 0.05s scan over ±0.50s around top coarse peaks
+        // Stage 2: Fine 0.025s (25ms) scan over ±0.50s around top coarse peaks
         var fineCandidates: [(offset: Double, score: Double)] = []
         for peak in topPeaks {
             var localBestOffset = peak
             var localBestScore = -1.0
             var candidate = max(-maxLagSeconds, peak - 0.50)
             let upper = min(maxLagSeconds, peak + 0.50)
-            while candidate <= upper + 0.001 {
+            while candidate <= upper + 0.0005 {
                 let s = scoreLag(
                     offset: candidate,
                     bins: sortedBins,
                     speechFlags: speechFlags,
                     speechCount: speechCount,
+                    speechOnsets: speechOnsets,
                     intervals: intervals
                 )
                 if s > localBestScore {
                     localBestScore = s
                     localBestOffset = candidate
                 }
-                candidate += 0.05
+                candidate += 0.025
             }
             let rounded = (localBestOffset * 100.0).rounded() / 100.0
             let normalized = abs(rounded) < 0.005 ? 0.0 : rounded
@@ -314,31 +390,35 @@ struct AudioDialogueSyncAnalyzer: Sendable {
             return nil
         }
 
+        let safeLatency = playbackLatencySeconds.isFinite ? max(-1.5, min(1.5, playbackLatencySeconds)) : 0.0
+        let compensated = ((best.offset + safeLatency) * 100.0).rounded() / 100.0
+        let finalOffset = abs(compensated) < 0.005 ? 0.0 : compensated
+
         return AlignmentResult(
-            offset: best.offset,
+            offset: finalOffset,
             confidence: best.score,
             speechSeconds: Double(speechCount) * AudioRMSBin.duration,
             analyzedSeconds: Double(sortedBins.count) * AudioRMSBin.duration
         )
     }
 
-    /// Evaluates Dice overlap of audio speech bins against target cues shifted by `offset = referenceTime - targetTime`,
-    /// giving full credit inside cue bounds and 0.70 weight within ±0.15s boundary tolerance.
+    /// Evaluates Dice overlap (62%) + silence-to-speech onset alignment (38%) against target cues
+    /// shifted by `offset = referenceTime - targetTime`.
     private static func scoreLag(
         offset: Double,
         bins: [AudioRMSBin],
         speechFlags: [Bool],
         speechCount: Int,
+        speechOnsets: [Double],
         intervals: [SubtitleTimeInterval]
     ) -> Double {
-        let edgeTolerance = 0.15
+        let edgeTolerance = 0.12
         var ptr = 0
         var weightedHits = 0.0
         var subActiveStrictCount = 0
 
         for i in 0..<bins.count {
             let tMid = bins[i].startTime + (AudioRMSBin.duration * 0.5)
-            // Target time corresponding to video playback `tMid` under `manualOffset = offset`
             let targetTime = tMid - offset
 
             while ptr < intervals.count && intervals[ptr].endTime + edgeTolerance < targetTime {
@@ -365,11 +445,40 @@ struct AudioDialogueSyncAnalyzer: Sendable {
                     weightedHits += 1.0
                 }
             } else if inEdgeBand && speechFlags[i] {
-                weightedHits += 0.70
+                weightedHits += 0.65
             }
         }
 
         guard subActiveStrictCount >= 12 else { return 0.0 }
-        return (2.0 * weightedHits) / Double(speechCount + subActiveStrictCount)
+        let diceScore = (2.0 * weightedHits) / Double(speechCount + subActiveStrictCount)
+
+        // Silence -> Speech onset correlation against cue start edges within ±0.30s
+        let onsetTolerance = 0.30
+        let firstAudioTime = (bins.first?.startTime ?? 0) - 0.5
+        let lastAudioTime = (bins.last?.startTime ?? 0) + AudioRMSBin.duration + 0.5
+        var activeCueCount = 0
+        var onsetScoreSum = 0.0
+        var onsetMatchCount = 0
+
+        for interval in intervals {
+            let expectedStart = interval.startTime + offset
+            guard expectedStart >= firstAudioTime && expectedStart <= lastAudioTime else { continue }
+            activeCueCount += 1
+            var bestErr = onsetTolerance + 1.0
+            for onset in speechOnsets {
+                let err = abs(onset - expectedStart)
+                if err < bestErr { bestErr = err }
+            }
+            if bestErr <= onsetTolerance {
+                onsetMatchCount += 1
+                onsetScoreSum += (1.0 - bestErr / onsetTolerance)
+            }
+        }
+
+        let avgOnsetScore = activeCueCount > 0 ? (onsetScoreSum / Double(activeCueCount)) : 0.0
+        if activeCueCount >= 3 && onsetMatchCount == 0 && diceScore < 0.45 {
+            return diceScore * 0.5
+        }
+        return (0.62 * diceScore) + (0.38 * avgOnsetScore)
     }
 }

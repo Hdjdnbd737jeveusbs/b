@@ -32,6 +32,7 @@ struct SpotlightCarouselView: View {
 
     @State private var currentIndex: Int = 0
     @State private var kenBurnsExpanded: Bool = false
+    @State private var metadataVisible: Bool = true
     @State private var previewStore = HeroTrailerPreviewStore.shared
     @State private var navMemory = AuraNavigationMemory.shared
     @FocusState private var isHeroFocused: Bool
@@ -57,7 +58,7 @@ struct SpotlightCarouselView: View {
             .onReceive(timer) { _ in
                 guard !isHeroFocused, trailerPreview == nil, items.count > 1 else { return }
                 let nextIdx = (currentIndex + 1) % items.count
-                withAnimation(AuraFocusStyle.crossfade) {
+                withAnimation(.easeInOut(duration: 0.65)) {
                     currentIndex = nextIdx
                 }
                 prefetchUpcomingSlides(from: nextIdx)
@@ -71,14 +72,20 @@ struct SpotlightCarouselView: View {
                 triggerKenBurnsCycle()
             }
             .onChange(of: currentIndex) { _, _ in
+                metadataVisible = false
                 triggerKenBurnsCycle()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    withAnimation(.easeOut(duration: 0.30)) {
+                        metadataVisible = true
+                    }
+                }
             }
         }
     }
 
     private func triggerKenBurnsCycle() {
         kenBurnsExpanded = false
-        withAnimation(.easeInOut(duration: 9.0).repeatForever(autoreverses: true)) {
+        withAnimation(.linear(duration: 14.0)) {
             kenBurnsExpanded = true
         }
     }
@@ -181,8 +188,12 @@ struct SpotlightCarouselView: View {
                         }
 
                         activeTitleView(maxWidth: 680, maxHeight: 150, fallbackSize: 58)
+                            .opacity(metadataVisible ? 1.0 : 0.0)
+                            .offset(y: metadataVisible ? 0 : 8)
 
                         activeMetadataRow
+                            .opacity(metadataVisible ? 1.0 : 0.0)
+                            .offset(y: metadataVisible ? 0 : 10)
                     }
 
                     Spacer()
@@ -288,8 +299,12 @@ struct SpotlightCarouselView: View {
                                 }
 
                                 activeTitleView(maxWidth: 520, maxHeight: 130, fallbackSize: 54)
+                                    .opacity(metadataVisible ? 1.0 : 0.0)
+                                    .offset(y: metadataVisible ? 0 : 8)
 
                                 activeMetadataRow
+                                    .opacity(metadataVisible ? 1.0 : 0.0)
+                                    .offset(y: metadataVisible ? 0 : 10)
                             }
                             .padding(.horizontal, 52)
                             .padding(.bottom, 38)
@@ -566,7 +581,7 @@ struct SpotlightCarouselView: View {
                 image
                     .resizable()
                     .scaledToFill()
-                    .scaleEffect(shouldKenBurns ? (kenBurnsExpanded ? 1.065 : 1.0) : 1.0, anchor: .center)
+                    .scaleEffect(shouldKenBurns ? (kenBurnsExpanded ? 1.05 : 1.0) : 1.0, anchor: .center)
                     .frame(maxWidth: width ?? .infinity, minHeight: height, maxHeight: height)
                     .clipped()
             } placeholder: {

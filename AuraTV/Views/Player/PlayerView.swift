@@ -44,41 +44,80 @@ struct PlayerView: View {
         let _ = Self._printChanges()
         #endif
 
-        ZStack {
+        ZStack(alignment: .topLeading) {
             Color.black.ignoresSafeArea()
+
+            if viewModel.isCinematicUpNextActive,
+               let nextEp = viewModel.nextEpisode {
+                CinematicUpNextBackdropLayer(
+                    artworkPath: nextEp.stillPath ?? viewModel.backdropPath
+                )
+                .transition(.opacity)
+            }
 
             PlayerVideoHostView(
                 viewModel: viewModel,
                 session: session
             )
+            .frame(
+                width: viewModel.isCinematicUpNextActive ? 480 : nil,
+                height: viewModel.isCinematicUpNextActive ? 270 : nil
+            )
+            .frame(
+                maxWidth: viewModel.isCinematicUpNextActive ? 480 : .infinity,
+                maxHeight: viewModel.isCinematicUpNextActive ? 270 : .infinity
+            )
+            .clipShape(
+                RoundedRectangle(
+                    cornerRadius: viewModel.isCinematicUpNextActive ? 20 : 0,
+                    style: .continuous
+                )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(
+                        Color.white.opacity(viewModel.isCinematicUpNextActive ? 0.24 : 0),
+                        lineWidth: 1.5
+                    )
+            )
+            .shadow(
+                color: viewModel.isCinematicUpNextActive ? .black.opacity(0.65) : .clear,
+                radius: 24,
+                y: 12
+            )
+            .padding(.top, viewModel.isCinematicUpNextActive ? 56 : 0)
+            .padding(.leading, viewModel.isCinematicUpNextActive ? 72 : 0)
+            .animation(AuraFocusStyle.spring, value: viewModel.isCinematicUpNextActive)
 
             PlayerVideoCommandBridgeView(
                 viewModel: viewModel,
                 session: session
             )
 
-            #if canImport(SwiftAssRenderer)
-            SubtitleLayerHostView(
-                viewModel: viewModel,
-                subtitleState: viewModel.subtitleState,
-                assCoordinator: session.assCoordinator,
-                onRefreshEmbeddedSubtitles: {
-                    #if canImport(AetherEngine)
-                    session.aetherCoordinator.refreshEmbeddedSubtitleCue()
-                    #endif
-                }
-            )
-            #else
-            SubtitleLayerHostView(
-                viewModel: viewModel,
-                subtitleState: viewModel.subtitleState,
-                onRefreshEmbeddedSubtitles: {
-                    #if canImport(AetherEngine)
-                    session.aetherCoordinator.refreshEmbeddedSubtitleCue()
-                    #endif
-                }
-            )
-            #endif
+            if !viewModel.isCinematicUpNextActive {
+                #if canImport(SwiftAssRenderer)
+                SubtitleLayerHostView(
+                    viewModel: viewModel,
+                    subtitleState: viewModel.subtitleState,
+                    assCoordinator: session.assCoordinator,
+                    onRefreshEmbeddedSubtitles: {
+                        #if canImport(AetherEngine)
+                        session.aetherCoordinator.refreshEmbeddedSubtitleCue()
+                        #endif
+                    }
+                )
+                #else
+                SubtitleLayerHostView(
+                    viewModel: viewModel,
+                    subtitleState: viewModel.subtitleState,
+                    onRefreshEmbeddedSubtitles: {
+                        #if canImport(AetherEngine)
+                        session.aetherCoordinator.refreshEmbeddedSubtitleCue()
+                        #endif
+                    }
+                )
+                #endif
+            }
 
             PlayerChromeHostView(
                 viewModel: viewModel,
@@ -127,42 +166,9 @@ struct PlayerView: View {
 
             #if canImport(AetherEngine)
             let aetherRef = session.aetherCoordinator
-            let avRef = session.avCoordinator
-            let vmThumbRef = viewModel
             viewModel.onDialogueBoostChanged = { [weak aetherRef] enabled in
                 aetherRef?.setDialogueBoostEnabled(enabled)
             }
-            viewModel.onRequestSeekThumbnail = { [weak aetherRef, weak avRef, weak vmThumbRef] seconds, completion in
-                if vmThumbRef?.playerEngineName == "AVPlayer" {
-                    avRef?.requestSeekThumbnail(at: seconds, completion: completion)
-                } else {
-                    aetherRef?.requestSeekThumbnail(at: seconds, completion: completion)
-                }
-            }
-            viewModel.onNotifyScrubEnded = { [weak aetherRef, weak avRef, weak vmThumbRef] in
-                if vmThumbRef?.playerEngineName == "AVPlayer" {
-                    avRef?.onScrubEnded()
-                } else {
-                    aetherRef?.onScrubEnded()
-                }
-            }
-            viewModel.onClearSeekThumbnails = { [weak aetherRef, weak avRef] in
-                aetherRef?.clearSeekThumbnails()
-                avRef?.clearSeekThumbnails()
-            }
-            #else
-            let avRef = session.avCoordinator
-            viewModel.onRequestSeekThumbnail = { [weak avRef] seconds, completion in
-                avRef?.requestSeekThumbnail(at: seconds, completion: completion)
-            }
-            viewModel.onNotifyScrubEnded = { [weak avRef] in
-                avRef?.onScrubEnded()
-            }
-            viewModel.onClearSeekThumbnails = { [weak avRef] in
-                avRef?.clearSeekThumbnails()
-            }
-            #endif
-            #if canImport(AetherEngine)
             let vmSyncRef = viewModel
             #if canImport(SwiftAssRenderer)
             let assSyncRef = session.assCoordinator
@@ -226,7 +232,6 @@ struct PlayerView: View {
         didPerformTeardown = true
         #if canImport(AetherEngine)
         if !viewModel.isPreviewMode {
-            session.aetherCoordinator.clearSeekThumbnails()
             session.aetherCoordinator.stop()
         }
         #endif
@@ -522,12 +527,30 @@ private struct PlayerChromeHostView: View {
             // Player HUD (only mounted while visible so hidden buttons never stay in focus tree)
             if viewModel.hasStartedPlayback
                 && viewModel.isHUDVisible
+                && !viewModel.showInsightDrawer
+                && viewModel.selectedPersonFromInsight == nil
                 && viewModel.playbackError == nil
                 && !viewModel.showSubtitleSyncSheet
                 && !viewModel.showSubtitleStyleSheet
                 && !viewModel.showSyncToLineSheet {
                 PlayerHUDView(viewModel: viewModel)
                     .transition(.opacity)
+            } else if viewModel.hasStartedPlayback
+                && viewModel.showInsightDrawer
+                && viewModel.selectedPersonFromInsight == nil
+                && viewModel.playbackError == nil {
+                PlayerInsightDrawerView(
+                    viewModel: viewModel,
+                    onSelectPerson: { member in
+                        viewModel.openPersonFromInsight(member)
+                    },
+                    onDismiss: {
+                        withAnimation(AuraFocusStyle.overlaySpring) {
+                            viewModel.dismissPlayerDrawer()
+                        }
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if !viewModel.hasActiveModalOverlay && viewModel.playbackError == nil {
                 PlayerRemoteCatcherView(
                     totalDuration: viewModel.totalDuration,
@@ -564,8 +587,16 @@ private struct PlayerChromeHostView: View {
                 .ignoresSafeArea()
             }
 
-            // Standalone persistent floating action overlay (lives outside PlayerHUDView so hudHideTimer never hides Skip Intro / Credits / Up Next)
-            if viewModel.hasStartedPlayback
+            // Apple TV+ Cinematic PiP "Up Next" Screen OR Standalone Floating Action Pills
+            if viewModel.isCinematicUpNextActive,
+               let nextEp = viewModel.nextEpisode {
+                CinematicUpNextOverlayView(
+                    viewModel: viewModel,
+                    episode: nextEp
+                )
+                .focusSection()
+                .transition(.opacity)
+            } else if viewModel.hasStartedPlayback
                 && !viewModel.hasActiveModalOverlay
                 && viewModel.playbackError == nil
                 && !viewModel.isPreviewMode
@@ -660,6 +691,36 @@ private struct PlayerChromeHostView: View {
 
             if let errorMessage = viewModel.playbackError, !viewModel.isPreviewMode {
                 playbackErrorOverlay(message: errorMessage)
+            }
+
+            if let selectedPerson = viewModel.selectedPersonFromInsight, !viewModel.isPreviewMode {
+                NavigationStack {
+                    PersonDetailView(
+                        personId: selectedPerson.id,
+                        initialName: selectedPerson.name,
+                        initialProfilePath: selectedPerson.profilePath,
+                        isPresentedOverPlayer: true,
+                        onClose: {
+                            withAnimation(AuraFocusStyle.overlaySpring) {
+                                viewModel.dismissPersonFromInsight()
+                            }
+                        },
+                        onSelectCreditFromPlayer: { targetId, targetMediaType in
+                            viewModel.selectedPersonFromInsight = nil
+                            viewModel.showInsightDrawer = false
+                            performTeardown()
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                                AuraNavigationMemory.shared.pendingContextNavigation = AuraContextNavigationTarget(
+                                    tmdbId: targetId,
+                                    mediaType: targetMediaType,
+                                    autoPlay: false
+                                )
+                            }
+                        }
+                    )
+                }
+                .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.22), value: viewModel.isHUDVisible)
@@ -827,6 +888,14 @@ private struct PlayerChromeHostView: View {
             fadeToBlackAndExit()
         } else if viewModel.showPostMovieOverlay {
             fadeToBlackAndExit()
+        } else if viewModel.selectedPersonFromInsight != nil {
+            withAnimation(AuraFocusStyle.overlaySpring) {
+                viewModel.dismissPersonFromInsight()
+            }
+        } else if viewModel.showInsightDrawer {
+            withAnimation(AuraFocusStyle.overlaySpring) {
+                viewModel.dismissPlayerDrawer()
+            }
         } else if viewModel.showSubtitleSyncSheet {
             dismissSubtitleSyncSheet()
         } else if viewModel.showSubtitleStyleSheet {
@@ -841,8 +910,6 @@ private struct PlayerChromeHostView: View {
         } else if viewModel.showSubtitlePicker {
             withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .subtitles) }
         } else if viewModel.showOptionsMenu {
-            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .chapters) }
-        } else if viewModel.showChaptersMenu {
             withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .chapters) }
         } else if viewModel.showInfoPanel {
             withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .info) }
@@ -963,8 +1030,6 @@ final class AetherPlayerCoordinator: ObservableObject {
     private var activeSecondaryReferenceTrackId: Int? = nil
     private var secondaryPrewarmClearTask: Task<Void, Never>?
     private var embeddedAutoSyncTriggeredTrackIds: Set<Int> = []
-    private let seekThumbnailCoordinator = SeekThumbnailCoordinator()
-    private var rangeFrameExtractor: FrameExtractor?
 
     func load(url: URL, viewModel: PlayerViewModel) {
         boundViewModel = viewModel
@@ -974,7 +1039,6 @@ final class AetherPlayerCoordinator: ObservableObject {
         }
 
         if currentLoadedURL != nil && currentLoadedURL != url {
-            clearSeekThumbnails()
             CacheMaintenanceService.purgePlaybackSessionCache()
         }
 
@@ -1093,82 +1157,6 @@ final class AetherPlayerCoordinator: ObservableObject {
 
     func setDialogueBoostEnabled(_ enabled: Bool) {
         engine?.setAudioShaping(DialogueBoostConfiguration.aetherShaping(enabled: enabled))
-    }
-
-    func requestSeekThumbnail(at seconds: Double, completion: @escaping @MainActor (Int, CGImage?) -> Void) {
-        guard let activeEngine = engine else {
-            completion(SeekThumbnailCoordinator.bucketKey(for: seconds), nil)
-            return
-        }
-        seekThumbnailCoordinator.requestThumbnail(
-            at: seconds,
-            extractor: { [weak self] target, cancelFlag in
-                guard !cancelFlag.isCancelled else { return nil }
-
-                // Fast path: resident buffered frame already in engine memory/disk segment cache
-                if activeEngine.supportsCacheBackedStills,
-                   let frame = await activeEngine.scrubPreviewFrame(
-                       atSeconds: target,
-                       refined: false,
-                       maxWidth: SeekThumbnailCoordinator.maxWidth,
-                       isCancelled: { cancelFlag.isCancelled }
-                   ) {
-                    return frame.image
-                }
-                guard !cancelFlag.isCancelled else { return nil }
-
-                // Universal HTTP Range-Request keyframe path for ANY timestamp (past or unbuffered future)
-                let frameExtractor: FrameExtractor?
-                if let existing = self?.rangeFrameExtractor {
-                    frameExtractor = existing
-                } else {
-                    let created = activeEngine.makeFrameExtractor()
-                    self?.rangeFrameExtractor = created
-                    frameExtractor = created
-                }
-
-                if let frameExtractor {
-                    let outcome = await frameExtractor.thumbnailOutcome(
-                        at: target,
-                        maxWidth: SeekThumbnailCoordinator.maxWidth
-                    )
-                    if case .image(let image) = outcome {
-                        return image
-                    }
-                }
-                guard !cancelFlag.isCancelled, activeEngine.supportsCacheBackedStills else { return nil }
-                return await activeEngine.scrubThumbnail(
-                    atSeconds: target,
-                    maxWidth: SeekThumbnailCoordinator.maxWidth
-                )
-            },
-            onResolved: completion
-        )
-    }
-
-    func onScrubEnded() {
-        let activeEngine = engine
-        let extractor = rangeFrameExtractor
-        rangeFrameExtractor = nil
-        seekThumbnailCoordinator.onScrubEnded {
-            if let extractor {
-                await extractor.shutdown()
-            }
-            await activeEngine?.releaseScrubPreviewDecoders()
-        }
-    }
-
-    func clearSeekThumbnails() {
-        let activeEngine = engine
-        let extractor = rangeFrameExtractor
-        rangeFrameExtractor = nil
-        seekThumbnailCoordinator.clear {
-            if let extractor {
-                await extractor.shutdown()
-            }
-            activeEngine?.clearResidentPreviewFrames()
-            await activeEngine?.releaseScrubPreviewDecoders()
-        }
     }
 
     private static func videoGravity(for mode: AspectRatioMode) -> AVLayerVideoGravity {
@@ -1326,7 +1314,6 @@ final class AetherPlayerCoordinator: ObservableObject {
     }
 
     func stop() {
-        clearSeekThumbnails()
         loadTask?.cancel()
         loadTask = nil
         seekTask?.cancel()
@@ -1382,9 +1369,16 @@ final class AetherPlayerCoordinator: ObservableObject {
             return nil
         }
 
+        let latencyCompensation: Double = {
+            guard boundViewModel?.selectedExternalSubtitle != nil else { return 0.0 }
+            let delta = engine.clock.currentTime - engine.clock.sourceTime
+            return (delta.isFinite && abs(delta) <= 2.5) ? delta : 0.0
+        }()
+
         return await AudioDialogueSyncAnalyzer.collectAndAlign(
             stream: stream,
             targetCues: targetCues,
+            playbackLatencySeconds: latencyCompensation,
             stopTap: { @MainActor [weak self] in
                 self?.engine?.removeAudioTap()
             }
@@ -1648,7 +1642,7 @@ final class AetherPlayerCoordinator: ObservableObject {
                     self.currentSourceTime = sourceTime
                     guard vm.selectedExternalSubtitle == nil && vm.selectedSubtitleTrackId >= 0 else { return }
                     let now = CFAbsoluteTimeGetCurrent()
-                    if !vm.isActiveEmbeddedASS && (now - self.lastEmbeddedSubRefreshTime) < 0.25 {
+                    if !vm.isActiveEmbeddedASS && (now - self.lastEmbeddedSubRefreshTime) < 0.08 {
                         return
                     }
                     self.lastEmbeddedSubRefreshTime = now
@@ -2298,29 +2292,13 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
     }
 }
 
-// MARK: - Actor-Isolated AVPlayer Thumbnail & Chapter Extractor (Swift 6 Safe)
+// MARK: - Actor-Isolated AVPlayer Chapter Extractor (Swift 6 Safe)
 
-private actor AVFrameThumbnailActor {
+private actor AVChapterLoader {
     private let asset: AVURLAsset
-    private var generator: AVAssetImageGenerator?
 
     init(url: URL) {
         self.asset = AVURLAsset(url: url)
-    }
-
-    func thumbnail(at seconds: Double, maxWidth: Int, maxHeight: Int) async -> CGImage? {
-        guard seconds.isFinite, seconds >= 0 else { return nil }
-        if generator == nil {
-            let gen = AVAssetImageGenerator(asset: asset)
-            gen.appliesPreferredTrackTransform = true
-            gen.maximumSize = CGSize(width: maxWidth, height: maxHeight)
-            gen.requestedTimeToleranceBefore = CMTime(seconds: 1.5, preferredTimescale: 600)
-            gen.requestedTimeToleranceAfter = CMTime(seconds: 1.5, preferredTimescale: 600)
-            generator = gen
-        }
-        guard let generator else { return nil }
-        let target = CMTime(seconds: seconds, preferredTimescale: 600)
-        return try? await generator.image(at: target).image
     }
 
     func loadChapters() async -> [(id: Int, title: String, startSeconds: Double, endSeconds: Double)] {
@@ -2347,11 +2325,6 @@ private actor AVFrameThumbnailActor {
         }
         return results
     }
-
-    func shutdown() {
-        generator?.cancelAllCGImageGeneration()
-        generator = nil
-    }
 }
 
 // MARK: - Persistent AVPlayer Coordinator & Wrapper
@@ -2364,8 +2337,7 @@ final class AVPlayerCoordinator: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var trackSelectionTask: Task<Void, Never>?
     private var chapterLoadTask: Task<Void, Never>?
-    private let seekThumbnailCoordinator = SeekThumbnailCoordinator()
-    private var frameThumbnailActor: AVFrameThumbnailActor?
+    private var chapterLoader: AVChapterLoader?
     private var loadedURL: URL?
     private weak var boundViewModel: PlayerViewModel?
 
@@ -2391,10 +2363,9 @@ final class AVPlayerCoordinator: ObservableObject {
             return
         }
 
-        clearSeekThumbnails()
         clearObservers()
         loadedURL = url
-        frameThumbnailActor = AVFrameThumbnailActor(url: url)
+        chapterLoader = AVChapterLoader(url: url)
         viewModel.playbackError = nil
         viewModel.onBufferingStarted()
         viewModel.beginStartupTimeoutWatch()
@@ -2592,45 +2563,12 @@ final class AVPlayerCoordinator: ObservableObject {
         }
     }
 
-    func requestSeekThumbnail(at seconds: Double, completion: @escaping @MainActor (Int, CGImage?) -> Void) {
-        guard let actor = frameThumbnailActor else {
-            completion(SeekThumbnailCoordinator.bucketKey(for: seconds), nil)
-            return
-        }
-        seekThumbnailCoordinator.requestThumbnail(
-            at: seconds,
-            extractor: { target, cancelFlag in
-                guard !cancelFlag.isCancelled else { return nil }
-                return await actor.thumbnail(
-                    at: target,
-                    maxWidth: SeekThumbnailCoordinator.maxWidth,
-                    maxHeight: SeekThumbnailCoordinator.maxHeight
-                )
-            },
-            onResolved: completion
-        )
-    }
-
-    func onScrubEnded() {
-        let actor = frameThumbnailActor
-        seekThumbnailCoordinator.onScrubEnded {
-            await actor?.shutdown()
-        }
-    }
-
-    func clearSeekThumbnails() {
-        let actor = frameThumbnailActor
-        seekThumbnailCoordinator.clear {
-            await actor?.shutdown()
-        }
-    }
-
     private func loadChaptersIfAvailable(durationSeconds: Double, viewModel: PlayerViewModel) {
-        guard let actor = frameThumbnailActor else { return }
+        guard let loader = chapterLoader else { return }
         chapterLoadTask?.cancel()
         chapterLoadTask = Task { @MainActor [weak self, weak viewModel] in
-            let rawChapters = await actor.loadChapters()
-            guard let self, let viewModel, !Task.isCancelled, self.frameThumbnailActor != nil else { return }
+            let rawChapters = await loader.loadChapters()
+            guard let self, let viewModel, !Task.isCancelled, self.chapterLoader != nil else { return }
             let mapped = rawChapters.map {
                 AuraMediaChapter(
                     id: $0.id,
@@ -2646,8 +2584,7 @@ final class AVPlayerCoordinator: ObservableObject {
     }
 
     func stop() {
-        clearSeekThumbnails()
-        frameThumbnailActor = nil
+        chapterLoader = nil
         trackSelectionTask?.cancel()
         trackSelectionTask = nil
         chapterLoadTask?.cancel()
@@ -2960,6 +2897,220 @@ private struct FloatingEndOfEpisodeCard: View {
         RoundedRectangle(cornerRadius: 12, style: .continuous)
             .fill(Color.auraCardSurface)
             .frame(width: 176, height: 99)
+    }
+}
+
+// MARK: - Apple TV+ Cinematic "Up Next" PiP Backdrop & Interactive Outro Screen
+
+private struct CinematicUpNextBackdropLayer: View {
+    let artworkPath: String?
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            if let artworkPath,
+               let url = TMDBService.shared.imageURL(path: artworkPath, size: "w1280") {
+                AuraCachedImage(
+                    url: url,
+                    targetSize: CGSize(width: 1280, height: 720),
+                    keepPreviousWhileLoading: true,
+                    crossfadeDuration: 0.35
+                ) { image in
+                    image
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .blur(radius: 40)
+                        .scaleEffect(1.08)
+                        .ignoresSafeArea()
+                } placeholder: {
+                    Color.black.ignoresSafeArea()
+                }
+            }
+
+            LinearGradient(
+                stops: [
+                    .init(color: Color.black.opacity(0.62), location: 0.0),
+                    .init(color: Color.black.opacity(0.84), location: 0.55),
+                    .init(color: Color.black.opacity(0.96), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+        }
+    }
+}
+
+private struct CinematicUpNextOverlayView: View {
+    let viewModel: PlayerViewModel
+    let episode: TMDBEpisode
+
+    @State private var elapsedCountdown: Double = 0
+    @FocusState private var focusedButton: UpNextFocusTarget?
+
+    private enum UpNextFocusTarget: Hashable {
+        case playNext
+        case watchCredits
+    }
+
+    private var totalCountdown: Double {
+        viewModel.upNextAutoPlayDurationSeconds
+    }
+
+    private var progressFraction: Double {
+        guard totalCountdown > 0 else { return 0 }
+        return min(max(elapsedCountdown / totalCountdown, 0), 1)
+    }
+
+    private var remainingSeconds: Int {
+        guard totalCountdown > 0 else { return 0 }
+        return max(0, Int(ceil(totalCountdown - elapsedCountdown)))
+    }
+
+    var body: some View {
+        let isPlayFocused = focusedButton == .playNext
+        let isCreditsFocused = focusedButton == .watchCredits
+
+        VStack(alignment: .leading, spacing: 0) {
+            // Leave clear space for top-left 480x270 live PiP tile (y: 56..326)
+            Spacer().frame(height: 374)
+
+            VStack(alignment: .leading, spacing: 14) {
+                Text("UP NEXT")
+                    .font(.system(size: 16, weight: .bold))
+                    .tracking(2.4)
+                    .foregroundStyle(.white.opacity(0.72))
+
+                Text("S\(episode.seasonNumber) • E\(episode.episodeNumber) — \(episode.name)")
+                    .font(.system(size: 42, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+
+                if let overview = episode.overview, !overview.isEmpty {
+                    Text(overview)
+                        .font(.system(size: 22))
+                        .foregroundStyle(.white.opacity(0.84))
+                        .lineSpacing(4)
+                        .lineLimit(3)
+                        .frame(maxWidth: 880, alignment: .leading)
+                }
+
+                HStack(spacing: 20) {
+                    Button {
+                        viewModel.playNextEpisodeNow()
+                    } label: {
+                        HStack(spacing: 14) {
+                            ZStack {
+                                Circle()
+                                    .stroke(
+                                        isPlayFocused ? Color.black.opacity(0.20) : Color.white.opacity(0.24),
+                                        lineWidth: 3
+                                    )
+                                    .frame(width: 34, height: 34)
+
+                                if totalCountdown > 0 {
+                                    Circle()
+                                        .trim(from: 0, to: progressFraction)
+                                        .stroke(
+                                            isPlayFocused ? Color.black : Color.white,
+                                            style: StrokeStyle(lineWidth: 3, lineCap: .round)
+                                        )
+                                        .frame(width: 34, height: 34)
+                                        .rotationEffect(.degrees(-90))
+                                }
+
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 13, weight: .bold))
+                            }
+
+                            Text(
+                                totalCountdown > 0
+                                    ? "Play Next Episode · \(remainingSeconds)s"
+                                    : "Play Next Episode"
+                            )
+                            .font(.system(size: 23, weight: .semibold))
+                        }
+                        .foregroundStyle(isPlayFocused ? Color.black : Color.white)
+                        .padding(.horizontal, 28)
+                        .frame(height: 66)
+                        .background(
+                            isPlayFocused ? Color.white : Color.white.opacity(0.16),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(
+                                    isPlayFocused ? Color.white : Color.white.opacity(0.28),
+                                    lineWidth: isPlayFocused ? 2 : 1
+                                )
+                        )
+                        .scaleEffect(isPlayFocused ? 1.06 : 1.0)
+                        .animation(AuraFocusStyle.spring, value: isPlayFocused)
+                    }
+                    .buttonStyle(PlayerPlainButtonStyle())
+                    .focusEffectDisabled()
+                    .focused($focusedButton, equals: .playNext)
+
+                    Button {
+                        viewModel.dismissUpNext()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "film")
+                                .font(.system(size: 18, weight: .semibold))
+                            Text("Watch Credits")
+                                .font(.system(size: 22, weight: .semibold))
+                        }
+                        .foregroundStyle(isCreditsFocused ? Color.black : Color.white.opacity(0.92))
+                        .padding(.horizontal, 26)
+                        .frame(height: 66)
+                        .background(
+                            isCreditsFocused ? Color.white : Color.white.opacity(0.12),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(
+                                    isCreditsFocused ? Color.white : Color.white.opacity(0.22),
+                                    lineWidth: isCreditsFocused ? 2 : 1
+                                )
+                        )
+                        .scaleEffect(isCreditsFocused ? 1.06 : 1.0)
+                        .animation(AuraFocusStyle.spring, value: isCreditsFocused)
+                    }
+                    .buttonStyle(PlayerPlainButtonStyle())
+                    .focusEffectDisabled()
+                    .focused($focusedButton, equals: .watchCredits)
+                }
+                .padding(.top, 10)
+            }
+            .padding(.horizontal, 72)
+
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear {
+            elapsedCountdown = 0
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                focusedButton = .playNext
+            }
+        }
+        .task(id: episode.id) {
+            elapsedCountdown = 0
+            guard totalCountdown > 0 else { return }
+            let step: Double = 0.1
+            while !Task.isCancelled && viewModel.isCinematicUpNextActive {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                if Task.isCancelled || !viewModel.isCinematicUpNextActive { break }
+                if viewModel.isPlaying {
+                    elapsedCountdown += step
+                    if elapsedCountdown >= totalCountdown {
+                        viewModel.playNextEpisodeNow()
+                        break
+                    }
+                }
+            }
+        }
     }
 }
 

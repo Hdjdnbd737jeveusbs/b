@@ -9,6 +9,8 @@ struct TMDBResponse<T: Codable>: Codable {
     let totalResults: Int
 }
 
+extension TMDBResponse: Sendable where T: Sendable {}
+
 // MARK: - Collection
 
 struct TMDBCollectionSummary: Codable, Identifiable, Hashable, Sendable {
@@ -264,6 +266,153 @@ struct TMDBVideo: Codable, Identifiable, Hashable {
     let site: String?
     let type: String?
     let official: Bool?
+}
+
+// MARK: - Person / Actor Details & Combined Credits
+
+struct TMDBPersonDetail: Codable, Identifiable, Sendable {
+    let id: Int
+    let name: String
+    let biography: String?
+    let birthday: String?
+    let deathday: String?
+    let placeOfBirth: String?
+    let profilePath: String?
+    let knownForDepartment: String?
+    let combinedCredits: TMDBPersonCombinedCreditsResponse?
+}
+
+struct TMDBPersonCombinedCreditsResponse: Codable, Sendable {
+    let cast: [TMDBPersonCredit]?
+    let crew: [TMDBPersonCredit]?
+}
+
+struct TMDBPersonCredit: Codable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let mediaType: String?
+    let title: String?
+    let name: String?
+    let character: String?
+    let job: String?
+    let overview: String?
+    let posterPath: String?
+    let backdropPath: String?
+    let releaseDate: String?
+    let firstAirDate: String?
+    let voteAverage: Double?
+    let voteCount: Int?
+    let popularity: Double?
+    let genreIds: [Int]?
+    let originCountry: [String]?
+
+    var displayTitle: String {
+        let candidate = (title?.isEmpty == false ? title : name) ?? "Untitled"
+        return candidate
+    }
+
+    var displayDate: String {
+        releaseDate ?? firstAirDate ?? ""
+    }
+
+    var releaseYear: String? {
+        guard displayDate.count >= 4 else { return nil }
+        return String(displayDate.prefix(4))
+    }
+
+    var isTVSeries: Bool {
+        if let mediaType {
+            return mediaType == "tv"
+        }
+        return title == nil && name != nil
+    }
+
+    var uniqueCreditKey: String {
+        "\(isTVSeries ? "tv" : "movie")-\(id)"
+    }
+
+    func toTMDBMovie() -> TMDBMovie {
+        TMDBMovie(
+            id: id,
+            title: displayTitle,
+            overview: overview,
+            posterPath: posterPath,
+            backdropPath: backdropPath,
+            releaseDate: releaseDate ?? firstAirDate,
+            voteAverage: voteAverage,
+            genreIds: genreIds,
+            popularity: popularity
+        )
+    }
+
+    func toTMDBSeries() -> TMDBSeries {
+        TMDBSeries(
+            id: id,
+            name: displayTitle,
+            overview: overview,
+            posterPath: posterPath,
+            backdropPath: backdropPath,
+            firstAirDate: firstAirDate ?? releaseDate,
+            voteAverage: voteAverage,
+            genreIds: genreIds,
+            popularity: popularity,
+            originCountry: originCountry
+        )
+    }
+}
+
+enum TMDBPersonCreditMapper {
+    private static let excludedGenreIds: Set<Int> = [10767, 10763] // Talk Show, News
+
+    static func sortedUniqueWorks(
+        from response: TMDBPersonCombinedCreditsResponse?,
+        limit: Int = 36
+    ) -> [TMDBPersonCredit] {
+        guard let response else { return [] }
+        let combined = (response.cast ?? []) + (response.crew ?? [])
+        return sortedUniqueWorks(from: combined, limit: limit)
+    }
+
+    static func sortedUniqueWorks(
+        from credits: [TMDBPersonCredit],
+        limit: Int = 36
+    ) -> [TMDBPersonCredit] {
+        var bestByKey: [String: TMDBPersonCredit] = [:]
+
+        for credit in credits {
+            guard credit.id > 0 else { continue }
+            if let mediaType = credit.mediaType,
+               mediaType != "movie" && mediaType != "tv" {
+                continue
+            }
+            if let genreIds = credit.genreIds,
+               genreIds.contains(where: { excludedGenreIds.contains($0) }) {
+                continue
+            }
+            let hasArtwork = (credit.posterPath != nil || credit.backdropPath != nil)
+            guard hasArtwork else { continue }
+
+            let key = credit.uniqueCreditKey
+            if let existing = bestByKey[key] {
+                let existingPop = existing.popularity ?? 0
+                let nextPop = credit.popularity ?? 0
+                if nextPop > existingPop {
+                    bestByKey[key] = credit
+                }
+            } else {
+                bestByKey[key] = credit
+            }
+        }
+
+        let sorted = bestByKey.values.sorted { lhs, rhs in
+            let lhsPop = lhs.popularity ?? 0
+            let rhsPop = rhs.popularity ?? 0
+            if abs(lhsPop - rhsPop) > 0.5 {
+                return lhsPop > rhsPop
+            }
+            return (lhs.voteCount ?? 0) > (rhs.voteCount ?? 0)
+        }
+        return Array(sorted.prefix(max(1, limit)))
+    }
 }
 
 // MARK: - Genre ID Dictionaries

@@ -1,6 +1,5 @@
 import Foundation
 import AVFoundation
-import CoreGraphics
 import SwiftData
 import XCTest
 @testable import AuraTV
@@ -24,23 +23,6 @@ final class Phase5Tests: XCTestCase {
             fileIdx: nil,
             behaviorHints: videoSizeBytes.map { StreamBehaviorHints(bingeGroup: nil, filename: nil, videoSize: $0) }
         )
-    }
-
-    private func makeTestCGImage(width: Int = 320, height: Int = 180) throws -> CGImage {
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
-        guard let context = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo
-        ), let image = context.makeImage() else {
-            throw XCTSkip("CoreGraphics context unavailable for test image")
-        }
-        return image
     }
 
     // MARK: - 1. StreamAutoSelector Ladder, Hybrid DV/HDR10+ Rules & Zero Bitrate Cap
@@ -326,96 +308,147 @@ final class Phase5Tests: XCTestCase {
         XCTAssertFalse(vm.isNextEpisodePrefetchStarted)
     }
 
-    // MARK: - 4. SeekThumbnailLRUCache & Debounced SeekThumbnailCoordinator
-
-    func testSeekThumbnailLRUCacheEvictsBeyondMaxCountAndMemoryBudget() throws {
-        let img = try makeTestCGImage(width: 320, height: 180)
-
-        // Count cap = 24
-        var countCache = SeekThumbnailLRUCache(maxCount: 24, maxMemoryBytes: 50 * 1024 * 1024)
-        for i in 0..<26 {
-            countCache.insert(img, forKey: i * 2, explicitByteCost: 100_000)
-        }
-        XCTAssertEqual(countCache.count, 24)
-        XCTAssertFalse(countCache.containsKey(0))
-        XCTAssertFalse(countCache.containsKey(2))
-        XCTAssertTrue(countCache.containsKey(50))
-
-        // Reading key 4 bumps it to MRU so key 6 gets evicted next instead of 4
-        _ = countCache.image(forKey: 4)
-        countCache.insert(img, forKey: 52, explicitByteCost: 100_000)
-        XCTAssertTrue(countCache.containsKey(4))
-        XCTAssertFalse(countCache.containsKey(6))
-
-        // Byte budget cap = 15 MB
-        var byteCache = SeekThumbnailLRUCache(maxCount: 100, maxMemoryBytes: 15 * 1024 * 1024)
-        for i in 0..<6 {
-            byteCache.insert(img, forKey: i * 10, explicitByteCost: 4 * 1024 * 1024)
-        }
-        XCTAssertLessThanOrEqual(byteCache.totalBytes, 15 * 1024 * 1024)
-        XCTAssertEqual(byteCache.count, 3)
-    }
+    // MARK: - 4. Phase 6+7 Home Snapshot, Networks/Studios Discover, Person Credits & Player Drawer/PiP
 
     @MainActor
-    func testSeekThumbnailCoordinatorDebounceCancellationTimeoutAndClear() async throws {
-        let sampleImage = try makeTestCGImage()
-        let coordinator = SeekThumbnailCoordinator(
-            maxCount: 24,
-            maxMemoryBytes: 15 * 1024 * 1024,
-            debounceNanoseconds: 40_000_000, // 40ms for deterministic fast test
-            extractionTimeoutNanoseconds: 90_000_000 // 90ms timeout
-        )
+    func testPhase6And7SnapshotNetworksPersonMapperAndPlayerDrawerTransitions() throws {
+        let fm = FileManager.default
+        let cacheSandbox = fm.temporaryDirectory.appendingPathComponent("auratv-snapshot-\(UUID().uuidString)")
+        try fm.createDirectory(at: cacheSandbox, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: cacheSandbox) }
 
-        var invokedTimestamps: [Double] = []
-        let latestExp = expectation(description: "Superseded request resolves only newest bucket")
-
-        coordinator.requestThumbnail(
-            at: 20,
-            extractor: { sec, _ in
-                invokedTimestamps.append(sec)
-                return sampleImage
-            },
-            onResolved: { _, _ in }
+        // 1. Instant Home Snapshot Save & Load Roundtrip
+        let movie = TMDBMovie(
+            id: 693134,
+            title: "Dune: Part Two",
+            overview: "Paul Atreides unites with the Fremen.",
+            posterPath: "/poster.jpg",
+            backdropPath: "/backdrop.jpg",
+            releaseDate: "2024-02-27",
+            voteAverage: 8.3,
+            genreIds: [878, 12],
+            popularity: 950.0
         )
-        // Immediately scrub again to 42s -> cancels 20s before debounce elapses
-        coordinator.requestThumbnail(
-            at: 42,
-            extractor: { sec, _ in
-                invokedTimestamps.append(sec)
-                return sampleImage
-            },
-            onResolved: { bucket, image in
-                XCTAssertEqual(bucket, 42)
-                XCTAssertNotNil(image)
-                latestExp.fulfill()
+        let series = TMDBSeries(
+            id: 95396,
+            name: "Severance",
+            overview: "Mark leads a team of office workers.",
+            posterPath: "/sev-poster.jpg",
+            backdropPath: "/sev-backdrop.jpg",
+            firstAirDate: "2022-02-18",
+            voteAverage: 8.4,
+            genreIds: [18, 9648],
+            popularity: 700.0,
+            originCountry: ["US"]
+        )
+        let catalog = LoadedAddonCatalog(
+            addonName: "Cinemeta",
+            addonURL: "https://v3-cinemeta.strem.io/manifest.json",
+            addonId: "com.linvo.cinemeta",
+            catalogId: "top",
+            catalogName: "Top Movies",
+            mediaType: "movie",
+            items: [StremioMetaPreview(id: "tt15239678", type: "movie", name: "Dune: Part Two", poster: nil)]
+        )
+        let snapshot = AuraHomeSnapshot(
+            spotlightItems: [movie],
+            spotlightLogos: [693134: "/logo.png"],
+            spotlightRuntimes: [693134: 166],
+            spotlightCertifications: [693134: "PG-13"],
+            spotlightRatings: [693134: 4.3],
+            rowLogos: ["series_95396": "/sev-logo.png"],
+            trendingMovies: [movie],
+            trendingSeries: [series],
+            addonCatalogs: [catalog]
+        )
+        AuraHomeSnapshotStore.save(snapshot, cachesDirectory: cacheSandbox)
+        let loadedSnapshot = try XCTUnwrap(AuraHomeSnapshotStore.load(cachesDirectory: cacheSandbox))
+        XCTAssertEqual(loadedSnapshot, snapshot)
+
+        // 2. Studio & Network TMDB Discover Query Construction
+        XCTAssertEqual(StudioNetworkProvider.appleTVPlus.discoverEndpoint, "discover/tv")
+        let appleQuery = Dictionary(
+            uniqueKeysWithValues: StudioNetworkProvider.appleTVPlus.discoverQueryItems(page: 2).compactMap { item in
+                item.value.map { (item.name, $0) }
             }
         )
+        XCTAssertEqual(appleQuery["with_networks"], "2552")
+        XCTAssertEqual(appleQuery["page"], "2")
 
-        await fulfillment(of: [latestExp], timeout: 1.5)
-        XCTAssertEqual(invokedTimestamps, [42])
-        XCTAssertEqual(coordinator.cacheCount, 1)
-
-        // Slow extractor > timeout triggers silent nil fallback without crashing or caching garbage
-        let timeoutExp = expectation(description: "Timeout triggers nil fallback")
-        coordinator.requestThumbnail(
-            at: 88,
-            extractor: { _, flag in
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                guard !flag.isCancelled else { return nil }
-                return sampleImage
-            },
-            onResolved: { bucket, image in
-                XCTAssertEqual(bucket, 88)
-                XCTAssertNil(image)
-                timeoutExp.fulfill()
+        XCTAssertEqual(StudioNetworkProvider.a24.discoverEndpoint, "discover/movie")
+        let a24Query = Dictionary(
+            uniqueKeysWithValues: StudioNetworkProvider.a24.discoverQueryItems(page: 1).compactMap { item in
+                item.value.map { (item.name, $0) }
             }
         )
+        XCTAssertEqual(a24Query["with_companies"], "41077")
 
-        await fulfillment(of: [timeoutExp], timeout: 1.5)
+        // 3. Person Credit Mapper Deduplicates & Excludes Talk/News Noise
+        let film = TMDBPersonCredit(
+            id: 550, mediaType: "movie", title: "Fight Club", name: nil, character: "Tyler Durden",
+            job: nil, overview: nil, posterPath: "/fc.jpg", backdropPath: nil,
+            releaseDate: "1999-10-15", firstAirDate: nil, voteAverage: 8.4, voteCount: 28000,
+            popularity: 120.0, genreIds: [18], originCountry: nil
+        )
+        let duplicateFilm = TMDBPersonCredit(
+            id: 550, mediaType: "movie", title: "Fight Club", name: nil, character: nil,
+            job: "Producer", overview: nil, posterPath: "/fc.jpg", backdropPath: nil,
+            releaseDate: "1999-10-15", firstAirDate: nil, voteAverage: 8.4, voteCount: 28000,
+            popularity: 95.0, genreIds: [18], originCountry: nil
+        )
+        let talkShow = TMDBPersonCredit(
+            id: 99999, mediaType: "tv", title: nil, name: "Late Night Talk", character: "Self",
+            job: nil, overview: nil, posterPath: "/talk.jpg", backdropPath: nil,
+            releaseDate: nil, firstAirDate: "2020-01-01", voteAverage: 6.0, voteCount: 12,
+            popularity: 80.0, genreIds: [10767], originCountry: ["US"]
+        )
+        let mappedWorks = TMDBPersonCreditMapper.sortedUniqueWorks(from: [duplicateFilm, talkShow, film])
+        XCTAssertEqual(mappedWorks.map(\.id), [550])
 
-        coordinator.clear()
-        XCTAssertEqual(coordinator.cacheCount, 0)
-        XCTAssertEqual(coordinator.cacheTotalBytes, 0)
+        // 4. PlayerViewModel InSight Drawer, Person Pause/Resume & PiP Up Next Transitions
+        let nextEp = TMDBEpisode(
+            id: 202, name: "Half Loop", overview: "Next episode synopsis.",
+            episodeNumber: 2, seasonNumber: 1, stillPath: "/ep2.jpg",
+            airDate: "2022-02-18", voteAverage: 8.2, runtime: 47
+        )
+        let vm = PlayerViewModel()
+        vm.configure(
+            url: URL(string: "https://example.com/s01e01.mkv")!,
+            title: "Severance",
+            overview: "Mark leads an office team.",
+            backdropPath: "/sev-backdrop.jpg",
+            posterPath: "/sev-poster.jpg",
+            tmdbId: 95396,
+            mediaType: "series",
+            seasonNumber: 1,
+            episodeNumber: 1,
+            episodeTitle: "Good News About Hell",
+            nextEpisode: nextEp,
+            cast: [TMDBCastMember(id: 36801, name: "Adam Scott", character: "Mark Scout", profilePath: "/adam.jpg", order: 0)]
+        )
+        vm.nextEpisodeBehavior = "On · 10 s"
+        vm.onTransportPlaying(duration: 2800, hasFirstFrame: true)
+        vm.onTimeUpdate(current: 2765, total: 2800)
+        vm.hideHUD()
+        XCTAssertTrue(vm.showUpNextOverlay)
+        XCTAssertTrue(vm.isCinematicUpNextActive)
+
+        vm.openPlayerDrawer(tab: .insight)
+        XCTAssertTrue(vm.showInsightDrawer)
+        XCTAssertEqual(vm.activeDrawerTab, .insight)
+        XCTAssertFalse(vm.isCinematicUpNextActive)
+        XCTAssertTrue(vm.isPlaying)
+
+        vm.openPersonFromInsight(vm.cast[0])
+        XCTAssertFalse(vm.isPlaying)
+        XCTAssertEqual(vm.selectedPersonFromInsight?.id, 36801)
+        vm.dismissPersonFromInsight()
+        XCTAssertNil(vm.selectedPersonFromInsight)
+        XCTAssertTrue(vm.isPlaying)
+
+        vm.dismissPlayerDrawer()
+        XCTAssertFalse(vm.showInsightDrawer)
+        XCTAssertTrue(vm.isHUDVisible)
     }
 
     // MARK: - 5. Backup Compatibility for Phase 5 Settings
@@ -689,20 +722,18 @@ final class Phase5Tests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: parkedPayload.path))
         XCTAssertTrue(fm.fileExists(atPath: protectedFont.path))
 
-        // 2. Chapter timeline markers & menu jump helpers
+        // 2. Chapter-backed Skip Intro overlay activation without chapter UI markers
         let playerVM = PlayerViewModel()
         let rawChapters = [
             AuraMediaChapter(id: 1, title: "Prologue", startSeconds: 0, endSeconds: 120),
             AuraMediaChapter(id: 2, title: "Opening", startSeconds: 120, endSeconds: 210),
             AuraMediaChapter(id: 3, title: "Act One", startSeconds: 210, endSeconds: 1800)
         ]
+        playerVM.mediaType = "series"
+        playerVM.skipIntroMode = "Show Button"
         playerVM.updateMediaChapters(rawChapters, duration: 1800)
-        XCTAssertEqual(playerVM.timeline.chapters.count, 3)
-        XCTAssertEqual(playerVM.timeline.activeChapterTitle(at: 150), "Opening")
-        XCTAssertEqual(playerVM.sortedChapters.count, 3)
-
-        playerVM.jumpToChapter(playerVM.sortedChapters[2])
-        XCTAssertFalse(playerVM.showChaptersMenu)
+        playerVM.onTimeUpdate(current: 150, total: 1800)
+        XCTAssertTrue(playerVM.showSkipIntroPill)
 
         // 3. New Episode surfacing & Continue Watching sort-to-front + Remove/Watched management
         let watchedStorePos = ContinueWatchingEpisodeTracker.EpisodePosition(season: 2, episode: 4)

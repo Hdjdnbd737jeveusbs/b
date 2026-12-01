@@ -33,16 +33,60 @@ final class HomeViewModel {
     private var activeLoadTask: Task<Void, Never>?
     private var newEpisodeCheckTask: Task<Void, Never>?
     private var lastNewEpisodeCheckDate: Date = .distantPast
+    private var didHydrateSnapshot: Bool = false
+    private var lastLiveRefreshDate: Date = .distantPast
     private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "Home")
+
+    @MainActor
+    init() {
+        hydrateFromDiskSnapshotIfNeeded()
+    }
+
+    @MainActor
+    func hydrateFromDiskSnapshotIfNeeded() {
+        guard !didHydrateSnapshot else { return }
+        didHydrateSnapshot = true
+        guard let snapshot = AuraHomeSnapshotStore.load() else { return }
+        if spotlightItems.isEmpty { spotlightItems = snapshot.spotlightItems }
+        if spotlightLogos.isEmpty { spotlightLogos = snapshot.spotlightLogos }
+        if spotlightRuntimes.isEmpty { spotlightRuntimes = snapshot.spotlightRuntimes }
+        if spotlightCertifications.isEmpty { spotlightCertifications = snapshot.spotlightCertifications }
+        if spotlightRatings.isEmpty { spotlightRatings = snapshot.spotlightRatings }
+        if rowLogos.isEmpty { rowLogos = snapshot.rowLogos }
+        if trendingMovies.isEmpty { trendingMovies = snapshot.trendingMovies }
+        if trendingSeries.isEmpty { trendingSeries = snapshot.trendingSeries }
+        if addonCatalogs.isEmpty { addonCatalogs = snapshot.addonCatalogs }
+    }
+
+    @MainActor
+    private func persistHomeSnapshot() {
+        guard !trendingMovies.isEmpty || !trendingSeries.isEmpty else { return }
+        let snapshot = AuraHomeSnapshot(
+            spotlightItems: spotlightItems,
+            spotlightLogos: spotlightLogos,
+            spotlightRuntimes: spotlightRuntimes,
+            spotlightCertifications: spotlightCertifications,
+            spotlightRatings: spotlightRatings,
+            rowLogos: rowLogos,
+            trendingMovies: trendingMovies,
+            trendingSeries: trendingSeries,
+            addonCatalogs: addonCatalogs
+        )
+        Task.detached(priority: .utility) {
+            AuraHomeSnapshotStore.save(snapshot)
+        }
+    }
 
     // MARK: - Load All
 
     @MainActor
     func loadAll(context: ModelContext, force: Bool = false) async {
+        hydrateFromDiskSnapshotIfNeeded()
         loadContinueWatching(context: context)
         loadWatchedState(context: context)
 
-        if !force && !trendingMovies.isEmpty && !trendingSeries.isEmpty {
+        let recentlyRefreshed = Date().timeIntervalSince(lastLiveRefreshDate) < 300
+        if !force && !trendingMovies.isEmpty && !trendingSeries.isEmpty && recentlyRefreshed {
             await refreshAddonCatalogs(force: false)
             await checkNewEpisodesForTrackedSeriesIfNeeded(context: context, force: false)
             return
@@ -53,7 +97,8 @@ final class HomeViewModel {
             return
         }
 
-        isLoading = trendingMovies.isEmpty
+        // Only show loading spinner when zero cached content exists on disk
+        isLoading = trendingMovies.isEmpty && trendingSeries.isEmpty
         error = nil
 
         // Run inside an unstructured Task so SwiftUI .task cancellation
@@ -85,13 +130,20 @@ final class HomeViewModel {
                     let movies = try await moviesTask.value
                     let series = try await seriesTask.value
 
-                    self.trendingMovies = movies.results
-                    self.trendingSeries = series.results
+                    if self.trendingMovies != movies.results {
+                        self.trendingMovies = movies.results
+                    }
+                    if self.trendingSeries != series.results {
+                        self.trendingSeries = series.results
+                    }
 
                     // Top 6 trending movies for the hero carousel
                     let topSix = Array(movies.results.prefix(6))
-                    self.spotlightItems = topSix
+                    if self.spotlightItems != topSix {
+                        self.spotlightItems = topSix
+                    }
 
+                    self.lastLiveRefreshDate = Date()
                     self.prefetchHomeImages()
                     self.syncTopShelfSnapshot()
 
@@ -102,25 +154,31 @@ final class HomeViewModel {
                     let spotlightTask = Task { @MainActor [weak self] in
                         await self?.enrichSpotlightItems(topSix)
                     }
+                    let cwSnapshot = Array(self.continueWatching.prefix(12))
                     let rowLogoTask = Task { @MainActor [weak self] in
                         await self?.enrichRowLogos(
                             movies: Array(movies.results.prefix(10)),
-                            series: Array(series.results.prefix(10))
+                            series: Array(series.results.prefix(10)),
+                            continueWatchingItems: cwSnapshot
                         )
                     }
                     await spotlightTask.value
                     await rowLogoTask.value
+                    self.persistHomeSnapshot()
                 } catch {
                     moviesTask.cancel()
                     seriesTask.cancel()
                     throw error
                 }
             } catch {
-                self.error = error.localizedDescription
+                if self.trendingMovies.isEmpty && self.trendingSeries.isEmpty {
+                    self.error = error.localizedDescription
+                }
                 Self.logger.error("TMDB fetch failed: \(error.localizedDescription, privacy: .public)")
                 print("[HomeViewModel] TMDB fetch failed: \(error)")
             }
             await addonCatalogsTask.value
+            self.persistHomeSnapshot()
         }
 
         activeLoadTask = task
@@ -131,11 +189,55 @@ final class HomeViewModel {
     @MainActor
     func refreshAddonCatalogs(force: Bool = false) async {
         let fetched = await AIOStreamsService.shared.fetchAllEnabledCatalogs(forceRefresh: force)
-        self.addonCatalogs = fetched
+        if self.addonCatalogs != fetched {
+            self.addonCatalogs = fetched
+            self.persistHomeSnapshot()
+        }
         let urls = fetched.flatMap { catalog in
-            catalog.items.prefix(10).compactMap { URL(string: $0.background ?? $0.poster ?? "") }
+            catalog.items.prefix(6).compactMap { URL(string: $0.background ?? $0.poster ?? "") }
         }
         AuraImageCache.shared.prefetch(urls: urls, targetSize: CGSize(width: 415, height: 233))
+    }
+
+    @MainActor
+    func prefetchVerticalRowsAhead(
+        currentRowIndex: Int,
+        visibleRows: [HomeCatalogRowConfig],
+        catalogsByConfigID: [String: LoadedAddonCatalog],
+        customMovieBackdrops: [Int: String],
+        customSeriesBackdrops: [Int: String]
+    ) {
+        let upperBound = min(visibleRows.count - 1, currentRowIndex + 2)
+        guard currentRowIndex >= 0, currentRowIndex <= upperBound else { return }
+
+        var activeKeys: Set<String> = []
+        let targetSize = CGSize(width: 415, height: 233)
+        for rowIdx in currentRowIndex...upperBound {
+            let row = visibleRows[rowIdx]
+            let batchKey = "home_row_\(row.id)"
+            activeKeys.insert(batchKey)
+
+            let urls: [URL]
+            if row.id == HomeCatalogRowConfig.tvShowsID {
+                urls = trendingSeries.prefix(6).compactMap { show in
+                    let path = customSeriesBackdrops[show.id] ?? show.backdropPath ?? show.posterPath
+                    return service.imageURL(path: path, size: "w780")
+                }
+            } else if row.id == HomeCatalogRowConfig.moviesID {
+                urls = trendingMovies.prefix(6).compactMap { movie in
+                    let path = customMovieBackdrops[movie.id] ?? movie.backdropPath ?? movie.posterPath
+                    return service.imageURL(path: path, size: "w780")
+                }
+            } else if let catalog = catalogsByConfigID[row.id] {
+                urls = catalog.items.prefix(6).compactMap {
+                    URL(string: $0.background ?? $0.poster ?? "")
+                }
+            } else {
+                urls = []
+            }
+            AuraImageCache.shared.prefetchBatch(key: batchKey, urls: urls, targetSize: targetSize)
+        }
+        AuraImageCache.shared.cancelPrefetchBatches(except: activeKeys)
     }
 
     // MARK: - Spotlight Enrichment (Off-MainActor + Single Batch Commit)
@@ -187,10 +289,14 @@ final class HomeViewModel {
     }
 
     @MainActor
-    private func enrichRowLogos(movies: [TMDBMovie], series: [TMDBSeries]) async {
+    private func enrichRowLogos(
+        movies: [TMDBMovie],
+        series: [TMDBSeries],
+        continueWatchingItems: [WatchHistory] = []
+    ) async {
         let tmdbService = self.service
-        let movieIds = movies.map(\.id)
-        let seriesIds = series.map(\.id)
+        let movieIds = Set(movies.map(\.id) + continueWatchingItems.filter { $0.mediaType != "series" }.map(\.tmdbId))
+        let seriesIds = Set(series.map(\.id) + continueWatchingItems.filter { $0.mediaType == "series" }.map(\.tmdbId))
         let resolved = await Task.detached(priority: .utility) {
             var map: [String: String] = [:]
             await withTaskGroup(of: (String, String?).self) { group in

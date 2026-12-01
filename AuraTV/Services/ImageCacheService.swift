@@ -200,6 +200,47 @@ final class AuraImageCache {
         }
     }
 
+    private var batchTasks: [String: Task<Void, Never>] = [:]
+
+    /// Prefetches a keyed batch (e.g., an upcoming scroll shelf) while cancelling stale tasks on fast scroll.
+    func prefetchBatch(
+        key: String,
+        urls: [URL],
+        targetSize: CGSize? = nil,
+        cropToFill: Bool = true
+    ) {
+        batchTasks[key]?.cancel()
+        batchTasks.removeValue(forKey: key)
+        guard !urls.isEmpty else { return }
+
+        let limitedURLs = Array(urls.prefix(8))
+        batchTasks[key] = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            defer { self.batchTasks.removeValue(forKey: key) }
+            for url in limitedURLs {
+                if Task.isCancelled { return }
+                let cacheKey = self.cacheKeyString(url: url, targetSize: targetSize, cropToFill: cropToFill)
+                if self.memoryCache.object(forKey: cacheKey as NSString) != nil {
+                    continue
+                }
+                _ = await self.loadUIImage(for: url, targetSize: targetSize, cropToFill: cropToFill)
+            }
+        }
+    }
+
+    func cancelPrefetchBatch(key: String) {
+        batchTasks[key]?.cancel()
+        batchTasks.removeValue(forKey: key)
+    }
+
+    func cancelPrefetchBatches(except activeKeys: Set<String>) {
+        let staleKeys = batchTasks.keys.filter { !activeKeys.contains($0) }
+        for key in staleKeys {
+            batchTasks[key]?.cancel()
+            batchTasks.removeValue(forKey: key)
+        }
+    }
+
     /// Downsamples encoded artwork bytes directly via ImageIO off the main thread so 4K bitmaps never hit main-thread UIKit.
     private nonisolated static func downsampleImage(
         data: Data,

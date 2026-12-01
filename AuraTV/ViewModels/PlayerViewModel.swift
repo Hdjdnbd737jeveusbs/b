@@ -61,9 +61,6 @@ final class TimelineState {
     var seekTargetTime: Double?
     var isScrubbing: Bool = false
     var scrubPreviewTime: Double = 0
-    var scrubThumbnailImage: CGImage? = nil
-    var scrubThumbnailBucket: Int? = nil
-    var chapters: [AuraMediaChapter] = []
     var skipIntroCountdownRemaining: Int? = nil
     var upNextCountdownRemaining: Int = 10
 
@@ -149,9 +146,6 @@ final class TimelineState {
         if seekTargetTime != nil { seekTargetTime = nil }
         if isScrubbing { isScrubbing = false }
         if scrubPreviewTime != 0 { scrubPreviewTime = 0 }
-        if scrubThumbnailImage != nil { scrubThumbnailImage = nil }
-        if scrubThumbnailBucket != nil { scrubThumbnailBucket = nil }
-        if !chapters.isEmpty { chapters = [] }
         if skipIntroCountdownRemaining != nil { skipIntroCountdownRemaining = nil }
         if upNextCountdownRemaining != 10 { upNextCountdownRemaining = 10 }
     }
@@ -166,25 +160,6 @@ final class TimelineState {
         } else {
             return String(format: "%d:%02d", minutes, secs)
         }
-    }
-
-    static func activeChapterIndex(at time: Double, in chapters: [AuraMediaChapter]) -> Int? {
-        guard !chapters.isEmpty else { return nil }
-        let target = max(0, time)
-        if let exact = chapters.firstIndex(where: { chapter in
-            chapter.endSeconds > chapter.startSeconds
-                && target >= chapter.startSeconds
-                && target < chapter.endSeconds
-        }) {
-            return exact
-        }
-        return chapters.lastIndex(where: { target + 0.5 >= $0.startSeconds })
-    }
-
-    func activeChapterTitle(at time: Double) -> String? {
-        guard let idx = Self.activeChapterIndex(at: time, in: chapters) else { return nil }
-        let title = chapters[idx].title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return title.isEmpty ? "Chapter \(idx + 1)" : title
     }
 }
 
@@ -251,10 +226,17 @@ final class PlaybackTelemetryState {
     }
 }
 
-// MARK: - HUD Focus Identifiers (Shared Between PlayerView & PlayerHUDView)
+// MARK: - HUD Focus Identifiers & Drawer Tabs (Shared Between PlayerView & PlayerHUDView)
+
+enum PlayerDrawerTab: String, CaseIterable, Sendable {
+    case info = "Info"
+    case insight = "InSight"
+}
 
 enum HUDFocusTarget: Hashable {
     case timeline
+    case drawerInfo
+    case drawerInsight
     case subtitles
     case subtitleStyle
     case audio
@@ -307,7 +289,6 @@ final class PlayerViewModel {
     var audioOutputMode: String = "Dolby Digital Plus 5.1"
     var dialogueBoostEnabled: Bool = false
     var autoPlayBestStream: Bool = true
-    var seekPreviewThumbnailsEnabled: Bool = true
     var dolbyVisionEnabled: Bool = true
     var dolbyVisionP7ToHDR10Fallback: Bool = true
     var hdrEnabled: Bool = true
@@ -331,9 +312,6 @@ final class PlayerViewModel {
     @ObservationIgnored private var exitConfirmationState = ExitConfirmationState()
     @ObservationIgnored private var exitConfirmationTimeoutTask: Task<Void, Never>?
     @ObservationIgnored private var preScrubTargetTime: Double? = nil
-    @ObservationIgnored var onRequestSeekThumbnail: (@MainActor (_ seconds: Double, _ completion: @escaping @MainActor (Int, CGImage?) -> Void) -> Void)?
-    @ObservationIgnored var onNotifyScrubEnded: (@MainActor () -> Void)?
-    @ObservationIgnored var onClearSeekThumbnails: (@MainActor () -> Void)?
     @ObservationIgnored var onDialogueBoostChanged: (@MainActor (Bool) -> Void)?
 
     // Static stream summary labels (mutated ONLY on stream/format changes, never on stats ticks)
@@ -465,14 +443,18 @@ final class PlayerViewModel {
     var showAudioPicker: Bool = false
     var showSubtitlePicker: Bool = false
     var showOptionsMenu: Bool = false
-    var showChaptersMenu: Bool = false
     var showInfoPanel: Bool = false
+    var showInsightDrawer: Bool = false
+    var activeDrawerTab: PlayerDrawerTab = .info
+    var selectedPersonFromInsight: TMDBCastMember? = nil
     var requestedHUDFocusControl: HUDFocusTarget?
     var focusRestoreNonce: UInt = 0
     @ObservationIgnored var lastOpenedModalControl: HUDFocusTarget?
+    @ObservationIgnored private var wasPlayingBeforePersonOverlay: Bool = false
+    @ObservationIgnored private var castLoadTask: Task<Void, Never>?
 
     var hasActiveModalOverlay: Bool {
-        showAudioPicker || showSubtitlePicker || showOptionsMenu || showChaptersMenu || showInfoPanel || showSubtitleSyncSheet || showSubtitleStyleSheet || showSyncToLineSheet || showStreamPicker || showPostMovieOverlay
+        showAudioPicker || showSubtitlePicker || showOptionsMenu || showInfoPanel || showInsightDrawer || selectedPersonFromInsight != nil || showSubtitleSyncSheet || showSubtitleStyleSheet || showSyncToLineSheet || showStreamPicker || showPostMovieOverlay
     }
 
     @MainActor
@@ -492,7 +474,6 @@ final class PlayerViewModel {
         if showAudioPicker { showAudioPicker = false }
         if showSubtitlePicker { showSubtitlePicker = false }
         if showOptionsMenu { showOptionsMenu = false }
-        if showChaptersMenu { showChaptersMenu = false }
         if showInfoPanel { showInfoPanel = false }
         requestedHUDFocusControl = target
         focusRestoreNonce &+= 1
@@ -538,6 +519,23 @@ final class PlayerViewModel {
     var showSkipCreditsPill: Bool = false
     var showUpNextOverlay: Bool = false
 
+    var isCinematicUpNextActive: Bool {
+        mediaType == "series"
+            && showUpNextOverlay
+            && nextEpisode != nil
+            && !isHUDVisible
+            && !hasActiveModalOverlay
+            && !showInsightDrawer
+            && !isPreviewMode
+            && playbackError == nil
+            && hasStartedPlayback
+    }
+
+    var upNextAutoPlayDurationSeconds: Double {
+        if nextEpisodeBehavior == "Off" || sleepTimerOption == -1 { return 0 }
+        return nextEpisodeBehavior.contains("5") ? 5.0 : 10.0
+    }
+
     @ObservationIgnored private var didAutoSkipIntro: Bool = false
     @ObservationIgnored private var upNextTriggered: Bool = false
     @ObservationIgnored private var mediaChapters: [AuraMediaChapter] = []
@@ -552,61 +550,7 @@ final class PlayerViewModel {
         let normalized = PlaybackChapterHelper.normalize(chapters, totalDuration: rawTotalDuration)
         guard normalized != mediaChapters else { return }
         mediaChapters = normalized
-        timeline.chapters = normalized
         updateDiscreteOverlayStates()
-    }
-
-    var sortedChapters: [AuraMediaChapter] {
-        mediaChapters
-    }
-
-    var activeChapterIndexForMenu: Int? {
-        TimelineState.activeChapterIndex(at: rawCurrentTime, in: mediaChapters)
-    }
-
-    var activeChapterTitle: String? {
-        timeline.activeChapterTitle(at: rawCurrentTime)
-    }
-
-    var nextChapterTitle: String? {
-        guard !mediaChapters.isEmpty else { return nil }
-        if let activeIdx = activeChapterIndexForMenu {
-            let nextIdx = activeIdx + 1
-            guard nextIdx < mediaChapters.count else { return nil }
-            let title = mediaChapters[nextIdx].title.trimmingCharacters(in: .whitespacesAndNewlines)
-            return title.isEmpty ? "Chapter \(nextIdx + 1)" : title
-        }
-        return mediaChapters.first?.title
-    }
-
-    @MainActor
-    func jumpToChapter(_ chapter: AuraMediaChapter) {
-        showChaptersMenu = false
-        showOptionsMenu = false
-        lastOpenedModalControl = nil
-        seek(to: max(0, chapter.startSeconds))
-        requestedHUDFocusControl = .timeline
-        focusRestoreNonce &+= 1
-        resetHUDTimer()
-        syncClockSnapshot(force: true)
-    }
-
-    @MainActor
-    func skipToAdjacentChapter(direction: Int) {
-        guard !mediaChapters.isEmpty else { return }
-        let currentIndex = activeChapterIndexForMenu ?? 0
-        let targetIndex: Int
-        if direction >= 0 {
-            targetIndex = min(mediaChapters.count - 1, currentIndex + 1)
-        } else {
-            let currentChapter = mediaChapters[currentIndex]
-            if (rawCurrentTime - currentChapter.startSeconds) > 3.0 {
-                targetIndex = currentIndex
-            } else {
-                targetIndex = max(0, currentIndex - 1)
-            }
-        }
-        jumpToChapter(mediaChapters[targetIndex])
     }
 
     private func updateDiscreteOverlayStates() {
@@ -666,6 +610,11 @@ final class PlayerViewModel {
     var episodeNumber: Int?
     var episodeTitle: String?
     var episodeStillPath: String?
+    var cast: [TMDBCastMember] = []
+    var releaseYear: String?
+    var runtimeMinutes: Int?
+    var genresSummary: String?
+    var isLoadingCastCredits: Bool = false
 
     // MARK: - Resume
 
@@ -738,7 +687,11 @@ final class PlayerViewModel {
         onPlayNextEpisode: ((TMDBEpisode) -> Void)? = nil,
         onSelectRecommendedMovie: ((TMDBMovie) -> Void)? = nil,
         seasonEpisodes: [TMDBEpisode] = [],
-        rankedStreams: [StremioStream]? = nil
+        rankedStreams: [StremioStream]? = nil,
+        cast: [TMDBCastMember] = [],
+        releaseYear: String? = nil,
+        runtimeMinutes: Int? = nil,
+        genresSummary: String? = nil
     ) {
         self.isPreviewMode = false
         self.isFadingToBlackForExit = false
@@ -759,6 +712,16 @@ final class PlayerViewModel {
         self.episodeNumber = episodeNumber
         self.episodeTitle = episodeTitle
         self.episodeStillPath = episodeStillPath
+        self.cast = cast
+        self.releaseYear = releaseYear
+        self.runtimeMinutes = runtimeMinutes
+        self.genresSummary = genresSummary
+        self.isLoadingCastCredits = false
+        self.castLoadTask?.cancel()
+        self.castLoadTask = nil
+        self.showInsightDrawer = false
+        self.selectedPersonFromInsight = nil
+        self.wasPlayingBeforePersonOverlay = false
         self.resumeFromTime = resumeFrom
         self.startupGate.reset(resumeFromTime: resumeFrom)
         self.didReportFirstFrameFromEngine = false
@@ -770,7 +733,6 @@ final class PlayerViewModel {
         self.streamResolutionTask?.cancel()
         self.streamResolutionTask = nil
         self.preScrubTargetTime = nil
-        self.onClearSeekThumbnails?()
         self.exitConfirmationTimeoutTask?.cancel()
         self.exitConfirmationTimeoutTask = nil
         self.exitConfirmationState.disarm()
@@ -798,7 +760,6 @@ final class PlayerViewModel {
         self.rawBufferedTime = 0
         self.rawTotalDuration = 0
         self.mediaChapters = []
-        self.timeline.chapters = []
         self.activeIntroWindow = nil
         self.activeCreditsWindow = nil
         self.lastSubtitleEvalTime = -1
@@ -906,7 +867,11 @@ final class PlayerViewModel {
         nextEpisode: TMDBEpisode? = nil,
         seasonEpisodes: [TMDBEpisode] = [],
         onPlayNextEpisode: ((TMDBEpisode) -> Void)? = nil,
-        onSelectRecommendedMovie: ((TMDBMovie) -> Void)? = nil
+        onSelectRecommendedMovie: ((TMDBMovie) -> Void)? = nil,
+        cast: [TMDBCastMember] = [],
+        releaseYear: String? = nil,
+        runtimeMinutes: Int? = nil,
+        genresSummary: String? = nil
     ) {
         guard let placeholderURL = URL(string: "about:blank") else { return }
         configure(
@@ -929,7 +894,11 @@ final class PlayerViewModel {
             nextEpisode: nextEpisode,
             onPlayNextEpisode: onPlayNextEpisode,
             onSelectRecommendedMovie: onSelectRecommendedMovie,
-            seasonEpisodes: seasonEpisodes
+            seasonEpisodes: seasonEpisodes,
+            cast: cast,
+            releaseYear: releaseYear,
+            runtimeMinutes: runtimeMinutes,
+            genresSummary: genresSummary
         )
         self.streamURL = nil
         self.isResolvingStreams = true
@@ -1235,7 +1204,6 @@ final class PlayerViewModel {
             isHUDVisible = true
             refreshSubtitleHUDShift()
         }
-        requestSeekThumbnailIfEnabled(at: anchor)
     }
 
     @MainActor
@@ -1265,7 +1233,6 @@ final class PlayerViewModel {
         timeline.scrubPreviewTime = clamped
         timeline.seekTargetTime = clamped
         rawSeekTargetTime = clamped
-        requestSeekThumbnailIfEnabled(at: clamped)
     }
 
     @MainActor
@@ -1274,9 +1241,6 @@ final class PlayerViewModel {
         let target = timeline.scrubPreviewTime
         preScrubTargetTime = nil
         timeline.isScrubbing = false
-        timeline.scrubThumbnailImage = nil
-        timeline.scrubThumbnailBucket = nil
-        onNotifyScrubEnded?()
         seek(to: target)
         if isPlaying {
             resetHUDTimer()
@@ -1290,33 +1254,11 @@ final class PlayerViewModel {
         preScrubTargetTime = nil
         timeline.isScrubbing = false
         timeline.scrubPreviewTime = restore
-        timeline.scrubThumbnailImage = nil
-        timeline.scrubThumbnailBucket = nil
         rawIsSeekingActive = false
         rawSeekTargetTime = nil
         syncClockSnapshot(force: true)
-        onNotifyScrubEnded?()
         if isPlaying {
             resetHUDTimer()
-        }
-    }
-
-    @MainActor
-    private func requestSeekThumbnailIfEnabled(at seconds: Double) {
-        guard seekPreviewThumbnailsEnabled, !isPreviewMode else {
-            if timeline.scrubThumbnailImage != nil { timeline.scrubThumbnailImage = nil }
-            return
-        }
-        let requestedBucket = SeekThumbnailCoordinator.bucketKey(for: seconds)
-        if timeline.scrubThumbnailBucket != requestedBucket {
-            // Keep prior frame briefly or clear cleanly if moved to a different region
-            timeline.scrubThumbnailBucket = requestedBucket
-        }
-        onRequestSeekThumbnail?(seconds) { [weak self] bucket, image in
-            guard let self, self.timeline.isScrubbing else { return }
-            let currentBucket = SeekThumbnailCoordinator.bucketKey(for: self.timeline.scrubPreviewTime)
-            guard bucket == currentBucket else { return }
-            self.timeline.scrubThumbnailImage = image
         }
     }
 
@@ -1366,10 +1308,7 @@ final class PlayerViewModel {
         rawSeekTargetTime = nil
         rawBufferedTime = 0
         timeline.isScrubbing = false
-        timeline.scrubThumbnailImage = nil
-        timeline.scrubThumbnailBucket = nil
         preScrubTargetTime = nil
-        onClearSeekThumbnails?()
         CacheMaintenanceService.purgePlaybackSessionCache()
         lastSubtitleEvalTime = -1
         lastTranslationWindowCheckTime = -10
@@ -1414,7 +1353,6 @@ final class PlayerViewModel {
         startupTimeoutTask?.cancel()
         startupTimeoutTask = nil
         mediaChapters.removeAll()
-        timeline.chapters.removeAll()
         activeIntroWindow = nil
         activeCreditsWindow = nil
         streamURL = url
@@ -1641,7 +1579,6 @@ final class PlayerViewModel {
         stallWatchdogTask = nil
         streamResolutionTask?.cancel()
         streamResolutionTask = nil
-        onClearSeekThumbnails?()
 
         seasonNumber = nextEp.seasonNumber
         episodeNumber = nextEp.episodeNumber
@@ -1664,7 +1601,6 @@ final class PlayerViewModel {
         startupTimeoutTask?.cancel()
         startupTimeoutTask = nil
         mediaChapters.removeAll()
-        timeline.chapters.removeAll()
         activeIntroWindow = nil
         activeCreditsWindow = nil
         availableAudioTracks = []
@@ -1788,7 +1724,6 @@ final class PlayerViewModel {
         showAudioPicker = false
         showSubtitlePicker = false
         showOptionsMenu = false
-        showChaptersMenu = false
         showInfoPanel = false
         refreshSubtitleHUDShift()
         if isPlaying { isPlaying = false }
@@ -2062,9 +1997,120 @@ final class PlayerViewModel {
         if showAudioPicker { showAudioPicker = false }
         if showSubtitlePicker { showSubtitlePicker = false }
         if showOptionsMenu { showOptionsMenu = false }
-        if showChaptersMenu { showChaptersMenu = false }
         if showInfoPanel { showInfoPanel = false }
+        if showInsightDrawer { showInsightDrawer = false }
         refreshSubtitleHUDShift()
+    }
+
+    // MARK: - Apple TV+ Info & InSight Drawer Actions
+
+    @MainActor
+    func openPlayerDrawer(tab: PlayerDrawerTab) {
+        pauseHUDTimer()
+        showAudioPicker = false
+        showSubtitlePicker = false
+        showOptionsMenu = false
+        showInfoPanel = false
+        activeDrawerTab = tab
+        showInsightDrawer = true
+        ensureCastAndMetadataLoaded()
+        refreshSubtitleHUDShift()
+    }
+
+    @MainActor
+    func dismissPlayerDrawer() {
+        showInsightDrawer = false
+        isHUDVisible = true
+        requestedHUDFocusControl = .timeline
+        focusRestoreNonce &+= 1
+        resetHUDTimer()
+        syncClockSnapshot(force: true)
+        refreshSubtitleHUDShift()
+    }
+
+    @MainActor
+    func ensureCastAndMetadataLoaded() {
+        guard tmdbId > 0, !isLoadingCastCredits else { return }
+        guard cast.isEmpty || releaseYear == nil || runtimeMinutes == nil || genresSummary == nil else {
+            return
+        }
+        let targetId = tmdbId
+        let type = mediaType
+        isLoadingCastCredits = true
+        castLoadTask?.cancel()
+        castLoadTask = Task { @MainActor [weak self] in
+            do {
+                if type == "series" {
+                    let detail = try await Task.detached(priority: .userInitiated) {
+                        try await TMDBService.shared.fetchSeriesDetails(id: targetId)
+                    }.value
+                    guard let self, !Task.isCancelled, self.tmdbId == targetId else { return }
+                    if self.cast.isEmpty {
+                        self.cast = Array((detail.credits?.cast ?? []).prefix(20))
+                    }
+                    if self.releaseYear == nil, let firstAir = detail.firstAirDate, firstAir.count >= 4 {
+                        self.releaseYear = String(firstAir.prefix(4))
+                    }
+                    if self.runtimeMinutes == nil {
+                        self.runtimeMinutes = detail.episodeRunTime?.first
+                    }
+                    if self.genresSummary == nil {
+                        let joined = (detail.genres ?? []).prefix(2).map(\.name).joined(separator: ", ")
+                        if !joined.isEmpty { self.genresSummary = joined }
+                    }
+                    if self.overview.isEmpty, let fetchedOverview = detail.overview, !fetchedOverview.isEmpty {
+                        self.overview = fetchedOverview
+                    }
+                } else {
+                    let detail = try await Task.detached(priority: .userInitiated) {
+                        try await TMDBService.shared.fetchMovieDetails(id: targetId)
+                    }.value
+                    guard let self, !Task.isCancelled, self.tmdbId == targetId else { return }
+                    if self.cast.isEmpty {
+                        self.cast = Array((detail.credits?.cast ?? []).prefix(20))
+                    }
+                    if self.releaseYear == nil, let date = detail.releaseDate, date.count >= 4 {
+                        self.releaseYear = String(date.prefix(4))
+                    }
+                    if self.runtimeMinutes == nil {
+                        self.runtimeMinutes = detail.runtime
+                    }
+                    if self.genresSummary == nil {
+                        let joined = (detail.genres ?? []).prefix(2).map(\.name).joined(separator: ", ")
+                        if !joined.isEmpty { self.genresSummary = joined }
+                    }
+                    if self.overview.isEmpty, let fetchedOverview = detail.overview, !fetchedOverview.isEmpty {
+                        self.overview = fetchedOverview
+                    }
+                }
+                self.isLoadingCastCredits = false
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.isLoadingCastCredits = false
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func openPersonFromInsight(_ member: TMDBCastMember) {
+        wasPlayingBeforePersonOverlay = isPlaying
+        if isPlaying {
+            isPlaying = false
+            saveProgress()
+        }
+        pauseHUDTimer()
+        selectedPersonFromInsight = member
+    }
+
+    @MainActor
+    func dismissPersonFromInsight() {
+        selectedPersonFromInsight = nil
+        if wasPlayingBeforePersonOverlay && !isPlaying {
+            isPlaying = true
+        }
+        wasPlayingBeforePersonOverlay = false
+        pauseHUDTimer()
     }
 
     @MainActor
@@ -3055,7 +3101,6 @@ final class PlayerViewModel {
             playAtOnceEnabled = settings.playAtOnce
             autoPlayBestStream = settings.autoPlayBestStream
             dialogueBoostEnabled = settings.dialogueBoostEnabled
-            seekPreviewThumbnailsEnabled = settings.seekPreviewThumbnailsEnabled
             playerEngineName = SettingsViewModel.playerEngineOptions.contains(settings.playerEngineName)
                 ? settings.playerEngineName
                 : "AetherEngine"
@@ -3313,16 +3358,17 @@ final class PlayerViewModel {
         nextEpisodePrefetchTask?.cancel()
         nextEpisodePrefetchTask = nil
         prefetchedNextEpisode = nil
+        castLoadTask?.cancel()
+        castLoadTask = nil
+        showInsightDrawer = false
+        selectedPersonFromInsight = nil
+        wasPlayingBeforePersonOverlay = false
         postMoviePrefetchTask?.cancel()
         postMoviePrefetchTask = nil
         showPostMovieOverlay = false
         onSelectRecommendedMovie = nil
         seekCommitTask?.cancel()
         seekCommitTask = nil
-        onClearSeekThumbnails?()
-        onRequestSeekThumbnail = nil
-        onNotifyScrubEnded = nil
-        onClearSeekThumbnails = nil
         onDialogueBoostChanged = nil
         preScrubTargetTime = nil
         syncTask?.cancel()
@@ -3369,7 +3415,6 @@ final class PlayerViewModel {
         availableSubtitleTracks.removeAll()
         streamURL = nil
         mediaChapters.removeAll()
-        timeline.chapters.removeAll()
         activeIntroWindow = nil
         activeCreditsWindow = nil
         rawTotalDuration = 0

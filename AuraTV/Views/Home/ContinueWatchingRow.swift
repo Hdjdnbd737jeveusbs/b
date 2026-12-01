@@ -5,6 +5,8 @@ import SwiftUI
 struct ContinueWatchingRow: View {
     let items: [WatchHistory]
     var backdropOverrides: [String: String] = [:]
+    var logoOverrides: [String: String] = [:]
+    var includeLogos: Bool = true
     var newEpisodeSeriesIds: Set<Int> = []
     var autoPlayTrailersOnFocus: Bool = false
     var onPlayItem: ((WatchHistory, Bool) -> Void)? = nil
@@ -30,10 +32,13 @@ struct ContinueWatchingRow: View {
                         let firstItemId = items.first?.id
                         ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                             let key = CustomArtwork.makeKey(tmdbId: item.tmdbId, mediaType: item.mediaType)
+                            let logoKey = "\(item.mediaType == "series" ? "series" : "movie")_\(item.tmdbId)"
                             let hasNewEp = item.mediaType == "series" && newEpisodeSeriesIds.contains(item.tmdbId)
                             ContinueWatchingCard(
                                 item: item,
                                 overrideBackdropPath: backdropOverrides[key],
+                                overrideLogoPath: logoOverrides[logoKey],
+                                includeLogo: includeLogos,
                                 hasNewEpisode: hasNewEp,
                                 autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
                                 isFirstInRow: item.id == firstItemId,
@@ -68,6 +73,8 @@ struct ContinueWatchingRow: View {
 private struct ContinueWatchingCard: View, Equatable {
     let item: WatchHistory
     var overrideBackdropPath: String? = nil
+    var overrideLogoPath: String? = nil
+    var includeLogo: Bool = true
     var hasNewEpisode: Bool = false
     var autoPlayTrailersOnFocus: Bool = false
     var isFirstInRow: Bool = false
@@ -88,6 +95,8 @@ private struct ContinueWatchingCard: View, Equatable {
         lhs.item.seasonNumber == rhs.item.seasonNumber &&
         lhs.item.episodeNumber == rhs.item.episodeNumber &&
         lhs.overrideBackdropPath == rhs.overrideBackdropPath &&
+        lhs.overrideLogoPath == rhs.overrideLogoPath &&
+        lhs.includeLogo == rhs.includeLogo &&
         lhs.hasNewEpisode == rhs.hasNewEpisode &&
         lhs.autoPlayTrailersOnFocus == rhs.autoPlayTrailersOnFocus &&
         lhs.isFirstInRow == rhs.isFirstInRow
@@ -95,10 +104,21 @@ private struct ContinueWatchingCard: View, Equatable {
 
     var body: some View {
         NavigationLink(destination: destinationView) {
-            VStack(alignment: .leading, spacing: 12) {
-                // 16:9 Image container (415x233pt, cornerRadius 18pt) with slimmer rounded progress bar
-                ZStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                // Wide 16:9 Card (415x233pt, cornerRadius 18pt) with ClearLogo overlay + edge-to-edge bottom progress bar
+                ZStack(alignment: .bottomLeading) {
                     imageContent
+
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.32),
+                            .init(color: Color.black.opacity(0.62), location: 0.72),
+                            .init(color: Color.black.opacity(0.88), location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .allowsHitTesting(false)
 
                     if hasNewEpisode {
                         Text("New Episode")
@@ -112,18 +132,40 @@ private struct ContinueWatchingCard: View, Equatable {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
 
+                    VStack(alignment: .leading, spacing: 10) {
+                        if includeLogo {
+                            TitleLogoView(
+                                title: item.title,
+                                mediaType: item.mediaType == "series" ? "tv" : "movie",
+                                tmdbId: item.tmdbId,
+                                preloadedLogoPath: overrideLogoPath,
+                                maxWidth: 230,
+                                maxHeight: 54,
+                                fallbackFontSize: 22,
+                                alignment: .leading
+                            )
+                            .shadow(color: .black.opacity(0.65), radius: 8, y: 3)
+                        } else {
+                            Text(item.title)
+                                .font(.system(size: 22, weight: .bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                                .shadow(color: .black.opacity(0.70), radius: 6, y: 2)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, item.progress > 0 ? 14 : 12)
+
                     if item.progress > 0 {
                         ZStack(alignment: .leading) {
-                            Capsule()
+                            Rectangle()
                                 .fill(Color.white.opacity(0.24))
-                                .frame(height: 3)
+                                .frame(width: 415, height: 3.5)
 
-                            Capsule()
-                                .fill(Color.white.opacity(0.95))
-                                .frame(width: max(391 * min(item.progress, 1.0), 10), height: 3)
+                            Rectangle()
+                                .fill(Color.white.opacity(0.96))
+                                .frame(width: max(415 * min(item.progress, 1.0), 8), height: 3.5)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 10)
                     }
                 }
                 .frame(width: 415, height: 233)
@@ -143,19 +185,12 @@ private struct ContinueWatchingCard: View, Equatable {
                         : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
                 )
 
-                // Title & remaining time underneath (24pt Semibold / 20pt Regular)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.title)
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-
-                    Text(subtitleText)
-                        .font(.system(size: 20, weight: .regular))
-                        .foregroundStyle(Color.white.opacity(0.55))
-                        .lineLimit(1)
-                }
-                .frame(width: 415, alignment: .leading)
+                // Compact S# • E# & remaining time subtitle underneath
+                Text(subtitleText)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.66))
+                    .lineLimit(1)
+                    .frame(width: 415, alignment: .leading)
             }
         }
         .buttonStyle(AuraButtonStyle())

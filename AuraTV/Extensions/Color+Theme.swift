@@ -56,7 +56,7 @@ enum AppPalette {
 // MARK: - Native tvOS Focus Physics & Transition Constants (60fps Locked)
 
 enum AuraFocusStyle {
-    static let spring: Animation = .spring(response: 0.22, dampingFraction: 0.82)
+    static let spring: Animation = .spring(response: 0.28, dampingFraction: 0.82)
     static let overlaySpring: Animation = .easeOut(duration: 0.18)
     static let crossfade: Animation = .easeInOut(duration: 0.28)
     static let cardStrokeColor = Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255) // #ECECEE
