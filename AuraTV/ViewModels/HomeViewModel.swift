@@ -37,12 +37,10 @@ final class HomeViewModel {
     private var lastLiveRefreshDate: Date = .distantPast
     private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "Home")
 
-    @MainActor
     init() {
         hydrateFromDiskSnapshotIfNeeded()
     }
 
-    @MainActor
     func hydrateFromDiskSnapshotIfNeeded() {
         guard !didHydrateSnapshot else { return }
         didHydrateSnapshot = true

@@ -24,8 +24,13 @@ struct HomeView: View {
     @Query private var artworkOverrides: [CustomArtwork]
     let viewModel: HomeViewModel
 
-    init(viewModel: HomeViewModel = HomeViewModel()) {
+    init(viewModel: HomeViewModel) {
         self.viewModel = viewModel
+    }
+
+    @MainActor
+    init() {
+        self.viewModel = HomeViewModel()
     }
 
     @State private var artworkDate = Date()

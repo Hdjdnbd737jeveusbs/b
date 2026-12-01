@@ -358,8 +358,8 @@ private struct FloatingTopNavOverlay: View {
         .padding(6)
         .background {
             Capsule()
-                .fill(.ultraThinMaterial)
-                .overlay(Capsule().fill(Color.black.opacity(0.32)))
+                .fill(Color.black.opacity(0.32))
+                .background(.ultraThinMaterial, in: Capsule())
         }
         .overlay(
             Capsule()

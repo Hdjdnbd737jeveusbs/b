@@ -41,9 +41,10 @@ jobs:
 
       - name: Build AuraTV for tvOS (Release, unsigned)
         run: |
+          set -o pipefail
           SYMROOT_DIR="$PWD/build/ReleaseSym"
           BUILD_OUT_DIR="$SYMROOT_DIR/Release-appletvos"
-          xcodebuild build \
+          if ! xcodebuild build \
             -project AuraTV.xcodeproj \
             -scheme AuraTV \
             -configuration Release \
@@ -51,7 +52,22 @@ jobs:
             SYMROOT="$SYMROOT_DIR" \
             CONFIGURATION_BUILD_DIR="$BUILD_OUT_DIR" \
             CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO
+            CODE_SIGNING_REQUIRED=NO 2>&1 | tee "$PWD/build_release.log"; then
+            MATCHES=$(grep -nE "error:|fatal error:|Undefined symbols|ld: |BUILD FAILED" "$PWD/build_release.log" | head -n 40 || true)
+            if [ -n "$MATCHES" ]; then
+              printf '%s\n' "$MATCHES" | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+            else
+              tail -n 25 "$PWD/build_release.log" | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+            fi
+            exit 1
+          fi
+          grep -nE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/build_release.log" | head -n 40 | while IFS= read -r line; do
+            echo "::warning::$line"
+          done || true
           echo "SYMROOT_DIR=$SYMROOT_DIR" >> $GITHUB_ENV
           echo "BUILD_OUT_DIR=$BUILD_OUT_DIR" >> $GITHUB_ENV
 
@@ -147,14 +163,27 @@ jobs:
 
       - name: Run Subtitle Sync Unit Tests
         run: |
-          xcodebuild test \
+          set -o pipefail
+          if ! xcodebuild test \
             -project AuraTV.xcodeproj \
             -scheme AuraTV \
             -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
             -only-testing:AuraTVTests \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            AD_HOC_CODE_SIGNING_ALLOWED=YES
+            AD_HOC_CODE_SIGNING_ALLOWED=YES 2>&1 | tee "$PWD/test_tvos.log"; then
+            MATCHES=$(grep -nE "error:|fatal error:|failed \(|XCTAssert|Testing failed" "$PWD/test_tvos.log" | head -n 40 || true)
+            if [ -n "$MATCHES" ]; then
+              printf '%s\n' "$MATCHES" | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+            else
+              tail -n 25 "$PWD/test_tvos.log" | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+            fi
+            exit 1
+          fi
 
   screenshots:
     if: github.event_name == 'pull_request'

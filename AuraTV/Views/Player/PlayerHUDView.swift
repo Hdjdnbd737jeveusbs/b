@@ -359,8 +359,9 @@ private struct HUDDrawerPillButton: View {
                 if isFocused {
                     Capsule().fill(Color.white)
                 } else {
-                    Capsule().fill(.ultraThinMaterial)
-                        .overlay(Capsule().fill(Color.black.opacity(0.28)))
+                    Capsule()
+                        .fill(Color.black.opacity(0.28))
+                        .background(.ultraThinMaterial, in: Capsule())
                 }
             }
             .overlay(
