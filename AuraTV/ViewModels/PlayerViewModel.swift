@@ -2083,7 +2083,7 @@ final class PlayerViewModel {
                         self.overview = fetchedOverview
                     }
                 }
-                self.isLoadingCastCredits = false
+                self?.isLoadingCastCredits = false
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.isLoadingCastCredits = false
