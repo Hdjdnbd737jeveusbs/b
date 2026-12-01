@@ -71,43 +71,41 @@ final class SeriesViewModel {
             }
 
             Self.logger.notice("Fetching TMDB series categories...")
-            async let addonCatalogTask: Void = self.refreshAddonCatalogs(force: force)
-            do {
-                let svc = self.service
-                let (popularRes, topRatedRes, airingTodayRes, onTheAirRes) = try await Task.detached(priority: .userInitiated) {
-                    async let popular = svc.fetchPopularSeries(page: 1)
-                    async let topRated = svc.fetchTopRatedSeries(page: 1)
-                    async let airingToday = svc.fetchAiringTodaySeries(page: 1)
-                    async let onTheAir = svc.fetchOnTheAirSeries(page: 1)
-                    return try await (popular, topRated, airingToday, onTheAir)
-                }.value
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await self.refreshAddonCatalogs(force: force) }
+                do {
+                    let svc = self.service
+                    let popularRes = try await svc.fetchPopularSeries(page: 1)
+                    let topRatedRes = try await svc.fetchTopRatedSeries(page: 1)
+                    let airingTodayRes = try await svc.fetchAiringTodaySeries(page: 1)
+                    let onTheAirRes = try await svc.fetchOnTheAirSeries(page: 1)
 
-                self.popularSeries = popularRes.results
-                self.popularPage = popularRes.page
-                self.popularTotalPages = popularRes.totalPages
+                    self.popularSeries = popularRes.results
+                    self.popularPage = popularRes.page
+                    self.popularTotalPages = popularRes.totalPages
 
-                self.topRatedSeries = topRatedRes.results
-                self.topRatedPage = topRatedRes.page
-                self.topRatedTotalPages = topRatedRes.totalPages
+                    self.topRatedSeries = topRatedRes.results
+                    self.topRatedPage = topRatedRes.page
+                    self.topRatedTotalPages = topRatedRes.totalPages
 
-                self.airingTodaySeries = airingTodayRes.results
-                self.airingTodayPage = airingTodayRes.page
-                self.airingTodayTotalPages = airingTodayRes.totalPages
+                    self.airingTodaySeries = airingTodayRes.results
+                    self.airingTodayPage = airingTodayRes.page
+                    self.airingTodayTotalPages = airingTodayRes.totalPages
 
-                self.onTheAirSeries = onTheAirRes.results
-                self.onTheAirPage = onTheAirRes.page
-                self.onTheAirTotalPages = onTheAirRes.totalPages
+                    self.onTheAirSeries = onTheAirRes.results
+                    self.onTheAirPage = onTheAirRes.page
+                    self.onTheAirTotalPages = onTheAirRes.totalPages
 
-                self.prefetchSeries(Array(self.series(for: self.selectedCategory).prefix(20)))
+                    self.prefetchSeries(Array(self.series(for: self.selectedCategory).prefix(20)))
 
-                Self.logger.notice("Loaded \(popularRes.results.count) popular, \(topRatedRes.results.count) topRated, \(airingTodayRes.results.count) airingToday, \(onTheAirRes.results.count) onTheAir series")
-                print("[SeriesViewModel] Loaded \(popularRes.results.count) popular series")
-            } catch {
-                self.error = error.localizedDescription
-                Self.logger.error("TMDB series fetch failed: \(error.localizedDescription, privacy: .public)")
-                print("[SeriesViewModel] TMDB fetch failed: \(error)")
+                    Self.logger.notice("Loaded \(popularRes.results.count) popular, \(topRatedRes.results.count) topRated, \(airingTodayRes.results.count) airingToday, \(onTheAirRes.results.count) onTheAir series")
+                    print("[SeriesViewModel] Loaded \(popularRes.results.count) popular series")
+                } catch {
+                    self.error = error.localizedDescription
+                    Self.logger.error("TMDB series fetch failed: \(error.localizedDescription, privacy: .public)")
+                    print("[SeriesViewModel] TMDB fetch failed: \(error)")
+                }
             }
-            _ = await addonCatalogTask
         }
 
         activeLoadTask = task

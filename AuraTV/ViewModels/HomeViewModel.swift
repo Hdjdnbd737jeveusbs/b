@@ -63,39 +63,37 @@ final class HomeViewModel {
             }
 
             Self.logger.notice("Fetching TMDB trending movies and series...")
-            async let addonCatalogsTask: Void = self.refreshAddonCatalogs(force: force)
-            do {
-                async let moviesResponse = self.service.fetchTrendingMovies(page: 1)
-                async let seriesResponse = self.service.fetchTrendingSeries(page: 1)
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await self.refreshAddonCatalogs(force: force) }
+                do {
+                    let movies = try await self.service.fetchTrendingMovies(page: 1)
+                    let series = try await self.service.fetchTrendingSeries(page: 1)
 
-                let (movies, series) = try await (moviesResponse, seriesResponse)
+                    self.trendingMovies = movies.results
+                    self.trendingSeries = series.results
 
-                self.trendingMovies = movies.results
-                self.trendingSeries = series.results
+                    // Top 6 trending movies for the hero carousel
+                    let topSix = Array(movies.results.prefix(6))
+                    self.spotlightItems = topSix
 
-                // Top 6 trending movies for the hero carousel
-                let topSix = Array(movies.results.prefix(6))
-                self.spotlightItems = topSix
+                    self.prefetchHomeImages()
+                    self.syncTopShelfSnapshot()
 
-                self.prefetchHomeImages()
-                self.syncTopShelfSnapshot()
+                    Self.logger.notice("Loaded \(movies.results.count) trending movies and \(series.results.count) trending series")
+                    print("[HomeViewModel] Loaded \(movies.results.count) trending movies and \(series.results.count) trending series")
 
-                Self.logger.notice("Loaded \(movies.results.count) trending movies and \(series.results.count) trending series")
-                print("[HomeViewModel] Loaded \(movies.results.count) trending movies and \(series.results.count) trending series")
-
-                // Enrich top hero items & visible row logos off MainActor in parallel
-                async let spotlightTask: Void = self.enrichSpotlightItems(topSix)
-                async let rowLogoTask: Void = self.enrichRowLogos(
-                    movies: Array(movies.results.prefix(10)),
-                    series: Array(series.results.prefix(10))
-                )
-                _ = await (spotlightTask, rowLogoTask)
-            } catch {
-                self.error = error.localizedDescription
-                Self.logger.error("TMDB fetch failed: \(error.localizedDescription, privacy: .public)")
-                print("[HomeViewModel] TMDB fetch failed: \(error)")
+                    // Enrich top hero items & visible row logos off MainActor in parallel
+                    group.addTask { await self.enrichSpotlightItems(topSix) }
+                    await self.enrichRowLogos(
+                        movies: Array(movies.results.prefix(10)),
+                        series: Array(series.results.prefix(10))
+                    )
+                } catch {
+                    self.error = error.localizedDescription
+                    Self.logger.error("TMDB fetch failed: \(error.localizedDescription, privacy: .public)")
+                    print("[HomeViewModel] TMDB fetch failed: \(error)")
+                }
             }
-            _ = await addonCatalogsTask
         }
 
         activeLoadTask = task
@@ -126,11 +124,9 @@ final class HomeViewModel {
             await withTaskGroup(of: (Int, String?, Int?, String?, Double?).self) { group in
                 for item in items {
                     group.addTask {
-                        async let logo = tmdbService.fetchBestLogoPath(mediaType: "movie", id: item.id)
-                        async let detail = try? tmdbService.fetchMovieDetails(id: item.id)
-                        async let mdblist = MDBListService.shared.fetchRatings(tmdbId: item.id, mediaType: "movie")
-
-                        let (resolvedLogo, resolvedDetail, resolvedRatings) = await (logo, detail, mdblist)
+                        let resolvedLogo = await tmdbService.fetchBestLogoPath(mediaType: "movie", id: item.id)
+                        let resolvedDetail = try? await tmdbService.fetchMovieDetails(id: item.id)
+                        let resolvedRatings = await MDBListService.shared.fetchRatings(tmdbId: item.id, mediaType: "movie")
                         let runtime = resolvedDetail?.runtime
                         let cert = Self.extractUSCertification(from: resolvedDetail)
                         let movieRating: Double? = {

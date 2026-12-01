@@ -76,15 +76,10 @@ final class DetailViewModel {
                 let svc = self.service
                 let hasMetaAddons = !AIOStreamsService.shared.enabledMetaAddons.isEmpty
                 let resolved = try await Task.detached(priority: .userInitiated) {
-                    async let detailFetch = svc.fetchMovieDetails(id: id)
-                    async let logoFetch = svc.fetchBestLogoPath(mediaType: "movie", id: id)
-                    async let ratingsFetch = MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "movie")
-                    async let extFetch: TMDBExternalIds? = try? svc.fetchMovieExternalIds(id: id)
-
-                    let detail = try await detailFetch
-                    let resolvedLogo = await logoFetch
-                    let resolvedRatings = await ratingsFetch
-                    let extIds = await extFetch
+                    let detail = try await svc.fetchMovieDetails(id: id)
+                    let resolvedLogo = await svc.fetchBestLogoPath(mediaType: "movie", id: id)
+                    let resolvedRatings = await MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "movie")
+                    let extIds = try? await svc.fetchMovieExternalIds(id: id)
                     let cert = Self.extractMovieCertification(from: detail)
 
                     var resolvedCollection: TMDBCollectionDetail? = nil
@@ -166,15 +161,10 @@ final class DetailViewModel {
                 let svc = self.service
                 let hasMetaAddons = !AIOStreamsService.shared.enabledMetaAddons.isEmpty
                 let resolved = try await Task.detached(priority: .userInitiated) {
-                    async let detailFetch = svc.fetchSeriesDetails(id: id)
-                    async let logoFetch = svc.fetchBestLogoPath(mediaType: "tv", id: id)
-                    async let ratingsFetch = MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "series")
-                    async let extFetch: TMDBExternalIds? = try? svc.fetchSeriesExternalIds(id: id)
-
-                    let detail = try await detailFetch
-                    let resolvedLogo = await logoFetch
-                    let resolvedRatings = await ratingsFetch
-                    let extIds = await extFetch
+                    let detail = try await svc.fetchSeriesDetails(id: id)
+                    let resolvedLogo = await svc.fetchBestLogoPath(mediaType: "tv", id: id)
+                    let resolvedRatings = await MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "series")
+                    let extIds = try? await svc.fetchSeriesExternalIds(id: id)
                     let cert = Self.extractSeriesCertification(from: detail)
 
                     var resolvedAddonMeta: (addonName: String, meta: StremioMeta)? = nil

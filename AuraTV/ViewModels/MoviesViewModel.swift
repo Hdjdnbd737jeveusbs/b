@@ -71,43 +71,41 @@ final class MoviesViewModel {
             }
 
             Self.logger.notice("Fetching TMDB movies categories...")
-            async let addonCatalogTask: Void = self.refreshAddonCatalogs(force: force)
-            do {
-                let svc = self.service
-                let (popularRes, topRatedRes, nowPlayingRes, upcomingRes) = try await Task.detached(priority: .userInitiated) {
-                    async let popular = svc.fetchPopularMovies(page: 1)
-                    async let topRated = svc.fetchTopRatedMovies(page: 1)
-                    async let nowPlaying = svc.fetchNowPlayingMovies(page: 1)
-                    async let upcoming = svc.fetchUpcomingMovies(page: 1)
-                    return try await (popular, topRated, nowPlaying, upcoming)
-                }.value
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await self.refreshAddonCatalogs(force: force) }
+                do {
+                    let svc = self.service
+                    let popularRes = try await svc.fetchPopularMovies(page: 1)
+                    let topRatedRes = try await svc.fetchTopRatedMovies(page: 1)
+                    let nowPlayingRes = try await svc.fetchNowPlayingMovies(page: 1)
+                    let upcomingRes = try await svc.fetchUpcomingMovies(page: 1)
 
-                self.popularMovies = popularRes.results
-                self.popularPage = popularRes.page
-                self.popularTotalPages = popularRes.totalPages
+                    self.popularMovies = popularRes.results
+                    self.popularPage = popularRes.page
+                    self.popularTotalPages = popularRes.totalPages
 
-                self.topRatedMovies = topRatedRes.results
-                self.topRatedPage = topRatedRes.page
-                self.topRatedTotalPages = topRatedRes.totalPages
+                    self.topRatedMovies = topRatedRes.results
+                    self.topRatedPage = topRatedRes.page
+                    self.topRatedTotalPages = topRatedRes.totalPages
 
-                self.nowPlayingMovies = nowPlayingRes.results
-                self.nowPlayingPage = nowPlayingRes.page
-                self.nowPlayingTotalPages = nowPlayingRes.totalPages
+                    self.nowPlayingMovies = nowPlayingRes.results
+                    self.nowPlayingPage = nowPlayingRes.page
+                    self.nowPlayingTotalPages = nowPlayingRes.totalPages
 
-                self.upcomingMovies = upcomingRes.results
-                self.upcomingPage = upcomingRes.page
-                self.upcomingTotalPages = upcomingRes.totalPages
+                    self.upcomingMovies = upcomingRes.results
+                    self.upcomingPage = upcomingRes.page
+                    self.upcomingTotalPages = upcomingRes.totalPages
 
-                self.prefetchMovies(Array(self.movies(for: self.selectedCategory).prefix(20)))
+                    self.prefetchMovies(Array(self.movies(for: self.selectedCategory).prefix(20)))
 
-                Self.logger.notice("Loaded \(popularRes.results.count) popular, \(topRatedRes.results.count) topRated, \(nowPlayingRes.results.count) nowPlaying, \(upcomingRes.results.count) upcoming movies")
-                print("[MoviesViewModel] Loaded \(popularRes.results.count) popular movies")
-            } catch {
-                self.error = error.localizedDescription
-                Self.logger.error("TMDB movies fetch failed: \(error.localizedDescription, privacy: .public)")
-                print("[MoviesViewModel] TMDB fetch failed: \(error)")
+                    Self.logger.notice("Loaded \(popularRes.results.count) popular, \(topRatedRes.results.count) topRated, \(nowPlayingRes.results.count) nowPlaying, \(upcomingRes.results.count) upcoming movies")
+                    print("[MoviesViewModel] Loaded \(popularRes.results.count) popular movies")
+                } catch {
+                    self.error = error.localizedDescription
+                    Self.logger.error("TMDB movies fetch failed: \(error.localizedDescription, privacy: .public)")
+                    print("[MoviesViewModel] TMDB fetch failed: \(error)")
+                }
             }
-            _ = await addonCatalogTask
         }
 
         activeLoadTask = task
