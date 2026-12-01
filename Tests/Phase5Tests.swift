@@ -192,7 +192,7 @@ final class Phase5Tests: XCTestCase {
             availableStreams: [stream3, stream1, stream2],
             selectedStream: stream1
         )
-        vm.rawCurrentTime = 1842.75
+        vm.onTimeUpdate(current: 1842.75, total: 5400)
 
         // First failure falls back to stream2 at exact timestamp 1842.75s
         let switchedTo2 = vm.handleStreamFailureOrFatalStall(reason: "Timeout")
@@ -200,7 +200,7 @@ final class Phase5Tests: XCTestCase {
         XCTAssertEqual(vm.selectedStream?.url, "https://cdn.example/s2.mkv")
         XCTAssertEqual(vm.streamURL?.absoluteString, "https://cdn.example/s2.mkv")
         XCTAssertEqual(vm.resumeFromTime, 1842.75, accuracy: 0.01)
-        XCTAssertEqual(vm.rawCurrentTime, 1842.75, accuracy: 0.01)
+        XCTAssertEqual(vm.currentTime, 1842.75, accuracy: 0.01)
         XCTAssertFalse(vm.showStreamPicker)
 
         // Second failure falls back to stream3 keeping timestamp 1842.75s
