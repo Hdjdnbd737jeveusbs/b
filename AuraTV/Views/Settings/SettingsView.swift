@@ -1354,7 +1354,6 @@ private struct SettingsBackupRestoreView: View {
 private extension View {
     func auraSettingsScrollMargins() -> some View {
         self
-            .scrollContentBackground(.hidden)
             .contentMargins(.horizontal, 240, for: .scrollContent)
             .contentMargins(.top, 32, for: .scrollContent)
     }
