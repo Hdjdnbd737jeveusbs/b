@@ -10,7 +10,7 @@ struct MediaRowView<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(title)
-                .font(.system(size: 32, weight: .bold))
+                .font(.title3.bold())
                 .foregroundStyle(.white)
                 .padding(.horizontal, 80)
 

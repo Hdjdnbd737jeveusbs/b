@@ -195,6 +195,7 @@ private struct ContinueWatchingCard: View, Equatable {
                 .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
+        .hoverEffect(.highlight)
         .focused($isFocused)
         .onPlayPauseCommand {
             onPlayItem?(item, false)

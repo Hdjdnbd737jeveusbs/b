@@ -181,7 +181,7 @@ struct DetailPlayPillButton: View {
                 }
 
                 Text(title)
-                    .font(.system(size: 25, weight: .semibold))
+                    .font(.headline.weight(.semibold))
                     .lineLimit(1)
             }
             .foregroundStyle(.white)
@@ -201,6 +201,7 @@ struct DetailPlayPillButton: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
         .tint(Color.auraDarkGlassTint)
+        .hoverEffect(.highlight)
         .onPlayPauseCommand {
             action()
         }
@@ -309,7 +310,7 @@ struct DetailSecondaryPillButton: View {
                 Image(systemName: systemName)
                     .font(.system(size: 21, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 23, weight: .semibold))
+                    .font(.headline.weight(.semibold))
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 26)
@@ -318,6 +319,7 @@ struct DetailSecondaryPillButton: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
         .tint(Color.auraDarkGlassTint)
+        .hoverEffect(.highlight)
     }
 }
 
@@ -353,6 +355,7 @@ struct DetailCircleGlassButton: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .tint(isActive ? Color.white.opacity(0.28) : Color.auraDarkGlassTint)
+        .hoverEffect(.highlight)
         .accessibilityLabel(resolvedAccessibilityLabel)
     }
 }

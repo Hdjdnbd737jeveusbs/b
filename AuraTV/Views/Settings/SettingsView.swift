@@ -77,9 +77,6 @@ struct SettingsView: View {
     @State private var viewModel = SettingsViewModel()
 
     @SceneStorage("auratv.settingsCategoryRaw") private var storedCategoryRaw: String = SettingsCategory.playback.rawValue
-    @State private var selectedCategory: SettingsCategory? = nil
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
     @State private var didRestoreSceneCategory: Bool = false
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var showSavedAlert: Bool = false
@@ -109,48 +106,63 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredCompactColumn) {
-            List(visibleCategories, selection: $selectedCategory) { category in
-                NavigationLink(value: category) {
-                    Label {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(category.rawValue)
-                                .font(.system(size: 26, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(visibleCategories) { category in
+                        NavigationLink(value: category) {
+                            HStack(spacing: 18) {
+                                Image(systemName: category.iconName)
+                                    .font(.title3.weight(.medium))
+                                    .foregroundStyle(.white.opacity(0.88))
+                                    .frame(width: 34)
 
-                            Text(category.summarySubtitle)
-                                .font(.system(size: 18, weight: .regular))
-                                .foregroundStyle(Color.auraSecondaryText)
-                                .lineLimit(1)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(category.rawValue)
+                                        .font(.headline)
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+
+                                    Text(category.summarySubtitle)
+                                        .font(.subheadline)
+                                        .foregroundStyle(Color.auraSecondaryText)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .padding(.vertical, 6)
                         }
-                    } icon: {
-                        Image(systemName: category.iconName)
-                            .font(.system(size: 24, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.88))
-                            .frame(width: 32)
+                        .focused($focusedCategory, equals: category)
                     }
-                    .padding(.vertical, 6)
                 }
-                .focused($focusedCategory, equals: category)
             }
             .listStyle(.grouped)
+            .frame(maxWidth: 1120)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 80)
             .navigationTitle("Settings")
             .auraSoftScrollEdge(.vertical)
             .defaultFocus($focusedCategory, rememberedCategory)
-        } detail: {
-            let activeCategory = selectedCategory ?? rememberedCategory
-            NavigationStack {
-                List {
-                    categorySections(for: activeCategory)
+            .navigationDestination(for: SettingsCategory.self) { category in
+                Form {
+                    categorySections(for: category)
                 }
-                .listStyle(.grouped)
-                .navigationTitle(activeCategory.rawValue)
+                .formStyle(.grouped)
+                .frame(maxWidth: 1120)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 80)
+                .navigationTitle(category.rawValue)
                 .auraSoftScrollEdge(.vertical)
+                .onAppear {
+                    storedCategoryRaw = category.rawValue
+                    if category == .library {
+                        cacheService.clearStatusMessage()
+                        Task {
+                            await cacheService.refreshCacheSize()
+                        }
+                    }
+                }
             }
-            .focusSection()
         }
-        .navigationSplitViewStyle(.balanced)
         .background {
             AuraDynamicBackgroundView(
                 styleSetting: viewModel.backgroundStyle,
@@ -158,6 +170,7 @@ struct SettingsView: View {
                     TMDBService.shared.imageURL(path: $0, size: "w780")
                 }
             )
+            .ignoresSafeArea()
         }
         .onAppear {
             if !didRestoreSceneCategory {
@@ -175,16 +188,6 @@ struct SettingsView: View {
             viewModel.loadSettings(context: modelContext)
             await viewModel.loadAmbientBannerIfNeeded()
             await cacheService.refreshCacheSize()
-        }
-        .onChange(of: selectedCategory) { _, newCat in
-            guard let newCat else { return }
-            storedCategoryRaw = newCat.rawValue
-            if newCat == .library {
-                cacheService.clearStatusMessage()
-                Task {
-                    await cacheService.refreshCacheSize()
-                }
-            }
         }
         .onChange(of: focusedCategory) { _, newCat in
             if let newCat {
@@ -287,7 +290,7 @@ struct SettingsView: View {
             }
         } else {
             DispatchQueue.main.async {
-                focusedCategory = selectedCategory ?? rememberedCategory
+                focusedCategory = rememberedCategory
             }
         }
     }
@@ -801,7 +804,7 @@ struct SettingsView: View {
         case .about:
             Section("Application") {
                 LabeledContent("Application", value: "AuraTV 1.0.0")
-                LabeledContent("Target Platform", value: "Apple TV 4K (tvOS 18+)")
+                LabeledContent("Target Platform", value: "Apple TV 4K (tvOS 27.2)")
                 LabeledContent("Media Playback", value: "AetherEngine (4K HDR10+ / Dolby Vision / TrueHD)")
                 LabeledContent("Metadata & Streams", value: "TMDB v3 · AIOStreams · Wyzie / SubDL")
             }

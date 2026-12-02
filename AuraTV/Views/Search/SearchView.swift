@@ -435,6 +435,7 @@ private struct SearchResultCard: View, Equatable {
                 .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
+        .hoverEffect(.highlight)
         .focused($isFocused)
         .onPlayPauseCommand {
             AuraNavigationMemory.shared.triggerContextNavigation(

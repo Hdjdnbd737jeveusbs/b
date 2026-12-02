@@ -125,8 +125,8 @@ struct MovieDetailView: View {
                             )
 
                         // Left hero metadata column (aligned at leading: 80pt)
-                        VStack(alignment: .leading, spacing: 18) {
-                            Spacer().frame(height: 120)
+                        VStack(alignment: .leading, spacing: 14) {
+                            Spacer().frame(height: 68)
 
                             titleSection
 
@@ -137,9 +137,9 @@ struct MovieDetailView: View {
                             overviewSection
 
                             actionButtons
-                                .padding(.top, 8)
+                                .padding(.top, 4)
                         }
-                        .frame(maxWidth: geometry.size.width * 0.60, minHeight: geometry.size.height * 0.85, alignment: .topLeading)
+                        .frame(maxWidth: geometry.size.width * 0.60, minHeight: geometry.size.height * 0.64, alignment: .topLeading)
                         .padding(.leading, 80)
                         .focusSection()
 
@@ -398,29 +398,29 @@ struct MovieDetailView: View {
     private func backdropLayer(geometry: GeometryProxy) -> some View {
         let width = geometry.size.width
         let fullHeight = geometry.size.height
-        let heroHeight = fullHeight * 0.90
-        ZStack(alignment: .top) {
+        ZStack {
             if let path = effectiveBackdropPath,
                let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
                 AuraCachedImage(
                     url: url,
-                    targetSize: CGSize(width: 1920, height: 950),
+                    targetSize: CGSize(width: 1920, height: 1080),
                     keepPreviousWhileLoading: true,
                     crossfadeDuration: 0.28
                 ) { image in
                     image
                         .resizable()
                         .scaledToFill()
-                        .frame(width: width, height: heroHeight)
+                        .frame(width: width, height: fullHeight)
                         .clipped()
                 } placeholder: {
-                    backdropPlaceholder(width: width, height: heroHeight)
+                    backdropPlaceholder(width: width, height: fullHeight)
                 }
             } else {
-                backdropPlaceholder(width: width, height: heroHeight)
+                backdropPlaceholder(width: width, height: fullHeight)
             }
         }
-        .frame(width: width, height: fullHeight, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
         .overlay {
             if let ambientGlowColor, backgroundStyle != "OLED Black" {
                 RadialGradient(
@@ -433,6 +433,7 @@ struct MovieDetailView: View {
                     startRadius: 20,
                     endRadius: 680
                 )
+                .ignoresSafeArea()
                 .allowsHitTesting(false)
                 .animation(AuraMotion.atmosphericTransition, value: ambientGlowColor)
             }
@@ -447,18 +448,20 @@ struct MovieDetailView: View {
                 startPoint: .leading,
                 endPoint: .trailing
             )
+            .ignoresSafeArea()
         )
         .overlay(
             LinearGradient(
                 stops: [
-                    .init(color: .clear, location: 0.36),
-                    .init(color: Color.black.opacity(0.58), location: 0.64),
+                    .init(color: .clear, location: 0.34),
+                    .init(color: Color.black.opacity(0.58), location: 0.62),
                     .init(color: Color.black, location: 0.84),
                     .init(color: Color.black, location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
+            .ignoresSafeArea()
         )
     }
 
@@ -519,13 +522,13 @@ struct MovieDetailView: View {
             if !text.isEmpty {
                 HStack(spacing: 12) {
                     Text(text)
-                        .font(.system(size: 24, weight: .medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(Color.white.opacity(0.84))
                         .lineLimit(1)
 
                     if let metaSource = viewModel.addonMetaSourceName, !metaSource.isEmpty {
                         Text(metaSource)
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.84))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
@@ -536,7 +539,7 @@ struct MovieDetailView: View {
             }
         } else if let initialYear, !initialYear.isEmpty {
             Text(initialYear)
-                .font(.system(size: 24, weight: .medium))
+                .font(.callout.weight(.medium))
                 .foregroundStyle(Color.white.opacity(0.84))
                 .lineLimit(1)
         }
@@ -563,16 +566,16 @@ struct MovieDetailView: View {
             HStack(spacing: 12) {
                 if let year = viewModel.movieDetail?.releaseDate.flatMap({ $0.count >= 4 ? String($0.prefix(4)) : nil }) ?? initialYear, !year.isEmpty {
                     Text(year)
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.84))
                 }
                 if let rating = preferredMovieRating, rating > 0 {
                     HStack(spacing: 5) {
                         Image(systemName: "star.fill")
-                            .font(.system(size: 15))
+                            .font(.caption)
                             .foregroundStyle(Color.white.opacity(0.72))
                         Text(String(format: "%.1f", rating))
-                            .font(.system(size: 18, weight: .semibold).monospacedDigit())
+                            .font(.caption.weight(.semibold).monospacedDigit())
                             .contentTransition(.numericText())
                             .foregroundStyle(Color.white.opacity(0.88))
                     }
@@ -617,7 +620,7 @@ struct MovieDetailView: View {
             : ((viewModel.addonMeta?.description?.isEmpty == false) ? viewModel.addonMeta?.description : initialOverview)
         if let overview = effectiveOverview, !overview.isEmpty {
             Text(overview)
-                .font(.system(size: 24, weight: .regular))
+                .font(.body)
                 .foregroundStyle(Color.white.opacity(0.84))
                 .lineLimit(3)
                 .lineSpacing(5)
@@ -709,7 +712,7 @@ struct MovieDetailView: View {
         if !viewModel.cast.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Cast")
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.title3.bold())
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -738,6 +741,7 @@ struct MovieDetailView: View {
                                     .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
                             }
                             .buttonStyle(.borderless)
+                            .hoverEffect(.highlight)
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: castURLs,
@@ -772,7 +776,7 @@ struct MovieDetailView: View {
             }
             VStack(alignment: .leading, spacing: 18) {
                 Text("Part of \(collectionTitle)")
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.title3.bold())
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -815,7 +819,7 @@ struct MovieDetailView: View {
             }
             VStack(alignment: .leading, spacing: 18) {
                 Text("More Like This")
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.title3.bold())
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -1097,6 +1101,7 @@ private struct CollectionMovieCardView: View, Equatable {
                 .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
+        .hoverEffect(.highlight)
         .focused($isFocused)
     }
 

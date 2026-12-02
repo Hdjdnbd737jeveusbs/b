@@ -168,6 +168,7 @@ struct EpisodeCardView: View, Equatable {
             )
         }
         .buttonStyle(.borderless)
+        .hoverEffect(.highlight)
         .scrollTransition { content, phase in
             content
                 .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)

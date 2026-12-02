@@ -37,32 +37,27 @@ struct PlayerHUDView: View {
                     focusedControl: $focusedControl
                 )
             }
-
-            // Right-anchored Enlarged Popovers (each manages row focus internally via leaf @FocusState)
-            if viewModel.showSubtitlePicker {
-                SubtitlePickerPopover(viewModel: viewModel)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
-            }
-
-            if viewModel.showAudioPicker {
-                AudioPickerPopover(viewModel: viewModel)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
-            }
-
-            if viewModel.showOptionsMenu {
-                OptionsMenuPopover(viewModel: viewModel)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
-            }
-
-            if viewModel.showInfoPanel {
-                InfoPanelPopover(viewModel: viewModel)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
-            }
         }
         .ignoresSafeArea()
         .defaultFocus($focusedControl, Optional(viewModel.requestedHUDFocusControl ?? .subtitles))
         .onAppear {
             applyRequestedHUDFocus(fallback: .subtitles)
+        }
+        .sheet(isPresented: $viewModel.showSubtitlePicker, onDismiss: {
+            if !viewModel.showSubtitleSyncSheet && !viewModel.showSyncToLineSheet && !viewModel.showSubtitleStyleSheet {
+                viewModel.dismissHUDPopover(defaultControl: .subtitles)
+            }
+        }) {
+            SubtitlePickerSheetView(viewModel: viewModel)
+                .presentationBackground(.ultraThinMaterial)
+                .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $viewModel.showInfoPanel, onDismiss: {
+            viewModel.dismissHUDPopover(defaultControl: .info)
+        }) {
+            InfoPanelSheetView(viewModel: viewModel)
+                .presentationBackground(.ultraThinMaterial)
+                .preferredColorScheme(.dark)
         }
         .onChange(of: focusedControl) { _, control in
             if control != nil && !viewModel.hasActiveModalOverlay {
@@ -130,7 +125,7 @@ private struct PlayerHUDTopBar: View {
                     )
                 } else {
                     Text(title.uppercased())
-                        .font(.system(size: 36, weight: .bold))
+                        .font(.title2.bold())
                         .tracking(6)
                         .foregroundStyle(.white)
                 }
@@ -140,14 +135,14 @@ private struct PlayerHUDTopBar: View {
                    let episode = episodeNumber {
                     HStack(spacing: 10) {
                         Text("S\(season) • E\(episode)")
-                            .font(.system(size: 22, weight: .semibold))
+                            .font(.headline)
                             .foregroundStyle(.white.opacity(0.88))
 
                         if let epTitle = episodeTitle, !epTitle.isEmpty {
                             Text("—")
                                 .foregroundStyle(.white.opacity(0.5))
                             Text(epTitle)
-                                .font(.system(size: 22, weight: .medium))
+                                .font(.headline.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.82))
                                 .lineLimit(1)
                         }
@@ -163,11 +158,57 @@ private struct PlayerHUDTopBar: View {
 // MARK: - Bottom Action Buttons & Timeline Bar (Zero Subscriptions to Time, Subtitles, or Menu Focus)
 
 private struct PlayerHUDBottomBar: View {
-    let viewModel: PlayerViewModel
+    @Bindable var viewModel: PlayerViewModel
     let isDisabled: Bool
     var focusedControl: FocusState<HUDFocusTarget?>.Binding
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var hudNamespace
+
+    private var audioTrackBinding: Binding<Int> {
+        Binding(
+            get: { viewModel.selectedAudioTrackId },
+            set: { trackId in
+                viewModel.selectAudioTrack(trackId)
+                viewModel.resetHUDTimer()
+            }
+        )
+    }
+
+    private var aspectRatioBinding: Binding<AspectRatioMode> {
+        Binding(
+            get: { viewModel.aspectRatioMode },
+            set: { newMode in
+                viewModel.aspectRatioMode = newMode
+                viewModel.resetHUDTimer()
+            }
+        )
+    }
+
+    private var speedBinding: Binding<Double> {
+        Binding(
+            get: { viewModel.playbackRate },
+            set: { newRate in
+                viewModel.playbackRate = newRate
+                viewModel.resetHUDTimer()
+            }
+        )
+    }
+
+    private var sleepTimerBinding: Binding<Int> {
+        Binding(
+            get: { viewModel.sleepTimerOption },
+            set: { newOption in
+                viewModel.setSleepTimer(option: newOption)
+                viewModel.resetHUDTimer()
+            }
+        )
+    }
+
+    private static func sleepOptionLabel(_ option: Int) -> String {
+        if option == 0 { return "Off" }
+        if option == -1 { return "End of Episode" }
+        return "\(option) min"
+    }
 
     var body: some View {
         #if DEBUG
@@ -196,9 +237,7 @@ private struct PlayerHUDBottomBar: View {
                                 viewModel.lastOpenedModalControl = .subtitles
                                 viewModel.pauseHUDTimer()
                                 withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) {
-                                    viewModel.showSubtitlePicker.toggle()
-                                    viewModel.showAudioPicker = false
-                                    viewModel.showOptionsMenu = false
+                                    viewModel.showSubtitlePicker = true
                                     viewModel.showInfoPanel = false
                                 }
                             }
@@ -215,47 +254,110 @@ private struct PlayerHUDBottomBar: View {
                                 withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) {
                                     viewModel.showSubtitleStyleSheet = true
                                     viewModel.showSubtitlePicker = false
-                                    viewModel.showAudioPicker = false
-                                    viewModel.showOptionsMenu = false
                                     viewModel.showInfoPanel = false
                                 }
                                 viewModel.refreshSubtitleHUDShift()
                             }
                             .glassEffectID("hud_subtitle_style", in: hudNamespace)
 
-                            PlayerHUDIconButton(
-                                icon: "waveform",
-                                accessibilityLabel: "Audio and Dialogue Boost",
-                                control: .audio,
-                                focusedControl: focusedControl
-                            ) {
-                                viewModel.lastOpenedModalControl = .audio
-                                viewModel.pauseHUDTimer()
-                                withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) {
-                                    viewModel.showAudioPicker.toggle()
-                                    viewModel.showSubtitlePicker = false
-                                    viewModel.showOptionsMenu = false
-                                    viewModel.showInfoPanel = false
+                            Menu {
+                                if viewModel.availableAudioTracks.isEmpty {
+                                    Button {} label: {
+                                        Label("Default Audio Track", systemImage: "checkmark")
+                                    }
+                                    .disabled(true)
+                                } else {
+                                    Picker("Audio Track", selection: audioTrackBinding) {
+                                        ForEach(viewModel.availableAudioTracks) { track in
+                                            Text(track.displayName).tag(track.id)
+                                        }
+                                    }
                                 }
-                            }
-                            .glassEffectID("hud_audio", in: hudNamespace)
 
-                            PlayerHUDIconButton(
-                                icon: "list.bullet.rectangle",
-                                accessibilityLabel: "Playback Options",
-                                control: .chapters,
-                                focusedControl: focusedControl
-                            ) {
-                                viewModel.lastOpenedModalControl = .chapters
-                                viewModel.pauseHUDTimer()
-                                withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) {
-                                    viewModel.showOptionsMenu.toggle()
-                                    viewModel.showSubtitlePicker = false
-                                    viewModel.showAudioPicker = false
-                                    viewModel.showInfoPanel = false
+                                Divider()
+
+                                Button {
+                                    viewModel.toggleDialogueBoost()
+                                    viewModel.resetHUDTimer()
+                                } label: {
+                                    Label(
+                                        "Dialogue Boost: \(viewModel.dialogueBoostEnabled ? "On" : "Off")",
+                                        systemImage: viewModel.dialogueBoostEnabled ? "checkmark.circle.fill" : "waveform.and.magnifyingglass"
+                                    )
                                 }
+                            } label: {
+                                PlayerHUDIconLabel(icon: "waveform")
                             }
+                            .buttonStyle(.glass)
+                            .buttonBorderShape(.circle)
+                            .tint(Color.auraDarkGlassTint)
+                            .hoverEffect(.highlight)
+                            .glassEffectID("hud_audio", in: hudNamespace)
+                            .accessibilityLabel("Audio and Dialogue Boost")
+                            .accessibilityIdentifier("hud-audio")
+                            .focused(focusedControl, equals: .audio)
+
+                            Menu {
+                                Menu {
+                                    Picker("Aspect Ratio", selection: aspectRatioBinding) {
+                                        ForEach(AspectRatioMode.allCases, id: \.self) { mode in
+                                            Text(mode.rawValue).tag(mode)
+                                        }
+                                    }
+                                } label: {
+                                    Label("Aspect Ratio (\(viewModel.aspectRatioMode.rawValue))", systemImage: "aspectratio")
+                                }
+
+                                Menu {
+                                    Picker("Playback Speed", selection: speedBinding) {
+                                        ForEach(PlayerViewModel.speedOptions, id: \.self) { rate in
+                                            Text(rate == 1.0 ? "1.0x (Normal)" : String(format: "%gx", rate)).tag(rate)
+                                        }
+                                    }
+                                } label: {
+                                    Label("Playback Speed (\(viewModel.speedDisplayText))", systemImage: "gauge.with.dots.needle.67percent")
+                                }
+
+                                Menu {
+                                    Picker("Sleep Timer", selection: sleepTimerBinding) {
+                                        ForEach(PlayerViewModel.sleepTimerOptions, id: \.self) { option in
+                                            Text(Self.sleepOptionLabel(option)).tag(option)
+                                        }
+                                    }
+                                } label: {
+                                    Label("Sleep Timer (\(viewModel.sleepTimerDisplayText))", systemImage: "moon.zzz")
+                                }
+
+                                Divider()
+
+                                Button {
+                                    viewModel.showLiveStatsHUD.toggle()
+                                    viewModel.resetHUDTimer()
+                                } label: {
+                                    Label(
+                                        viewModel.showLiveStatsHUD ? "Hide Live Stats" : "Show Live Stats",
+                                        systemImage: "chart.bar.xaxis"
+                                    )
+                                }
+
+                                Button {
+                                    viewModel.lastOpenedModalControl = .chapters
+                                    viewModel.pauseHUDTimer()
+                                    viewModel.showStreamPicker = true
+                                } label: {
+                                    Label("Switch Source / Streams", systemImage: "rectangle.stack")
+                                }
+                            } label: {
+                                PlayerHUDIconLabel(icon: "list.bullet.rectangle")
+                            }
+                            .buttonStyle(.glass)
+                            .buttonBorderShape(.circle)
+                            .tint(Color.auraDarkGlassTint)
+                            .hoverEffect(.highlight)
                             .glassEffectID("hud_chapters", in: hudNamespace)
+                            .accessibilityLabel("Playback Options")
+                            .accessibilityIdentifier("hud-chapters")
+                            .focused(focusedControl, equals: .chapters)
 
                             PlayerHUDIconButton(
                                 icon: "info.circle",
@@ -266,10 +368,8 @@ private struct PlayerHUDBottomBar: View {
                                 viewModel.lastOpenedModalControl = .info
                                 viewModel.pauseHUDTimer()
                                 withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) {
-                                    viewModel.showInfoPanel.toggle()
+                                    viewModel.showInfoPanel = true
                                     viewModel.showSubtitlePicker = false
-                                    viewModel.showAudioPicker = false
-                                    viewModel.showOptionsMenu = false
                                 }
                             }
                             .glassEffectID("hud_info", in: hudNamespace)
@@ -310,6 +410,26 @@ private struct PlayerHUDBottomBar: View {
     }
 }
 
+private struct PlayerHUDIconLabel: View {
+    var icon: String? = nil
+    var textLabel: String? = nil
+
+    var body: some View {
+        let diameter: CGFloat = 66
+        Group {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.title3.weight(.medium))
+            } else if let textLabel {
+                Text(textLabel)
+                    .font(.headline.weight(.semibold))
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(width: diameter, height: diameter)
+    }
+}
+
 private struct PlayerHUDIconButton: View {
     var icon: String? = nil
     var textLabel: String? = nil
@@ -319,146 +439,110 @@ private struct PlayerHUDIconButton: View {
     let action: () -> Void
 
     var body: some View {
-        let diameter: CGFloat = 66
-
         Button(action: action) {
-            Group {
-                if let icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 28, weight: .medium))
-                } else if let textLabel {
-                    Text(textLabel)
-                        .font(.system(size: 26, weight: .semibold))
-                }
-            }
-            .foregroundStyle(.white)
-            .frame(width: diameter, height: diameter)
+            PlayerHUDIconLabel(icon: icon, textLabel: textLabel)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .tint(Color.auraDarkGlassTint)
+        .hoverEffect(.highlight)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier("hud-\(control)")
         .focused(focusedControl, equals: control)
     }
 }
 
-// MARK: - Subtitle Picker Popover (600pt Width, 62pt Rows, #18181A @ 0.94, #ECECEE Focus Pill)
+// MARK: - Native Subtitle Picker Sheet (Liquid Glass + Searchable + Timing Controls)
 
-private struct SubtitlePickerPopover: View {
+private struct SubtitlePickerSheetView: View {
     @Bindable var viewModel: PlayerViewModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isSearchFieldActive: Bool = false
-    @State private var searchFocusNonce: UInt = 0
+    @Environment(\.dismiss) private var dismiss
 
-    private var estimatedContentHeight: CGFloat {
-        let trackRows = viewModel.isFetchingSubtitles ? 1 : viewModel.filteredSubtitleTracks.count
-        let totalRows = 7 + trackRows + viewModel.availableSubtitleTracks.count // Search + Off + Auto Sync + Offset + 3 actions + tracks
-        let spacingHeight = CGFloat(max(0, totalRows)) * 4
-        return min(620, CGFloat(totalRows) * 62 + spacingHeight + 14)
+    private var autoSyncBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.subtitleSyncSettings.autoSyncEnabled },
+            set: { newValue in
+                viewModel.subtitleSyncSettings.autoSyncEnabled = newValue
+                if newValue {
+                    Task {
+                        await viewModel.performSyncNow()
+                    }
+                }
+            }
+        )
     }
 
     var body: some View {
-        #if DEBUG
-        let _ = Self._printChanges()
-        #endif
-
-        VStack(alignment: .trailing) {
-            Spacer()
-
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    if isSearchFieldActive {
-                        HStack(spacing: 12) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 22, weight: .medium))
-                                .foregroundStyle(.white)
-                                .frame(width: 24)
-                            TextField("Search Subtitles...", text: $viewModel.subtitleSearchText)
-                                .font(.system(size: 25, weight: .medium))
-                                .foregroundStyle(.white)
-                                .onSubmit {
-                                    isSearchFieldActive = false
-                                    if viewModel.externalSubtitleTracks.isEmpty {
-                                        Task { await viewModel.fetchSubtitles() }
-                                    }
-                                    searchFocusNonce &+= 1
-                                }
-                        }
-                        .padding(.horizontal, 20)
-                        .frame(minHeight: 62, maxHeight: 62)
-                    } else {
-                        PlayerMenuSearchRow(
-                            restoreFocusNonce: searchFocusNonce,
-                            autoFocusOnAppear: true
-                        ) {
-                            isSearchFieldActive = true
-                        }
-                    }
-
-                    PlayerMenuTrackRow(
-                        name: "Off",
-                        isSelected: viewModel.selectedExternalSubtitle == nil && viewModel.selectedSubtitleTrackId == -1
-                    ) {
+        NavigationStack {
+            List {
+                Section("Subtitles") {
+                    Button {
                         Task {
                             await viewModel.selectExternalSubtitleTrack(nil, userInitiated: false)
                             viewModel.selectSubtitleTrack(-1, userInitiated: true)
+                        }
+                    } label: {
+                        HStack {
+                            Text("Off")
+                            Spacer()
+                            if viewModel.selectedExternalSubtitle == nil && viewModel.selectedSubtitleTrackId == -1 {
+                                Image(systemName: "checkmark")
+                                    .fontWeight(.bold)
+                            }
                         }
                     }
 
                     if viewModel.isFetchingSubtitles {
                         HStack(spacing: 12) {
-                            Spacer().frame(width: 24)
                             ProgressView().tint(.white)
                             Text("Searching subtitles...")
-                                .font(.system(size: 25, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.70))
+                                .foregroundStyle(.secondary)
                         }
-                        .padding(.horizontal, 20)
-                        .frame(minHeight: 62, maxHeight: 62)
                     } else {
                         ForEach(viewModel.filteredSubtitleTracks) { track in
-                            PlayerMenuTrackRow(
-                                name: Self.subtitleRowLabel(for: track),
-                                isSelected: viewModel.selectedExternalSubtitle?.id == track.id
-                            ) {
+                            Button {
                                 Task {
                                     await viewModel.selectExternalSubtitleTrack(track, userInitiated: true)
                                 }
-                            }
-                        }
-                    }
-
-                    if !viewModel.availableSubtitleTracks.isEmpty {
-                        ForEach(viewModel.availableSubtitleTracks) { embeddedTrack in
-                            PlayerMenuTrackRow(
-                                name: embeddedTrack.displayName,
-                                isSelected: viewModel.selectedSubtitleTrackId == embeddedTrack.id && viewModel.selectedExternalSubtitle == nil
-                            ) {
-                                Task {
-                                    await viewModel.selectExternalSubtitleTrack(nil, userInitiated: false)
-                                    viewModel.selectSubtitleTrack(embeddedTrack.id, userInitiated: true)
+                            } label: {
+                                HStack {
+                                    Text(Self.subtitleRowLabel(for: track))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if viewModel.selectedExternalSubtitle?.id == track.id {
+                                        Image(systemName: "checkmark")
+                                            .fontWeight(.bold)
+                                    }
                                 }
                             }
                         }
                     }
 
-                    Divider()
-                        .background(Color.white.opacity(0.10))
-                        .padding(.vertical, 6)
-
-                    PlayerMenuOptionRow(
-                        icon: "wand.and.stars",
-                        title: viewModel.isSyncingSubtitles ? "Auto Sync (Syncing...)" : "Auto Sync",
-                        value: viewModel.subtitleSyncSettings.autoSyncEnabled ? "On" : "Off"
-                    ) {
-                        viewModel.subtitleSyncSettings.autoSyncEnabled.toggle()
-                        if viewModel.subtitleSyncSettings.autoSyncEnabled {
+                    ForEach(viewModel.availableSubtitleTracks) { embeddedTrack in
+                        Button {
                             Task {
-                                await viewModel.performSyncNow()
+                                await viewModel.selectExternalSubtitleTrack(nil, userInitiated: false)
+                                viewModel.selectSubtitleTrack(embeddedTrack.id, userInitiated: true)
+                            }
+                        } label: {
+                            HStack {
+                                Text(embeddedTrack.displayName)
+                                    .lineLimit(1)
+                                Spacer()
+                                if viewModel.selectedSubtitleTrackId == embeddedTrack.id && viewModel.selectedExternalSubtitle == nil {
+                                    Image(systemName: "checkmark")
+                                        .fontWeight(.bold)
+                                }
                             }
                         }
                     }
+                }
+
+                Section("Timing & Appearance") {
+                    Toggle(
+                        viewModel.isSyncingSubtitles ? "Auto Sync (Syncing...)" : "Auto Sync",
+                        isOn: autoSyncBinding
+                    )
 
                     PlayerMenuSubtitleOffsetRow(
                         manualOffset: viewModel.subtitleSyncSettings.manualOffset,
@@ -469,66 +553,61 @@ private struct SubtitlePickerPopover: View {
                             viewModel.resetManualSubtitleOffset()
                         }
                     )
+                    .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                    .listRowBackground(Color.clear)
 
-                    PlayerMenuActionRow(
-                        icon: "clock.arrow.circlepath",
-                        title: "Subtitle Sync...",
-                        showChevron: true
-                    ) {
+                    Button {
                         viewModel.lastOpenedModalControl = .subtitles
                         viewModel.pauseHUDTimer()
                         viewModel.showSubtitleSyncSheet = true
                         viewModel.showSubtitlePicker = false
                         viewModel.refreshSubtitleHUDShift()
+                    } label: {
+                        Label("Subtitle Sync...", systemImage: "clock.arrow.circlepath")
                     }
 
-                    PlayerMenuActionRow(
-                        icon: "text.line.first.and.arrowtriangle.forward",
-                        title: "Sync to a Line...",
-                        showChevron: true
-                    ) {
+                    Button {
                         viewModel.lastOpenedModalControl = .subtitles
                         viewModel.pauseHUDTimer()
                         viewModel.showSyncToLineSheet = true
                         viewModel.showSubtitlePicker = false
                         viewModel.refreshSubtitleHUDShift()
+                    } label: {
+                        Label("Sync to a Line...", systemImage: "text.line.first.and.arrowtriangle.forward")
                     }
 
-                    PlayerMenuActionRow(
-                        icon: "textformat.size",
-                        title: "Subtitle Appearance...",
-                        showChevron: true
-                    ) {
+                    Button {
                         viewModel.lastOpenedModalControl = .subtitles
                         viewModel.pauseHUDTimer()
                         viewModel.showSubtitleStyleSheet = true
                         viewModel.showSubtitlePicker = false
                         viewModel.refreshSubtitleHUDShift()
+                    } label: {
+                        Label("Subtitle Appearance...", systemImage: "textformat.size")
                     }
                 }
             }
-            .frame(height: estimatedContentHeight)
-            .padding(18)
-            .frame(width: 600)
-            .frame(maxHeight: 620)
-            .auraDarkGlass(cornerRadius: 28, usesRegularMaterial: true)
-            .padding(.trailing, 80)
-            .padding(.bottom, 240)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .focusSection()
-        .onAppear {
-            viewModel.pauseHUDTimer()
-        }
-        .onExitCommand {
-            if isSearchFieldActive {
-                isSearchFieldActive = false
-                searchFocusNonce &+= 1
-            } else {
-                withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) {
-                    viewModel.dismissHUDPopover(defaultControl: .subtitles)
+            .listStyle(.grouped)
+            .searchable(text: $viewModel.subtitleSearchText, prompt: "Search Subtitles...")
+            .onSubmit(of: .search) {
+                if viewModel.externalSubtitleTracks.isEmpty {
+                    Task { await viewModel.fetchSubtitles() }
                 }
             }
+            .navigationTitle("Subtitles")
+            .auraSoftScrollEdge(.vertical)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .buttonStyle(.glass)
+                    .hoverEffect(.highlight)
+                }
+            }
+        }
+        .onAppear {
+            viewModel.pauseHUDTimer()
         }
     }
 
@@ -540,212 +619,19 @@ private struct SubtitlePickerPopover: View {
     }
 }
 
-// MARK: - Audio Picker Popover (600pt Width, 62pt Rows, #18181A @ 0.94, #ECECEE Focus Pill)
+// MARK: - Native Stream & Media Info Sheet
 
-private struct AudioPickerPopover: View {
-    let viewModel: PlayerViewModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        #if DEBUG
-        let _ = Self._printChanges()
-        #endif
-
-        let preferredFocusTrackId: Int? = {
-            if viewModel.availableAudioTracks.contains(where: { $0.id == viewModel.selectedAudioTrackId }) {
-                return viewModel.selectedAudioTrackId
-            }
-            return viewModel.availableAudioTracks.first?.id
-        }()
-
-        let trackCount = max(1, viewModel.availableAudioTracks.count) + 2 // Audio tracks + Divider + Dialogue Boost
-        let listHeight = min(584, CGFloat(trackCount) * 62 + CGFloat(max(0, trackCount - 1)) * 4)
-
-        VStack(alignment: .trailing) {
-            Spacer()
-
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(spacing: 4) {
-                        ForEach(viewModel.availableAudioTracks) { track in
-                            PlayerMenuTrackRow(
-                                name: track.displayName,
-                                isSelected: viewModel.selectedAudioTrackId == track.id,
-                                autoFocusOnAppear: track.id == preferredFocusTrackId
-                            ) {
-                                viewModel.selectAudioTrack(track.id)
-                            }
-                            .id(track.id)
-                        }
-
-                        if viewModel.availableAudioTracks.isEmpty {
-                            PlayerMenuTrackRow(
-                                name: "Default Audio Track",
-                                isSelected: true,
-                                autoFocusOnAppear: true
-                            ) {
-                                withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) {
-                                    viewModel.dismissHUDPopover(defaultControl: .audio)
-                                }
-                            }
-                        }
-
-                        Divider()
-                            .background(Color.white.opacity(0.10))
-                            .padding(.vertical, 6)
-
-                        PlayerMenuOptionRow(
-                            icon: "waveform.and.magnifyingglass",
-                            title: "Dialogue Boost",
-                            value: viewModel.dialogueBoostEnabled ? "On" : "Off"
-                        ) {
-                            viewModel.toggleDialogueBoost()
-                        }
-                    }
-                }
-                .frame(height: listHeight)
-                .onAppear {
-                    if let preferredFocusTrackId {
-                        proxy.scrollTo(preferredFocusTrackId, anchor: .center)
-                    }
-                }
-            }
-            .padding(18)
-            .frame(width: 600)
-            .frame(maxHeight: 620)
-            .auraDarkGlass(cornerRadius: 28, usesRegularMaterial: true)
-            .padding(.trailing, 80)
-            .padding(.bottom, 240)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .focusSection()
-        .onAppear {
-            viewModel.pauseHUDTimer()
-        }
-        .onExitCommand {
-            withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) {
-                viewModel.dismissHUDPopover(defaultControl: .audio)
-            }
-        }
-    }
-}
-
-// MARK: - Playback Options / Episodes Popover (600pt Width, 62pt Rows, Native Liquid Glass)
-
-private struct OptionsMenuPopover: View {
-    let viewModel: PlayerViewModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+private struct InfoPanelSheetView: View {
+    @Bindable var viewModel: PlayerViewModel
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        #if DEBUG
-        let _ = Self._printChanges()
-        #endif
-
-        let optionCount = 5
-        let listHeight = min(584, CGFloat(optionCount) * 62 + CGFloat(max(0, optionCount - 1)) * 4)
-
-        VStack(alignment: .trailing) {
-            Spacer()
-
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(spacing: 4) {
-                    PlayerMenuOptionRow(
-                        icon: "aspectratio",
-                        title: "Aspect Ratio",
-                        value: viewModel.aspectRatioMode.rawValue,
-                        autoFocusOnAppear: true
-                    ) {
-                        viewModel.cycleAspectRatio()
-                    }
-
-                    PlayerMenuOptionRow(
-                        icon: "gauge.with.dots.needle.67percent",
-                        title: "Playback Speed",
-                        value: viewModel.speedDisplayText
-                    ) {
-                        viewModel.cyclePlaybackSpeed()
-                    }
-
-                    PlayerMenuOptionRow(
-                        icon: "moon.zzz",
-                        title: "Sleep Timer",
-                        value: viewModel.sleepTimerDisplayText
-                    ) {
-                        viewModel.cycleSleepTimer()
-                    }
-
-                    PlayerMenuOptionRow(
-                        icon: "chart.bar.xaxis",
-                        title: "Live Stats",
-                        value: viewModel.showLiveStatsHUD ? "On" : "Off"
-                    ) {
-                        viewModel.showLiveStatsHUD.toggle()
-                    }
-
-                    PlayerMenuOptionRow(
-                        icon: "rectangle.stack",
-                        title: "Switch Source / Streams",
-                        value: viewModel.selectedStream?.parsedInfo.resolution.displayName ?? "Pick"
-                    ) {
-                        viewModel.lastOpenedModalControl = .chapters
-                        viewModel.pauseHUDTimer()
-                        viewModel.showOptionsMenu = false
-                        viewModel.showStreamPicker = true
-                    }
-                }
-            }
-            .frame(height: listHeight)
-            .padding(18)
-            .frame(width: 600)
-            .frame(maxHeight: 620)
-            .auraDarkGlass(cornerRadius: 28, usesRegularMaterial: true)
-            .padding(.trailing, 80)
-            .padding(.bottom, 240)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .focusSection()
-        .onAppear {
-            viewModel.pauseHUDTimer()
-        }
-        .onExitCommand {
-            withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) {
-                viewModel.dismissHUDPopover(defaultControl: .chapters)
-            }
-        }
-    }
-}
-
-// MARK: - Stream & Media Info Popover (600pt Width, 62pt Rows, Native Liquid Glass)
-
-private struct InfoPanelPopover: View {
-    let viewModel: PlayerViewModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var estimatedInfoHeight: CGFloat {
-        let optionalRows =
-            (viewModel.selectedStream?.parsedInfo.providerName != nil ? 1 : 0) +
-            (viewModel.selectedStream?.parsedInfo.fileSize != nil ? 1 : 0) +
-            (viewModel.selectedStream?.parsedInfo.audioCodec != nil ? 1 : 0) +
-            (viewModel.selectedExternalSubtitle != nil ? 1 : 0)
-        let overviewHeight: CGFloat = viewModel.overview.isEmpty ? 0 : 100
-        let total = 54 + 14 + 38 * 2 + CGFloat(optionalRows) * 38 + overviewHeight + 18 + 62 + 64
-        return min(584, total)
-    }
-
-    var body: some View {
-        #if DEBUG
-        let _ = Self._printChanges()
-        #endif
-
-        VStack(alignment: .trailing) {
-            Spacer()
-
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 6) {
+        NavigationStack {
+            List {
+                Section {
                     HStack {
                         Text(viewModel.title)
-                            .font(.system(size: 25, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .font(.headline)
                             .lineLimit(1)
                         Spacer()
                         BadgeView(
@@ -754,221 +640,54 @@ private struct InfoPanelPopover: View {
                             fontSize: 16
                         )
                     }
-                    .padding(.horizontal, 20)
-                    .frame(minHeight: 54)
 
-                    Divider()
-                        .background(Color.white.opacity(0.10))
-                        .padding(.vertical, 2)
-
-                    infoItem(label: "Engine", value: viewModel.streamEngineLabel)
-                    infoItem(label: "Range", value: viewModel.streamDynamicRangeLabel)
+                    LabeledContent("Engine", value: viewModel.streamEngineLabel)
+                    LabeledContent("Range", value: viewModel.streamDynamicRangeLabel)
 
                     if let provider = viewModel.selectedStream?.parsedInfo.providerName {
-                        infoItem(label: "Provider", value: provider)
+                        LabeledContent("Provider", value: provider)
                     }
                     if let size = viewModel.selectedStream?.parsedInfo.fileSize {
-                        infoItem(label: "Size", value: size)
+                        LabeledContent("Size", value: size)
                     }
                     if let audio = viewModel.selectedStream?.parsedInfo.audioCodec {
-                        infoItem(label: "Audio", value: audio)
+                        LabeledContent("Audio", value: audio)
                     }
                     if let sub = viewModel.selectedExternalSubtitle {
-                        infoItem(label: "Subtitle", value: sub.displayName)
+                        LabeledContent("Subtitle", value: sub.displayName)
                     }
+                } header: {
+                    Text("Stream Details")
+                } footer: {
                     if !viewModel.overview.isEmpty {
                         Text(viewModel.overview)
-                            .font(.system(size: 20, weight: .regular))
-                            .foregroundStyle(.white.opacity(0.72))
-                            .lineLimit(3)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 4)
-                    }
-
-                    Divider()
-                        .background(Color.white.opacity(0.10))
-                        .padding(.vertical, 4)
-
-                    PlayerMenuOptionRow(
-                        icon: "chart.bar.xaxis",
-                        title: viewModel.showLiveStatsHUD ? "Hide Live Stats" : "Show Live Stats",
-                        value: viewModel.showLiveStatsHUD ? "On" : "Off",
-                        autoFocusOnAppear: true
-                    ) {
-                        viewModel.showLiveStatsHUD.toggle()
                     }
                 }
+
+                Section {
+                    Toggle("Live Stats HUD", isOn: $viewModel.showLiveStatsHUD)
+                }
             }
-            .frame(height: estimatedInfoHeight)
-            .padding(18)
-            .frame(width: 600)
-            .frame(maxHeight: 620)
-            .auraDarkGlass(cornerRadius: 28, usesRegularMaterial: true)
-            .padding(.trailing, 80)
-            .padding(.bottom, 240)
+            .listStyle(.grouped)
+            .navigationTitle("Media Info")
+            .auraSoftScrollEdge(.vertical)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .buttonStyle(.glass)
+                    .hoverEffect(.highlight)
+                }
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .focusSection()
         .onAppear {
             viewModel.pauseHUDTimer()
         }
-        .onExitCommand {
-            withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) {
-                viewModel.dismissHUDPopover(defaultControl: .info)
-            }
-        }
-    }
-
-    private func infoItem(label: String, value: String) -> some View {
-        HStack(spacing: 14) {
-            Text(label)
-                .font(.system(size: 23, weight: .medium))
-                .foregroundStyle(.white.opacity(0.58))
-            Spacer()
-            Text(value)
-                .font(.system(size: 23, weight: .medium))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 4)
     }
 }
 
-// MARK: - Leaf Popover Rows (Native Liquid Glass Focus Platter)
-
-private struct PlayerMenuSearchRow: View {
-    let restoreFocusNonce: UInt
-    var autoFocusOnAppear: Bool = false
-    let action: () -> Void
-
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 24)
-
-                Text("Search Subtitles...")
-                    .font(.system(size: 25, weight: .medium))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-
-                Spacer()
-            }
-            .padding(.horizontal, 20)
-            .frame(minHeight: 62, maxHeight: 62)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle(radius: 14))
-        .tint(Color.clear)
-        .accessibilityIdentifier("search-subtitles")
-        .focused($isFocused)
-        .onAppear {
-            if autoFocusOnAppear {
-                DispatchQueue.main.async {
-                    isFocused = true
-                }
-            }
-        }
-        .onChange(of: restoreFocusNonce) { _, _ in
-            DispatchQueue.main.async {
-                isFocused = true
-            }
-        }
-    }
-}
-
-private struct PlayerMenuActionRow: View {
-    let icon: String
-    let title: String
-    var showChevron: Bool = false
-    let action: () -> Void
-
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 24)
-
-                Text(title)
-                    .font(.system(size: 25, weight: .medium))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer()
-
-                if showChevron {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.65))
-                }
-            }
-            .padding(.horizontal, 20)
-            .frame(minHeight: 62, maxHeight: 62)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle(radius: 14))
-        .tint(Color.clear)
-        .focused($isFocused)
-    }
-}
-
-private struct PlayerMenuOptionRow: View {
-    let icon: String
-    let title: String
-    let value: String
-    var autoFocusOnAppear: Bool = false
-    let action: () -> Void
-
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 24)
-
-                Text(title)
-                    .font(.system(size: 25, weight: .medium))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 12)
-
-                Text(value)
-                    .font(.system(size: 23, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.75))
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 20)
-            .frame(minHeight: 62, maxHeight: 62)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle(radius: 14))
-        .tint(Color.clear)
-        .focused($isFocused)
-        .onAppear {
-            if autoFocusOnAppear {
-                DispatchQueue.main.async {
-                    isFocused = true
-                }
-            }
-        }
-    }
-}
+// MARK: - Subtitle Offset Quick Bar (GlassEffectContainer)
 
 private struct PlayerMenuSubtitleOffsetRow: View {
     let manualOffset: Double
@@ -996,7 +715,7 @@ private struct PlayerMenuSubtitleOffsetRow: View {
 
                 Button(action: onReset) {
                     Text(SubtitleSyncEngine.formatOffset(manualOffset))
-                        .font(.system(size: 19, weight: .bold).monospacedDigit())
+                        .font(.caption.weight(.bold).monospacedDigit())
                         .contentTransition(.numericText())
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 46, maxHeight: 46)
@@ -1004,6 +723,7 @@ private struct PlayerMenuSubtitleOffsetRow: View {
                 .buttonStyle(.glass)
                 .buttonBorderShape(.roundedRectangle(radius: 10))
                 .tint(Color.white.opacity(0.08))
+                .hoverEffect(.highlight)
                 .glassEffectID("offset_reset", in: offsetNamespace)
                 .accessibilityLabel("Reset Subtitle Offset")
                 .focused($focusedPill, equals: .valueReset)
@@ -1026,7 +746,7 @@ private struct PlayerMenuSubtitleOffsetRow: View {
     ) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 18, weight: .semibold).monospacedDigit())
+                .font(.caption.weight(.semibold).monospacedDigit())
                 .foregroundStyle(Color.white.opacity(0.92))
                 .padding(.horizontal, 12)
                 .frame(minHeight: 46, maxHeight: 46)
@@ -1034,52 +754,8 @@ private struct PlayerMenuSubtitleOffsetRow: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.roundedRectangle(radius: 10))
         .tint(Color.white.opacity(0.10))
+        .hoverEffect(.highlight)
         .focused($focusedPill, equals: target)
-    }
-}
-
-private struct PlayerMenuTrackRow: View {
-    let name: String
-    let isSelected: Bool
-    var autoFocusOnAppear: Bool = false
-    let action: () -> Void
-
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 24)
-                } else {
-                    Spacer().frame(width: 24)
-                }
-
-                Text(name)
-                    .font(.system(size: 25, weight: .medium))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 20)
-            .frame(minHeight: 62, maxHeight: 62)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle(radius: 14))
-        .tint(Color.clear)
-        .focused($isFocused)
-        .onAppear {
-            if autoFocusOnAppear {
-                DispatchQueue.main.async {
-                    isFocused = true
-                }
-            }
-        }
     }
 }
 
@@ -1195,10 +871,10 @@ private struct PlayerTimelineScrubberBar: View {
                         }
                     }
 
-                    // 24pt Semibold Monospaced Timestamps: Elapsed Tracks Playhead (Clamped), Remaining Fixed Right
+                    // Dynamic Type Monospaced Timestamps: Elapsed Tracks Playhead (Clamped), Remaining Fixed Right
                     ZStack(alignment: .leading) {
                         Text(elapsedText)
-                            .font(.system(size: 24, weight: .semibold).monospacedDigit())
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
                             .contentTransition(.numericText())
                             .foregroundStyle(.white)
                             .fixedSize()
@@ -1207,7 +883,7 @@ private struct PlayerTimelineScrubberBar: View {
                         HStack {
                             Spacer()
                             Text(remainingText)
-                                .font(.system(size: 24, weight: .semibold).monospacedDigit())
+                                .font(.subheadline.weight(.semibold).monospacedDigit())
                                 .contentTransition(.numericText())
                                 .foregroundStyle(.white)
                                 .fixedSize()
@@ -1264,7 +940,7 @@ private struct ScrubTimestampPillView: View {
 
     var body: some View {
         Text(timestampText)
-            .font(.system(size: 22, weight: .bold).monospacedDigit())
+            .font(.callout.weight(.bold).monospacedDigit())
             .contentTransition(.numericText())
             .foregroundStyle(.white)
             .padding(.horizontal, 18)

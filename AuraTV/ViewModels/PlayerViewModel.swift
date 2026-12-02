@@ -2033,7 +2033,7 @@ final class PlayerViewModel {
         resetHUDTimer()
     }
 
-    private func setSleepTimer(option: Int) {
+    func setSleepTimer(option: Int) {
         sleepTimerCountdown?.invalidate()
         sleepTimerCountdown = nil
         sleepTimerOption = option

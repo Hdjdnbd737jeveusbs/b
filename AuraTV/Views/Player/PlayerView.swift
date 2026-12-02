@@ -3,6 +3,7 @@ import SwiftData
 import AVKit
 import AVFoundation
 import Combine
+import Observation
 #if canImport(AetherEngine)
 import AetherEngine
 #endif
@@ -10,18 +11,24 @@ import AetherEngine
 import SwiftAssRenderer
 #endif
 
-// MARK: - Persistent Session Coordinator Holder (Zero @Published Properties -> Never Triggers PlayerView Re-render)
+// MARK: - Persistent Session Coordinator Holder (@Observable without View Tree Churn)
 
+#if canImport(AetherEngine)
 @MainActor
-private final class PlayerSessionCoordinators: ObservableObject {
-    #if canImport(AetherEngine)
+@Observable
+private final class PlayerSessionCoordinators {
     let aetherCoordinator = AetherPlayerCoordinator()
-    #endif
     let avCoordinator = AVPlayerCoordinator()
-    #if canImport(SwiftAssRenderer)
     let assCoordinator = ASSRenderCoordinator()
-    #endif
 }
+#else
+@MainActor
+@Observable
+private final class PlayerSessionCoordinators {
+    let avCoordinator = AVPlayerCoordinator()
+    let assCoordinator = ASSRenderCoordinator()
+}
+#endif
 
 // MARK: - Player View
 
@@ -30,7 +37,7 @@ struct PlayerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State var viewModel: PlayerViewModel
-    @StateObject private var session = PlayerSessionCoordinators()
+    @State private var session = PlayerSessionCoordinators()
     @State private var didPerformTeardown: Bool = false
     @State private var entryCurtainOpacity: Double = 1.0
 
@@ -311,7 +318,7 @@ private struct PlayerVideoHostView: View {
 private struct PersistentAetherOrAVHostView: View {
     let viewModel: PlayerViewModel
     let useAetherPreference: Bool
-    @ObservedObject var aetherCoordinator: AetherPlayerCoordinator
+    let aetherCoordinator: AetherPlayerCoordinator
     let avCoordinator: AVPlayerCoordinator
 
     var body: some View {
@@ -439,7 +446,7 @@ private struct SubtitleLayerHostView: View {
     let viewModel: PlayerViewModel
     @Bindable var subtitleState: SubtitleRenderState
     #if canImport(SwiftAssRenderer)
-    @ObservedObject var assCoordinator: ASSRenderCoordinator
+    let assCoordinator: ASSRenderCoordinator
     #endif
     let onRefreshEmbeddedSubtitles: () -> Void
 
@@ -937,15 +944,14 @@ private struct SubtitleSyncToastView: View {
 
 #if canImport(AetherEngine)
 @MainActor
-final class AetherPlayerCoordinator: ObservableObject {
-    @Published private(set) var engine: AetherEngine?
-    @Published private(set) var didFailInitialization: Bool = false
+@Observable
+final class AetherPlayerCoordinator {
+    private(set) var engine: AetherEngine?
+    private(set) var didFailInitialization: Bool = false
 
     private var cancellables = Set<AnyCancellable>()
     private weak var boundViewModel: PlayerViewModel?
-    #if canImport(SwiftAssRenderer)
     weak var assCoordinator: ASSRenderCoordinator?
-    #endif
     private var loadTask: Task<Void, Never>?
     private var seekTask: Task<Void, Never>?
     private var currentLoadedURL: URL?
@@ -1926,9 +1932,9 @@ private struct PersistentPlayerContainerView: View {
     let viewModel: PlayerViewModel
     let useAether: Bool
     #if canImport(AetherEngine)
-    @ObservedObject var aetherCoordinator: AetherPlayerCoordinator
+    let aetherCoordinator: AetherPlayerCoordinator
     #endif
-    @ObservedObject var avCoordinator: AVPlayerCoordinator
+    let avCoordinator: AVPlayerCoordinator
 
     var body: some View {
         #if DEBUG
@@ -2257,7 +2263,8 @@ private actor AVChapterLoader {
 // MARK: - Persistent AVPlayer Coordinator & Wrapper
 
 @MainActor
-final class AVPlayerCoordinator: ObservableObject {
+@Observable
+final class AVPlayerCoordinator {
     let controller: AVPlayerViewController
     private var player: AVPlayer
     private var timeObserver: Any?
@@ -2552,7 +2559,7 @@ final class AVPlayerCoordinator: ObservableObject {
 }
 
 struct AVPlayerViewWrapper: UIViewControllerRepresentable {
-    @ObservedObject var avCoordinator: AVPlayerCoordinator
+    let avCoordinator: AVPlayerCoordinator
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         avCoordinator.controller.showsPlaybackControls = false
@@ -2690,6 +2697,7 @@ private struct FloatingSkipPillButton: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
         .tint(Color.auraDarkGlassTint)
+        .hoverEffect(.highlight)
         .focused($isFocused)
         .onAppear {
             guard shouldAutoFocus else { return }

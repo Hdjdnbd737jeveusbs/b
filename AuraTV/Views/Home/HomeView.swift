@@ -920,6 +920,7 @@ private struct HomeLandscapeMovieCard: View, Equatable {
                 .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
+        .hoverEffect(.highlight)
         .focused($isFocused)
         .onPlayPauseCommand {
             onPlayItem?(movie, false)
@@ -1032,6 +1033,7 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
                 .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
+        .hoverEffect(.highlight)
         .focused($isFocused)
         .onPlayPauseCommand {
             onPlayItem?(series, false)
@@ -1148,13 +1150,13 @@ private struct HomeLandscapeCardContent: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.headline)
                     .foregroundStyle(.white)
                     .lineLimit(1)
 
                 Text(subtitle)
-                    .font(.system(size: 20, weight: .regular))
-                    .foregroundStyle(Color.white.opacity(0.55))
+                    .font(.subheadline)
+                    .foregroundStyle(Color.white.opacity(0.60))
                     .lineLimit(1)
             }
             .frame(width: 415, alignment: .leading)
@@ -1279,12 +1281,12 @@ struct AddonCatalogMediaCard: View, Equatable {
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.displayName)
-                        .font(.system(size: 24, weight: .semibold))
+                        .font(.headline)
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
                     Text(subtitleLine)
-                        .font(.system(size: 20, weight: .regular))
+                        .font(.subheadline)
                         .foregroundStyle(Color.auraSecondaryText)
                         .lineLimit(1)
                 }
@@ -1297,6 +1299,7 @@ struct AddonCatalogMediaCard: View, Equatable {
                 .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
+        .hoverEffect(.highlight)
         .focused($isFocused)
         .onPlayPauseCommand {
             Task {
@@ -1722,6 +1725,7 @@ struct AddonCustomMetaDetailView: View {
                 .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
                 .tint(Color.auraDarkGlassTint)
+                .hoverEffect(.highlight)
                 .glassEffectID("addon_detail_play", in: detailGlassNamespace)
                 .focused($playFocused)
 
@@ -1729,7 +1733,7 @@ struct AddonCustomMetaDetailView: View {
                     fetchStreams(forcePicker: true)
                 } label: {
                     Text("Streams")
-                        .font(.system(size: 24, weight: .semibold))
+                        .font(.headline)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 30)
                         .frame(height: 66)
@@ -1737,6 +1741,7 @@ struct AddonCustomMetaDetailView: View {
                 .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
                 .tint(Color.auraDarkGlassTint)
+                .hoverEffect(.highlight)
                 .glassEffectID("addon_detail_streams", in: detailGlassNamespace)
             }
         }
