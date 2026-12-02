@@ -296,7 +296,6 @@ struct SettingsView: View {
             Form {
                 categorySections(for: selectedCategory)
             }
-            .scrollContentBackground(.hidden)
         }
     }
 
@@ -931,7 +930,7 @@ struct SettingsView: View {
 
 private struct SettingsSubtitleStylePreviewView: View {
     @Environment(\.modelContext) private var modelContext
-    @Bindable var viewModel: SettingsViewModel
+    let viewModel: SettingsViewModel
 
     var body: some View {
         let previewStyle = SubtitleStyle(
@@ -1035,7 +1034,6 @@ private struct SettingsSubtitleStylePreviewView: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
         }
         .navigationTitle("Style & Preview")
     }
@@ -1043,7 +1041,7 @@ private struct SettingsSubtitleStylePreviewView: View {
 
 private struct SettingsSubtitleSizePositionView: View {
     @Environment(\.modelContext) private var modelContext
-    @Bindable var viewModel: SettingsViewModel
+    let viewModel: SettingsViewModel
 
     var body: some View {
         ZStack {
@@ -1097,7 +1095,6 @@ private struct SettingsSubtitleSizePositionView: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
         }
         .navigationTitle("Size & Position")
     }
@@ -1105,7 +1102,7 @@ private struct SettingsSubtitleSizePositionView: View {
 
 private struct SettingsCustomFontsView: View {
     @Environment(\.modelContext) private var modelContext
-    @Bindable var viewModel: SettingsViewModel
+    let viewModel: SettingsViewModel
     @Binding var showPhoneQRSetup: Bool
 
     var body: some View {
@@ -1160,7 +1157,6 @@ private struct SettingsCustomFontsView: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
         }
         .navigationTitle("Custom Fonts")
     }
@@ -1170,7 +1166,7 @@ private struct SettingsLanguagePickerView: View {
     @Environment(\.modelContext) private var modelContext
     let title: String
     @Binding var selection: String
-    @Bindable var viewModel: SettingsViewModel
+    let viewModel: SettingsViewModel
 
     var body: some View {
         ZStack {
@@ -1199,14 +1195,13 @@ private struct SettingsLanguagePickerView: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
         }
         .navigationTitle(title)
     }
 }
 
 private struct SettingsHomeLayoutView: View {
-    @Bindable var layoutStore: HomeCatalogLayoutStore
+    let layoutStore: HomeCatalogLayoutStore
     @State private var editingLayoutRow: HomeCatalogRowConfig? = nil
     @State private var editingLayoutRowDraft: String = ""
 
@@ -1279,7 +1274,6 @@ private struct SettingsHomeLayoutView: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
         }
         .navigationTitle("Home Layout")
         .alert(
@@ -1315,7 +1309,7 @@ private struct SettingsHomeLayoutView: View {
 
 private struct SettingsBackupRestoreView: View {
     @Environment(\.modelContext) private var modelContext
-    @Bindable var viewModel: SettingsViewModel
+    let viewModel: SettingsViewModel
     @Binding var showPhoneQRSetup: Bool
 
     var body: some View {
@@ -1332,7 +1326,13 @@ private struct SettingsBackupRestoreView: View {
                 }
 
                 Section {
-                    TextField("https://.../auratv-backup.json", text: $viewModel.backupRestoreURLInput)
+                    TextField(
+                        "https://.../auratv-backup.json",
+                        text: Binding(
+                            get: { viewModel.backupRestoreURLInput },
+                            set: { viewModel.backupRestoreURLInput = $0 }
+                        )
+                    )
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .submitLabel(.done)
@@ -1368,7 +1368,6 @@ private struct SettingsBackupRestoreView: View {
                     Text("Export or restore settings, addons, Home layout, watch history, and artwork without iCloud.")
                 }
             }
-            .scrollContentBackground(.hidden)
         }
         .navigationTitle("Backup & Restore")
     }
