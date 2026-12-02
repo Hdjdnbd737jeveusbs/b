@@ -70,6 +70,9 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
     var autoPlayMutedTrailers: Bool
     var includeLogosInHome: Bool
     var preferredArtworkLanguage: String
+    var showHomeTVShowsRow: Bool = true
+    var showHomeMoviesRow: Bool = true
+    var homeRowOrder: [String] = []
 
     var traktUsername: String
     var traktScrobbleEnabled: Bool
@@ -89,6 +92,7 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         case homeHeroStyle, moviesLayoutStyle, showWatchedIndicators, blurUnwatchedEpisodeThumbnails
         case hideUnwatchedEpisodeDescriptions, backgroundStyle, autoPlayMutedTrailers, includeLogosInHome
         case preferredArtworkLanguage
+        case showHomeTVShowsRow, showHomeMoviesRow, homeRowOrder
         case traktUsername, traktScrobbleEnabled
     }
 
@@ -160,6 +164,9 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         self.autoPlayMutedTrailers = try c.decode(Bool.self, forKey: .autoPlayMutedTrailers)
         self.includeLogosInHome = try c.decode(Bool.self, forKey: .includeLogosInHome)
         self.preferredArtworkLanguage = try c.decode(String.self, forKey: .preferredArtworkLanguage)
+        self.showHomeTVShowsRow = try c.decodeIfPresent(Bool.self, forKey: .showHomeTVShowsRow) ?? true
+        self.showHomeMoviesRow = try c.decodeIfPresent(Bool.self, forKey: .showHomeMoviesRow) ?? true
+        self.homeRowOrder = try c.decodeIfPresent([String].self, forKey: .homeRowOrder) ?? []
 
         self.traktUsername = try c.decode(String.self, forKey: .traktUsername)
         self.traktScrobbleEnabled = try c.decode(Bool.self, forKey: .traktScrobbleEnabled)
@@ -233,6 +240,9 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         self.autoPlayMutedTrailers = model.autoPlayMutedTrailers
         self.includeLogosInHome = model.includeLogosInHome
         self.preferredArtworkLanguage = model.preferredArtworkLanguage
+        self.showHomeTVShowsRow = model.showHomeTVShowsRow
+        self.showHomeMoviesRow = model.showHomeMoviesRow
+        self.homeRowOrder = model.homeRowOrder
 
         self.traktUsername = model.traktUsername
         self.traktScrobbleEnabled = model.traktScrobbleEnabled
@@ -306,6 +316,9 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         model.autoPlayMutedTrailers = autoPlayMutedTrailers
         model.includeLogosInHome = includeLogosInHome
         model.preferredArtworkLanguage = preferredArtworkLanguage
+        model.showHomeTVShowsRow = showHomeTVShowsRow
+        model.showHomeMoviesRow = showHomeMoviesRow
+        model.homeRowOrder = homeRowOrder
 
         model.traktUsername = traktUsername
         model.traktScrobbleEnabled = traktScrobbleEnabled
@@ -675,7 +688,35 @@ enum AuraBackupService {
             defaults.removeObject(forKey: AIOStreamsService.installedAddonsDefaultsKey)
         }
 
-        HomeCatalogRowConfig.save(snapshot.homeCatalogLayout, to: defaults)
+        let resolvedLayoutToSave: [HomeCatalogRowConfig]
+        if !snapshot.homeCatalogLayout.isEmpty {
+            resolvedLayoutToSave = snapshot.homeCatalogLayout
+            if snapshot.settings != nil {
+                targetSettings.showHomeTVShowsRow = HomeCatalogRowConfig.isBuiltInRowVisible(
+                    HomeCatalogRowConfig.tvShowsID,
+                    in: snapshot.homeCatalogLayout
+                )
+                targetSettings.showHomeMoviesRow = HomeCatalogRowConfig.isBuiltInRowVisible(
+                    HomeCatalogRowConfig.moviesID,
+                    in: snapshot.homeCatalogLayout
+                )
+                targetSettings.homeRowOrder = snapshot.homeCatalogLayout.map(\.id)
+                try? context.save()
+            }
+        } else if !targetSettings.showHomeTVShowsRow
+                    || !targetSettings.showHomeMoviesRow
+                    || !targetSettings.homeRowOrder.isEmpty {
+            resolvedLayoutToSave = HomeCatalogRowConfig.applyingPreferences(
+                showTVShows: targetSettings.showHomeTVShowsRow,
+                showMovies: targetSettings.showHomeMoviesRow,
+                orderedIds: targetSettings.homeRowOrder,
+                to: HomeCatalogRowConfig.defaultRows(from: HomeCatalogRowConfig.builtInDescriptors)
+            )
+        } else {
+            resolvedLayoutToSave = []
+        }
+
+        HomeCatalogRowConfig.save(resolvedLayoutToSave, to: defaults)
 
         if snapshot.subtitleSyncOffsets.isEmpty {
             defaults.removeObject(forKey: SubtitleSyncOffsetStore.defaultsKey)
@@ -718,7 +759,7 @@ enum AuraBackupService {
             SubtitleService.shared.subdlApiKey = targetSettings.subdlApiKey
             SubtitleService.shared.openSubtitlesApiKey = targetSettings.openSubtitlesApiKey
             AIOStreamsService.shared.reloadFromPersistedDefaults()
-            HomeCatalogLayoutStore.shared.applyRestoredLayout(snapshot.homeCatalogLayout, defaults: defaults)
+            HomeCatalogLayoutStore.shared.applyRestoredLayout(resolvedLayoutToSave, defaults: defaults)
         }
 
         return AuraBackupRestoreSummary(

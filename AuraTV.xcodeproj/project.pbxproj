@@ -120,10 +120,7 @@
 		1084 /* SeekThumbnailService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2084 /* SeekThumbnailService.swift */; };
 		1085 /* ArabicSubtitleSanitizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2085 /* ArabicSubtitleSanitizer.swift */; };
 		1086 /* AuraHomeSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2086 /* AuraHomeSnapshot.swift */; };
-		1087 /* StudioNetworkProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2087 /* StudioNetworkProvider.swift */; };
-		1088 /* PlayerInsightDrawerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2088 /* PlayerInsightDrawerView.swift */; };
 		1089 /* PersonDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2089 /* PersonDetailView.swift */; };
-		1090 /* NetworkDiscoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2090 /* NetworkDiscoverView.swift */; };
 		B003 /* AetherEngine in Frameworks */ = {isa = PBXBuildFile; productRef = B002 /* AetherEngine */; };
 		B006 /* SwiftAssRenderer in Frameworks */ = {isa = PBXBuildFile; productRef = B005 /* SwiftAssRenderer */; };
 		B009 /* Nuke in Frameworks */ = {isa = PBXBuildFile; productRef = B008 /* Nuke */; };
@@ -243,10 +240,7 @@
 		2084 /* SeekThumbnailService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeekThumbnailService.swift; sourceTree = "<group>"; };
 		2085 /* ArabicSubtitleSanitizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArabicSubtitleSanitizer.swift; sourceTree = "<group>"; };
 		2086 /* AuraHomeSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuraHomeSnapshot.swift; sourceTree = "<group>"; };
-		2087 /* StudioNetworkProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioNetworkProvider.swift; sourceTree = "<group>"; };
-		2088 /* PlayerInsightDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerInsightDrawerView.swift; sourceTree = "<group>"; };
 		2089 /* PersonDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonDetailView.swift; sourceTree = "<group>"; };
-		2090 /* NetworkDiscoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkDiscoverView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -345,7 +339,6 @@
 				2080 /* PlayerLoadConfiguration.swift */,
 				2082 /* StreamAutoSelector.swift */,
 				2086 /* AuraHomeSnapshot.swift */,
-				2087 /* StudioNetworkProvider.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -418,7 +411,6 @@
 				2027 /* HomeView.swift */,
 				2028 /* SpotlightCarouselView.swift */,
 				2026 /* ContinueWatchingRow.swift */,
-				2090 /* NetworkDiscoverView.swift */,
 			);
 			path = Home;
 			sourceTree = "<group>";
@@ -489,7 +481,6 @@
 				2061 /* ASSRenderCoordinator.swift */,
 				2062 /* SyncToLineSheet.swift */,
 				2077 /* PostMovieOverlayView.swift */,
-				2088 /* PlayerInsightDrawerView.swift */,
 			);
 			path = Player;
 			sourceTree = "<group>";
@@ -726,10 +717,7 @@
 				1084 /* SeekThumbnailService.swift in Sources */,
 				1085 /* ArabicSubtitleSanitizer.swift in Sources */,
 				1086 /* AuraHomeSnapshot.swift in Sources */,
-				1087 /* StudioNetworkProvider.swift in Sources */,
-				1088 /* PlayerInsightDrawerView.swift in Sources */,
 				1089 /* PersonDetailView.swift in Sources */,
-				1090 /* NetworkDiscoverView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -38,37 +38,6 @@ struct SubtitleSyncEngine: Sendable {
         return 0.0
     }
 
-    /// Returns `false` for non-dialogue cues such as musical lyrics (`♪`/`♫`), pure SDH
-    /// stage-direction cues (`[applause]`, `(sighs)`), and translator/release watermarks.
-    static func isSpokenDialogueText(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-
-        if trimmed.contains("♪") || trimmed.contains("♫") {
-            return false
-        }
-
-        let lower = trimmed.lowercased()
-        let watermarkTokens = [
-            "subscene", "opensubtitles", "www.", "http://", "https://",
-            "translated by", "synced by", "resync", "ترجمة", "تعديل", "مزامنة"
-        ]
-        if watermarkTokens.contains(where: { lower.contains($0) }) {
-            return false
-        }
-
-        // Reject pure single-line stage directions like "[Door slams]" or "(music playing)"
-        if !trimmed.contains("\n") {
-            let isSquareSDH = trimmed.hasPrefix("[") && trimmed.hasSuffix("]")
-            let isParenSDH = trimmed.hasPrefix("(") && trimmed.hasSuffix(")")
-            if isSquareSDH || isParenSDH {
-                return false
-            }
-        }
-
-        return true
-    }
-
     /// Language-independent dialogue timing alignment.
     /// Signed offset convention verified against renderer (`adjustedTime = playbackTime - manualOffset`):
     /// `offset = referenceTime - targetTime`.
@@ -91,9 +60,7 @@ struct SubtitleSyncEngine: Sendable {
         referenceCues: [AuraSubtitleCue],
         anchorPlaybackTime: Double? = nil
     ) -> AlignmentResult? {
-        let spokenRef = referenceCues.filter { isSpokenDialogueText($0.text) }
-        let usableRef = spokenRef.count >= 6 ? spokenRef : referenceCues
-        let refIntervals = usableRef.map {
+        let refIntervals = referenceCues.map {
             SubtitleTimeInterval(startTime: $0.startTime, endTime: $0.endTime)
         }
         return calculateAlignmentResult(
@@ -110,9 +77,7 @@ struct SubtitleSyncEngine: Sendable {
         referenceIntervals: [SubtitleTimeInterval],
         anchorPlaybackTime: Double? = nil
     ) -> AlignmentResult? {
-        let spokenTarget = targetCues.filter { isSpokenDialogueText($0.text) }
-        let usableTarget = spokenTarget.count >= 6 ? spokenTarget : targetCues
-        let target = normalizeTimingCues(usableTarget.map { SubtitleTimeInterval(startTime: $0.startTime, endTime: $0.endTime) })
+        let target = normalizeTimingCues(targetCues.map { SubtitleTimeInterval(startTime: $0.startTime, endTime: $0.endTime) })
         let reference = normalizeTimingCues(referenceIntervals)
 
         guard target.count >= 6, reference.count >= 6 else { return nil }
@@ -174,12 +139,12 @@ struct SubtitleSyncEngine: Sendable {
         reference: [TimingCue],
         maxOffset: Double
     ) -> AlignmentResult? {
-        let sampleTarget = sampleEvenly(target, maxCount: 900)
+        let sampleTarget = sampleEvenly(target, maxCount: 360)
         guard !sampleTarget.isEmpty else { return nil }
 
-        // Stage 1: Coarse histogram voting (0.10s bins across [-maxOffset, +maxOffset])
+        // Stage 1: Coarse histogram voting (0.25s bins across [-maxOffset, +maxOffset])
         // delta = r.start - t.start === referenceTime - targetTime
-        let coarseBinSize = 0.10
+        let coarseBinSize = 0.25
         let binCount = Int((maxOffset * 2.0 / coarseBinSize).rounded()) + 1
         var histogram = [Double](repeating: 0, count: binCount)
 
@@ -193,7 +158,9 @@ struct SubtitleSyncEngine: Sendable {
                 let delta = r.start - t.start
                 if abs(delta) <= maxOffset {
                     let durRatio = min(t.duration, r.duration) / max(t.duration, r.duration)
-                    let weight = 0.35 + 0.65 * durRatio
+                    let midAgreement = abs((r.mid - t.mid) - delta)
+                    let midWeight = midAgreement < 0.8 ? 1.0 : 0.65
+                    let weight = (0.35 + 0.65 * durRatio) * midWeight
 
                     let exactBin = (delta + maxOffset) / coarseBinSize
                     let bin = Int(exactBin.rounded())
@@ -207,28 +174,28 @@ struct SubtitleSyncEngine: Sendable {
             }
         }
 
-        // Extract top 8 separated coarse peaks (>= 1.2s apart)
+        // Extract top 6 separated coarse peaks (>= 1.5s apart)
         let sortedBins = histogram.indices.sorted { histogram[$0] > histogram[$1] }
         var coarsePeaks: [Double] = []
         for idx in sortedBins {
             guard histogram[idx] > 0 else { break }
             let candidate = (Double(idx) * coarseBinSize) - maxOffset
-            if coarsePeaks.allSatisfy({ abs($0 - candidate) >= 1.2 }) {
+            if coarsePeaks.allSatisfy({ abs($0 - candidate) >= 1.5 }) {
                 coarsePeaks.append(candidate)
-                if coarsePeaks.count >= 8 { break }
+                if coarsePeaks.count >= 6 { break }
             }
         }
         guard !coarsePeaks.isEmpty else { return nil }
 
-        // Stage 2: Fine 0.025s (25ms) onset kernel sweep around top coarse peaks
+        // Stage 2: Fine 0.05s kernel sweep around top coarse peaks
         var fineCandidates: [Double] = []
         let kernelHalfWidth = 0.35
         for peak in coarsePeaks {
             var bestLocalScore = -1.0
             var bestLocalOffset = peak
-            var offset = peak - 0.65
-            let limit = peak + 0.65
-            while offset <= limit + 0.0005 {
+            var offset = peak - 1.5
+            let limit = peak + 1.5
+            while offset <= limit {
                 var score = 0.0
                 for t in sampleTarget {
                     let expectedStart = t.start + offset
@@ -237,7 +204,7 @@ struct SubtitleSyncEngine: Sendable {
                         let err = abs(reference[j].start - expectedStart)
                         if err < kernelHalfWidth {
                             let durRatio = min(t.duration, reference[j].duration) / max(t.duration, reference[j].duration)
-                            score += (1.0 - err / kernelHalfWidth) * (0.35 + 0.65 * durRatio)
+                            score += (1.0 - err / kernelHalfWidth) * (0.4 + 0.6 * durRatio)
                         }
                         j += 1
                     }
@@ -246,7 +213,7 @@ struct SubtitleSyncEngine: Sendable {
                     bestLocalScore = score
                     bestLocalOffset = offset
                 }
-                offset += 0.025
+                offset += 0.05
             }
             if fineCandidates.allSatisfy({ abs($0 - bestLocalOffset) >= 0.75 }) {
                 fineCandidates.append(bestLocalOffset)
@@ -302,13 +269,11 @@ struct SubtitleSyncEngine: Sendable {
     ) -> OverlapEvaluation {
         var totalScore = 0.0
         var matchedCount = 0
-        var consecutiveMatches = 0
-        var maxConsecutiveMatches = 0
         var inlierDeltas: [Double] = []
         inlierDeltas.reserveCapacity(min(target.count, reference.count))
 
         var refPtr = 0
-        let tolerance = 0.45
+        let tolerance = 0.60
 
         for t in target {
             let tStart = t.start + offset
@@ -330,15 +295,13 @@ struct SubtitleSyncEngine: Sendable {
                 let iou = union > 0 ? inter / union : 0.0
                 let startErr = abs(r.start - tStart)
                 let startScore = max(0.0, 1.0 - startErr / tolerance)
-                let durRatio = min(t.duration, r.duration) / max(t.duration, r.duration)
 
-                // Onset-weighted score avoids long reading-tail bias present in pure IoU matching
-                let pairScore = (0.72 * startScore) + (0.18 * durRatio) + (0.10 * iou)
+                let pairScore = (0.60 * iou) + (0.40 * startScore)
                 if pairScore > bestCueScore {
                     bestCueScore = pairScore
-                    if startErr <= 0.42 || (startErr <= 0.55 && iou >= 0.35) {
+                    if startErr <= 0.50 || iou >= 0.30 {
                         bestDelta = r.start - t.start
-                        isStrongMatch = true
+                        isStrongMatch = (startErr <= 0.45 || iou >= 0.35)
                     }
                 }
                 k += 1
@@ -349,19 +312,8 @@ struct SubtitleSyncEngine: Sendable {
             }
             if isStrongMatch, let bestDelta {
                 matchedCount += 1
-                consecutiveMatches += 1
-                if consecutiveMatches > maxConsecutiveMatches {
-                    maxConsecutiveMatches = consecutiveMatches
-                }
                 inlierDeltas.append(bestDelta)
-            } else {
-                consecutiveMatches = 0
             }
-        }
-
-        // Coherence bonus when >= 3 consecutive spoken lines align in cadence
-        if maxConsecutiveMatches >= 3 {
-            totalScore += Double(min(maxConsecutiveMatches, 20)) * 0.20
         }
 
         return OverlapEvaluation(

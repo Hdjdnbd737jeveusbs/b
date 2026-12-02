@@ -150,7 +150,7 @@ struct HomeView: View {
                 fallbackBackdropURL: homeFallbackBackdropURL
             )
 
-            if viewModel.isLoading && viewModel.trendingMovies.isEmpty && viewModel.trendingSeries.isEmpty {
+            if viewModel.isLoading && !viewModel.hasAnyHomeContent {
                 ProgressView()
                     .scaleEffect(1.5)
                     .tint(.white)
@@ -272,9 +272,13 @@ struct HomeView: View {
                             ForEach(Array(visibleLayoutRows.enumerated()), id: \.element.id) { rowIndex, row in
                                 Group {
                                     if row.id == HomeCatalogRowConfig.tvShowsID {
-                                        tvShowsShelf(title: row.effectiveTitle)
+                                        if !viewModel.trendingSeries.isEmpty {
+                                            tvShowsShelf(title: row.effectiveTitle)
+                                        }
                                     } else if row.id == HomeCatalogRowConfig.moviesID {
-                                        moviesShelf(title: row.effectiveTitle)
+                                        if !viewModel.trendingMovies.isEmpty {
+                                            moviesShelf(title: row.effectiveTitle)
+                                        }
                                     } else if let catalog = catalogsByConfigID[row.id] {
                                         AddonCatalogShelfView(
                                             catalog: catalog,
@@ -291,19 +295,6 @@ struct HomeView: View {
                                         customMovieBackdrops: customMovieBackdrops,
                                         customSeriesBackdrops: customSeriesBackdrops
                                     )
-                                }
-                            }
-
-                            // Apple TV+ Networks & Studios Horizontal Shelf
-                            MediaRowView(title: "Networks & Studios") {
-                                let providers = StudioNetworkProvider.featured
-                                let firstId = providers.first?.id
-                                ForEach(providers) { provider in
-                                    StudioNetworkCard(
-                                        provider: provider,
-                                        isFirstInRow: provider.id == firstId
-                                    )
-                                    .equatable()
                                 }
                             }
 
@@ -326,9 +317,36 @@ struct HomeView: View {
                 }
             }
         }
+        .onAppear {
+            if let settings = settingsList.first,
+               !settings.showHomeTVShowsRow || !settings.showHomeMoviesRow || !settings.homeRowOrder.isEmpty {
+                layoutStore.applyPreferences(
+                    showTVShows: settings.showHomeTVShowsRow,
+                    showMovies: settings.showHomeMoviesRow,
+                    orderedIds: settings.homeRowOrder,
+                    loadedCatalogs: viewModel.addonCatalogs
+                )
+            }
+            viewModel.pruneHiddenBuiltInRows(
+                showTVShows: layoutStore.showTVShowsRow,
+                showMovies: layoutStore.showMoviesRow
+            )
+        }
         .task {
             await viewModel.loadAll(context: modelContext)
             _ = layoutStore.sync(with: viewModel.addonCatalogs)
+        }
+        .onChange(of: layoutStore.revision) { _, _ in
+            viewModel.pruneHiddenBuiltInRows(
+                showTVShows: layoutStore.showTVShowsRow,
+                showMovies: layoutStore.showMoviesRow
+            )
+            if (layoutStore.showTVShowsRow && viewModel.trendingSeries.isEmpty)
+                || (layoutStore.showMoviesRow && viewModel.trendingMovies.isEmpty) {
+                Task {
+                    await viewModel.loadAll(context: modelContext, force: false)
+                }
+            }
         }
         .onChange(of: AIOStreamsService.shared.addonsRevision) { _, _ in
             Task {

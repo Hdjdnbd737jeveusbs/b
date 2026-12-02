@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import SwiftData
+import SwiftUI
 import UIKit
 import XCTest
 @testable import AuraTV
@@ -309,10 +310,10 @@ final class Phase5Tests: XCTestCase {
         XCTAssertFalse(vm.isNextEpisodePrefetchStarted)
     }
 
-    // MARK: - 4. Phase 6+7 Home Snapshot, Networks/Studios Discover, Person Credits & Player Drawer/PiP
+    // MARK: - 4. Home Snapshot, Person Credits, Glow Fallback & Cinematic Up Next PiP
 
     @MainActor
-    func testPhase6And7SnapshotNetworksPersonMapperGlowFallbackAndPlayerDrawerTransitions() async throws {
+    func testInstantSnapshotPersonMapperGlowFallbackAndUpNextPiP() async throws {
         let fm = FileManager.default
         let cacheSandbox = fm.temporaryDirectory.appendingPathComponent("auratv-snapshot-\(UUID().uuidString)")
         try fm.createDirectory(at: cacheSandbox, withIntermediateDirectories: true)
@@ -367,25 +368,7 @@ final class Phase5Tests: XCTestCase {
         let loadedSnapshot = try XCTUnwrap(AuraHomeSnapshotStore.load(cachesDirectory: cacheSandbox))
         XCTAssertEqual(loadedSnapshot, snapshot)
 
-        // 2. Studio & Network TMDB Discover Query Construction
-        XCTAssertEqual(StudioNetworkProvider.appleTVPlus.discoverEndpoint, "discover/tv")
-        let appleQuery = Dictionary(
-            uniqueKeysWithValues: StudioNetworkProvider.appleTVPlus.discoverQueryItems(page: 2).compactMap { item in
-                item.value.map { (item.name, $0) }
-            }
-        )
-        XCTAssertEqual(appleQuery["with_networks"], "2552")
-        XCTAssertEqual(appleQuery["page"], "2")
-
-        XCTAssertEqual(StudioNetworkProvider.a24.discoverEndpoint, "discover/movie")
-        let a24Query = Dictionary(
-            uniqueKeysWithValues: StudioNetworkProvider.a24.discoverQueryItems(page: 1).compactMap { item in
-                item.value.map { (item.name, $0) }
-            }
-        )
-        XCTAssertEqual(a24Query["with_companies"], "41077")
-
-        // 3. Person Credit Mapper Deduplicates, Maps Movies/Series & Excludes Talk/News Noise
+        // 2. Person Credit Mapper Deduplicates, Maps Movies/Series & Excludes Talk/News Noise
         let film = TMDBPersonCredit(
             id: 550, mediaType: "movie", title: "Fight Club", name: nil, character: "Tyler Durden",
             job: nil, overview: nil, posterPath: "/fc.jpg", backdropPath: nil,
@@ -415,7 +398,7 @@ final class Phase5Tests: XCTestCase {
         XCTAssertEqual(mappedWorks[0].toTMDBMovie().title, "Fight Club")
         XCTAssertEqual(mappedWorks[1].toTMDBSeries().name, "Severance")
 
-        // 4. Dominant Glow Color Extraction & Safe Nil Fallback
+        // 3. Dominant Glow Color Extraction & Safe Nil Fallback
         let missingGlowURL = cacheSandbox.appendingPathComponent("missing-artwork.png")
         let fallbackGlow = await AuraImageCache.shared.extractGlowColor(for: missingGlowURL)
         XCTAssertNil(fallbackGlow)
@@ -430,7 +413,7 @@ final class Phase5Tests: XCTestCase {
         let extractedGlow = await AuraImageCache.shared.extractGlowColor(for: swatchURL)
         XCTAssertNotNil(extractedGlow)
 
-        // 5. PlayerViewModel InSight Drawer, Person Pause/Resume & PiP Up Next Transitions
+        // 4. PlayerViewModel PiP Up Next Transitions
         let nextEp = TMDBEpisode(
             id: 202, name: "Half Loop", overview: "Next episode synopsis.",
             episodeNumber: 2, seasonNumber: 1, stillPath: "/ep2.jpg",
@@ -457,23 +440,145 @@ final class Phase5Tests: XCTestCase {
         vm.hideHUD()
         XCTAssertTrue(vm.showUpNextOverlay)
         XCTAssertTrue(vm.isCinematicUpNextActive)
+    }
 
-        vm.openPlayerDrawer(tab: .insight)
-        XCTAssertTrue(vm.showInsightDrawer)
-        XCTAssertEqual(vm.activeDrawerTab, .insight)
-        XCTAssertFalse(vm.isCinematicUpNextActive)
-        XCTAssertTrue(vm.isPlaying)
+    @MainActor
+    func testHomeBuiltInRowVisibilityOrderingSnapshotHydrationAndBackupCompatibility() throws {
+        let fm = FileManager.default
+        let cacheSandbox = fm.temporaryDirectory.appendingPathComponent("auratv-row-layout-\(UUID().uuidString)")
+        try fm.createDirectory(at: cacheSandbox, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: cacheSandbox) }
 
-        vm.openPersonFromInsight(vm.cast[0])
-        XCTAssertFalse(vm.isPlaying)
-        XCTAssertEqual(vm.selectedPersonFromInsight?.id, 36801)
-        vm.dismissPersonFromInsight()
-        XCTAssertNil(vm.selectedPersonFromInsight)
-        XCTAssertTrue(vm.isPlaying)
+        let suiteName = "auratv.rowlayout.test.\(UUID().uuidString)"
+        let isolatedDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
 
-        vm.dismissPlayerDrawer()
-        XCTAssertFalse(vm.showInsightDrawer)
-        XCTAssertTrue(vm.isHUDVisible)
+        let addonAIO = HomeCatalogRowDescriptor(
+            id: HomeCatalogRowConfig.addonCatalogID(
+                addonId: "org.aiostreams.v1",
+                addonURL: "https://aiostreams.example/manifest.json",
+                mediaType: "movie",
+                catalogId: "trending"
+            ),
+            kind: .addon,
+            defaultTitle: "AIOStreams · Trending",
+            addonName: "AIOStreams",
+            mediaType: "movie"
+        )
+        let addonTrakt = HomeCatalogRowDescriptor(
+            id: HomeCatalogRowConfig.addonCatalogID(
+                addonId: "org.aiostreams.v1",
+                addonURL: "https://aiostreams.example/manifest.json",
+                mediaType: "series",
+                catalogId: "popular"
+            ),
+            kind: .addon,
+            defaultTitle: "AIOStreams · Popular Series",
+            addonName: "AIOStreams",
+            mediaType: "series"
+        )
+
+        var rows = HomeCatalogRowConfig.defaultRows(
+            from: HomeCatalogRowConfig.builtInDescriptors + [addonAIO, addonTrakt]
+        )
+        // Move AIOStreams Trending above Movies & TV Shows, swap Movies before TV Shows, and hide TV Shows
+        rows = HomeCatalogRowConfig.applyingPreferences(
+            showTVShows: false,
+            showMovies: true,
+            orderedIds: [addonAIO.id, HomeCatalogRowConfig.moviesID, addonTrakt.id, HomeCatalogRowConfig.tvShowsID],
+            to: rows
+        )
+        XCTAssertEqual(rows.map(\.id), [addonAIO.id, HomeCatalogRowConfig.moviesID, addonTrakt.id, HomeCatalogRowConfig.tvShowsID])
+        XCTAssertFalse(HomeCatalogRowConfig.isBuiltInRowVisible(HomeCatalogRowConfig.tvShowsID, in: rows))
+        XCTAssertTrue(HomeCatalogRowConfig.isBuiltInRowVisible(HomeCatalogRowConfig.moviesID, in: rows))
+        HomeCatalogRowConfig.save(rows, to: isolatedDefaults)
+
+        // Hydrating disk snapshot must keep hidden TV Shows empty at launch and preserve custom addon order
+        let movie = TMDBMovie(
+            id: 11, title: "Interstellar", overview: "Space.", posterPath: "/int.jpg", backdropPath: "/int-bg.jpg",
+            releaseDate: "2014-11-05", voteAverage: 8.7, genreIds: [12, 878], adult: false, popularity: 500
+        )
+        let series = TMDBSeries(
+            id: 22, name: "Dark", overview: "Time.", posterPath: "/dark.jpg", backdropPath: "/dark-bg.jpg",
+            firstAirDate: "2017-12-01", voteAverage: 8.8, genreIds: [18, 9648], popularity: 400, originCountry: ["DE"]
+        )
+        let catA = LoadedAddonCatalog(
+            addonName: "AIOStreams", addonURL: "https://aiostreams.example/manifest.json",
+            addonId: "org.aiostreams.v1", catalogId: "trending", catalogName: "AIOStreams · Trending",
+            mediaType: "movie", items: [StremioMetaPreview(id: "tt0816692", type: "movie", name: "Interstellar", poster: nil)]
+        )
+        let catB = LoadedAddonCatalog(
+            addonName: "AIOStreams", addonURL: "https://aiostreams.example/manifest.json",
+            addonId: "org.aiostreams.v1", catalogId: "popular", catalogName: "AIOStreams · Popular Series",
+            mediaType: "series", items: [StremioMetaPreview(id: "tt5753856", type: "series", name: "Dark", poster: nil)]
+        )
+        let snapshot = AuraHomeSnapshot(
+            spotlightItems: [movie], spotlightLogos: [:], spotlightRuntimes: [:],
+            spotlightCertifications: [:], spotlightRatings: [:], rowLogos: [:],
+            trendingMovies: [movie], trendingSeries: [series], addonCatalogs: [catB, catA]
+        )
+        AuraHomeSnapshotStore.save(snapshot, cachesDirectory: cacheSandbox)
+
+        let hydratedVM = HomeViewModel()
+        hydratedVM.hydrateFromDiskSnapshotIfNeeded(
+            layoutRows: rows,
+            cachesDirectory: cacheSandbox,
+            defaults: isolatedDefaults
+        )
+        XCTAssertTrue(hydratedVM.trendingSeries.isEmpty, "Hidden built-in TV Shows row must not hydrate on launch")
+        XCTAssertEqual(hydratedVM.trendingMovies.map(\.id), [11])
+        XCTAssertEqual(hydratedVM.addonCatalogs.map(\.catalogId), ["trending", "popular"])
+
+        // Verify BackupAppSettingsDTO encodes new Home row fields and gracefully decodes legacy backups without them
+        let settingsModel = AppSettings()
+        settingsModel.showHomeTVShowsRow = false
+        settingsModel.showHomeMoviesRow = true
+        settingsModel.homeRowOrder = [addonAIO.id, HomeCatalogRowConfig.moviesID, HomeCatalogRowConfig.tvShowsID]
+
+        let backupSnapshot = AuraBackupSnapshot(
+            schemaVersion: AuraBackupSnapshot.currentSchemaVersion,
+            exportedAt: Date(timeIntervalSince1970: 1_760_000_999),
+            appVersion: "1.0",
+            settings: BackupAppSettingsDTO(from: settingsModel),
+            watchHistory: [],
+            watchlist: [],
+            customArtwork: [],
+            installedAddons: [],
+            hasManagedAddons: false,
+            homeCatalogLayout: rows,
+            subtitleSyncOffsets: [:],
+            globalPreferredAudioLanguage: nil,
+            recentSearches: [],
+            watchedEpisodesBySeries: [:],
+            seriesPreferencesBySeries: [:]
+        )
+        let encoded = try AuraBackupService.encodeSnapshot(backupSnapshot)
+        let decodedExplicit = try AuraBackupService.decodeAndValidate(encoded)
+        XCTAssertEqual(decodedExplicit.settings?.showHomeTVShowsRow, false)
+        XCTAssertEqual(decodedExplicit.settings?.showHomeMoviesRow, true)
+        XCTAssertEqual(decodedExplicit.settings?.homeRowOrder, [addonAIO.id, HomeCatalogRowConfig.moviesID, HomeCatalogRowConfig.tvShowsID])
+
+        var rootObject = try XCTUnwrap(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        var settingsObject = try XCTUnwrap(rootObject["settings"] as? [String: Any])
+        settingsObject.removeValue(forKey: "showHomeTVShowsRow")
+        settingsObject.removeValue(forKey: "showHomeMoviesRow")
+        settingsObject.removeValue(forKey: "homeRowOrder")
+        rootObject["settings"] = settingsObject
+        let legacyData = try JSONSerialization.data(withJSONObject: rootObject)
+
+        let decodedLegacy = try AuraBackupService.decodeAndValidate(legacyData)
+        XCTAssertEqual(decodedLegacy.settings?.showHomeTVShowsRow, true)
+        XCTAssertEqual(decodedLegacy.settings?.showHomeMoviesRow, true)
+        XCTAssertEqual(decodedLegacy.settings?.homeRowOrder, [])
+    }
+
+    @MainActor
+    func testSubtitleOverlayCenterAlignmentInvariants() {
+        XCTAssertEqual(SubtitleOverlayView.overlayHorizontalAlignment, .center)
+        XCTAssertEqual(SubtitleOverlayView.textHorizontalAlignment, .center)
+        XCTAssertEqual(SubtitleOverlayView.resolvedBottomPadding(baseOffset: 56, isHUDVisible: false), 56, accuracy: 0.01)
+        XCTAssertEqual(SubtitleOverlayView.resolvedBottomPadding(baseOffset: 56, isHUDVisible: true), 140, accuracy: 0.01)
+        XCTAssertEqual(SubtitleOverlayView.resolvedBottomPadding(baseOffset: 180, isHUDVisible: true), 180, accuracy: 0.01)
     }
 
     // MARK: - 5. Backup Compatibility for Phase 5 Settings

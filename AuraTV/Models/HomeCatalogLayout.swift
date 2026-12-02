@@ -198,6 +198,68 @@ struct HomeCatalogRowConfig: Codable, Identifiable, Hashable, Sendable {
         return copy
     }
 
+    static func isBuiltInRowVisible(_ id: String, in rows: [HomeCatalogRowConfig]) -> Bool {
+        rows.first(where: { $0.id == id })?.isVisible ?? true
+    }
+
+    /// Applies explicit built-in visibility flags and row ID order while preserving relative order
+    /// of any rows not yet listed in `orderedIds`.
+    static func applyingPreferences(
+        showTVShows: Bool,
+        showMovies: Bool,
+        orderedIds: [String],
+        to rows: [HomeCatalogRowConfig]
+    ) -> [HomeCatalogRowConfig] {
+        var reordered: [HomeCatalogRowConfig]
+        if orderedIds.isEmpty {
+            reordered = rows
+        } else {
+            var byId = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            reordered = []
+            reordered.reserveCapacity(rows.count)
+            for id in orderedIds {
+                if let match = byId.removeValue(forKey: id) {
+                    reordered.append(match)
+                }
+            }
+            for row in rows where byId[row.id] != nil {
+                reordered.append(row)
+            }
+        }
+        reordered = setVisible(id: tvShowsID, isVisible: showTVShows, in: reordered)
+        reordered = setVisible(id: moviesID, isVisible: showMovies, in: reordered)
+        return reordered
+    }
+
+    /// Orders and optionally filters loaded addon catalogs using the resolved Home layout rows.
+    static func orderedAddonCatalogs(
+        _ catalogs: [LoadedAddonCatalog],
+        using rows: [HomeCatalogRowConfig],
+        includeHidden: Bool = false
+    ) -> [LoadedAddonCatalog] {
+        guard !catalogs.isEmpty else { return [] }
+        let rowIndexByID = Dictionary(
+            rows.enumerated().map { ($0.element.id, $0.offset) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let visibilityByID = Dictionary(
+            rows.map { ($0.id, $0.isVisible) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let filtered = includeHidden
+            ? catalogs
+            : catalogs.filter { visibilityByID[$0.homeConfigID] ?? true }
+
+        return filtered.enumerated().sorted { lhs, rhs in
+            let leftRank = rowIndexByID[lhs.element.homeConfigID] ?? (rows.count + lhs.offset)
+            let rightRank = rowIndexByID[rhs.element.homeConfigID] ?? (rows.count + rhs.offset)
+            if leftRank != rightRank {
+                return leftRank < rightRank
+            }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
     static func defaultRows(from available: [HomeCatalogRowDescriptor]) -> [HomeCatalogRowConfig] {
         reconcile(saved: [], available: available)
     }
@@ -255,6 +317,30 @@ final class HomeCatalogLayoutStore {
             descriptors.append(desc)
         }
 
+        if loadedCatalogs.isEmpty,
+           let cachedCatalogs = AuraHomeSnapshotStore.load()?.addonCatalogs,
+           !cachedCatalogs.isEmpty {
+            let enabledURLs = Set(
+                AIOStreamsService.shared.enabledCatalogAddons.map {
+                    $0.url.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                }
+            )
+            for catalog in cachedCatalogs {
+                let normURL = catalog.addonURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard enabledURLs.contains(normURL) else { continue }
+                let desc = HomeCatalogRowDescriptor(
+                    id: catalog.homeConfigID,
+                    kind: .addon,
+                    defaultTitle: catalog.catalogName,
+                    addonName: catalog.addonName,
+                    mediaType: catalog.mediaType
+                )
+                if seenIds.insert(desc.id).inserted {
+                    descriptors.append(desc)
+                }
+            }
+        }
+
         for catalog in loadedCatalogs {
             let desc = HomeCatalogRowDescriptor(
                 id: catalog.homeConfigID,
@@ -305,6 +391,46 @@ final class HomeCatalogLayoutStore {
 
     func resetName(id: String) {
         rename(id: id, to: nil)
+    }
+
+    var showTVShowsRow: Bool {
+        HomeCatalogRowConfig.isBuiltInRowVisible(HomeCatalogRowConfig.tvShowsID, in: rows)
+    }
+
+    var showMoviesRow: Bool {
+        HomeCatalogRowConfig.isBuiltInRowVisible(HomeCatalogRowConfig.moviesID, in: rows)
+    }
+
+    var orderedRowIDs: [String] {
+        rows.map(\.id)
+    }
+
+    func setVisible(id: String, isVisible: Bool) {
+        let current = resolvedRows(loadedCatalogs: [])
+        guard let existing = current.first(where: { $0.id == id }), existing.isVisible != isVisible else {
+            return
+        }
+        let updated = HomeCatalogRowConfig.setVisible(id: id, isVisible: isVisible, in: current)
+        commitActiveRows(updated)
+    }
+
+    func applyPreferences(showTVShows: Bool, showMovies: Bool, orderedIds: [String], loadedCatalogs: [LoadedAddonCatalog] = []) {
+        let available = Self.currentAvailableDescriptors(loadedCatalogs: loadedCatalogs)
+        let saved = HomeCatalogRowConfig.load(from: .standard)
+        let merged = mergeKeepingDormantCustomizations(saved: saved, available: available)
+        let allCurrent = merged.isEmpty ? HomeCatalogRowConfig.defaultRows(from: available) : merged
+        let updatedAll = HomeCatalogRowConfig.applyingPreferences(
+            showTVShows: showTVShows,
+            showMovies: showMovies,
+            orderedIds: orderedIds,
+            to: allCurrent
+        )
+        let availableIds = Set(available.map(\.id))
+        let updatedActive = updatedAll.filter { availableIds.contains($0.id) }
+        guard updatedAll != saved || updatedActive != rows else { return }
+        HomeCatalogRowConfig.save(updatedAll, to: .standard)
+        rows = updatedActive
+        revision &+= 1
     }
 
     func toggleVisibility(id: String) {

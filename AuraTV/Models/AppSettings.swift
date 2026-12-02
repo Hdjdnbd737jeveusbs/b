@@ -75,6 +75,32 @@ class AppSettings {
     var autoPlayMutedTrailers: Bool = true
     var includeLogosInHome: Bool = true
     var preferredArtworkLanguage: String = "English"
+    var showHomeTVShowsRow: Bool = true
+    var showHomeMoviesRow: Bool = true
+    var homeRowOrderSerialized: String = ""
+
+    var homeRowOrder: [String] {
+        get { Self.decodeHomeRowOrder(homeRowOrderSerialized) }
+        set { homeRowOrderSerialized = Self.encodeHomeRowOrder(newValue) }
+    }
+
+    static func decodeHomeRowOrder(_ raw: String) -> [String] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
+    static func encodeHomeRowOrder(_ order: [String]) -> String {
+        guard !order.isEmpty,
+              let data = try? JSONEncoder().encode(order),
+              let json = String(data: data, encoding: .utf8) else {
+            return ""
+        }
+        return json
+    }
 
     // MARK: - Trakt
     var traktUsername: String = ""
@@ -145,6 +171,9 @@ class AppSettings {
         autoPlayMutedTrailers: Bool = true,
         includeLogosInHome: Bool = true,
         preferredArtworkLanguage: String = "English",
+        showHomeTVShowsRow: Bool = true,
+        showHomeMoviesRow: Bool = true,
+        homeRowOrder: [String] = [],
         traktUsername: String = "",
         traktScrobbleEnabled: Bool = true
     ) {
@@ -210,6 +239,9 @@ class AppSettings {
         self.autoPlayMutedTrailers = autoPlayMutedTrailers
         self.includeLogosInHome = includeLogosInHome
         self.preferredArtworkLanguage = preferredArtworkLanguage
+        self.showHomeTVShowsRow = showHomeTVShowsRow
+        self.showHomeMoviesRow = showHomeMoviesRow
+        self.homeRowOrderSerialized = Self.encodeHomeRowOrder(homeRowOrder)
         self.traktUsername = traktUsername
         self.traktScrobbleEnabled = traktScrobbleEnabled
     }

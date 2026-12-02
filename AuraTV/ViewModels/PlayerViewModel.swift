@@ -226,17 +226,10 @@ final class PlaybackTelemetryState {
     }
 }
 
-// MARK: - HUD Focus Identifiers & Drawer Tabs (Shared Between PlayerView & PlayerHUDView)
-
-enum PlayerDrawerTab: String, CaseIterable, Sendable {
-    case info = "Info"
-    case insight = "InSight"
-}
+// MARK: - HUD Focus Identifiers (Shared Between PlayerView & PlayerHUDView)
 
 enum HUDFocusTarget: Hashable {
     case timeline
-    case drawerInfo
-    case drawerInsight
     case subtitles
     case subtitleStyle
     case audio
@@ -444,17 +437,12 @@ final class PlayerViewModel {
     var showSubtitlePicker: Bool = false
     var showOptionsMenu: Bool = false
     var showInfoPanel: Bool = false
-    var showInsightDrawer: Bool = false
-    var activeDrawerTab: PlayerDrawerTab = .info
-    var selectedPersonFromInsight: TMDBCastMember? = nil
     var requestedHUDFocusControl: HUDFocusTarget?
     var focusRestoreNonce: UInt = 0
     @ObservationIgnored var lastOpenedModalControl: HUDFocusTarget?
-    @ObservationIgnored private var wasPlayingBeforePersonOverlay: Bool = false
-    @ObservationIgnored private var castLoadTask: Task<Void, Never>?
 
     var hasActiveModalOverlay: Bool {
-        showAudioPicker || showSubtitlePicker || showOptionsMenu || showInfoPanel || showInsightDrawer || selectedPersonFromInsight != nil || showSubtitleSyncSheet || showSubtitleStyleSheet || showSyncToLineSheet || showStreamPicker || showPostMovieOverlay
+        showAudioPicker || showSubtitlePicker || showOptionsMenu || showInfoPanel || showSubtitleSyncSheet || showSubtitleStyleSheet || showSyncToLineSheet || showStreamPicker || showPostMovieOverlay
     }
 
     @MainActor
@@ -525,7 +513,6 @@ final class PlayerViewModel {
             && nextEpisode != nil
             && !isHUDVisible
             && !hasActiveModalOverlay
-            && !showInsightDrawer
             && !isPreviewMode
             && playbackError == nil
             && hasStartedPlayback
@@ -614,7 +601,6 @@ final class PlayerViewModel {
     var releaseYear: String?
     var runtimeMinutes: Int?
     var genresSummary: String?
-    var isLoadingCastCredits: Bool = false
 
     // MARK: - Resume
 
@@ -716,12 +702,6 @@ final class PlayerViewModel {
         self.releaseYear = releaseYear
         self.runtimeMinutes = runtimeMinutes
         self.genresSummary = genresSummary
-        self.isLoadingCastCredits = false
-        self.castLoadTask?.cancel()
-        self.castLoadTask = nil
-        self.showInsightDrawer = false
-        self.selectedPersonFromInsight = nil
-        self.wasPlayingBeforePersonOverlay = false
         self.resumeFromTime = resumeFrom
         self.startupGate.reset(resumeFromTime: resumeFrom)
         self.didReportFirstFrameFromEngine = false
@@ -1998,118 +1978,7 @@ final class PlayerViewModel {
         if showSubtitlePicker { showSubtitlePicker = false }
         if showOptionsMenu { showOptionsMenu = false }
         if showInfoPanel { showInfoPanel = false }
-        if showInsightDrawer { showInsightDrawer = false }
         refreshSubtitleHUDShift()
-    }
-
-    // MARK: - Apple TV+ Info & InSight Drawer Actions
-
-    @MainActor
-    func openPlayerDrawer(tab: PlayerDrawerTab) {
-        pauseHUDTimer()
-        showAudioPicker = false
-        showSubtitlePicker = false
-        showOptionsMenu = false
-        showInfoPanel = false
-        activeDrawerTab = tab
-        showInsightDrawer = true
-        ensureCastAndMetadataLoaded()
-        refreshSubtitleHUDShift()
-    }
-
-    @MainActor
-    func dismissPlayerDrawer() {
-        showInsightDrawer = false
-        isHUDVisible = true
-        requestedHUDFocusControl = .timeline
-        focusRestoreNonce &+= 1
-        resetHUDTimer()
-        syncClockSnapshot(force: true)
-        refreshSubtitleHUDShift()
-    }
-
-    @MainActor
-    func ensureCastAndMetadataLoaded() {
-        guard tmdbId > 0, !isLoadingCastCredits else { return }
-        guard cast.isEmpty || releaseYear == nil || runtimeMinutes == nil || genresSummary == nil else {
-            return
-        }
-        let targetId = tmdbId
-        let type = mediaType
-        isLoadingCastCredits = true
-        castLoadTask?.cancel()
-        castLoadTask = Task { @MainActor [weak self] in
-            do {
-                if type == "series" {
-                    let detail = try await Task.detached(priority: .userInitiated) {
-                        try await TMDBService.shared.fetchSeriesDetails(id: targetId)
-                    }.value
-                    guard let self, !Task.isCancelled, self.tmdbId == targetId else { return }
-                    if self.cast.isEmpty {
-                        self.cast = Array((detail.credits?.cast ?? []).prefix(20))
-                    }
-                    if self.releaseYear == nil, let firstAir = detail.firstAirDate, firstAir.count >= 4 {
-                        self.releaseYear = String(firstAir.prefix(4))
-                    }
-                    if self.runtimeMinutes == nil {
-                        self.runtimeMinutes = detail.episodeRunTime?.first
-                    }
-                    if self.genresSummary == nil {
-                        let joined = (detail.genres ?? []).prefix(2).map(\.name).joined(separator: ", ")
-                        if !joined.isEmpty { self.genresSummary = joined }
-                    }
-                    if self.overview.isEmpty, let fetchedOverview = detail.overview, !fetchedOverview.isEmpty {
-                        self.overview = fetchedOverview
-                    }
-                } else {
-                    let detail = try await Task.detached(priority: .userInitiated) {
-                        try await TMDBService.shared.fetchMovieDetails(id: targetId)
-                    }.value
-                    guard let self, !Task.isCancelled, self.tmdbId == targetId else { return }
-                    if self.cast.isEmpty {
-                        self.cast = Array((detail.credits?.cast ?? []).prefix(20))
-                    }
-                    if self.releaseYear == nil, let date = detail.releaseDate, date.count >= 4 {
-                        self.releaseYear = String(date.prefix(4))
-                    }
-                    if self.runtimeMinutes == nil {
-                        self.runtimeMinutes = detail.runtime
-                    }
-                    if self.genresSummary == nil {
-                        let joined = (detail.genres ?? []).prefix(2).map(\.name).joined(separator: ", ")
-                        if !joined.isEmpty { self.genresSummary = joined }
-                    }
-                    if self.overview.isEmpty, let fetchedOverview = detail.overview, !fetchedOverview.isEmpty {
-                        self.overview = fetchedOverview
-                    }
-                }
-                self?.isLoadingCastCredits = false
-            } catch {
-                guard !Task.isCancelled else { return }
-                self?.isLoadingCastCredits = false
-            }
-        }
-    }
-
-    @MainActor
-    func openPersonFromInsight(_ member: TMDBCastMember) {
-        wasPlayingBeforePersonOverlay = isPlaying
-        if isPlaying {
-            isPlaying = false
-            saveProgress()
-        }
-        pauseHUDTimer()
-        selectedPersonFromInsight = member
-    }
-
-    @MainActor
-    func dismissPersonFromInsight() {
-        selectedPersonFromInsight = nil
-        if wasPlayingBeforePersonOverlay && !isPlaying {
-            isPlaying = true
-        }
-        wasPlayingBeforePersonOverlay = false
-        pauseHUDTimer()
     }
 
     @MainActor
@@ -3357,11 +3226,6 @@ final class PlayerViewModel {
         nextEpisodePrefetchTask?.cancel()
         nextEpisodePrefetchTask = nil
         prefetchedNextEpisode = nil
-        castLoadTask?.cancel()
-        castLoadTask = nil
-        showInsightDrawer = false
-        selectedPersonFromInsight = nil
-        wasPlayingBeforePersonOverlay = false
         postMoviePrefetchTask?.cancel()
         postMoviePrefetchTask = nil
         showPostMovieOverlay = false

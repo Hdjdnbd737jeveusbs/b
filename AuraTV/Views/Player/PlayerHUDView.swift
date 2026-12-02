@@ -290,90 +290,14 @@ private struct PlayerHUDBottomBar: View {
                         viewModel.applyScrubPan(deltaSeconds: deltaSeconds)
                     },
                     onCommitScrub: { viewModel.commitScrubSeek() },
-                    onCancelScrub: { viewModel.cancelScrubbing() },
-                    onMoveDown: {
-                        withAnimation(AuraFocusStyle.overlaySpring) {
-                            viewModel.openPlayerDrawer(tab: .insight)
-                        }
-                    }
+                    onCancelScrub: { viewModel.cancelScrubbing() }
                 )
-
-                // Apple TV+ Subtle Frosted Drawer Pill Tabs Directly Beneath Scrubber
-                HStack(spacing: 14) {
-                    HUDDrawerPillButton(
-                        title: "Info",
-                        icon: "info.circle",
-                        control: .drawerInfo,
-                        isFocused: focusedControl.wrappedValue == .drawerInfo,
-                        focusedControl: focusedControl
-                    ) {
-                        withAnimation(AuraFocusStyle.overlaySpring) {
-                            viewModel.openPlayerDrawer(tab: .info)
-                        }
-                    }
-
-                    HUDDrawerPillButton(
-                        title: "InSight",
-                        icon: "person.2.fill",
-                        control: .drawerInsight,
-                        isFocused: focusedControl.wrappedValue == .drawerInsight,
-                        focusedControl: focusedControl
-                    ) {
-                        withAnimation(AuraFocusStyle.overlaySpring) {
-                            viewModel.openPlayerDrawer(tab: .insight)
-                        }
-                    }
-
-                    Spacer()
-                }
-                .focusSection()
             }
             .padding(.horizontal, 80)
-            .padding(.bottom, 38)
+            .padding(.bottom, 64)
         }
         .disabled(isDisabled)
         .allowsHitTesting(!isDisabled)
-    }
-}
-
-private struct HUDDrawerPillButton: View {
-    let title: String
-    let icon: String
-    let control: HUDFocusTarget
-    let isFocused: Bool
-    var focusedControl: FocusState<HUDFocusTarget?>.Binding
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 19, weight: .semibold))
-            }
-            .foregroundStyle(isFocused ? Color.black : Color.white.opacity(0.90))
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
-            .background {
-                if isFocused {
-                    Capsule().fill(Color.white)
-                } else {
-                    Capsule()
-                        .fill(Color.black.opacity(0.28))
-                        .background(.ultraThinMaterial, in: Capsule())
-                }
-            }
-            .overlay(
-                Capsule()
-                    .stroke(Color.white.opacity(isFocused ? 0.95 : 0.16), lineWidth: 1)
-            )
-            .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
-        }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
-        .focused(focusedControl, equals: control)
     }
 }
 
@@ -1191,7 +1115,6 @@ private struct PlayerTimelineScrubberBar: View {
     let onApplyPanScrub: (_ deltaSeconds: Double) -> Void
     let onCommitScrub: () -> Void
     let onCancelScrub: () -> Void
-    var onMoveDown: (() -> Void)? = nil
 
     @State private var lastMoveDirection: Int = 0
     @State private var lastMoveTimestamp: CFAbsoluteTime = 0
@@ -1280,10 +1203,6 @@ private struct PlayerTimelineScrubberBar: View {
                             handleDirectionalScrubMove(direction: -1)
                         case .right:
                             handleDirectionalScrubMove(direction: 1)
-                        case .down:
-                            if !timeline.isScrubbing {
-                                onMoveDown?()
-                            }
                         default:
                             break
                         }

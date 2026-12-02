@@ -96,6 +96,9 @@ final class SettingsViewModel {
     var autoPlayMutedTrailers: Bool = true
     var includeLogosInHome: Bool = true
     var preferredArtworkLanguage: String = "English"
+    var showHomeTVShowsRow: Bool = true
+    var showHomeMoviesRow: Bool = true
+    var homeRowOrder: [String] = []
 
     // Trakt
     var traktUsername: String = ""
@@ -283,6 +286,23 @@ final class SettingsViewModel {
                 includeLogosInHome = settings.includeLogosInHome
                 preferredArtworkLanguage = settings.preferredArtworkLanguage
 
+                let savedLayout = HomeCatalogRowConfig.load(from: .standard)
+                let settingsAtDefault = settings.showHomeTVShowsRow && settings.showHomeMoviesRow && settings.homeRowOrder.isEmpty
+                if settingsAtDefault && !savedLayout.isEmpty {
+                    showHomeTVShowsRow = HomeCatalogRowConfig.isBuiltInRowVisible(HomeCatalogRowConfig.tvShowsID, in: savedLayout)
+                    showHomeMoviesRow = HomeCatalogRowConfig.isBuiltInRowVisible(HomeCatalogRowConfig.moviesID, in: savedLayout)
+                    homeRowOrder = savedLayout.map(\.id)
+                } else {
+                    showHomeTVShowsRow = settings.showHomeTVShowsRow
+                    showHomeMoviesRow = settings.showHomeMoviesRow
+                    homeRowOrder = settings.homeRowOrder
+                    HomeCatalogLayoutStore.shared.applyPreferences(
+                        showTVShows: showHomeTVShowsRow,
+                        showMovies: showHomeMoviesRow,
+                        orderedIds: homeRowOrder
+                    )
+                }
+
                 traktUsername = settings.traktUsername
                 traktScrobbleEnabled = settings.traktScrobbleEnabled
             }
@@ -393,6 +413,19 @@ final class SettingsViewModel {
             settings.includeLogosInHome = includeLogosInHome
             settings.preferredArtworkLanguage = preferredArtworkLanguage
 
+            HomeCatalogLayoutStore.shared.applyPreferences(
+                showTVShows: showHomeTVShowsRow,
+                showMovies: showHomeMoviesRow,
+                orderedIds: homeRowOrder
+            )
+            let resolvedOrder = HomeCatalogLayoutStore.shared.orderedRowIDs
+            if !resolvedOrder.isEmpty {
+                homeRowOrder = resolvedOrder
+            }
+            settings.showHomeTVShowsRow = showHomeTVShowsRow
+            settings.showHomeMoviesRow = showHomeMoviesRow
+            settings.homeRowOrder = homeRowOrder
+
             settings.traktUsername = traktUsername
             settings.traktScrobbleEnabled = traktScrobbleEnabled
 
@@ -409,6 +442,14 @@ final class SettingsViewModel {
         }
 
         isSaving = false
+    }
+
+    @MainActor
+    func syncHomeLayoutFromStore(_ store: HomeCatalogLayoutStore = .shared, context: ModelContext) {
+        showHomeTVShowsRow = store.showTVShowsRow
+        showHomeMoviesRow = store.showMoviesRow
+        homeRowOrder = store.orderedRowIDs
+        saveSettings(context: context)
     }
 
     // MARK: - Option Cycling Helper

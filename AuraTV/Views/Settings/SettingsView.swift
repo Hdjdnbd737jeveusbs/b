@@ -1009,6 +1009,7 @@ struct SettingsView: View {
                     ) {
                         editingLayoutRowId = nil
                         layoutStore.resetToDefault()
+                        viewModel.syncHomeLayoutFromStore(layoutStore, context: modelContext)
                     }
                     .focused($focusedRightTarget, equals: .detailFirstControl)
 
@@ -1019,8 +1020,14 @@ struct SettingsView: View {
                             row: row,
                             isEditingName: editingLayoutRowId == row.id,
                             draftTitle: editingLayoutRowId == row.id ? $editingLayoutRowDraft : .constant(row.effectiveTitle),
-                            onMoveUp: { layoutStore.moveUp(id: row.id) },
-                            onMoveDown: { layoutStore.moveDown(id: row.id) },
+                            onMoveUp: {
+                                layoutStore.moveUp(id: row.id)
+                                viewModel.syncHomeLayoutFromStore(layoutStore, context: modelContext)
+                            },
+                            onMoveDown: {
+                                layoutStore.moveDown(id: row.id)
+                                viewModel.syncHomeLayoutFromStore(layoutStore, context: modelContext)
+                            },
                             onStartRename: {
                                 editingLayoutRowId = row.id
                                 editingLayoutRowDraft = row.effectiveTitle
@@ -1038,6 +1045,7 @@ struct SettingsView: View {
                             },
                             onToggleVisibility: {
                                 layoutStore.toggleVisibility(id: row.id)
+                                viewModel.syncHomeLayoutFromStore(layoutStore, context: modelContext)
                             }
                         )
                     }
@@ -1381,7 +1389,7 @@ struct SettingsView: View {
 
         case .appearance:
             actionSettingRow(
-                title: "Home Layout",
+                title: "Home Layout & Row Order",
                 value: "\(layoutStore.rows.filter(\.isVisible).count) of \(layoutStore.rows.count) rows",
                 icon: "rectangle.grid.1x2"
             ) {
@@ -1391,6 +1399,16 @@ struct SettingsView: View {
                 DispatchQueue.main.async { focusedRightTarget = .detailFirstControl }
             }
             .focused($focusedRightTarget, equals: .detailFirstControl)
+            toggleSettingRow(
+                title: "Show TV Shows Row",
+                subtitle: "Displays the built-in TV Shows shelf on Home. Reorder rows in Home Layout & Row Order.",
+                isOn: $viewModel.showHomeTVShowsRow
+            )
+            toggleSettingRow(
+                title: "Show Movies Row",
+                subtitle: "Displays the built-in Movies shelf on Home. Reorder rows in Home Layout & Row Order.",
+                isOn: $viewModel.showHomeMoviesRow
+            )
             cycleSettingRow(title: "Background Style", value: viewModel.backgroundStyle) {
                 viewModel.backgroundStyle = viewModel.nextValue(after: viewModel.backgroundStyle, in: SettingsViewModel.backgroundStyleOptions)
                 viewModel.saveSettings(context: modelContext)

@@ -445,7 +445,7 @@ private struct SubtitleLayerHostView: View {
     }
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .center) {
             #if canImport(SwiftAssRenderer)
             if assCoordinator.isRenderingASS, let assRenderer = assCoordinator.renderer, viewModel.isASSTrackActive {
                 AssSubtitles(renderer: assRenderer)
@@ -464,6 +464,7 @@ private struct SubtitleLayerHostView: View {
                 suppressPlainText: isASSOverlayActive
             )
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
         .onChange(of: viewModel.subtitleSyncSettings) { oldSettings, newSettings in
             viewModel.saveSubtitlePreferences()
@@ -527,30 +528,12 @@ private struct PlayerChromeHostView: View {
             // Player HUD (only mounted while visible so hidden buttons never stay in focus tree)
             if viewModel.hasStartedPlayback
                 && viewModel.isHUDVisible
-                && !viewModel.showInsightDrawer
-                && viewModel.selectedPersonFromInsight == nil
                 && viewModel.playbackError == nil
                 && !viewModel.showSubtitleSyncSheet
                 && !viewModel.showSubtitleStyleSheet
                 && !viewModel.showSyncToLineSheet {
                 PlayerHUDView(viewModel: viewModel)
                     .transition(.opacity)
-            } else if viewModel.hasStartedPlayback
-                && viewModel.showInsightDrawer
-                && viewModel.selectedPersonFromInsight == nil
-                && viewModel.playbackError == nil {
-                PlayerInsightDrawerView(
-                    viewModel: viewModel,
-                    onSelectPerson: { member in
-                        viewModel.openPersonFromInsight(member)
-                    },
-                    onDismiss: {
-                        withAnimation(AuraFocusStyle.overlaySpring) {
-                            viewModel.dismissPlayerDrawer()
-                        }
-                    }
-                )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
             } else if !viewModel.hasActiveModalOverlay && viewModel.playbackError == nil {
                 PlayerRemoteCatcherView(
                     totalDuration: viewModel.totalDuration,
@@ -691,36 +674,6 @@ private struct PlayerChromeHostView: View {
 
             if let errorMessage = viewModel.playbackError, !viewModel.isPreviewMode {
                 playbackErrorOverlay(message: errorMessage)
-            }
-
-            if let selectedPerson = viewModel.selectedPersonFromInsight, !viewModel.isPreviewMode {
-                NavigationStack {
-                    PersonDetailView(
-                        personId: selectedPerson.id,
-                        initialName: selectedPerson.name,
-                        initialProfilePath: selectedPerson.profilePath,
-                        isPresentedOverPlayer: true,
-                        onClose: {
-                            withAnimation(AuraFocusStyle.overlaySpring) {
-                                viewModel.dismissPersonFromInsight()
-                            }
-                        },
-                        onSelectCreditFromPlayer: { targetId, targetMediaType in
-                            viewModel.selectedPersonFromInsight = nil
-                            viewModel.showInsightDrawer = false
-                            performTeardown()
-                            dismiss()
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                                AuraNavigationMemory.shared.pendingContextNavigation = AuraContextNavigationTarget(
-                                    tmdbId: targetId,
-                                    mediaType: targetMediaType,
-                                    autoPlay: false
-                                )
-                            }
-                        }
-                    )
-                }
-                .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.22), value: viewModel.isHUDVisible)
@@ -888,14 +841,6 @@ private struct PlayerChromeHostView: View {
             fadeToBlackAndExit()
         } else if viewModel.showPostMovieOverlay {
             fadeToBlackAndExit()
-        } else if viewModel.selectedPersonFromInsight != nil {
-            withAnimation(AuraFocusStyle.overlaySpring) {
-                viewModel.dismissPersonFromInsight()
-            }
-        } else if viewModel.showInsightDrawer {
-            withAnimation(AuraFocusStyle.overlaySpring) {
-                viewModel.dismissPlayerDrawer()
-            }
         } else if viewModel.showSubtitleSyncSheet {
             dismissSubtitleSyncSheet()
         } else if viewModel.showSubtitleStyleSheet {
@@ -1369,16 +1314,9 @@ final class AetherPlayerCoordinator: ObservableObject {
             return nil
         }
 
-        let latencyCompensation: Double = {
-            guard boundViewModel?.selectedExternalSubtitle != nil else { return 0.0 }
-            let delta = engine.clock.currentTime - engine.clock.sourceTime
-            return (delta.isFinite && abs(delta) <= 2.5) ? delta : 0.0
-        }()
-
         return await AudioDialogueSyncAnalyzer.collectAndAlign(
             stream: stream,
             targetCues: targetCues,
-            playbackLatencySeconds: latencyCompensation,
             stopTap: { @MainActor [weak self] in
                 self?.engine?.removeAudioTap()
             }
@@ -1642,7 +1580,7 @@ final class AetherPlayerCoordinator: ObservableObject {
                     self.currentSourceTime = sourceTime
                     guard vm.selectedExternalSubtitle == nil && vm.selectedSubtitleTrackId >= 0 else { return }
                     let now = CFAbsoluteTimeGetCurrent()
-                    if !vm.isActiveEmbeddedASS && (now - self.lastEmbeddedSubRefreshTime) < 0.08 {
+                    if !vm.isActiveEmbeddedASS && (now - self.lastEmbeddedSubRefreshTime) < 0.25 {
                         return
                     }
                     self.lastEmbeddedSubRefreshTime = now

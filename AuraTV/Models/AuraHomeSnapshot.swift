@@ -42,6 +42,25 @@ struct AuraHomeSnapshot: Codable, Sendable, Equatable {
         self.trendingSeries = trendingSeries
         self.addonCatalogs = addonCatalogs
     }
+
+    /// Applies saved Home row visibility and custom ordering before hydrating state on launch
+    /// so hidden shelves never flash at startup and ordered addon rows preserve user order.
+    func hydratedContent(
+        for layoutRows: [HomeCatalogRowConfig]
+    ) -> (trendingMovies: [TMDBMovie], trendingSeries: [TMDBSeries], addonCatalogs: [LoadedAddonCatalog]) {
+        let showTVShows = HomeCatalogRowConfig.isBuiltInRowVisible(HomeCatalogRowConfig.tvShowsID, in: layoutRows)
+        let showMovies = HomeCatalogRowConfig.isBuiltInRowVisible(HomeCatalogRowConfig.moviesID, in: layoutRows)
+        let orderedCatalogs = HomeCatalogRowConfig.orderedAddonCatalogs(
+            addonCatalogs,
+            using: layoutRows,
+            includeHidden: false
+        )
+        return (
+            trendingMovies: showMovies ? trendingMovies : [],
+            trendingSeries: showTVShows ? trendingSeries : [],
+            addonCatalogs: orderedCatalogs
+        )
+    }
 }
 
 enum AuraHomeSnapshotStore {

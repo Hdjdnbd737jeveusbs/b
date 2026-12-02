@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import os
 
-// MARK: - Content View (Apple TV+ Centered Floating Glass Top Navigation)
+// MARK: - Content View (Native Glass Sidebar Navigation)
 
 struct ContentView: View {
     private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "Navigation")
@@ -63,8 +63,7 @@ struct ContentView: View {
     @State private var selectedTab: AppTab = ContentView.initialTabFromArguments()
     @State private var launchMode: ScreenshotLaunchMode = ContentView.screenshotLaunchModeFromArguments()
     @State private var deepLinkDestination: DeepLinkDestination?
-    @State private var isTopNavFocused: Bool = false
-    @State private var focusTopNavNonce: UInt = 0
+    @State private var isSidebarExpanded: Bool = false
 
     // Persist tab ViewModels across tab switches so grids, lists, and selected categories stay instant
     @State private var homeViewModel = HomeViewModel()
@@ -126,8 +125,8 @@ struct ContentView: View {
                     )
                 }
             case .standard:
-                ZStack(alignment: .top) {
-                    // Main Tab Content Zone (Prefers Initial Focus; preserves scroll & ViewModels across tab switches)
+                ZStack(alignment: .topLeading) {
+                    // Main Tab Content Zone (Prefers Initial Focus; preserves scroll & ViewModels across sidebar opens)
                     NavigationStack {
                         activeTabRootView
                             .navigationDestination(item: Binding(
@@ -156,20 +155,20 @@ struct ContentView: View {
                             }
                     }
                     .id(selectedTab)
-                    .environment(\.auraOpenSidebar, openTopNavBar)
+                    .environment(\.auraOpenSidebar, openSidebar)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .focusSection()
                     .prefersDefaultFocus(true, in: rootFocusScope)
 
-                    // Centered Floating Translucent Glass Capsule Top Navigation (hidden inside Detail screens)
+                    // Isolated Floating Rounded Left Sidebar (hidden inside pushed Detail screens so Up/Left never traps Detail focus)
                     if navMemory.detailStackDepth == 0 {
-                        FloatingTopNavOverlay(
+                        FloatingSidebarOverlay(
                             selectedTab: $selectedTab,
-                            isNavBarFocused: $isTopNavFocused,
-                            focusRequestNonce: focusTopNavNonce,
-                            onReturnFocusToContent: closeTopNavReturningFocus
+                            isSidebarExpanded: $isSidebarExpanded,
+                            onOpenSidebar: openSidebar,
+                            onCloseReturningFocus: closeSidebarReturningFocus
                         )
-                        .frame(maxWidth: .infinity, alignment: .top)
+                        .frame(maxHeight: .infinity, alignment: .topLeading)
                         .focusSection()
                     }
                 }
@@ -208,18 +207,14 @@ struct ContentView: View {
             }
         }
         .onExitCommand {
-            if isTopNavFocused {
-                closeTopNavReturningFocus()
+            if isSidebarExpanded {
+                closeSidebarReturningFocus()
             } else if AuraNavigationMemory.shared.hasActiveDetail {
                 _ = AuraNavigationMemory.shared.dismissTopDetail()
             } else if selectedTab == .home && AuraNavigationMemory.shared.homeScrolledPastHero() {
-                AuraNavigationMemory.shared.setTopNavHidden(false)
                 AuraNavigationMemory.shared.requestHomeScrollToTop()
-            } else if navMemory.isTopNavHidden {
-                AuraNavigationMemory.shared.setTopNavHidden(false)
-                focusTopNavNonce &+= 1
             } else {
-                openTopNavBar()
+                openSidebar()
             }
         }
         .onOpenURL { url in
@@ -241,15 +236,19 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Top Navigation Bar Focus Transitions
+    // MARK: - Sidebar Focus Transitions
 
-    private func openTopNavBar() {
-        AuraNavigationMemory.shared.setTopNavHidden(false)
-        focusTopNavNonce &+= 1
+    private func openSidebar() {
+        guard !isSidebarExpanded else { return }
+        withAnimation(AuraFocusStyle.overlaySpring) {
+            isSidebarExpanded = true
+        }
     }
 
-    private func closeTopNavReturningFocus() {
-        isTopNavFocused = false
+    private func closeSidebarReturningFocus() {
+        withAnimation(AuraFocusStyle.overlaySpring) {
+            isSidebarExpanded = false
+        }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 40_000_000)
             AuraNavigationMemory.shared.requestRestoreFocus(for: selectedTab.rawValue)
@@ -296,97 +295,136 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Centered Apple TV+ Floating Glass Top Navigation Capsule
+// MARK: - Isolated Floating Sidebar Overlay (350pt Expanded Card / Top-Left Collapsed Trigger)
 
-private struct FloatingTopNavOverlay: View {
+private struct FloatingSidebarOverlay: View {
     @Binding var selectedTab: ContentView.AppTab
-    @Binding var isNavBarFocused: Bool
-    let focusRequestNonce: UInt
-    let onReturnFocusToContent: () -> Void
+    @Binding var isSidebarExpanded: Bool
+    let onOpenSidebar: () -> Void
+    let onCloseReturningFocus: () -> Void
 
-    @FocusState private var focusedTab: ContentView.AppTab?
+    @FocusState private var isCollapsedPillFocused: Bool
+    @FocusState private var focusedSidebarTab: ContentView.AppTab?
     @State private var navMemory = AuraNavigationMemory.shared
 
-    private static let focusedPillFill = Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255) // #ECECEE
-    private static let focusedPillInk = Color(red: 17 / 255, green: 17 / 255, blue: 17 / 255)     // #111111
+    private static let sidebarFill = Color(red: 0.04, green: 0.04, blue: 0.043).opacity(0.90)
+    private static let focusedRowFill = Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255) // #ECECEE
+    private static let focusedRowInk = Color(red: 17 / 255, green: 17 / 255, blue: 17 / 255)  // #111111
 
     var body: some View {
-        let isHiddenByScroll = navMemory.isTopNavHidden && focusedTab == nil
+        Group {
+            if isSidebarExpanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(ContentView.AppTab.allCases, id: \.self) { tab in
+                        let isFocused = focusedSidebarTab == tab
 
-        HStack(spacing: 6) {
-            ForEach(ContentView.AppTab.allCases, id: \.self) { tab in
-                let isFocused = focusedTab == tab
-                let isSelected = selectedTab == tab
+                        Button {
+                            selectedTab = tab
+                            isCollapsedPillFocused = false
+                            focusedSidebarTab = nil
+                            withAnimation(AuraFocusStyle.overlaySpring) {
+                                isSidebarExpanded = false
+                            }
+                        } label: {
+                            HStack(spacing: 18) {
+                                Image(systemName: tab.iconName)
+                                    .font(.system(size: 26, weight: isFocused ? .semibold : .medium))
+                                    .frame(width: 32)
+
+                                Text(tab.rawValue)
+                                    .font(.system(size: 26, weight: isFocused ? .semibold : .medium))
+
+                                Spacer(minLength: 0)
+                            }
+                            .foregroundStyle(isFocused ? Self.focusedRowInk : Color.white.opacity(0.75))
+                            .padding(.horizontal, 18)
+                            .frame(maxWidth: .infinity, minHeight: 68, maxHeight: 68, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(isFocused ? Self.focusedRowFill : Color.clear)
+                            )
+                        }
+                        .buttonStyle(AuraButtonStyle())
+                        .focusEffectDisabled()
+                        .focused($focusedSidebarTab, equals: tab)
+                    }
+                }
+                .padding(16)
+                .frame(width: 350)
+                .background(Self.sidebarFill, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 30, style: .continuous)
+                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                )
+                .padding(.top, 40)
+                .padding(.leading, 44)
+                .focusSection()
+                .onMoveCommand { direction in
+                    if direction == .right {
+                        focusedSidebarTab = nil
+                        isCollapsedPillFocused = false
+                        onCloseReturningFocus()
+                    }
+                }
+                .onExitCommand {
+                    focusedSidebarTab = nil
+                    isCollapsedPillFocused = false
+                    onCloseReturningFocus()
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
+                .onAppear {
+                    DispatchQueue.main.async {
+                        focusedSidebarTab = selectedTab
+                    }
+                }
+                .onChange(of: focusedSidebarTab) { oldTab, newTab in
+                    if oldTab != nil && newTab == nil && isSidebarExpanded {
+                        onCloseReturningFocus()
+                    }
+                }
+            } else if selectedTab != .settings {
+                let isHiddenByScroll = navMemory.isTopNavHidden && !isCollapsedPillFocused
 
                 Button {
-                    selectedTab = tab
-                    AuraNavigationMemory.shared.setTopNavHidden(false)
+                    if !AuraNavigationMemory.shared.dismissTopDetail() {
+                        onOpenSidebar()
+                    }
                 } label: {
-                    HStack(spacing: 8) {
-                        if tab == .search {
-                            Image(systemName: tab.iconName)
-                                .font(.system(size: 17, weight: .semibold))
+                    HStack(spacing: 12) {
+                        ZStack {
+                            Circle()
+                                .fill(isCollapsedPillFocused ? Color.black.opacity(0.16) : Color(white: 0.28))
+                                .frame(width: 34, height: 34)
+
+                            Image(systemName: selectedTab.iconName)
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(isCollapsedPillFocused ? Color.black : Color.white)
                         }
 
-                        Text(tab.rawValue)
-                            .font(.system(size: 21, weight: isSelected || isFocused ? .semibold : .medium))
+                        Text(selectedTab.rawValue)
+                            .font(.system(size: 26, weight: .semibold))
+                            .foregroundStyle(isCollapsedPillFocused ? Color.black : Color.white)
                     }
-                    .foregroundStyle(
-                        isFocused
-                            ? Self.focusedPillInk
-                            : (isSelected ? Color.white : Color.white.opacity(0.76))
-                    )
-                    .padding(.horizontal, 22)
+                    .padding(.horizontal, 18)
                     .padding(.vertical, 10)
-                    .background {
-                        if isFocused {
-                            Capsule().fill(Self.focusedPillFill)
-                        } else if isSelected {
-                            Capsule().fill(Color.white.opacity(0.18))
-                        } else {
-                            Capsule().fill(Color.clear)
-                        }
-                    }
-                    .scaleEffect(isFocused ? 1.04 : 1.0)
-                    .animation(AuraFocusStyle.spring, value: isFocused)
+                    .background(isCollapsedPillFocused ? Color.white : Color.black.opacity(0.50), in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(Color.white.opacity(isCollapsedPillFocused ? 1.0 : 0.12), lineWidth: isCollapsedPillFocused ? 2 : 1)
+                    )
+                    .scaleEffect(isCollapsedPillFocused ? 1.04 : 1.0)
+                    .animation(AuraFocusStyle.spring, value: isCollapsedPillFocused)
                 }
                 .buttonStyle(AuraButtonStyle())
                 .focusEffectDisabled()
-                .focused($focusedTab, equals: tab)
-            }
-        }
-        .padding(6)
-        .background {
-            Capsule()
-                .fill(Color.black.opacity(0.32))
-                .background(.ultraThinMaterial, in: Capsule())
-        }
-        .overlay(
-            Capsule()
-                .stroke(Color.white.opacity(0.16), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.42), radius: 24, y: 12)
-        .padding(.top, 36)
-        .opacity(isHiddenByScroll ? 0.0 : 1.0)
-        .offset(y: isHiddenByScroll ? -88 : 0)
-        .allowsHitTesting(!isHiddenByScroll)
-        .animation(.easeInOut(duration: 0.24), value: isHiddenByScroll)
-        .onMoveCommand { direction in
-            if direction == .down {
-                focusedTab = nil
-                onReturnFocusToContent()
-            }
-        }
-        .onChange(of: focusedTab) { _, newTab in
-            isNavBarFocused = (newTab != nil)
-            if newTab != nil {
-                AuraNavigationMemory.shared.setTopNavHidden(false)
-            }
-        }
-        .onChange(of: focusRequestNonce) { _, _ in
-            AuraNavigationMemory.shared.setTopNavHidden(false)
-            DispatchQueue.main.async {
-                focusedTab = selectedTab
+                .focused($isCollapsedPillFocused)
+                .auraLeftEdgeSidebarTrigger()
+                .padding(.top, 40)
+                .padding(.leading, 48)
+                .opacity(isHiddenByScroll ? 0.0 : 1.0)
+                .offset(y: isHiddenByScroll ? -28 : 0)
+                .allowsHitTesting(!isHiddenByScroll)
+                .animation(.easeInOut(duration: 0.24), value: isHiddenByScroll)
             }
         }
     }
