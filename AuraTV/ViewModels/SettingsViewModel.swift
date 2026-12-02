@@ -445,10 +445,11 @@ final class SettingsViewModel {
     }
 
     @MainActor
-    func syncHomeLayoutFromStore(_ store: HomeCatalogLayoutStore = .shared, context: ModelContext) {
-        showHomeTVShowsRow = store.showTVShowsRow
-        showHomeMoviesRow = store.showMoviesRow
-        homeRowOrder = store.orderedRowIDs
+    func syncHomeLayoutFromStore(_ store: HomeCatalogLayoutStore? = nil, context: ModelContext) {
+        let resolvedStore = store ?? HomeCatalogLayoutStore.shared
+        showHomeTVShowsRow = resolvedStore.showTVShowsRow
+        showHomeMoviesRow = resolvedStore.showMoviesRow
+        homeRowOrder = resolvedStore.orderedRowIDs
         saveSettings(context: context)
     }
 
