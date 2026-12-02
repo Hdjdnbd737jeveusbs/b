@@ -45,16 +45,19 @@ final class HomeViewModel {
             || !continueWatching.isEmpty
     }
 
-    init() {
-        hydrateFromDiskSnapshotIfNeeded()
+    init(hydrateFromDiskSnapshot: Bool = true) {
+        if hydrateFromDiskSnapshot {
+            hydrateFromDiskSnapshotIfNeeded()
+        }
     }
 
     func hydrateFromDiskSnapshotIfNeeded(
         layoutRows: [HomeCatalogRowConfig]? = nil,
         cachesDirectory: URL? = nil,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        force: Bool = false
     ) {
-        guard !didHydrateSnapshot else { return }
+        guard force || !didHydrateSnapshot else { return }
         didHydrateSnapshot = true
         guard let snapshot = AuraHomeSnapshotStore.load(cachesDirectory: cachesDirectory) else { return }
 

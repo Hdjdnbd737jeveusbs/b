@@ -519,11 +519,12 @@ final class Phase5Tests: XCTestCase {
         )
         AuraHomeSnapshotStore.save(snapshot, cachesDirectory: cacheSandbox)
 
-        let hydratedVM = HomeViewModel()
+        let hydratedVM = HomeViewModel(hydrateFromDiskSnapshot: false)
         hydratedVM.hydrateFromDiskSnapshotIfNeeded(
             layoutRows: rows,
             cachesDirectory: cacheSandbox,
-            defaults: isolatedDefaults
+            defaults: isolatedDefaults,
+            force: true
         )
         XCTAssertTrue(hydratedVM.trendingSeries.isEmpty, "Hidden built-in TV Shows row must not hydrate on launch")
         XCTAssertEqual(hydratedVM.trendingMovies.map(\.id), [11])

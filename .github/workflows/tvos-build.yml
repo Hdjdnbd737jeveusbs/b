@@ -172,7 +172,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             AD_HOC_CODE_SIGNING_ALLOWED=YES 2>&1 | tee "$PWD/test_tvos.log"; then
-            MATCHES=$(grep -nE "error:|fatal error:|failed \(|XCTAssert|Testing failed" "$PWD/test_tvos.log" | head -n 40 || true)
+            MATCHES=$(grep -nE "([0-9]+:[0-9]+: (error|fatal error):|Test Case .* failed|failed \(|XCTAssert|Testing failed:|\*\* TEST FAILED \*\*)" "$PWD/test_tvos.log" | tail -n 35 || true)
             if [ -n "$MATCHES" ]; then
               printf '%s\n' "$MATCHES" | while IFS= read -r line; do
                 echo "::error::$line"
