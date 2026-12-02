@@ -2662,7 +2662,7 @@ private struct FloatingPlayerActionOverlayView: View {
             }
             .padding(.horizontal, 70)
             .padding(.bottom, bottomPadding)
-            .animation(AuraMotion.adaptive(AuraFocusStyle.quickSpring, reduceMotion: reduceMotion), value: bottomPadding)
+            .animation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: bottomPadding)
         }
     }
 }

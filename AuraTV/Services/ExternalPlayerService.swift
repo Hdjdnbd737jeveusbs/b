@@ -57,11 +57,6 @@ enum ExternalPlayerService {
             return
         }
 
-        guard UIApplication.shared.canOpenURL(targetURL) else {
-            completion(false)
-            return
-        }
-
         UIApplication.shared.open(targetURL, options: [:]) { success in
             Task { @MainActor in
                 completion(success)

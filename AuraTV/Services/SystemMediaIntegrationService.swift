@@ -225,7 +225,8 @@ final class AuraSystemMediaCoordinator {
     private var cachedArtwork: MPMediaItemArtwork?
     private var artworkLoadTask: Task<Void, Never>?
     private var commandsRegistered: Bool = false
-    private var interruptionObserver: NSObjectProtocol?
+    private var deactivationObserver: NSObjectProtocol?
+    private var resumptionObserver: NSObjectProtocol?
     private var routeChangeObserver: NSObjectProtocol?
     private var pausedByInterruption: Bool = false
     private(set) var lastPublishedSnapshot: AuraNowPlayingSnapshot?
@@ -407,39 +408,52 @@ final class AuraSystemMediaCoordinator {
     }
 
     private func registerInterruptionObserverIfNeeded() {
-        guard interruptionObserver == nil else { return }
-        interruptionObserver = NotificationCenter.default.addObserver(
-            forName: AVAudioSession.interruptionNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            let typeRaw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            let optionsRaw = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
-            Task { @MainActor [weak self] in
-                guard let self,
-                      let typeRaw,
-                      let type = AVAudioSession.InterruptionType(rawValue: typeRaw),
-                      let vm = self.activeViewModel,
-                      !vm.isPreviewMode else {
-                    return
-                }
-                switch type {
-                case .began:
+        let session = AVAudioSession.sharedInstance()
+
+        if deactivationObserver == nil {
+            deactivationObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.didBecomeInactiveNotification,
+                object: session,
+                queue: .main
+            ) { [weak self] notification in
+                let context = notification.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
+                let isSystemDeactivation = (context?.source == .system) || (context?.interruptionContext != nil)
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          isSystemDeactivation,
+                          let vm = self.activeViewModel,
+                          !vm.isPreviewMode else {
+                        return
+                    }
                     if vm.isPlaying {
                         self.pausedByInterruption = true
                         vm.pause()
                     }
-                case .ended:
-                    if self.pausedByInterruption,
-                       let optionsRaw,
-                       AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume) {
+                }
+            }
+        }
+
+        if resumptionObserver == nil {
+            resumptionObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.resumptionRecommendationNotification,
+                object: session,
+                queue: .main
+            ) { [weak self] notification in
+                let context = notification.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext
+                let shouldResume = (context?.recommendation == .shouldResume)
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          let vm = self.activeViewModel,
+                          !vm.isPreviewMode else {
+                        return
+                    }
+                    if self.pausedByInterruption && shouldResume {
+                        AuraAudioSessionCoordinator.configurePlaybackSession()
                         self.pausedByInterruption = false
                         vm.play()
                     } else {
                         self.pausedByInterruption = false
                     }
-                @unknown default:
-                    break
                 }
             }
         }
