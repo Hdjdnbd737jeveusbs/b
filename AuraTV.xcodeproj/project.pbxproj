@@ -13,8 +13,8 @@
         D904 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (D903,); runOnlyForDeploymentPostprocessing = 0; };
         D905 = {isa = PBXNativeTarget; buildConfigurationList = D906; buildPhases = (D904,); buildRules = (); dependencies = (); name = PlayerRemoteTests; productName = PlayerRemoteTests; productReference = D902; productType = "com.apple.product-type.bundle.ui-testing"; };
         D906 = {isa = XCConfigurationList; buildConfigurations = (D907,D908,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-        D907 = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = appletvos; TARGETED_DEVICE_FAMILY = 3; TVOS_DEPLOYMENT_TARGET = 27.0; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = com.auratv.RemoteTests; SWIFT_VERSION = 5.0; TEST_TARGET_NAME = AuraTV; PRODUCT_NAME = "$(TARGET_NAME)"; }; name = Debug; };
-        D908 = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = appletvos; TARGETED_DEVICE_FAMILY = 3; TVOS_DEPLOYMENT_TARGET = 27.0; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = com.auratv.RemoteTests; SWIFT_VERSION = 5.0; TEST_TARGET_NAME = AuraTV; PRODUCT_NAME = "$(TARGET_NAME)"; }; name = Release; };
+        D907 = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = appletvos; TARGETED_DEVICE_FAMILY = 3; TVOS_DEPLOYMENT_TARGET = 26.0; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = com.auratv.RemoteTests; SWIFT_VERSION = 5.0; TEST_TARGET_NAME = AuraTV; PRODUCT_NAME = "$(TARGET_NAME)"; }; name = Debug; };
+        D908 = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = appletvos; TARGETED_DEVICE_FAMILY = 3; TVOS_DEPLOYMENT_TARGET = 26.0; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = com.auratv.RemoteTests; SWIFT_VERSION = 5.0; TEST_TARGET_NAME = AuraTV; PRODUCT_NAME = "$(TARGET_NAME)"; }; name = Release; };
 /* Subtitle sync unit test target */
         D911 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/SubtitleSyncTests.swift; sourceTree = SOURCE_ROOT; };
         D921 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/Phase2FeaturesTests.swift; sourceTree = SOURCE_ROOT; };
@@ -30,8 +30,8 @@
         D914 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (D913,D922,D924,D926,D928,); runOnlyForDeploymentPostprocessing = 0; };
         D915 = {isa = PBXNativeTarget; buildConfigurationList = D916; buildPhases = (D914,); buildRules = (); dependencies = (D919,); name = AuraTVTests; productName = AuraTVTests; productReference = D912; productType = "com.apple.product-type.bundle.unit-test"; };
         D916 = {isa = XCConfigurationList; buildConfigurations = (D917,D918,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-        D917 = {isa = XCBuildConfiguration; buildSettings = { BUNDLE_LOADER = "$(TEST_HOST)"; GENERATE_INFOPLIST_FILE = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks"); PRODUCT_BUNDLE_IDENTIFIER = com.auratv.Tests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = appletvos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 3; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AuraTV.app/AuraTV"; TVOS_DEPLOYMENT_TARGET = 27.0; }; name = Debug; };
-        D918 = {isa = XCBuildConfiguration; buildSettings = { BUNDLE_LOADER = "$(TEST_HOST)"; GENERATE_INFOPLIST_FILE = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks"); PRODUCT_BUNDLE_IDENTIFIER = com.auratv.Tests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = appletvos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 3; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AuraTV.app/AuraTV"; TVOS_DEPLOYMENT_TARGET = 27.0; }; name = Release; };
+        D917 = {isa = XCBuildConfiguration; buildSettings = { BUNDLE_LOADER = "$(TEST_HOST)"; GENERATE_INFOPLIST_FILE = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks"); PRODUCT_BUNDLE_IDENTIFIER = com.auratv.Tests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = appletvos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 3; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AuraTV.app/AuraTV"; TVOS_DEPLOYMENT_TARGET = 26.0; }; name = Debug; };
+        D918 = {isa = XCBuildConfiguration; buildSettings = { BUNDLE_LOADER = "$(TEST_HOST)"; GENERATE_INFOPLIST_FILE = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks"); PRODUCT_BUNDLE_IDENTIFIER = com.auratv.Tests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = appletvos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 3; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AuraTV.app/AuraTV"; TVOS_DEPLOYMENT_TARGET = 26.0; }; name = Release; };
         D919 = {isa = PBXTargetDependency; target = 5001 /* AuraTV */; targetProxy = D920 /* PBXContainerItemProxy */; };
         D920 = {isa = PBXContainerItemProxy; containerPortal = 0000 /* Project object */; proxyType = 1; remoteGlobalIDString = 5001; remoteInfo = AuraTV; };
 /* Begin PBXBuildFile section */
@@ -767,7 +767,7 @@
 				SDKROOT = appletvos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-				TVOS_DEPLOYMENT_TARGET = 27.0;
+				TVOS_DEPLOYMENT_TARGET = 26.0;
 			};
 			name = Debug;
 		};
@@ -786,7 +786,7 @@
 				SDKROOT = appletvos;
 				SWIFT_COMPILATION_MODE = "wholemodule";
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
-				TVOS_DEPLOYMENT_TARGET = 27.0;
+				TVOS_DEPLOYMENT_TARGET = 26.0;
 			};
 			name = Release;
 		};
@@ -810,7 +810,7 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 3;
-				TVOS_DEPLOYMENT_TARGET = 27.0;
+				TVOS_DEPLOYMENT_TARGET = 26.0;
 			};
 			name = Debug;
 		};
@@ -834,7 +834,7 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 3;
-				TVOS_DEPLOYMENT_TARGET = 27.0;
+				TVOS_DEPLOYMENT_TARGET = 26.0;
 			};
 			name = Release;
 		};
@@ -858,7 +858,7 @@
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 3;
-				TVOS_DEPLOYMENT_TARGET = 27.0;
+				TVOS_DEPLOYMENT_TARGET = 26.0;
 			};
 			name = Debug;
 		};
@@ -882,7 +882,7 @@
 				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 3;
-				TVOS_DEPLOYMENT_TARGET = 27.0;
+				TVOS_DEPLOYMENT_TARGET = 26.0;
 			};
 			name = Release;
 		};
