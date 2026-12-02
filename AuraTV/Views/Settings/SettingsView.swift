@@ -291,7 +291,6 @@ struct SettingsView: View {
                 categorySections(for: selectedCategory)
             }
             .listStyle(.grouped)
-            .scrollContentBackground(.hidden)
             .auraSoftScrollEdge(.vertical)
         }
     }
@@ -968,7 +967,6 @@ private struct SettingsSubtitleStylePreviewView: View {
                 }
             }
             .listStyle(.grouped)
-            .scrollContentBackground(.hidden)
             .auraSoftScrollEdge(.vertical)
         }
         .navigationTitle("Style & Preview")
@@ -1032,7 +1030,6 @@ private struct SettingsSubtitleSizePositionView: View {
                 }
             }
             .listStyle(.grouped)
-            .scrollContentBackground(.hidden)
             .auraSoftScrollEdge(.vertical)
         }
         .navigationTitle("Size & Position")
@@ -1097,7 +1094,6 @@ private struct SettingsCustomFontsView: View {
                 }
             }
             .listStyle(.grouped)
-            .scrollContentBackground(.hidden)
             .auraSoftScrollEdge(.vertical)
         }
         .navigationTitle("Custom Fonts")
@@ -1138,7 +1134,6 @@ private struct SettingsLanguagePickerView: View {
                 }
             }
             .listStyle(.grouped)
-            .scrollContentBackground(.hidden)
             .auraSoftScrollEdge(.vertical)
         }
         .navigationTitle(title)
@@ -1227,7 +1222,6 @@ private struct SettingsHomeLayoutView: View {
                 }
             }
             .listStyle(.grouped)
-            .scrollContentBackground(.hidden)
             .auraSoftScrollEdge(.vertical)
         }
         .navigationTitle("Home Layout")
@@ -1326,7 +1320,6 @@ private struct SettingsBackupRestoreView: View {
                 }
             }
             .listStyle(.grouped)
-            .scrollContentBackground(.hidden)
             .auraSoftScrollEdge(.vertical)
         }
         .navigationTitle("Backup & Restore")

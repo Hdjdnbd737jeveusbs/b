@@ -172,7 +172,7 @@ extension View {
 
     /// Applies a dark native tvOS translucent glass card surface with hairline border.
     func glassMaterial(cornerRadius: CGFloat = 16) -> some View {
-        self.modifier(GlassMaterialModifier(cornerRadius: cornerRadius))
+        self.auraDarkGlass(cornerRadius: cornerRadius)
     }
 
     /// Applies native tvOS Liquid Glass on tvOS 26+ (or dark translucent material on tvOS 18-25), respecting accessibility contrast/transparency.
