@@ -1,0 +1,75 @@
+workflows:
+  tvos-unsigned-ipa:
+    name: AuraTV tvOS Unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    scripts:
+      - name: Check Xcode & tvOS SDK environment
+        script: |
+          xcodebuild -version
+          xcodebuild -showsdks
+          xcodebuild -project AuraTV.xcodeproj -list
+      - name: Resolve Swift Package Dependencies
+        script: |
+          xcodebuild -resolvePackageDependencies \
+            -project AuraTV.xcodeproj \
+            -scheme AuraTV \
+            -destination 'generic/platform=tvOS'
+      - name: Build AuraTV for tvOS (Release, unsigned)
+        script: |
+          set -o pipefail
+          SYMROOT_DIR="$PWD/build/ReleaseSym"
+          BUILD_OUT_DIR="$SYMROOT_DIR/Release-appletvos"
+          xcodebuild build \
+            -project AuraTV.xcodeproj \
+            -scheme AuraTV \
+            -configuration Release \
+            -destination 'generic/platform=tvOS' \
+            SYMROOT="$SYMROOT_DIR" \
+            CONFIGURATION_BUILD_DIR="$BUILD_OUT_DIR" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
+      - name: Package unsigned build/AuraTV.ipa
+        script: |
+          set -e
+          SYMROOT_DIR="$PWD/build/ReleaseSym"
+          BUILD_OUT_DIR="$SYMROOT_DIR/Release-appletvos"
+          APP_PATH="$BUILD_OUT_DIR/AuraTV.app"
+          if [ ! -d "$APP_PATH" ]; then
+            APP_PATH=$(find "$SYMROOT_DIR" -name 'AuraTV.app' -type d | head -n 1 || true)
+          fi
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+            echo "Built AuraTV.app not found under $SYMROOT_DIR" >&2
+            exit 1
+          fi
+
+          echo "Packaging app bundle: $APP_PATH"
+          ls -la "$APP_PATH"
+          ls -la "$APP_PATH/PlugIns" || true
+
+          if [ ! -s "$APP_PATH/Assets.car" ]; then
+            echo "Compiled Assets.car missing from $APP_PATH" >&2
+            exit 1
+          fi
+          if [ ! -d "$APP_PATH/PlugIns/AuraTVTopShelf.appex" ]; then
+            echo "Embedded AuraTVTopShelf.appex missing from $APP_PATH/PlugIns" >&2
+            exit 1
+          fi
+
+          rm -rf "$PWD/build/ipa_staging" "$PWD/build/AuraTV.ipa"
+          mkdir -p "$PWD/build/ipa_staging/Payload"
+          ditto "$APP_PATH" "$PWD/build/ipa_staging/Payload/AuraTV.app"
+          (cd "$PWD/build/ipa_staging" && zip -r -y "$PWD/build/AuraTV.ipa" Payload)
+          rm -rf "$PWD/build/ipa_staging"
+
+          if [ ! -s "$PWD/build/AuraTV.ipa" ]; then
+            echo "build/AuraTV.ipa is missing or empty" >&2
+            exit 1
+          fi
+
+          ls -lh "$PWD/build/AuraTV.ipa"
+          unzip -l "$PWD/build/AuraTV.ipa" | grep -E 'Assets\.car|AuraTVTopShelf\.appex' || true
+    artifacts:
+      - build/AuraTV.ipa
