@@ -19,7 +19,8 @@ workflows:
       - name: Build AuraTV for tvOS (Release, unsigned)
         script: |
           set -o pipefail
-          SYMROOT_DIR="$PWD/build/ReleaseSym"
+          ROOT_DIR="${CM_BUILD_DIR:-$PWD}"
+          SYMROOT_DIR="$ROOT_DIR/build/ReleaseSym"
           BUILD_OUT_DIR="$SYMROOT_DIR/Release-appletvos"
           xcodebuild build \
             -project AuraTV.xcodeproj \
@@ -33,7 +34,8 @@ workflows:
       - name: Package unsigned build/AuraTV.ipa
         script: |
           set -e
-          SYMROOT_DIR="$PWD/build/ReleaseSym"
+          ROOT_DIR="${CM_BUILD_DIR:-$PWD}"
+          SYMROOT_DIR="$ROOT_DIR/build/ReleaseSym"
           BUILD_OUT_DIR="$SYMROOT_DIR/Release-appletvos"
           APP_PATH="$BUILD_OUT_DIR/AuraTV.app"
           if [ ! -d "$APP_PATH" ]; then
@@ -57,18 +59,20 @@ workflows:
             exit 1
           fi
 
-          rm -rf "$PWD/build/ipa_staging" "$PWD/build/AuraTV.ipa"
-          mkdir -p "$PWD/build/ipa_staging/Payload"
-          ditto "$APP_PATH" "$PWD/build/ipa_staging/Payload/AuraTV.app"
-          (cd "$PWD/build/ipa_staging" && zip -r -y "$PWD/build/AuraTV.ipa" Payload)
-          rm -rf "$PWD/build/ipa_staging"
+          STAGING_DIR="$ROOT_DIR/build/ipa_staging"
+          IPA_PATH="$ROOT_DIR/build/AuraTV.ipa"
+          rm -rf "$STAGING_DIR" "$IPA_PATH"
+          mkdir -p "$ROOT_DIR/build" "$STAGING_DIR/Payload"
+          ditto "$APP_PATH" "$STAGING_DIR/Payload/AuraTV.app"
+          (cd "$STAGING_DIR" && zip -r -y "$IPA_PATH" Payload)
+          rm -rf "$STAGING_DIR"
 
-          if [ ! -s "$PWD/build/AuraTV.ipa" ]; then
-            echo "build/AuraTV.ipa is missing or empty" >&2
+          if [ ! -s "$IPA_PATH" ]; then
+            echo "build/AuraTV.ipa is missing or empty at $IPA_PATH" >&2
             exit 1
           fi
 
-          ls -lh "$PWD/build/AuraTV.ipa"
-          unzip -l "$PWD/build/AuraTV.ipa" | grep -E 'Assets\.car|AuraTVTopShelf\.appex' || true
+          ls -lh "$IPA_PATH"
+          unzip -l "$IPA_PATH" | grep -E 'Assets\.car|AuraTVTopShelf\.appex' || true
     artifacts:
       - build/AuraTV.ipa
