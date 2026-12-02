@@ -118,46 +118,41 @@ enum AuraDisplayCriteriaMapper {
     }
 }
 
-// MARK: - Audio Session Coordinator (Multichannel, Spatial Audio & Long-Form Routing on tvOS)
+// MARK: - Audio Session Coordinator (Multichannel & Spatial Audio on tvOS)
 
 @MainActor
 enum AuraAudioSessionCoordinator {
     static func configurePlaybackSession() {
         let session = AVAudioSession.sharedInstance()
-        let needsCategoryUpdate = session.category != .playback
-            || session.mode != .moviePlayback
-            || session.routeSharingPolicy != .longFormVideo
-        if needsCategoryUpdate {
-            try? session.setCategory(
-                .playback,
-                mode: .moviePlayback,
-                policy: .longFormVideo,
-                options: []
-            )
+        if session.category != .playback || session.mode != .moviePlayback {
+            try? session.setCategory(.playback, mode: .moviePlayback, options: [])
         }
         try? session.setSupportsMultichannelContent(true)
         try? session.setActive(true)
     }
 
-    /// Configures native `AVPlayer` automatic audio media selection criteria aligned with
-    /// the user's preferred language and Spatial/multichannel preferences.
+    /// Selects matching audible tracks directly on `AVPlayerItem` using `AVMediaSelectionGroup`.
     static func configureAVPlayerMediaSelection(
-        player: AVPlayer,
-        preferredLanguage: String,
-        preferMultichannel: Bool
-    ) {
-        player.appliesMediaSelectionCriteriaAutomatically = true
+        for playerItem: AVPlayerItem,
+        preferredLanguage: String
+    ) async {
+        guard let audioGroup = try? await playerItem.asset.loadMediaSelectionGroup(for: .audible),
+              !audioGroup.options.isEmpty else {
+            return
+        }
         var preferredLanguages = Locale.preferredLanguages
         let trimmed = preferredLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
             preferredLanguages.removeAll { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
             preferredLanguages.insert(trimmed, at: 0)
         }
-        let criteria = AVMediaSelectionCriteria(
-            preferredLanguages: preferredLanguages,
-            preferredMediaCharacteristics: preferMultichannel ? [.audible] : nil
+        let matchedOptions = AVMediaSelectionGroup.mediaSelectionOptions(
+            from: audioGroup.options,
+            withPreferredLanguages: preferredLanguages
         )
-        player.setMediaSelectionCriteria(criteria, forMediaCharacteristic: .audible)
+        if let chosen = matchedOptions.first {
+            playerItem.select(chosen, in: audioGroup)
+        }
     }
 }
 

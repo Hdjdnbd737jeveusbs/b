@@ -2505,11 +2505,6 @@ final class AVPlayerCoordinator: NSObject, AVPictureInPictureControllerDelegate 
         viewModel.beginStartupTimeoutWatch()
 
         AuraAudioSessionCoordinator.configurePlaybackSession()
-        AuraAudioSessionCoordinator.configureAVPlayerMediaSelection(
-            player: player,
-            preferredLanguage: viewModel.preferredAudioLanguage,
-            preferMultichannel: viewModel.losslessMultichannelAudio || viewModel.objectAudioEnabled
-        )
         let playerItem = AVPlayerItem(url: url)
         playerItem.audioTimePitchAlgorithm = .timeDomain
         AuraDisplayCriteriaManager.shared.applyForAVAsset(
@@ -2732,6 +2727,11 @@ final class AVPlayerCoordinator: NSObject, AVPictureInPictureControllerDelegate 
                     if let selectedIdx = audioGroup.options.firstIndex(of: chosen) {
                         viewModel.selectedAudioTrackId = selectedIdx
                     }
+                } else {
+                    await AuraAudioSessionCoordinator.configureAVPlayerMediaSelection(
+                        for: item,
+                        preferredLanguage: targetAudio
+                    )
                 }
             }
             if allowAutoSub, !Task.isCancelled, let legGroup = try? await item.asset.loadMediaSelectionGroup(for: .legible) {

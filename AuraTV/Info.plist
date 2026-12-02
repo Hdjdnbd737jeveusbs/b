@@ -47,8 +47,6 @@
     <array>
         <string>audio</string>
     </array>
-    <key>AVInitialRouteSharingPolicy</key>
-    <string>LongFormVideo</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>AuraTV runs a temporary local web server during Phone QR Setup so you can enter API keys and manifest URLs from your phone.</string>
     <key>CFBundleURLTypes</key>
