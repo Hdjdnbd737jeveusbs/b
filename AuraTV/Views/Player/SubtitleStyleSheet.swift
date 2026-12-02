@@ -84,11 +84,7 @@ struct SubtitleStyleSheet: View {
             }
             .padding(26)
             .frame(width: 600)
-            .background(Color.auraPlayerSurface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(Color.white.opacity(0.16), lineWidth: 1)
-            )
+            .auraDarkGlass(cornerRadius: 22, usesRegularMaterial: true)
             .padding(.trailing, 70)
             .padding(.bottom, 64)
         }

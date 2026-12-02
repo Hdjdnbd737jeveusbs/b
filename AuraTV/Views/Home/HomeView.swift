@@ -1288,7 +1288,7 @@ struct AddonCatalogMediaCard: View, Equatable {
 
                     Text(subtitleLine)
                         .font(.system(size: 20, weight: .regular))
-                        .foregroundStyle(Color.white.opacity(0.55))
+                        .foregroundStyle(Color.auraSecondaryText)
                         .lineLimit(1)
                 }
                 .frame(width: 415, alignment: .leading)
@@ -1313,11 +1313,88 @@ struct AddonCatalogMediaCard: View, Equatable {
                 }
             }
         }
+        .modifier(AddonCatalogContextMenuModifier(item: item))
     }
 
     private var cardPlaceholder: some View {
         AuraShimmerPlaceholderView(cornerRadius: 18, iconName: item.normalizedMediaType == "series" ? "tv" : "film")
             .frame(width: 415, height: 233)
+    }
+}
+
+private struct AddonCatalogContextMenuModifier: ViewModifier {
+    let item: StremioMetaPreview
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let tmdbId = item.tmdbIdIfAvailable {
+            content.modifier(
+                MediaPosterContextMenuModifier(
+                    tmdbId: tmdbId,
+                    mediaType: item.normalizedMediaType,
+                    title: item.displayName,
+                    posterPath: nil,
+                    backdropPath: nil
+                )
+            )
+        } else {
+            content
+                .contextMenu {
+                    Button {
+                        Task { await resolveAndNavigate(autoPlay: true, forcePicker: false) }
+                    } label: {
+                        Label("Play Best Stream", systemImage: "play.fill")
+                    }
+
+                    Button {
+                        Task { await resolveAndNavigate(autoPlay: true, forcePicker: true) }
+                    } label: {
+                        Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
+                    }
+
+                    Button {
+                        Task { await resolveAndNavigate(autoPlay: false, forcePicker: false) }
+                    } label: {
+                        Label("Details", systemImage: "info.circle")
+                    }
+                }
+        }
+    }
+
+    @MainActor
+    private func resolveAndNavigate(autoPlay: Bool, forcePicker: Bool) async {
+        let normalizedType = item.normalizedMediaType
+        var resolvedId: Int? = item.tmdbIdIfAvailable
+
+        if resolvedId == nil,
+           let imdb = item.imdbIdIfAvailable,
+           let found = try? await TMDBService.shared.findByIMDbId(imdb) {
+            if normalizedType == "series" {
+                resolvedId = found.tvResults?.first?.id ?? found.movieResults?.first?.id
+            } else {
+                resolvedId = found.movieResults?.first?.id ?? found.tvResults?.first?.id
+            }
+        }
+
+        if resolvedId == nil,
+           let searchResp = try? await TMDBService.shared.searchMulti(query: item.displayName, page: 1) {
+            let targetMedia = normalizedType == "series" ? "tv" : "movie"
+            let match = searchResp.results.first(where: { $0.mediaType == targetMedia })
+                ?? searchResp.results.first(where: { $0.mediaType == "movie" || $0.mediaType == "tv" })
+            resolvedId = match?.id
+        }
+
+        if let resolvedId {
+            AuraNavigationMemory.shared.pendingContextNavigation = AuraContextNavigationTarget(
+                tmdbId: resolvedId,
+                mediaType: normalizedType,
+                autoPlay: autoPlay,
+                forcePicker: forcePicker,
+                title: item.displayName
+            )
+        } else {
+            AuraNavigationMemory.shared.pendingAddonNavigation = item
+        }
     }
 }
 
@@ -1631,8 +1708,16 @@ struct AddonCustomMetaDetailView: View {
                     .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 30)
-                    .frame(height: 70)
-                    .background(AppPalette.charcoal, in: Capsule())
+                    .frame(height: 66)
+                    .background {
+                        Capsule()
+                            .fill(.ultraThinMaterial)
+                            .environment(\.colorScheme, .dark)
+                            .overlay(Capsule().fill(Color.auraDarkGlassTint))
+                    }
+                    .overlay(
+                        Capsule().stroke(Color.auraGlassBorder, lineWidth: 1)
+                    )
             }
             .buttonStyle(AuraButtonStyle())
             .focusEffectDisabled()

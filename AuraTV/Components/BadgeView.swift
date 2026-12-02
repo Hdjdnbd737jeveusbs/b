@@ -15,18 +15,19 @@ enum BadgeStyle {
 struct BadgeView: View {
     let text: String
     var style: BadgeStyle = .outlined
-    var fontSize: CGFloat = 16
+    var fontSize: CGFloat = 13
 
     var body: some View {
         Text(text)
-            .font(.system(size: fontSize, weight: style == .filled ? .heavy : .semibold))
+            .font(.system(size: fontSize, weight: style == .filled ? .heavy : .bold))
+            .tracking(0.2)
             .foregroundStyle(foregroundColor)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
+            .padding(.horizontal, style == .filled ? 6.5 : 7)
+            .padding(.vertical, 2.5)
             .background(backgroundView)
-            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 5)
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .stroke(borderColor, lineWidth: borderWidth)
             )
     }
@@ -36,7 +37,7 @@ struct BadgeView: View {
         case .filled:
             return .black
         case .outlined, .translucent, .glass, .darkPill:
-            return .white.opacity(0.9)
+            return .white.opacity(0.92)
         }
     }
 
@@ -46,63 +47,104 @@ struct BadgeView: View {
         case .filled:
             Color.white.opacity(0.92)
         case .outlined:
-            Color.white.opacity(0.06)
+            Color.black.opacity(0.32)
         case .translucent, .glass:
-            Color.white.opacity(0.18)
+            Color.white.opacity(0.14)
         case .darkPill:
-            Color.black.opacity(0.8)
+            Color.black.opacity(0.84)
         }
     }
 
     private var borderColor: Color {
         switch style {
         case .outlined:
-            return Color.white.opacity(0.45)
-        case .filled, .translucent, .glass, .darkPill:
+            return Color.auraBadgeBorder
+        case .translucent, .glass:
+            return Color.auraGlassBorder
+        case .filled, .darkPill:
             return .clear
         }
     }
 
     private var borderWidth: CGFloat {
-        style == .outlined ? 1 : 0
+        switch style {
+        case .outlined: return 0.9
+        case .translucent, .glass: return 0.8
+        case .filled, .darkPill: return 0
+        }
     }
 }
 
-// MARK: - Dolby Vision Badge View (~25% Larger Reference Scale)
+// MARK: - Dolby Vision Badge View (Slim Apple TV+ Baseline)
 
 struct DolbyVisionBadgeView: View {
     var body: some View {
-        HStack(spacing: 5) {
-            HStack(spacing: 2) {
+        HStack(spacing: 4) {
+            HStack(spacing: 1.5) {
                 UnevenRoundedRectangle(
                     topLeadingRadius: 0,
                     bottomLeadingRadius: 0,
-                    bottomTrailingRadius: 4.5,
-                    topTrailingRadius: 4.5
+                    bottomTrailingRadius: 4,
+                    topTrailingRadius: 4
                 )
-                .fill(Color.white.opacity(0.92))
-                .frame(width: 7.5, height: 15)
+                .fill(Color.white.opacity(0.94))
+                .frame(width: 6.5, height: 13)
 
                 UnevenRoundedRectangle(
-                    topLeadingRadius: 4.5,
-                    bottomLeadingRadius: 4.5,
+                    topLeadingRadius: 4,
+                    bottomLeadingRadius: 4,
                     bottomTrailingRadius: 0,
                     topTrailingRadius: 0
                 )
-                .fill(Color.white.opacity(0.92))
-                .frame(width: 7.5, height: 15)
+                .fill(Color.white.opacity(0.94))
+                .frame(width: 6.5, height: 13)
             }
 
-            VStack(alignment: .leading, spacing: -1) {
+            VStack(alignment: .leading, spacing: -1.5) {
                 Text("Dolby")
-                    .font(.system(size: 13.5, weight: .bold))
+                    .font(.system(size: 11.5, weight: .bold))
                 Text("VISION")
-                    .font(.system(size: 7.5, weight: .bold))
-                    .tracking(0.8)
+                    .font(.system(size: 6.5, weight: .bold))
+                    .tracking(0.6)
             }
-            .foregroundStyle(.white.opacity(0.92))
+            .foregroundStyle(Color.white.opacity(0.94))
         }
-        .padding(.horizontal, 5)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 1)
+    }
+}
+
+// MARK: - Shared Apple TV+ Technical Metadata Badge Strip
+
+struct TechnicalMetadataBadgeStrip: View {
+    var badges: [String] = ["4K", "DOLBY_VISION", "5.1", "CC", "SDH", "AR"]
+    var rating: Double? = nil
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 9) {
+            ForEach(badges, id: \.self) { badge in
+                switch badge {
+                case "4K":
+                    BadgeView(text: "4K", style: .filled, fontSize: 13)
+                case "DOLBY_VISION":
+                    DolbyVisionBadgeView()
+                default:
+                    BadgeView(text: badge, style: .outlined, fontSize: 13)
+                }
+            }
+
+            if let rating, rating > 0 {
+                HStack(spacing: 5) {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.76))
+                    Text(String(format: "%.1f", rating))
+                        .font(.system(size: 18, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Color.white.opacity(0.92))
+                }
+                .padding(.leading, 4)
+            }
+        }
     }
 }
 
@@ -129,31 +171,39 @@ struct DetailPlayPillButton: View {
                 if let progress, progress > 0 && progress < 0.90 {
                     ZStack(alignment: .leading) {
                         Capsule()
-                            .fill(Color.black.opacity(0.22))
+                            .fill(isFocused ? Color.black.opacity(0.22) : Color.white.opacity(0.24))
                             .frame(width: 48, height: 5)
                         Capsule()
-                            .fill(Color.black.opacity(0.88))
+                            .fill(isFocused ? Color.black.opacity(0.88) : Color.white.opacity(0.92))
                             .frame(width: max(8, 48 * min(max(progress, 0), 1)), height: 5)
                     }
                 }
 
                 Text(title)
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(.system(size: 25, weight: .semibold))
                     .lineLimit(1)
             }
-            .padding(.horizontal, 38)
-            .frame(height: 72)
-            .background(Color.white)
-            .foregroundStyle(.black)
+            .padding(.horizontal, 36)
+            .frame(height: 66)
+            .background {
+                Capsule()
+                    .fill(isFocused ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
+                    .environment(\.colorScheme, .dark)
+                    .overlay {
+                        if !isFocused {
+                            Capsule().fill(Color.auraDarkGlassTint)
+                        }
+                    }
+            }
+            .foregroundStyle(isFocused ? Color.black : Color.white)
             .clipShape(Capsule())
             .overlay(
                 Capsule()
-                    .stroke(isFocused ? Color.white : .clear, lineWidth: 3.5)
-                    .padding(-4)
+                    .stroke(Color.white.opacity(isFocused ? 0.95 : 0.16), lineWidth: isFocused ? 2 : 1)
             )
-            .shadow(color: isFocused ? Color.white.opacity(0.32) : .clear, radius: isFocused ? 18 : 0, y: 6)
+            .shadow(color: isFocused ? Color.white.opacity(0.22) : Color.black.opacity(0.45), radius: isFocused ? 18 : 10, y: 6)
             .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
+            .animation(AuraMotion.quickSpring, value: isFocused)
             .background(
                 Group {
                     if let onLongPress {
@@ -275,21 +325,31 @@ struct DetailSecondaryPillButton: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: systemName)
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.system(size: 21, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.system(size: 23, weight: .semibold))
             }
-            .padding(.horizontal, 28)
-            .frame(height: 72)
-            .background(isFocused ? Color.white : Color.auraCardSurface)
+            .padding(.horizontal, 26)
+            .frame(height: 66)
+            .background {
+                Capsule()
+                    .fill(isFocused ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
+                    .environment(\.colorScheme, .dark)
+                    .overlay {
+                        if !isFocused {
+                            Capsule().fill(Color.auraDarkGlassTint)
+                        }
+                    }
+            }
             .foregroundStyle(isFocused ? .black : .white)
             .clipShape(Capsule())
             .overlay(
                 Capsule()
-                    .stroke(Color.white.opacity(isFocused ? 1.0 : 0.14), lineWidth: isFocused ? 2 : 1)
+                    .stroke(Color.white.opacity(isFocused ? 1.0 : 0.16), lineWidth: isFocused ? 2 : 1)
             )
+            .shadow(color: isFocused ? Color.black.opacity(0.45) : .clear, radius: isFocused ? 14 : 0, y: 6)
             .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
+            .animation(AuraMotion.quickSpring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -306,17 +366,27 @@ struct DetailCircleGlassButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 24, weight: .semibold))
-                .frame(width: 72, height: 72)
-                .background(isFocused ? Color.white : (isActive ? Color.white.opacity(0.24) : Color.auraCardSurface))
+                .font(.system(size: 22, weight: .semibold))
+                .frame(width: 66, height: 66)
+                .background {
+                    Circle()
+                        .fill(isFocused ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
+                        .environment(\.colorScheme, .dark)
+                        .overlay {
+                            if !isFocused {
+                                Circle().fill(isActive ? Color.white.opacity(0.18) : Color.auraDarkGlassTint)
+                            }
+                        }
+                }
                 .foregroundStyle(isFocused ? Color.black : Color.white)
                 .clipShape(Circle())
                 .overlay(
                     Circle()
-                        .stroke(Color.white.opacity(isFocused ? 1.0 : 0.14), lineWidth: isFocused ? 2 : 1)
+                        .stroke(Color.white.opacity(isFocused ? 1.0 : (isActive ? 0.34 : 0.16)), lineWidth: isFocused ? 2 : 1)
                 )
+                .shadow(color: isFocused ? Color.black.opacity(0.45) : .clear, radius: isFocused ? 14 : 0, y: 6)
                 .scaleEffect(isFocused ? 1.07 : 1.0)
-                .animation(AuraFocusStyle.spring, value: isFocused)
+                .animation(AuraMotion.quickSpring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()

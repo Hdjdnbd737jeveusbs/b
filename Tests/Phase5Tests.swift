@@ -931,4 +931,54 @@ final class Phase5Tests: XCTestCase {
         EpisodeWatchedStore.markWatched(tmdbId: 202, season: 2, episode: 5, watched: false)
         UserDefaults.standard.removeObject(forKey: "auratv.dismissedNewEpisodes.202")
     }
+
+    @MainActor
+    func testNativeThemeTokensAndDesignSystemOverhaul() {
+        XCTAssertEqual(Color.auraBackground, Color.black)
+        XCTAssertEqual(AppPalette.background, Color.black)
+        XCTAssertEqual(AuraFocusStyle.cardFocusedLineWidth, 1.6)
+        XCTAssertEqual(AuraFocusStyle.cardScale, 1.055)
+
+        // Motion curves are accessible & instantiated cleanly
+        _ = AuraMotion.fluidSpring
+        _ = AuraMotion.quickSpring
+        _ = AuraMotion.gentleCrossfade
+        _ = AuraMotion.atmosphericTransition
+
+        // Shared slim metadata badge strip & badges render cleanly
+        let strip = TechnicalMetadataBadgeStrip(rating: 7.3)
+        XCTAssertEqual(strip.badges.first, "4K")
+        XCTAssertEqual(strip.rating, 7.3)
+
+        // Addon context menu fallback navigation target round-trips through AuraNavigationMemory
+        let addonPreview = StremioMetaPreview(
+            id: "tt1234567",
+            type: "movie",
+            name: "Addon Sample",
+            title: nil,
+            poster: nil,
+            posterShape: nil,
+            background: nil,
+            logo: nil,
+            description: nil,
+            releaseInfo: nil,
+            imdbRating: nil,
+            genres: nil,
+            year: nil
+        )
+        AuraNavigationMemory.shared.pendingAddonNavigation = addonPreview
+        XCTAssertEqual(AuraNavigationMemory.shared.pendingAddonNavigation?.id, "tt1234567")
+        AuraNavigationMemory.shared.pendingAddonNavigation = nil
+
+        // Settings categories remain complete
+        XCTAssertTrue(SettingsCategory.allCases.contains(.playback))
+        XCTAssertTrue(SettingsCategory.allCases.contains(.subtitles))
+        XCTAssertTrue(SettingsCategory.allCases.contains(.skipIntroCredits))
+        XCTAssertTrue(SettingsCategory.allCases.contains(.appearance))
+        XCTAssertTrue(SettingsCategory.allCases.contains(.library))
+        XCTAssertTrue(SettingsCategory.allCases.contains(.serversAccounts))
+        XCTAssertTrue(SettingsCategory.allCases.contains(.trakt))
+        XCTAssertTrue(SettingsCategory.allCases.contains(.artworkMetadata))
+        XCTAssertTrue(SettingsCategory.allCases.contains(.about))
+    }
 }

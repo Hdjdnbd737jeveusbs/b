@@ -99,28 +99,9 @@ struct MovieDetailView: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .topLeading) {
-                AuraDynamicBackgroundView(
-                    styleSetting: backgroundStyle,
-                    fallbackBackdropURL: TMDBService.shared.imageURL(path: effectiveBackdropPath, size: "w780")
-                )
+                Color.black.ignoresSafeArea()
 
-                if let ambientGlowColor {
-                    RadialGradient(
-                        stops: [
-                            .init(color: ambientGlowColor.opacity(0.30), location: 0.0),
-                            .init(color: ambientGlowColor.opacity(0.09), location: 0.48),
-                            .init(color: .clear, location: 0.88)
-                        ],
-                        center: UnitPoint(x: 0.28, y: 0.46),
-                        startRadius: 20,
-                        endRadius: 960
-                    )
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .animation(.easeInOut(duration: 0.55), value: ambientGlowColor)
-                }
-
-                // Full-bleed dark cinema backdrop fading seamlessly into dynamic theme
+                // Full-bleed dark cinema backdrop fading seamlessly into pure black (#000000)
                 backdropLayer(geometry: geometry)
 
                 // Scrollable foreground content
@@ -411,7 +392,8 @@ struct MovieDetailView: View {
     @ViewBuilder
     private func backdropLayer(geometry: GeometryProxy) -> some View {
         let width = geometry.size.width
-        let height = geometry.size.height * 0.88
+        let fullHeight = geometry.size.height
+        let heroHeight = fullHeight * 0.90
         ZStack(alignment: .top) {
             if let path = effectiveBackdropPath,
                let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
@@ -424,16 +406,32 @@ struct MovieDetailView: View {
                     image
                         .resizable()
                         .scaledToFill()
-                        .frame(width: width, height: height)
+                        .frame(width: width, height: heroHeight)
                         .clipped()
                 } placeholder: {
-                    backdropPlaceholder(width: width, height: height)
+                    backdropPlaceholder(width: width, height: heroHeight)
                 }
             } else {
-                backdropPlaceholder(width: width, height: height)
+                backdropPlaceholder(width: width, height: heroHeight)
             }
         }
-        .frame(width: width, height: height, alignment: .top)
+        .frame(width: width, height: fullHeight, alignment: .top)
+        .overlay {
+            if let ambientGlowColor, backgroundStyle != "OLED Black" {
+                RadialGradient(
+                    stops: [
+                        .init(color: ambientGlowColor.opacity(0.14), location: 0.0),
+                        .init(color: ambientGlowColor.opacity(0.04), location: 0.46),
+                        .init(color: .clear, location: 0.84)
+                    ],
+                    center: UnitPoint(x: 0.68, y: 0.14),
+                    startRadius: 20,
+                    endRadius: 680
+                )
+                .allowsHitTesting(false)
+                .animation(AuraMotion.atmosphericTransition, value: ambientGlowColor)
+            }
+        }
         .overlay(
             LinearGradient(
                 stops: [
@@ -448,8 +446,9 @@ struct MovieDetailView: View {
         .overlay(
             LinearGradient(
                 stops: [
-                    .init(color: .clear, location: 0.45),
-                    .init(color: Color.black.opacity(0.55), location: 0.78),
+                    .init(color: .clear, location: 0.36),
+                    .init(color: Color.black.opacity(0.58), location: 0.64),
+                    .init(color: Color.black, location: 0.84),
                     .init(color: Color.black, location: 1.0)
                 ],
                 startPoint: .top,
@@ -516,7 +515,7 @@ struct MovieDetailView: View {
                 HStack(spacing: 12) {
                     Text(text)
                         .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
+                        .foregroundStyle(Color.white.opacity(0.84))
                         .lineLimit(1)
 
                     if let metaSource = viewModel.addonMetaSourceName, !metaSource.isEmpty {
@@ -533,7 +532,7 @@ struct MovieDetailView: View {
         } else if let initialYear, !initialYear.isEmpty {
             Text(initialYear)
                 .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
+                .foregroundStyle(Color.white.opacity(0.84))
                 .lineLimit(1)
         }
     }
@@ -566,10 +565,10 @@ struct MovieDetailView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "star.fill")
                             .font(.system(size: 15))
-                            .foregroundStyle(Color(red: 174 / 255, green: 174 / 255, blue: 178 / 255))
+                            .foregroundStyle(Color.white.opacity(0.72))
                         Text(String(format: "%.1f", rating))
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
+                            .font(.system(size: 18, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(Color.white.opacity(0.88))
                     }
                 }
             }
@@ -588,40 +587,7 @@ struct MovieDetailView: View {
 
     @ViewBuilder
     private var technicalBadgesRow: some View {
-        HStack(spacing: 12) {
-            Text("4K")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255), in: RoundedRectangle(cornerRadius: 5))
-
-            DolbyVisionBadgeView()
-
-            ForEach(["5.1", "CC", "SDH", "AR"], id: \.self) { label in
-                Text(label)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color(red: 229 / 255, green: 229 / 255, blue: 234 / 255))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5)
-                            .stroke(Color(red: 174 / 255, green: 174 / 255, blue: 178 / 255), lineWidth: 1)
-                    )
-            }
-
-            if let rating = preferredMovieRating, rating > 0 {
-                HStack(spacing: 5) {
-                    Image(systemName: "star.fill")
-                        .font(.system(size: 17))
-                        .foregroundStyle(Color(red: 174 / 255, green: 174 / 255, blue: 178 / 255))
-                    Text(String(format: "%.1f", rating))
-                        .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
-                }
-                .font(.system(size: 21, weight: .semibold))
-                .padding(.leading, 4)
-            }
-        }
+        TechnicalMetadataBadgeStrip(rating: preferredMovieRating)
     }
 
     /// Movies prioritize Letterboxd 5-star score via MDBList, falling back cleanly if unavailable.
@@ -652,7 +618,7 @@ struct MovieDetailView: View {
         if let overview = effectiveOverview, !overview.isEmpty {
             Text(overview)
                 .font(.system(size: 24, weight: .regular))
-                .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
+                .foregroundStyle(Color.white.opacity(0.84))
                 .lineLimit(3)
                 .lineSpacing(5)
                 .frame(maxWidth: 740, alignment: .leading)

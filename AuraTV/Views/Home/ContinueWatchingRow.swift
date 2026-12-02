@@ -232,16 +232,28 @@ private struct ContinueWatchingCard: View, Equatable {
             }
         }
         .contextMenu {
-            Button(role: .destructive) {
-                onRemoveItem?(item)
-            } label: {
-                Label("Remove from Continue Watching", systemImage: "minus.circle")
+            if let onPlayItem {
+                Button {
+                    onPlayItem(item, true)
+                } label: {
+                    Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
+                }
             }
 
-            Button {
-                onMarkWatched?(item)
-            } label: {
-                Label("Mark as Watched", systemImage: "checkmark.circle")
+            if let onMarkWatched {
+                Button {
+                    onMarkWatched(item)
+                } label: {
+                    Label("Mark as Watched", systemImage: "checkmark.circle")
+                }
+            }
+
+            if let onRemoveItem {
+                Button(role: .destructive) {
+                    onRemoveItem(item)
+                } label: {
+                    Label("Remove from Continue Watching", systemImage: "trash")
+                }
             }
         }
     }

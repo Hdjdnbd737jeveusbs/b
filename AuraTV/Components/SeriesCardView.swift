@@ -83,7 +83,7 @@ struct SeriesCardView: View, Equatable {
 
                     Text(subtitleLine)
                         .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(Color(red: 142 / 255, green: 142 / 255, blue: 147 / 255))
+                        .foregroundStyle(Color.auraSecondaryText)
                         .lineLimit(1)
                 }
                 .frame(width: cardWidth, alignment: .leading)

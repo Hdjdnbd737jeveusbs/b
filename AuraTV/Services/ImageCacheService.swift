@@ -494,7 +494,7 @@ struct AuraShimmerPlaceholderView: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(Color.auraCardSurface)
+            .fill(Color.auraSurface)
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(

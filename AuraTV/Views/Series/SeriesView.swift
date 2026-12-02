@@ -184,15 +184,24 @@ private struct SeriesCategoryPillButton: View {
                 .foregroundStyle(isSelected || isFocused ? Color.black : Color.white)
                 .padding(.horizontal, 28)
                 .frame(height: 56)
-                .background((isSelected || isFocused) ? Color.white : Color.auraCardSurface)
+                .background {
+                    Capsule()
+                        .fill((isSelected || isFocused) ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
+                        .environment(\.colorScheme, .dark)
+                        .overlay {
+                            if !(isSelected || isFocused) {
+                                Capsule().fill(Color.auraDarkGlassTint)
+                            }
+                        }
+                }
                 .clipShape(Capsule())
                 .overlay(
                     Capsule()
-                        .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2.5 : 1)
+                        .stroke(Color.white.opacity(isFocused ? 1.0 : 0.14), lineWidth: isFocused ? 1.8 : 1)
                 )
                 .contentShape(Capsule())
-                .scaleEffect(isFocused ? 1.06 : 1.0)
-                .animation(AuraFocusStyle.spring, value: isFocused)
+                .scaleEffect(isFocused ? 1.055 : 1.0)
+                .animation(AuraMotion.quickSpring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()

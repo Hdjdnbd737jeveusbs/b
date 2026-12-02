@@ -87,8 +87,8 @@ final class AppThemeCoordinator {
             self.glowTask = Task { @MainActor [weak self] in
                 let color = await AuraImageCache.shared.extractGlowColor(for: colorSourceURL)
                 guard let self, !Task.isCancelled else { return }
-                withAnimation(.easeInOut(duration: 0.4)) {
-                    self.focusedGlowColor = color ?? Color.auraAccent
+                withAnimation(AuraMotion.atmosphericTransition) {
+                    self.focusedGlowColor = color ?? .clear
                 }
             }
         }
@@ -171,34 +171,22 @@ struct AuraDynamicBackgroundView: View {
                     .ignoresSafeArea()
 
             case .softGlow:
-                Color(red: 7 / 255, green: 8 / 255, blue: 12 / 255)
+                Color.black
                     .ignoresSafeArea()
 
                 if coordinator.focusedGlowColor != .clear {
-                    ZStack {
-                        RadialGradient(
-                            stops: [
-                                .init(color: coordinator.focusedGlowColor.opacity(0.32), location: 0.0),
-                                .init(color: coordinator.focusedGlowColor.opacity(0.11), location: 0.48),
-                                .init(color: .clear, location: 0.88)
-                            ],
-                            center: UnitPoint(x: 0.72, y: 0.20),
-                            startRadius: 20,
-                            endRadius: 980
-                        )
-
-                        RadialGradient(
-                            stops: [
-                                .init(color: coordinator.focusedGlowColor.opacity(0.16), location: 0.0),
-                                .init(color: .clear, location: 0.78)
-                            ],
-                            center: UnitPoint(x: 0.22, y: 0.82),
-                            startRadius: 10,
-                            endRadius: 720
-                        )
-                    }
+                    RadialGradient(
+                        stops: [
+                            .init(color: coordinator.focusedGlowColor.opacity(0.16), location: 0.0),
+                            .init(color: coordinator.focusedGlowColor.opacity(0.05), location: 0.44),
+                            .init(color: .clear, location: 0.86)
+                        ],
+                        center: UnitPoint(x: 0.68, y: 0.10),
+                        startRadius: 20,
+                        endRadius: 680
+                    )
                     .ignoresSafeArea()
-                    .animation(.easeInOut(duration: 0.45), value: coordinator.focusedGlowColor)
+                    .animation(AuraMotion.atmosphericTransition, value: coordinator.focusedGlowColor)
                 } else if let url = coordinator.focusedBackdropURL ?? coordinator.focusedPosterURL ?? fallbackBackdropURL {
                     AuraCachedImage(
                         url: url,
@@ -211,7 +199,7 @@ struct AuraDynamicBackgroundView: View {
                             .aspectRatio(contentMode: .fill)
                             .blur(radius: 44)
                             .ignoresSafeArea()
-                            .opacity(0.20)
+                            .opacity(0.14)
                     } placeholder: {
                         Color.clear
                     }

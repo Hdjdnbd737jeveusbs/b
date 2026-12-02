@@ -153,6 +153,12 @@ struct ContentView: View {
                                     )
                                 }
                             }
+                            .navigationDestination(item: Binding(
+                                get: { navMemory.pendingAddonNavigation },
+                                set: { navMemory.pendingAddonNavigation = $0 }
+                            )) { addonItem in
+                                CatalogItemDestinationView(item: addonItem)
+                            }
                     }
                     .id(selectedTab)
                     .environment(\.auraOpenSidebar, openSidebar)
@@ -176,6 +182,7 @@ struct ContentView: View {
                 .ignoresSafeArea()
             }
         }
+        .preferredColorScheme(.dark)
         .onAppear {
             launchMode = Self.screenshotLaunchModeFromArguments()
             if case .standard(let requested) = launchMode, selectedTab != requested {
@@ -351,11 +358,20 @@ private struct FloatingSidebarOverlay: View {
                 }
                 .padding(16)
                 .frame(width: 350)
-                .background(Self.sidebarFill, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+                .background {
+                    RoundedRectangle(cornerRadius: 30, style: .continuous)
+                        .fill(.regularMaterial)
+                        .environment(\.colorScheme, .dark)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                                .fill(Self.sidebarFill)
+                        )
+                }
                 .overlay(
                     RoundedRectangle(cornerRadius: 30, style: .continuous)
-                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
                 )
+                .shadow(color: .black.opacity(0.55), radius: 24, y: 12)
                 .padding(.top, 40)
                 .padding(.leading, 44)
                 .focusSection()
@@ -407,13 +423,28 @@ private struct FloatingSidebarOverlay: View {
                     }
                     .padding(.horizontal, 18)
                     .padding(.vertical, 10)
-                    .background(isCollapsedPillFocused ? Color.white : Color.black.opacity(0.50), in: Capsule())
+                    .background {
+                        Capsule()
+                            .fill(isCollapsedPillFocused ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
+                            .environment(\.colorScheme, .dark)
+                            .overlay {
+                                if !isCollapsedPillFocused {
+                                    Capsule().fill(Color.black.opacity(0.50))
+                                }
+                            }
+                            .navigationDestination(item: Binding(
+                                get: { navMemory.pendingAddonNavigation },
+                                set: { navMemory.pendingAddonNavigation = $0 }
+                            )) { addonItem in
+                                CatalogItemDestinationView(item: addonItem)
+                            }
+                    }
                     .overlay(
                         Capsule()
-                            .stroke(Color.white.opacity(isCollapsedPillFocused ? 1.0 : 0.12), lineWidth: isCollapsedPillFocused ? 2 : 1)
+                            .stroke(Color.white.opacity(isCollapsedPillFocused ? 1.0 : 0.14), lineWidth: isCollapsedPillFocused ? 1.8 : 1)
                     )
                     .scaleEffect(isCollapsedPillFocused ? 1.04 : 1.0)
-                    .animation(AuraFocusStyle.spring, value: isCollapsedPillFocused)
+                    .animation(AuraMotion.quickSpring, value: isCollapsedPillFocused)
                 }
                 .buttonStyle(AuraButtonStyle())
                 .focusEffectDisabled()
@@ -440,6 +471,7 @@ private struct MovieDetailPreviewHostView: View {
                 MovieDetailView(tmdbId: 37724)
             }
         }
+        .preferredColorScheme(.dark)
         .onAppear {
             if !seeded {
                 let descriptor = FetchDescriptor<WatchHistory>(
@@ -479,6 +511,7 @@ private struct PlayerPreviewHostView: View {
                 PlayerView(viewModel: playerViewModel)
             }
         }
+        .preferredColorScheme(.dark)
         .onAppear {
             if !isReady {
                 playerViewModel.configurePreviewHUD(mode: previewMode)

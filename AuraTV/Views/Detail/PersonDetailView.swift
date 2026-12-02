@@ -45,19 +45,19 @@ struct PersonDetailView: View {
 
     var body: some View {
         ZStack {
-            Color.auraBackground
+            Color.black
                 .ignoresSafeArea()
 
             if let ambientGlowColor {
                 RadialGradient(
                     stops: [
-                        .init(color: ambientGlowColor.opacity(0.28), location: 0.0),
-                        .init(color: ambientGlowColor.opacity(0.08), location: 0.50),
-                        .init(color: .clear, location: 0.88)
+                        .init(color: ambientGlowColor.opacity(0.14), location: 0.0),
+                        .init(color: ambientGlowColor.opacity(0.04), location: 0.44),
+                        .init(color: .clear, location: 0.82)
                     ],
-                    center: UnitPoint(x: 0.25, y: 0.16),
+                    center: UnitPoint(x: 0.25, y: 0.14),
                     startRadius: 20,
-                    endRadius: 900
+                    endRadius: 680
                 )
                 .ignoresSafeArea()
                 .allowsHitTesting(false)

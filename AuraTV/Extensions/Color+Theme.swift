@@ -1,20 +1,23 @@
 import SwiftUI
 
 extension Color {
-    /// Deep dark cinema background (#090B10).
-    static let auraBackground = Color(red: 9 / 255, green: 11 / 255, blue: 16 / 255)
+    /// True Deep Obsidian / Mini-LED Cinema Base Canvas (#000000).
+    static let auraBackground = Color.black
 
-    /// Elevated translucent surface for dark cards, settings tiles, and sheets.
-    static let auraSurface = Color(red: 19 / 255, green: 22 / 255, blue: 30 / 255)
+    /// Elevated obsidian surface for dark cards, placeholders, settings rows, and sheets.
+    static let auraSurface = Color(white: 0.055)
 
-    /// High-performance 60fps dark card/modal surface (#16181F at 90% opacity, zero blur overhead).
-    static let auraCardSurface = Color(red: 22 / 255, green: 24 / 255, blue: 31 / 255).opacity(0.90)
+    /// Neutral obsidian semi-transparent card/modal fill (zero blue-grey cast).
+    static let auraCardSurface = Color(white: 0.08).opacity(0.90)
 
-    /// Lightweight translucent dark overlay surface for video player HUD popovers/sheets (zero real-time blur).
-    static let auraPlayerSurface = Color(red: 0.10, green: 0.10, blue: 0.11).opacity(0.95)
+    /// Obsidian HUD panel surface for video player controls & overlays.
+    static let auraPlayerSurface = Color(white: 0.075).opacity(0.94)
 
-    /// Exact #18181A @ 94% solid charcoal fill for player Subtitles / Audio / Info popovers and Sync panel.
-    static let auraPopoverSurface = Color(red: 24 / 255, green: 24 / 255, blue: 26 / 255).opacity(0.94)
+    /// Deep charcoal obsidian fill for player popovers and Sync sheets.
+    static let auraPopoverSurface = Color(white: 0.085).opacity(0.95)
+
+    /// Subtle dark tint layered over native tvOS `.ultraThinMaterial` / `.regularMaterial`.
+    static let auraDarkGlassTint = Color.black.opacity(0.46)
 
     /// Subtle frosted glass card fill.
     static let auraGlassFill = Color.white.opacity(0.06)
@@ -22,14 +25,17 @@ extension Color {
     /// Subtle hairline border for glass containers.
     static let auraGlassBorder = Color.white.opacity(0.14)
 
-    /// Accent highlight for secondary controls when needed.
-    static let auraAccent = Color(red: 0.40, green: 0.44, blue: 0.90)
+    /// Crisp hairline stroke for slim Apple TV+ technical badges.
+    static let auraBadgeBorder = Color.white.opacity(0.56)
+
+    /// Neutral platinum accent (zero purple/blue cast).
+    static let auraAccent = Color.white
 
     /// Primary text color — pure white.
     static let auraText = Color.white
 
-    /// Secondary text color — muted gray for metadata, subtitles, and counts.
-    static let auraSecondaryText = Color(white: 0.56)
+    /// Secondary text color — muted neutral gray for metadata, subtitles, and counts.
+    static let auraSecondaryText = Color(white: 0.64)
 }
 
 // MARK: - Neutral Cinema Palette (Black / Charcoal / White — Zero Blue/Navy)
@@ -53,14 +59,21 @@ enum AppPalette {
     static let errorInk = Color(red: 0.94, green: 0.42, blue: 0.38)
 }
 
-// MARK: - Native tvOS Focus Physics & Transition Constants (60fps Locked)
+// MARK: - Native tvOS Motion & Focus Physics (120/60fps Crisp Fluidity)
+
+enum AuraMotion {
+    static let fluidSpring: Animation = .spring(response: 0.38, dampingFraction: 0.86)
+    static let quickSpring: Animation = .spring(response: 0.28, dampingFraction: 0.88)
+    static let gentleCrossfade: Animation = .easeInOut(duration: 0.28)
+    static let atmosphericTransition: Animation = .easeInOut(duration: 0.55)
+}
 
 enum AuraFocusStyle {
-    static let spring: Animation = .spring(response: 0.28, dampingFraction: 0.82)
-    static let overlaySpring: Animation = .easeOut(duration: 0.18)
-    static let crossfade: Animation = .easeInOut(duration: 0.28)
-    static let cardStrokeColor = Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255) // #ECECEE
-    static let unfocusedStrokeColor = Color.white.opacity(0.14)
-    static let cardFocusedLineWidth: CGFloat = 2.5
-    static let cardScale: CGFloat = 1.06
+    static let spring: Animation = AuraMotion.quickSpring
+    static let overlaySpring: Animation = .easeOut(duration: 0.16)
+    static let crossfade: Animation = AuraMotion.gentleCrossfade
+    static let cardStrokeColor = Color.white.opacity(0.92)
+    static let unfocusedStrokeColor = Color.white.opacity(0.12)
+    static let cardFocusedLineWidth: CGFloat = 1.6
+    static let cardScale: CGFloat = 1.055
 }

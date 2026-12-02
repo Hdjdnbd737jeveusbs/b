@@ -39,6 +39,9 @@ final class AuraNavigationMemory {
     /// Root-level destination pushed from Hold-OK quick action menus anywhere in the app.
     var pendingContextNavigation: AuraContextNavigationTarget?
 
+    /// Root-level destination pushed from Addon catalog quick action menus when TMDB resolution falls back.
+    var pendingAddonNavigation: StremioMetaPreview?
+
     /// Incremented when returning inside a detail view or switching back cleanly.
     @ObservationIgnored var activeTabKey: String = "Home"
     @ObservationIgnored private var lastFocusedItemByTab: [String: String] = [:]
@@ -154,9 +157,14 @@ extension View {
         self.modifier(FocusableCardModifier(cornerRadius: cornerRadius))
     }
 
-    /// Applies a dark high-performance card surface with hairline border.
+    /// Applies a dark native tvOS translucent glass card surface with hairline border.
     func glassMaterial(cornerRadius: CGFloat = 16) -> some View {
         self.modifier(GlassMaterialModifier(cornerRadius: cornerRadius))
+    }
+
+    /// Applies native dark tvOS translucent material over obsidian tint with crisp hairline rim.
+    func auraDarkGlass(cornerRadius: CGFloat = 16, usesRegularMaterial: Bool = false) -> some View {
+        self.modifier(GlassMaterialModifier(cornerRadius: cornerRadius, usesRegularMaterial: usesRegularMaterial))
     }
 
     /// Applies native tvOS 3D parallax tilt, specular sheen, soft drop shadow, and subtle color-matched glow ONLY while focused.
@@ -269,19 +277,19 @@ private struct AuraCardFocusPolishModifier: ViewModifier {
                 perspective: 0.55
             )
             .shadow(
-                color: isFocused ? glowColor.opacity(0.32) : .clear,
-                radius: isFocused ? 20 : 0,
+                color: isFocused ? (glowColor == .clear ? Color.white.opacity(0.10) : glowColor.opacity(0.22)) : .clear,
+                radius: isFocused ? 18 : 0,
                 x: 0,
-                y: isFocused ? 6 : 0
+                y: isFocused ? 5 : 0
             )
             .shadow(
-                color: isFocused ? Color.black.opacity(0.48) : .clear,
-                radius: isFocused ? 14 : 0,
+                color: isFocused ? Color.black.opacity(0.62) : .clear,
+                radius: isFocused ? 20 : 0,
                 x: 0,
-                y: isFocused ? 10 : 0
+                y: isFocused ? 11 : 0
             )
             .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
+            .animation(AuraMotion.quickSpring, value: isFocused)
     }
 }
 
@@ -289,12 +297,21 @@ private struct AuraCardFocusPolishModifier: ViewModifier {
 
 private struct GlassMaterialModifier: ViewModifier {
     let cornerRadius: CGFloat
+    var usesRegularMaterial: Bool = false
 
     func body(content: Content) -> some View {
         content
-            .background(Color.auraCardSurface, in: RoundedRectangle(cornerRadius: cornerRadius))
+            .background {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(usesRegularMaterial ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(.ultraThinMaterial))
+                    .environment(\.colorScheme, .dark)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .fill(Color.auraDarkGlassTint)
+                    )
+            }
             .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .stroke(Color.auraGlassBorder, lineWidth: 1)
             )
     }

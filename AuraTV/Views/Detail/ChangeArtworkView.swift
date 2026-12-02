@@ -676,11 +676,7 @@ struct ChangeArtworkView: View {
             .padding(.horizontal, 4)
         }
         .padding(14)
-        .background(Color(red: 14 / 255, green: 16 / 255, blue: 22 / 255).opacity(0.96), in: RoundedRectangle(cornerRadius: 16))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.white.opacity(0.14), lineWidth: 1)
-        )
+        .auraDarkGlass(cornerRadius: 16, usesRegularMaterial: true)
     }
 
     private var previewActionLabel: String {

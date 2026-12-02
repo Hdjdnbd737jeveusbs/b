@@ -7,7 +7,6 @@ struct SearchView: View {
     @Query private var settingsList: [AppSettings]
     let viewModel: SearchViewModel
     @State private var navMemory = AuraNavigationMemory.shared
-    @FocusState private var isFieldFocused: Bool
     @State private var jumpToFirstResultTick: Int = 0
 
     init(viewModel: SearchViewModel = SearchViewModel()) {
@@ -30,57 +29,40 @@ struct SearchView: View {
                     fallbackBackdropPath: viewModel.searchResults.first?.backdropPath ?? viewModel.searchResults.first?.posterPath
                 )
 
-                VStack(alignment: .leading, spacing: 26) {
-                    // Search Input Header
-                    HStack(spacing: 16) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 26, weight: .semibold))
-                            .foregroundStyle(Color.auraSecondaryText)
+                VStack(alignment: .leading, spacing: 24) {
+                    if !viewModel.searchResults.isEmpty {
+                        HStack(spacing: 14) {
+                            Spacer()
 
-                        TextField("Search movies, series...", text: Binding(
-                            get: { viewModel.query },
-                            set: { viewModel.query = $0 }
-                        ))
-                            .font(.system(size: 26, weight: .medium))
-                            .foregroundStyle(.white)
-                            .focused($isFieldFocused)
-                            .auraLeftEdgeSidebarTrigger()
-
-                        if !viewModel.searchResults.isEmpty {
                             Button {
                                 jumpToFirstResultTick += 1
                             } label: {
                                 Text("Results (\(viewModel.searchResults.count))")
                                     .font(.system(size: 20, weight: .semibold))
-                                    .foregroundStyle(.black)
+                                    .foregroundStyle(.white)
                                     .padding(.horizontal, 18)
                                     .frame(height: 46)
-                                    .background(Color.white, in: Capsule())
+                                    .auraDarkGlass(cornerRadius: 999)
                             }
                             .buttonStyle(AuraButtonStyle())
                             .focusEffectDisabled()
-                        }
 
-                        if !viewModel.query.isEmpty {
-                            Button(action: { viewModel.clearSearch() }) {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 24))
-                                    .foregroundStyle(Color.auraSecondaryText)
+                            if !viewModel.query.isEmpty {
+                                Button(action: { viewModel.clearSearch() }) {
+                                    Label("Clear", systemImage: "xmark.circle.fill")
+                                        .font(.system(size: 19, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.88))
+                                        .padding(.horizontal, 16)
+                                        .frame(height: 46)
+                                        .auraDarkGlass(cornerRadius: 999)
+                                }
+                                .buttonStyle(AuraButtonStyle())
+                                .focusEffectDisabled()
                             }
-                            .buttonStyle(AuraButtonStyle())
-                            .focusEffectDisabled()
                         }
+                        .padding(.horizontal, horizontalInset)
+                        .focusSection()
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 16)
-                    .background(Color.auraCardSurface, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16)
-                            .stroke(Color.white.opacity(0.14), lineWidth: 1)
-                    )
-                    .padding(.horizontal, horizontalInset)
-                    .padding(.top, 114)
-                    .focusSection()
 
                     // Recent Search History Row when query is empty
                     if viewModel.query.isEmpty && !viewModel.recentSearches.isEmpty {
@@ -106,9 +88,24 @@ struct SearchView: View {
                         .focusSection()
                     }
                 }
+                .padding(.top, 24)
             }
         }
-        .defaultFocus($isFieldFocused, true)
+        .searchable(
+            text: Binding(
+                get: { viewModel.query },
+                set: { viewModel.query = $0 }
+            ),
+            prompt: "Search movies, series..."
+        )
+        .onSubmit(of: .search) {
+            if !viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                viewModel.recordSelection(viewModel.query)
+                if !viewModel.searchResults.isEmpty {
+                    jumpToFirstResultTick += 1
+                }
+            }
+        }
         .onChange(of: viewModel.searchResults) { _, results in
             if let first = results.first {
                 AppThemeCoordinator.shared.updateFocusedArtwork(
@@ -321,13 +318,22 @@ private struct SearchHistoryActionButton: View {
             .foregroundStyle(isFocused ? Color.black : Color.white)
             .padding(.horizontal, 24)
             .frame(height: 52)
-            .background(isFocused ? Color.white : Color.auraCardSurface, in: Capsule())
+            .background {
+                Capsule()
+                    .fill(isFocused ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
+                    .environment(\.colorScheme, .dark)
+                    .overlay {
+                        if !isFocused {
+                            Capsule().fill(Color.auraDarkGlassTint)
+                        }
+                    }
+            }
             .overlay(
                 Capsule()
-                    .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2 : 1)
+                    .stroke(isFocused ? Color.white : Color.auraGlassBorder, lineWidth: isFocused ? 1.8 : 1)
             )
-            .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
+            .scaleEffect(isFocused ? 1.055 : 1.0)
+            .animation(AuraMotion.quickSpring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -417,7 +423,7 @@ private struct SearchResultCard: View, Equatable {
 
                     Text(subtitleLine)
                         .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(Color(red: 142 / 255, green: 142 / 255, blue: 147 / 255))
+                        .foregroundStyle(Color.auraSecondaryText)
                         .lineLimit(1)
                 }
                 .frame(width: cardWidth, alignment: .leading)
@@ -511,8 +517,8 @@ private struct SearchDynamicBackdropLayer: View {
                     .scaledToFill()
                     .blur(radius: 30)
                     .ignoresSafeArea()
-                    .opacity(0.28)
-                    .overlay(Color.black.opacity(0.42).ignoresSafeArea())
+                    .opacity(0.16)
+                    .overlay(Color.black.opacity(0.66).ignoresSafeArea())
             } placeholder: {
                 Color.clear
             }

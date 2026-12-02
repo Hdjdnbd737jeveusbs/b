@@ -370,7 +370,7 @@ struct SpotlightCarouselView: View {
                             backdropImage(for: nextItem, width: cardWidth, height: cardHeight)
 
                             LinearGradient(
-                                colors: [Color.auraBackground.opacity(0.85), .clear],
+                                colors: [Color.black.opacity(0.88), .clear],
                                 startPoint: .bottom,
                                 endPoint: .top
                             )
@@ -476,11 +476,11 @@ struct SpotlightCarouselView: View {
                         .foregroundStyle(.white.opacity(0.5))
                     HStack(spacing: 4) {
                         Image(systemName: "star.fill")
-                            .foregroundStyle(Color(red: 174 / 255, green: 174 / 255, blue: 178 / 255))
-                            .font(.system(size: 14))
+                            .foregroundStyle(Color.white.opacity(0.76))
+                            .font(.system(size: 14, weight: .semibold))
                         Text(String(format: "%.1f", vote))
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
+                            .font(.system(size: 16, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(Color.white.opacity(0.92))
                     }
                 }
             }
@@ -534,12 +534,7 @@ struct SpotlightCarouselView: View {
         let metaText = [year, runtime, genres].compactMap { $0 }.joined(separator: " · ")
 
         HStack(spacing: 12) {
-            Text(cert)
-                .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            BadgeView(text: cert, style: .outlined, fontSize: 14)
 
             if !metaText.isEmpty {
                 Text(metaText)
@@ -551,10 +546,11 @@ struct SpotlightCarouselView: View {
                 }
                 HStack(spacing: 5) {
                     Image(systemName: "star.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(Color(red: 174 / 255, green: 174 / 255, blue: 178 / 255))
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.76))
                     Text(String(format: "%.1f", vote))
-                        .foregroundStyle(Color(red: 209 / 255, green: 209 / 255, blue: 214 / 255))
+                        .font(.system(size: 20, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Color.white.opacity(0.92))
                 }
             }
         }

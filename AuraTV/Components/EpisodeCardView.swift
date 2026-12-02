@@ -188,22 +188,38 @@ struct EpisodeCardView: View, Equatable {
             }
         }
         .contextMenu {
-            Button("Play Episode") {
-                onPlay?()
+            if let onPlay {
+                Button {
+                    onPlay()
+                } label: {
+                    Label("Play Episode", systemImage: "play.fill")
+                }
             }
             if let onChooseSource {
-                Button("Choose Stream Source...") {
+                Button {
                     onChooseSource()
+                } label: {
+                    Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
                 }
             }
             if let onToggleWatched {
-                Button(isWatched ? "Mark Episode as Unwatched" : "Mark Episode as Watched") {
+                Button {
                     onToggleWatched()
+                } label: {
+                    Label(
+                        isWatched ? "Mark Episode as Unwatched" : "Mark Episode as Watched",
+                        systemImage: isWatched ? "checkmark.circle.fill" : "checkmark.circle"
+                    )
                 }
             }
             if !isWatched, (blurThumbnail || hideDescription), let onToggleSpoilerReveal {
-                Button(isSpoilerRevealed ? "Hide Spoiler" : "Reveal Spoiler") {
+                Button {
                     onToggleSpoilerReveal()
+                } label: {
+                    Label(
+                        isSpoilerRevealed ? "Hide Spoiler" : "Reveal Spoiler",
+                        systemImage: isSpoilerRevealed ? "eye.slash" : "eye"
+                    )
                 }
             }
         }

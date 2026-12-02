@@ -50,11 +50,7 @@ struct PlaybackStatsOverlay: View {
         }
         .padding(18)
         .frame(width: 390)
-        .background(Color.auraPlayerSurface, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.auraGlassBorder, lineWidth: 1)
-        )
+        .auraDarkGlass(cornerRadius: 16, usesRegularMaterial: true)
     }
 
     private func statSectionHeader(_ title: String) -> some View {
