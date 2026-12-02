@@ -74,12 +74,18 @@ struct ContentView: View {
     }
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.modelContext) private var modelContext
     @SceneStorage("auratv.selectedTabRaw") private var storedTabRaw: String = AppTab.home.rawValue
     @SceneStorage("auratv.searchQuery") private var storedSearchQuery: String = ""
     @SceneStorage("auratv.moviesCategoryRaw") private var storedMoviesCategoryRaw: String = MovieCategory.popular.rawValue
     @SceneStorage("auratv.seriesCategoryRaw") private var storedSeriesCategoryRaw: String = SeriesCategory.popular.rawValue
 
     @State private var selectedTab: AppTab = ContentView.initialTabFromArguments()
+    @State private var lastContentTab: AppTab = {
+        let initial = ContentView.initialTabFromArguments()
+        return initial == .refresh ? .home : initial
+    }()
+    @State private var isSidebarRefreshing: Bool = false
     @State private var launchMode: ScreenshotLaunchMode = ContentView.screenshotLaunchModeFromArguments()
     @State private var deepLinkDestination: DeepLinkDestination?
     @State private var didRestoreSceneTab: Bool = false
@@ -105,6 +111,7 @@ struct ContentView: View {
         case movies = "Movies"
         case collections = "Collections"
         case settings = "Settings"
+        case refresh = "Refresh"
 
         var iconName: String {
             switch self {
@@ -114,6 +121,7 @@ struct ContentView: View {
             case .movies: return "film"
             case .collections: return "square.stack.fill"
             case .settings: return "gearshape.fill"
+            case .refresh: return "arrow.clockwise"
             }
         }
     }
@@ -158,55 +166,42 @@ struct ContentView: View {
                         }
                     }
 
-                    TabSection("Library") {
-                        Tab(AppTab.series.rawValue, systemImage: AppTab.series.iconName, value: AppTab.series) {
-                            NavigationStack {
-                                SeriesView(viewModel: seriesViewModel)
-                                    .auraTabRootNavigationDestinations(tabKey: AppTab.series.rawValue, navMemory: navMemory)
-                            }
-                        }
-
-                        Tab(AppTab.movies.rawValue, systemImage: AppTab.movies.iconName, value: AppTab.movies) {
-                            NavigationStack {
-                                MoviesView(viewModel: moviesViewModel)
-                                    .auraTabRootNavigationDestinations(tabKey: AppTab.movies.rawValue, navMemory: navMemory)
-                            }
-                        }
-
-                        Tab(AppTab.collections.rawValue, systemImage: AppTab.collections.iconName, value: AppTab.collections) {
-                            NavigationStack {
-                                CollectionsView()
-                                    .auraTabRootNavigationDestinations(tabKey: AppTab.collections.rawValue, navMemory: navMemory)
-                            }
+                    Tab(AppTab.series.rawValue, systemImage: AppTab.series.iconName, value: AppTab.series) {
+                        NavigationStack {
+                            SeriesView(viewModel: seriesViewModel)
+                                .auraTabRootNavigationDestinations(tabKey: AppTab.series.rawValue, navMemory: navMemory)
                         }
                     }
 
-                    TabSection("Preferences") {
-                        Tab(AppTab.settings.rawValue, systemImage: AppTab.settings.iconName, value: AppTab.settings) {
-                            SettingsView()
+                    Tab(AppTab.movies.rawValue, systemImage: AppTab.movies.iconName, value: AppTab.movies) {
+                        NavigationStack {
+                            MoviesView(viewModel: moviesViewModel)
+                                .auraTabRootNavigationDestinations(tabKey: AppTab.movies.rawValue, navMemory: navMemory)
                         }
+                    }
+
+                    Tab(AppTab.collections.rawValue, systemImage: AppTab.collections.iconName, value: AppTab.collections) {
+                        NavigationStack {
+                            CollectionsView()
+                                .auraTabRootNavigationDestinations(tabKey: AppTab.collections.rawValue, navMemory: navMemory)
+                        }
+                    }
+
+                    Tab(AppTab.settings.rawValue, systemImage: AppTab.settings.iconName, value: AppTab.settings) {
+                        SettingsView()
+                    }
+
+                    Tab(AppTab.refresh.rawValue, systemImage: AppTab.refresh.iconName, value: AppTab.refresh) {
+                        SidebarRefreshView(
+                            returnTabTitle: lastContentTab.rawValue,
+                            isRefreshing: isSidebarRefreshing,
+                            onReturn: { selectedTab = lastContentTab }
+                        )
                     }
                 }
                 .tabViewStyle(.sidebarAdaptable)
-                .tabViewSidebarHeader {
-                    HStack(spacing: 12) {
-                        Image(systemName: "play.tv.fill")
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(.white)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("AuraTV")
-                                .font(.headline.weight(.bold))
-                                .foregroundStyle(.white)
-                            Text("4K HDR Cinema")
-                                .font(.caption)
-                                .foregroundStyle(Color.auraSecondaryText)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                }
                 .tint(.white)
+                .preferredColorScheme(.dark)
             }
         }
         .background {
@@ -256,6 +251,14 @@ struct ContentView: View {
             print("[AuraTV] ContentView active tab: \(activeMode)")
         }
         .onChange(of: selectedTab) { _, newTab in
+            if newTab == .refresh {
+                AuraNavigationMemory.shared.activeTabKey = AppTab.refresh.rawValue
+                AuraNavigationMemory.shared.setTopNavHidden(false)
+                AppThemeCoordinator.shared.clearHomePreview()
+                triggerSidebarRefresh()
+                return
+            }
+            lastContentTab = newTab
             storedTabRaw = newTab.rawValue
             AuraNavigationMemory.shared.activeTabKey = newTab.rawValue
             AuraNavigationMemory.shared.setTopNavHidden(false)
@@ -279,13 +282,15 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
-                AuraNavigationMemory.shared.activeTabKey = selectedTab.rawValue
+                let activeTab = selectedTab == .refresh ? lastContentTab : selectedTab
+                AuraNavigationMemory.shared.activeTabKey = activeTab.rawValue
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 80_000_000)
-                    AuraNavigationMemory.shared.requestRestoreFocus(for: selectedTab.rawValue)
+                    AuraNavigationMemory.shared.requestRestoreFocus(for: activeTab.rawValue)
                 }
             case .background:
-                storedTabRaw = selectedTab.rawValue
+                let persistedTab = selectedTab == .refresh ? lastContentTab : selectedTab
+                storedTabRaw = persistedTab.rawValue
                 storedSearchQuery = searchViewModel.query
                 storedMoviesCategoryRaw = moviesViewModel.selectedCategory.rawValue
                 storedSeriesCategoryRaw = seriesViewModel.selectedCategory.rawValue
@@ -315,6 +320,32 @@ struct ContentView: View {
         }
         .fullScreenCover(item: $pipManager.restoredSession) { restored in
             PlayerView(restoring: restored)
+        }
+    }
+
+    private func triggerSidebarRefresh() {
+        let returnTab = lastContentTab == .refresh ? .home : lastContentTab
+        guard !isSidebarRefreshing else {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                if selectedTab == .refresh {
+                    selectedTab = returnTab
+                }
+            }
+            return
+        }
+
+        isSidebarRefreshing = true
+        Task { @MainActor in
+            async let homeTask: Void = homeViewModel.refresh(context: modelContext)
+            async let seriesTask: Void = seriesViewModel.loadSeries(force: true)
+            async let moviesTask: Void = moviesViewModel.loadMovies(force: true)
+            _ = await (homeTask, seriesTask, moviesTask)
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            isSidebarRefreshing = false
+            if selectedTab == .refresh {
+                selectedTab = returnTab
+            }
         }
     }
 
@@ -458,6 +489,31 @@ private struct PlayerPreviewHostView: View {
                 isReady = true
             }
         }
+    }
+}
+
+private struct SidebarRefreshView: View {
+    let returnTabTitle: String
+    let isRefreshing: Bool
+    let onReturn: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 22) {
+                ProgressView()
+                    .controlSize(.large)
+                    .tint(.white)
+                Text(isRefreshing ? "Refreshing Library…" : "Library Updated")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                Button("Back to \(returnTabTitle)", action: onReturn)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .tint(Color.auraDarkGlassTint)
+            }
+        }
+        .preferredColorScheme(.dark)
     }
 }
 

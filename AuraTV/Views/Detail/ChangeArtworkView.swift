@@ -270,7 +270,7 @@ struct ChangeArtworkView: View {
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
-        .tint(isSelected ? Color.white.opacity(0.28) : Color.auraDarkGlassTint)
+        .tint(isSelected ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
         .focused($focusedToolbarItem, equals: .tab(tab))
     }
 
@@ -293,7 +293,7 @@ struct ChangeArtworkView: View {
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
-        .tint(isSelected ? Color.white.opacity(0.26) : Color.auraDarkGlassTint)
+        .tint(isSelected ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
         .focused($focusedToolbarItem, equals: .source(source))
     }
 
@@ -343,7 +343,7 @@ struct ChangeArtworkView: View {
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.capsule)
-            .tint(isMultipleArtworkEnabled ? Color.white.opacity(0.28) : Color.auraDarkGlassTint)
+            .tint(isMultipleArtworkEnabled ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
             .focused($focusedToolbarItem, equals: .multipleArtwork)
 
             if isMultipleArtworkEnabled {

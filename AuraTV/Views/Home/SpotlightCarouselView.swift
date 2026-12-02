@@ -9,8 +9,8 @@ enum HomeHeroStyle: String {
 
     init(settingValue: String) {
         switch settingValue.lowercased() {
-        case "spotlight": self = .spotlight
-        default: self = .ambient
+        case "ambient": self = .ambient
+        default: self = .spotlight
         }
     }
 }
@@ -19,7 +19,7 @@ enum HomeHeroStyle: String {
 
 struct SpotlightCarouselView: View {
     let items: [TMDBMovie]
-    var style: HomeHeroStyle = .ambient
+    var style: HomeHeroStyle = .spotlight
     var logos: [Int: String] = [:]
     var runtimes: [Int: Int] = [:]
     var certifications: [Int: String] = [:]
@@ -265,7 +265,7 @@ struct SpotlightCarouselView: View {
     // MARK: - Style B: Spotlight Rounded Carousel (With Peeking Next Card)
 
     private var spotlightHero: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 16) {
             GeometryReader { geometry in
                 let cardWidth = max(geometry.size.width - 200, 960)
                 let cardHeight: CGFloat = 490
@@ -389,7 +389,7 @@ struct SpotlightCarouselView: View {
                 }
                 .padding(.leading, 80)
             }
-            .frame(height: 500)
+            .frame(height: 516)
 
             // Centered pagination dots underneath Spotlight card
             paginationDots(activeWidth: 22, dotWidth: 8, height: 5)

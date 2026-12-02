@@ -166,27 +166,28 @@ struct DetailPlayPillButton: View {
             guard CFAbsoluteTimeGetCurrent() >= suppressTapUntil else { return }
             action()
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "play.fill")
-                    .font(.headline.weight(.bold))
-                    .symbolEffect(.bounce, value: reduceMotion ? false : isFocused)
+            AuraFocusAdaptiveForeground { focusedLabel in
+                HStack(spacing: 12) {
+                    Image(systemName: "play.fill")
+                        .font(.headline.weight(.bold))
+                        .symbolEffect(.bounce, value: reduceMotion ? false : isFocused)
 
-                if let progress, progress > 0 && progress < 0.90 {
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.white.opacity(0.24))
-                            .frame(width: 48, height: 5)
-                        Capsule()
-                            .fill(Color.white.opacity(0.92))
-                            .frame(width: max(8, 48 * min(max(progress, 0), 1)), height: 5)
+                    if let progress, progress > 0 && progress < 0.90 {
+                        ZStack(alignment: .leading) {
+                            Capsule()
+                                .fill(focusedLabel ? Color.black.opacity(0.22) : Color.white.opacity(0.24))
+                                .frame(width: 48, height: 5)
+                            Capsule()
+                                .fill(focusedLabel ? Color.black.opacity(0.90) : Color.white.opacity(0.92))
+                                .frame(width: max(8, 48 * min(max(progress, 0), 1)), height: 5)
+                        }
                     }
-                }
 
-                Text(title)
-                    .font(.headline.weight(.semibold))
-                    .lineLimit(1)
+                    Text(title)
+                        .font(.headline.weight(.semibold))
+                        .lineLimit(1)
+                }
             }
-            .foregroundStyle(.white)
             .padding(.horizontal, 36)
             .frame(height: 66)
             .background(
@@ -203,7 +204,6 @@ struct DetailPlayPillButton: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
         .tint(Color.auraDarkGlassTint)
-        .hoverEffect(.highlight)
         .onPlayPauseCommand {
             action()
         }
@@ -308,20 +308,20 @@ struct DetailSecondaryPillButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: systemName)
-                    .font(.headline.weight(.semibold))
-                Text(title)
-                    .font(.headline.weight(.semibold))
+            AuraFocusAdaptiveForeground { _ in
+                HStack(spacing: 10) {
+                    Image(systemName: systemName)
+                        .font(.headline.weight(.semibold))
+                    Text(title)
+                        .font(.headline.weight(.semibold))
+                }
             }
-            .foregroundStyle(.white)
             .padding(.horizontal, 26)
             .frame(height: 66)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
         .tint(Color.auraDarkGlassTint)
-        .hoverEffect(.highlight)
     }
 }
 
@@ -351,17 +351,17 @@ struct DetailCircleGlassButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemName)
-                .font(.title3.weight(.semibold))
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.bounce, value: reduceMotion ? false : isActive)
-                .foregroundStyle(.white)
-                .frame(width: 66, height: 66)
+            AuraFocusAdaptiveForeground { _ in
+                Image(systemName: systemName)
+                    .font(.title3.weight(.semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: reduceMotion ? false : isActive)
+            }
+            .frame(width: 66, height: 66)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
-        .tint(isActive ? Color.white.opacity(0.28) : Color.auraDarkGlassTint)
-        .hoverEffect(.highlight)
+        .tint(isActive ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
         .accessibilityLabel(resolvedAccessibilityLabel)
     }
 }

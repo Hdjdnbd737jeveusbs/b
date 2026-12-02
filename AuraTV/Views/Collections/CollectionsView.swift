@@ -29,7 +29,7 @@ struct CollectionsView: View {
             let gridColumns = Array(repeating: GridItem(.fixed(cardWidth), spacing: spacing), count: columnCount)
 
             ZStack {
-                AuraDynamicBackgroundView(styleSetting: settingsList.first?.backgroundStyle ?? "Soft Glow")
+                AuraDynamicBackgroundView(styleSetting: settingsList.first?.backgroundStyle ?? "OLED Black")
 
                 VStack(alignment: .leading, spacing: 24) {
                     // Header

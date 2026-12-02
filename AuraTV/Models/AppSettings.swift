@@ -66,12 +66,12 @@ class AppSettings {
     var useIntroDB: Bool = true
 
     // MARK: - Appearance & Artwork
-    var homeHeroStyle: String = "Ambient"
+    var homeHeroStyle: String = "Spotlight"
     var moviesLayoutStyle: String = "Grid"
     var showWatchedIndicators: Bool = true
     var blurUnwatchedEpisodeThumbnails: Bool = false
     var hideUnwatchedEpisodeDescriptions: Bool = false
-    var backgroundStyle: String = "Soft Glow"
+    var backgroundStyle: String = "OLED Black"
     var autoPlayMutedTrailers: Bool = true
     var includeLogosInHome: Bool = true
     var preferredArtworkLanguage: String = "English"
@@ -162,12 +162,12 @@ class AppSettings {
         skipCreditsMode: String = "Show Button",
         skipDelaySeconds: Int = 8,
         useIntroDB: Bool = true,
-        homeHeroStyle: String = "Ambient",
+        homeHeroStyle: String = "Spotlight",
         moviesLayoutStyle: String = "Grid",
         showWatchedIndicators: Bool = true,
         blurUnwatchedEpisodeThumbnails: Bool = false,
         hideUnwatchedEpisodeDescriptions: Bool = false,
-        backgroundStyle: String = "Soft Glow",
+        backgroundStyle: String = "OLED Black",
         autoPlayMutedTrailers: Bool = true,
         includeLogosInHome: Bool = true,
         preferredArtworkLanguage: String = "English",

@@ -16,7 +16,7 @@ struct SeriesView: View {
     }
 
     private var backgroundStyle: String {
-        settingsList.first?.backgroundStyle ?? "Soft Glow"
+        settingsList.first?.backgroundStyle ?? "OLED Black"
     }
 
     private var customBackdrops: [Int: String] {
@@ -199,13 +199,13 @@ private struct SeriesCategoryPillButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(isFocused ? Color.black : Color.white)
                 .padding(.horizontal, 28)
                 .frame(height: 56)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
-        .tint(isSelected ? Color.white.opacity(0.28) : Color.auraDarkGlassTint)
+        .tint(isSelected ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
         .focused($isFocused)
         .onChange(of: isFocused) { _, focused in
             if focused {

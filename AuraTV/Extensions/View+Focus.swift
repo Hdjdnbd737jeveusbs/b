@@ -249,9 +249,18 @@ private struct AuraLiquidGlassModifier<GlassShape: Shape>: ViewModifier {
                 : .regular.tint(Color.auraDarkGlassTint)
             content
                 .glassEffect(glassStyle, in: shape)
-                .overlay(
-                    shape.stroke(Color.auraGlassBorder.opacity(0.65), lineWidth: 0.8)
-                )
         }
+    }
+}
+
+/// Adapts foreground content inside native tvOS `.glass` buttons so labels stay dark on white focus pills
+/// and crisp white at rest over deep smoked translucent glass.
+struct AuraFocusAdaptiveForeground<Content: View>: View {
+    @Environment(\.isFocused) private var isFocused
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        content(isFocused)
+            .foregroundStyle(isFocused ? Color.black : Color.white)
     }
 }

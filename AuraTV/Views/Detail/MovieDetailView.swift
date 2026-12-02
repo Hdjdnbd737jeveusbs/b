@@ -75,7 +75,7 @@ struct MovieDetailView: View {
     }
 
     private var backgroundStyle: String {
-        settingsList.first?.backgroundStyle ?? "Soft Glow"
+        settingsList.first?.backgroundStyle ?? "OLED Black"
     }
 
     private var effectiveResumeTime: Double {

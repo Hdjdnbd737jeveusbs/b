@@ -13,12 +13,12 @@ enum AuraBackgroundStyle: String, CaseIterable, Identifiable {
 
     init(settingValue: String) {
         switch settingValue {
-        case AuraBackgroundStyle.oledBlack.rawValue:
-            self = .oledBlack
+        case AuraBackgroundStyle.softGlow.rawValue:
+            self = .softGlow
         case AuraBackgroundStyle.posterBehindPage.rawValue:
             self = .posterBehindPage
         default:
-            self = .softGlow
+            self = .oledBlack
         }
     }
 }

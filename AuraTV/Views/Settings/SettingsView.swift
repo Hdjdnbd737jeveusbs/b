@@ -136,22 +136,18 @@ struct SettingsView: View {
                 }
             }
             .listStyle(.grouped)
-            .frame(maxWidth: 1120)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 80)
-            .navigationTitle("Settings")
-            .auraSoftScrollEdge(.vertical)
+            .auraSettingsScrollMargins()
+            .auraSettingsNavigationHeader("Settings")
+            .background { settingsBackground }
             .defaultFocus($focusedCategory, rememberedCategory)
             .navigationDestination(for: SettingsCategory.self) { category in
                 Form {
                     categorySections(for: category)
                 }
                 .formStyle(.grouped)
-                .frame(maxWidth: 1120)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 80)
-                .navigationTitle(category.rawValue)
-                .auraSoftScrollEdge(.vertical)
+                .auraSettingsScrollMargins()
+                .auraSettingsNavigationHeader(category.rawValue)
+                .background { settingsBackground }
                 .onAppear {
                     storedCategoryRaw = category.rawValue
                     if category == .library {
@@ -162,15 +158,6 @@ struct SettingsView: View {
                     }
                 }
             }
-        }
-        .background {
-            AuraDynamicBackgroundView(
-                styleSetting: viewModel.backgroundStyle,
-                fallbackBackdropURL: viewModel.ambientBannerBackdropPath.flatMap {
-                    TMDBService.shared.imageURL(path: $0, size: "w780")
-                }
-            )
-            .ignoresSafeArea()
         }
         .onAppear {
             if !didRestoreSceneCategory {
@@ -305,6 +292,16 @@ struct SettingsView: View {
                 viewModel.saveSettings(context: modelContext)
             }
         )
+    }
+
+    private var settingsBackground: some View {
+        AuraDynamicBackgroundView(
+            styleSetting: viewModel.backgroundStyle,
+            fallbackBackdropURL: viewModel.ambientBannerBackdropPath.flatMap {
+                TMDBService.shared.imageURL(path: $0, size: "w780")
+            }
+        )
+        .ignoresSafeArea()
     }
 
     // MARK: - Native Grouped Category Sections
@@ -995,9 +992,9 @@ private struct SettingsSubtitleStylePreviewView: View {
                 }
             }
             .listStyle(.grouped)
-            .auraSoftScrollEdge(.vertical)
+            .auraSettingsScrollMargins()
         }
-        .navigationTitle("Style & Preview")
+        .auraSettingsNavigationHeader("Style & Preview")
     }
 }
 
@@ -1058,9 +1055,9 @@ private struct SettingsSubtitleSizePositionView: View {
                 }
             }
             .listStyle(.grouped)
-            .auraSoftScrollEdge(.vertical)
+            .auraSettingsScrollMargins()
         }
-        .navigationTitle("Size & Position")
+        .auraSettingsNavigationHeader("Size & Position")
     }
 }
 
@@ -1122,9 +1119,9 @@ private struct SettingsCustomFontsView: View {
                 }
             }
             .listStyle(.grouped)
-            .auraSoftScrollEdge(.vertical)
+            .auraSettingsScrollMargins()
         }
-        .navigationTitle("Custom Fonts")
+        .auraSettingsNavigationHeader("Custom Fonts")
     }
 }
 
@@ -1162,9 +1159,9 @@ private struct SettingsLanguagePickerView: View {
                 }
             }
             .listStyle(.grouped)
-            .auraSoftScrollEdge(.vertical)
+            .auraSettingsScrollMargins()
         }
-        .navigationTitle(title)
+        .auraSettingsNavigationHeader(title)
     }
 }
 
@@ -1250,9 +1247,9 @@ private struct SettingsHomeLayoutView: View {
                 }
             }
             .listStyle(.grouped)
-            .auraSoftScrollEdge(.vertical)
+            .auraSettingsScrollMargins()
         }
-        .navigationTitle("Home Layout")
+        .auraSettingsNavigationHeader("Home Layout")
         .alert(
             "Rename Shelf",
             isPresented: Binding(
@@ -1348,8 +1345,23 @@ private struct SettingsBackupRestoreView: View {
                 }
             }
             .listStyle(.grouped)
-            .auraSoftScrollEdge(.vertical)
+            .auraSettingsScrollMargins()
         }
-        .navigationTitle("Backup & Restore")
+        .auraSettingsNavigationHeader("Backup & Restore")
+    }
+}
+
+private extension View {
+    func auraSettingsScrollMargins() -> some View {
+        self
+            .scrollContentBackground(.hidden)
+            .contentMargins(.horizontal, 240, for: .scrollContent)
+            .contentMargins(.top, 32, for: .scrollContent)
+    }
+
+    func auraSettingsNavigationHeader(_ title: String) -> some View {
+        self
+            .navigationTitle(title)
+            .toolbarTitleDisplayMode(.inline)
     }
 }

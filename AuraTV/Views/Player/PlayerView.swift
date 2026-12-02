@@ -994,7 +994,7 @@ private struct PlaybackStatsHostView: View {
                         dismiss()
                     }
                     .buttonStyle(.glass)
-                    .hoverEffect(.highlight)
+                    .tint(Color.auraDarkGlassTint)
                 }
             }
         }
@@ -2984,14 +2984,13 @@ private struct FloatingSkipPillButton: View {
                 Text(title)
                     .font(.headline.weight(.semibold))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(isFocused ? Color.black : Color.white)
             .padding(.horizontal, 30)
             .frame(height: 62)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
         .tint(Color.auraDarkGlassTint)
-        .hoverEffect(.highlight)
         .focused($isFocused)
         .onAppear {
             guard shouldAutoFocus else { return }

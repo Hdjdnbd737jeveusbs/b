@@ -175,7 +175,7 @@ private struct SyncToLineCueRow: View {
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.roundedRectangle(radius: 14))
-        .tint(isCurrentlyActive ? Color.white.opacity(0.20) : Color.clear)
+        .tint(isCurrentlyActive ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
         .focused($isFocused)
         .onAppear {
             if autoFocusOnAppear {

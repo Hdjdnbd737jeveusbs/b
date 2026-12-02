@@ -217,7 +217,7 @@ private struct StreamRowView: View, Equatable {
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.roundedRectangle(radius: 16))
-        .tint(isActive ? Color.white.opacity(0.22) : Color.auraDarkGlassTint)
+        .tint(isActive ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
         .focused($isFocused)
     }
 }

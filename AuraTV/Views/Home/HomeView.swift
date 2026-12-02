@@ -52,7 +52,7 @@ struct HomeView: View {
     @State private var homeStreamFetchTask: Task<Void, Never>?
 
     private var heroStyle: HomeHeroStyle {
-        HomeHeroStyle(settingValue: settingsList.first?.homeHeroStyle ?? "Ambient")
+        HomeHeroStyle(settingValue: settingsList.first?.homeHeroStyle ?? "Spotlight")
     }
 
     private var shouldRenderHeroCarousel: Bool {
@@ -65,7 +65,7 @@ struct HomeView: View {
     }
 
     private var backgroundStyle: String {
-        settingsList.first?.backgroundStyle ?? "Soft Glow"
+        settingsList.first?.backgroundStyle ?? "OLED Black"
     }
 
     private var autoPlayTrailersOnFocus: Bool {
@@ -167,7 +167,7 @@ struct HomeView: View {
                     )
 
                     ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: 12) {
+                        LazyVStack(alignment: .leading, spacing: isAmbientHeroAtTop ? 12 : 24) {
                             if shouldRenderHeroCarousel {
                                 // Hero Spotlight / Ambient Banner (zero top spacing offset so Ambient stays full-bleed)
                                 SpotlightCarouselView(
@@ -1718,30 +1718,29 @@ struct AddonCustomMetaDetailView: View {
                         Text(isLoadingStreams ? "Loading Streams..." : "Play")
                     }
                     .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(playFocused ? Color.black : Color.white)
                     .padding(.horizontal, 36)
                     .frame(height: 70)
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
                 .tint(Color.auraDarkGlassTint)
-                .hoverEffect(.highlight)
                 .glassEffectID("addon_detail_play", in: detailGlassNamespace)
                 .focused($playFocused)
 
                 Button {
                     fetchStreams(forcePicker: true)
                 } label: {
-                    Text("Streams")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 30)
-                        .frame(height: 66)
+                    AuraFocusAdaptiveForeground { _ in
+                        Text("Streams")
+                            .font(.headline)
+                            .padding(.horizontal, 30)
+                            .frame(height: 66)
+                    }
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
                 .tint(Color.auraDarkGlassTint)
-                .hoverEffect(.highlight)
                 .glassEffectID("addon_detail_streams", in: detailGlassNamespace)
             }
         }

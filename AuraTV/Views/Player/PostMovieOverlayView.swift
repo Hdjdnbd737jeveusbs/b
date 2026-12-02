@@ -134,7 +134,7 @@ private struct PostMovieActionPill: View {
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
-        .tint(isPrimary ? Color.white.opacity(0.26) : Color.auraDarkGlassTint)
+        .tint(isPrimary ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
     }
 }
 

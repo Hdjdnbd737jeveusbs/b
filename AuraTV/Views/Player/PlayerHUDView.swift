@@ -278,8 +278,7 @@ private struct PlayerHUDBottomBar: View {
                             }
                             .buttonStyle(.glass)
                             .buttonBorderShape(.circle)
-                            .tint(viewModel.dialogueBoostEnabled ? Color.white.opacity(0.26) : Color.auraDarkGlassTint)
-                            .hoverEffect(.highlight)
+                            .tint(viewModel.dialogueBoostEnabled ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
                             .glassEffectID("hud_audio", in: hudNamespace)
                             .accessibilityLabel("Audio and Dialogue Boost")
                             .accessibilityIdentifier("hud-audio")
@@ -369,7 +368,6 @@ private struct PlayerHUDBottomBar: View {
                             .buttonStyle(.glass)
                             .buttonBorderShape(.circle)
                             .tint(Color.auraDarkGlassTint)
-                            .hoverEffect(.highlight)
                             .glassEffectID("hud_chapters", in: hudNamespace)
                             .accessibilityLabel("Playback Options")
                             .accessibilityIdentifier("hud-chapters")
@@ -431,6 +429,8 @@ private struct PlayerHUDIconLabel: View {
     var textLabel: String? = nil
     var isSymbolPulsing: Bool = false
 
+    @Environment(\.isFocused) private var isFocused
+
     var body: some View {
         let diameter: CGFloat = 66
         Group {
@@ -444,7 +444,7 @@ private struct PlayerHUDIconLabel: View {
                     .font(.headline.weight(.semibold))
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(isFocused ? Color.black : Color.white)
         .frame(width: diameter, height: diameter)
     }
 }
@@ -462,7 +462,6 @@ private struct AuraHUDRoutePickerButton: View {
         )
         .frame(width: 66, height: 66)
         .auraLiquidGlass(in: Circle(), interactive: true)
-        .hoverEffect(.highlight)
         .accessibilityLabel("AirPlay and Audio Output")
         .accessibilityIdentifier("hud-airplay")
     }
@@ -583,13 +582,12 @@ private struct PlayerHUDIconButton: View {
                         .font(.headline.weight(.semibold))
                 }
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(focusedControl.wrappedValue == control ? Color.black : Color.white)
             .frame(width: diameter, height: diameter)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .tint(Color.auraDarkGlassTint)
-        .hoverEffect(.highlight)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier("hud-\(control)")
         .focused(focusedControl, equals: control)
@@ -740,7 +738,7 @@ struct SubtitlePickerSheetView: View {
                         dismiss()
                     }
                     .buttonStyle(.glass)
-                    .hoverEffect(.highlight)
+                    .tint(Color.auraDarkGlassTint)
                 }
             }
         }
@@ -815,7 +813,7 @@ struct InfoPanelSheetView: View {
                         dismiss()
                     }
                     .buttonStyle(.glass)
-                    .hoverEffect(.highlight)
+                    .tint(Color.auraDarkGlassTint)
                 }
             }
         }
@@ -855,13 +853,12 @@ private struct PlayerMenuSubtitleOffsetRow: View {
                     Text(SubtitleSyncEngine.formatOffset(manualOffset))
                         .font(.caption.weight(.bold).monospacedDigit())
                         .contentTransition(.numericText())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(focusedPill == .valueReset ? Color.black : Color.white)
                         .frame(maxWidth: .infinity, minHeight: 46, maxHeight: 46)
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.roundedRectangle(radius: 10))
-                .tint(Color.white.opacity(0.08))
-                .hoverEffect(.highlight)
+                .tint(Color.auraDarkGlassTint)
                 .glassEffectID("offset_reset", in: offsetNamespace)
                 .accessibilityLabel("Reset Subtitle Offset")
                 .focused($focusedPill, equals: .valueReset)
@@ -885,14 +882,13 @@ private struct PlayerMenuSubtitleOffsetRow: View {
         Button(action: action) {
             Text(title)
                 .font(.caption.weight(.semibold).monospacedDigit())
-                .foregroundStyle(Color.white.opacity(0.92))
+                .foregroundStyle(focusedPill == target ? Color.black : Color.white.opacity(0.92))
                 .padding(.horizontal, 12)
                 .frame(minHeight: 46, maxHeight: 46)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.roundedRectangle(radius: 10))
-        .tint(Color.white.opacity(0.10))
-        .hoverEffect(.highlight)
+        .tint(Color.auraDarkGlassTint)
         .focused($focusedPill, equals: target)
     }
 }

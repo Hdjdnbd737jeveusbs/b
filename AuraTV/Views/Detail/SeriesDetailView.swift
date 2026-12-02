@@ -409,7 +409,7 @@ struct SeriesDetailView: View {
     private func backdropLayer(geometry: GeometryProxy) -> some View {
         let width = geometry.size.width
         let fullHeight = geometry.size.height
-        let backgroundStyle = settingsList.first?.backgroundStyle ?? "Soft Glow"
+        let backgroundStyle = settingsList.first?.backgroundStyle ?? "OLED Black"
         ZStack {
             if let path = effectiveBackdropPath,
                let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
@@ -809,18 +809,17 @@ struct SeriesDetailView: View {
                                 } label: {
                                     HStack(spacing: 10) {
                                         Text(selectedSeasonLabel)
-                                            .font(.system(size: 21, weight: .semibold))
+                                            .font(.callout.weight(.semibold))
                                         Image(systemName: "chevron.up.chevron.down")
-                                            .font(.system(size: 15, weight: .bold))
+                                            .font(.caption.bold())
                                     }
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(focusedSeasonControl == .seasonMenu ? Color.black : Color.white)
                                     .padding(.horizontal, 22)
                                     .frame(height: 52)
                                 }
                                 .buttonStyle(.glass)
                                 .buttonBorderShape(.capsule)
                                 .tint(Color.auraDarkGlassTint)
-                                .hoverEffect(.highlight)
                                 .glassEffectID("season_menu", in: detailZoomNamespace)
                                 .focused($focusedSeasonControl, equals: .seasonMenu)
                             }
@@ -837,14 +836,13 @@ struct SeriesDetailView: View {
                                         Text(viewModel.showAllSpoilers ? "Hide Spoilers" : "Reveal Spoilers")
                                             .font(.callout.weight(.semibold))
                                     }
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(focusedSeasonControl == .spoilerToggle ? Color.black : Color.white)
                                     .padding(.horizontal, 22)
                                     .frame(height: 52)
                                 }
                                 .buttonStyle(.glass)
                                 .buttonBorderShape(.capsule)
-                                .tint(viewModel.showAllSpoilers ? Color.white.opacity(0.28) : Color.auraDarkGlassTint)
-                                .hoverEffect(.highlight)
+                                .tint(viewModel.showAllSpoilers ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
                                 .glassEffectID("spoiler_toggle", in: detailZoomNamespace)
                                 .focused($focusedSeasonControl, equals: .spoilerToggle)
                             }
