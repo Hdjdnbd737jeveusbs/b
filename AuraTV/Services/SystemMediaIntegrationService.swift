@@ -1,0 +1,428 @@
+import Foundation
+import AVFoundation
+import CoreMedia
+import MediaPlayer
+import UIKit
+
+// MARK: - Pure Testable Now Playing & Display Criteria Helpers
+
+struct AuraNowPlayingSnapshot: Equatable, Sendable {
+    let title: String
+    let mediaType: String
+    let seasonNumber: Int?
+    let episodeNumber: Int?
+    let episodeTitle: String?
+    let duration: Double
+    let elapsedTime: Double
+    let playbackRate: Double
+    let isPlaying: Bool
+}
+
+enum NowPlayingMetadataBuilder {
+    static func formattedSubtitle(
+        mediaType: String,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        episodeTitle: String?
+    ) -> String? {
+        let trimmedEp = episodeTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if mediaType == "series", seasonNumber != nil || episodeNumber != nil {
+            let s = max(0, seasonNumber ?? 1)
+            let e = max(0, episodeNumber ?? 1)
+            if let trimmedEp, !trimmedEp.isEmpty {
+                return "S\(s) • E\(e) · \(trimmedEp)"
+            }
+            return "S\(s) • E\(e)"
+        }
+        if let trimmedEp, !trimmedEp.isEmpty {
+            return trimmedEp
+        }
+        return nil
+    }
+
+    static func effectivePlaybackRate(isPlaying: Bool, playbackRate: Double) -> Double {
+        guard isPlaying else { return 0.0 }
+        guard playbackRate.isFinite, playbackRate > 0 else { return 1.0 }
+        return playbackRate
+    }
+
+    static func buildInfoDictionary(from snapshot: AuraNowPlayingSnapshot) -> [String: Any] {
+        let trimmedTitle = snapshot.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = trimmedTitle.isEmpty ? "AuraTV" : trimmedTitle
+
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: resolvedTitle,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+            MPNowPlayingInfoPropertyPlaybackRate: effectivePlaybackRate(
+                isPlaying: snapshot.isPlaying,
+                playbackRate: snapshot.playbackRate
+            ),
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: snapshot.elapsedTime.isFinite ? max(0, snapshot.elapsedTime) : 0.0
+        ]
+
+        if let subtitle = formattedSubtitle(
+            mediaType: snapshot.mediaType,
+            seasonNumber: snapshot.seasonNumber,
+            episodeNumber: snapshot.episodeNumber,
+            episodeTitle: snapshot.episodeTitle
+        ) {
+            info[MPMediaItemPropertyArtist] = subtitle
+        }
+
+        if snapshot.duration.isFinite, snapshot.duration > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = snapshot.duration
+        }
+
+        return info
+    }
+}
+
+enum AuraDynamicRangeKind: Equatable, Sendable {
+    case sdr
+    case hdr10
+    case hlg
+    case dolbyVision
+}
+
+enum AuraDisplayCriteriaMapper {
+    static func normalizedCinemaFrameRate(_ fps: Double) -> Float? {
+        guard fps.isFinite, fps >= 12.0, fps <= 240.0 else { return nil }
+        let standards: [Double] = [23.976, 24.0, 25.0, 29.97, 30.0, 47.952, 48.0, 50.0, 59.94, 60.0]
+        for standard in standards {
+            if abs(fps - standard) < 0.06 {
+                return Float(standard)
+            }
+        }
+        return Float(fps)
+    }
+
+    static func dynamicRangeKind(
+        badge: String?,
+        hdrEnabled: Bool,
+        dolbyVisionEnabled: Bool
+    ) -> AuraDynamicRangeKind {
+        let normalized = (badge ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalized.contains("dolby") || normalized == "dv" {
+            if dolbyVisionEnabled { return .dolbyVision }
+            return hdrEnabled ? .hdr10 : .sdr
+        }
+        if normalized.contains("hlg") {
+            return hdrEnabled ? .hlg : .sdr
+        }
+        if normalized.contains("hdr") {
+            return hdrEnabled ? .hdr10 : .sdr
+        }
+        return .sdr
+    }
+}
+
+// MARK: - Audio Session Coordinator (Multichannel & Spatial Audio on tvOS)
+
+enum AuraAudioSessionCoordinator {
+    static func configurePlaybackSession() {
+        Task.detached(priority: .utility) {
+            let session = AVAudioSession.sharedInstance()
+            if session.category != .playback || session.mode != .moviePlayback {
+                try? session.setCategory(.playback, mode: .moviePlayback, options: [])
+            }
+            try? session.setSupportsMultichannelContent(true)
+            try? session.setActive(true)
+        }
+    }
+}
+
+// MARK: - Display Criteria Manager (Frame Rate & Dynamic Range Handshake for AVPlayer)
+
+@MainActor
+final class AuraDisplayCriteriaManager {
+    static let shared = AuraDisplayCriteriaManager()
+
+    private var loadTask: Task<Void, Never>?
+    private var didApplyCriteria: Bool = false
+
+    private init() {}
+
+    func applyForAVAsset(_ asset: AVAsset, matchContentFrameRate: Bool) {
+        loadTask?.cancel()
+        loadTask = nil
+
+        guard matchContentFrameRate else {
+            resetDisplayCriteria()
+            return
+        }
+
+        loadTask = Task { @MainActor [weak self] in
+            var resolvedCriteria: AVDisplayCriteria?
+            if let assetCriteria = try? await asset.load(.preferredDisplayCriteria) {
+                resolvedCriteria = assetCriteria
+            }
+
+            if resolvedCriteria == nil,
+               !Task.isCancelled,
+               let videoTrack = try? await asset.loadTracks(withMediaType: .video).first {
+                let nominalRate = try? await videoTrack.load(.nominalFrameRate)
+                let formats = try? await videoTrack.load(.formatDescriptions)
+                if let rate = nominalRate,
+                   let normalized = AuraDisplayCriteriaMapper.normalizedCinemaFrameRate(Double(rate)),
+                   let formatDesc = formats?.first {
+                    resolvedCriteria = AVDisplayCriteria(refreshRate: normalized, formatDescription: formatDesc)
+                }
+            }
+
+            guard !Task.isCancelled, let self else { return }
+            if let resolvedCriteria, let displayManager = Self.keyWindow()?.avDisplayManager {
+                displayManager.preferredDisplayCriteria = resolvedCriteria
+                self.didApplyCriteria = true
+            }
+        }
+    }
+
+    func resetDisplayCriteria() {
+        loadTask?.cancel()
+        loadTask = nil
+        guard didApplyCriteria else { return }
+        didApplyCriteria = false
+        Self.keyWindow()?.avDisplayManager.preferredDisplayCriteria = nil
+    }
+
+    private static func keyWindow() -> UIWindow? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+            ?? UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap(\.windows)
+                .first
+    }
+}
+
+// MARK: - System Media Integration (MPNowPlayingInfoCenter & MPRemoteCommandCenter)
+
+@MainActor
+final class AuraSystemMediaCoordinator {
+    static let shared = AuraSystemMediaCoordinator()
+
+    private weak var activeViewModel: PlayerViewModel?
+    private var activeSessionID: ObjectIdentifier?
+    private var lastPeriodicSyncTime: CFAbsoluteTime = 0
+    private var cachedArtworkURLString: String?
+    private var cachedArtwork: MPMediaItemArtwork?
+    private var artworkLoadTask: Task<Void, Never>?
+    private var commandsRegistered: Bool = false
+    private var interruptionObserver: NSObjectProtocol?
+    private var pausedByInterruption: Bool = false
+
+    private init() {}
+
+    func attach(viewModel: PlayerViewModel) {
+        guard !viewModel.isPreviewMode else { return }
+        let id = ObjectIdentifier(viewModel)
+        activeViewModel = viewModel
+        activeSessionID = id
+        lastPeriodicSyncTime = 0
+        pausedByInterruption = false
+
+        UIApplication.shared.beginReceivingRemoteControlEvents()
+        registerRemoteCommandsIfNeeded()
+        registerInterruptionObserverIfNeeded()
+        loadArtworkIfNeeded(for: viewModel)
+        refreshNowPlaying(viewModel: viewModel, force: true)
+    }
+
+    func refreshNowPlaying(viewModel: PlayerViewModel, force: Bool) {
+        guard !viewModel.isPreviewMode,
+              activeSessionID == ObjectIdentifier(viewModel) else {
+            return
+        }
+
+        let now = CFAbsoluteTimeGetCurrent()
+        if !force && (now - lastPeriodicSyncTime) < 5.0 {
+            return
+        }
+        lastPeriodicSyncTime = now
+
+        let snapshot = AuraNowPlayingSnapshot(
+            title: viewModel.title,
+            mediaType: viewModel.mediaType,
+            seasonNumber: viewModel.seasonNumber,
+            episodeNumber: viewModel.episodeNumber,
+            episodeTitle: viewModel.episodeTitle,
+            duration: viewModel.totalDuration,
+            elapsedTime: viewModel.currentTime,
+            playbackRate: viewModel.playbackRate,
+            isPlaying: viewModel.isPlaying
+        )
+
+        var info = NowPlayingMetadataBuilder.buildInfoDictionary(from: snapshot)
+        if let artwork = cachedArtwork {
+            info[MPMediaItemPropertyArtwork] = artwork
+        }
+
+        let center = MPNowPlayingInfoCenter.default()
+        center.nowPlayingInfo = info
+        if #available(tvOS 13.0, *) {
+            center.playbackState = viewModel.isPlaying ? .playing : .paused
+        }
+    }
+
+    func detach(viewModel: PlayerViewModel) {
+        guard activeSessionID == ObjectIdentifier(viewModel) else { return }
+        activeSessionID = nil
+        activeViewModel = nil
+        pausedByInterruption = false
+        artworkLoadTask?.cancel()
+        artworkLoadTask = nil
+        cachedArtwork = nil
+        cachedArtworkURLString = nil
+
+        let center = MPNowPlayingInfoCenter.default()
+        center.nowPlayingInfo = nil
+        if #available(tvOS 13.0, *) {
+            center.playbackState = .stopped
+        }
+        setRemoteCommandsEnabled(false)
+        UIApplication.shared.endReceivingRemoteControlEvents()
+    }
+
+    private func loadArtworkIfNeeded(for viewModel: PlayerViewModel) {
+        guard let artworkPath = viewModel.posterPath ?? viewModel.backdropPath,
+              let url = TMDBService.shared.imageURL(path: artworkPath, size: "w500") else {
+            return
+        }
+        let urlString = url.absoluteString
+        if cachedArtworkURLString == urlString, cachedArtwork != nil {
+            return
+        }
+        cachedArtworkURLString = urlString
+        cachedArtwork = nil
+        artworkLoadTask?.cancel()
+
+        artworkLoadTask = Task { @MainActor [weak self, weak viewModel] in
+            guard let image = await AuraImageCache.shared.loadUIImage(
+                for: url,
+                targetSize: CGSize(width: 500, height: 750),
+                cropToFill: true
+            ), !Task.isCancelled else {
+                return
+            }
+            guard let self, let viewModel, self.activeSessionID == ObjectIdentifier(viewModel) else { return }
+            nonisolated(unsafe) let box = image
+            self.cachedArtwork = MPMediaItemArtwork(boundsSize: box.size) { _ in box }
+            self.refreshNowPlaying(viewModel: viewModel, force: true)
+        }
+    }
+
+    private func registerRemoteCommandsIfNeeded() {
+        setRemoteCommandsEnabled(true)
+        guard !commandsRegistered else { return }
+        commandsRegistered = true
+
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let vm = self?.activeViewModel, !vm.isPreviewMode else { return }
+                vm.play()
+            }
+            return .success
+        }
+
+        center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let vm = self?.activeViewModel, !vm.isPreviewMode else { return }
+                vm.pause()
+            }
+            return .success
+        }
+
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let vm = self?.activeViewModel, !vm.isPreviewMode else { return }
+                vm.togglePlayPause()
+            }
+            return .success
+        }
+
+        center.skipForwardCommand.preferredIntervals = [10]
+        center.skipForwardCommand.addTarget { [weak self] event in
+            let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? 10
+            Task { @MainActor [weak self] in
+                guard let vm = self?.activeViewModel, !vm.isPreviewMode else { return }
+                vm.seekForward(seconds: interval)
+            }
+            return .success
+        }
+
+        center.skipBackwardCommand.preferredIntervals = [10]
+        center.skipBackwardCommand.addTarget { [weak self] event in
+            let interval = (event as? MPSkipIntervalCommandEvent)?.interval ?? 10
+            Task { @MainActor [weak self] in
+                guard let vm = self?.activeViewModel, !vm.isPreviewMode else { return }
+                vm.seekBackward(seconds: interval)
+            }
+            return .success
+        }
+
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
+                return .commandFailed
+            }
+            let target = positionEvent.positionTime
+            Task { @MainActor [weak self] in
+                guard let vm = self?.activeViewModel, !vm.isPreviewMode else { return }
+                vm.seek(to: target)
+            }
+            return .success
+        }
+    }
+
+    private func setRemoteCommandsEnabled(_ enabled: Bool) {
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.isEnabled = enabled
+        center.pauseCommand.isEnabled = enabled
+        center.togglePlayPauseCommand.isEnabled = enabled
+        center.skipForwardCommand.isEnabled = enabled
+        center.skipBackwardCommand.isEnabled = enabled
+        center.changePlaybackPositionCommand.isEnabled = enabled
+    }
+
+    private func registerInterruptionObserverIfNeeded() {
+        guard interruptionObserver == nil else { return }
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let typeRaw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let optionsRaw = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+            Task { @MainActor [weak self] in
+                guard let self,
+                      let typeRaw,
+                      let type = AVAudioSession.InterruptionType(rawValue: typeRaw),
+                      let vm = self.activeViewModel,
+                      !vm.isPreviewMode else {
+                    return
+                }
+                switch type {
+                case .began:
+                    if vm.isPlaying {
+                        self.pausedByInterruption = true
+                        vm.pause()
+                    }
+                case .ended:
+                    if self.pausedByInterruption,
+                       let optionsRaw,
+                       AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume) {
+                        self.pausedByInterruption = false
+                        vm.play()
+                    } else {
+                        self.pausedByInterruption = false
+                    }
+                @unknown default:
+                    break
+                }
+            }
+        }
+    }
+}

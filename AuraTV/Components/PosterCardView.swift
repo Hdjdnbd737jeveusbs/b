@@ -88,27 +88,30 @@ struct PosterCardView: View, Equatable {
                 }
             }
             .frame(width: posterWidth, height: posterWidth * 1.5)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(
-                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                    )
-            )
-            .auraCardFocusPolish(
-                isFocused: isFocused,
-                cornerRadius: 14,
-                glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
-                    ? AuraFocusStyle.cardStrokeColor
-                    : AppThemeCoordinator.shared.focusedGlowColor
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
             )
             .scaleEffect(isTrailerExpanded ? 1.02 : 1.0)
             .animation(AuraFocusStyle.spring, value: isTrailerExpanded)
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.card)
         .focused($isFocused)
+        .onPlayPauseCommand {
+            AuraNavigationMemory.shared.triggerContextNavigation(
+                AuraContextNavigationTarget(
+                    tmdbId: movie.id,
+                    mediaType: "movie",
+                    autoPlay: true,
+                    forcePicker: false,
+                    title: movie.title,
+                    posterPath: overridePosterPath ?? movie.posterPath,
+                    backdropPath: movie.backdropPath
+                ),
+                tabKey: memoryTabKey
+            )
+        }
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .task(id: isFocused) {
             guard isFocused else {
@@ -207,38 +210,42 @@ struct MediaPosterContextMenuModifier: ViewModifier {
         content
             .contextMenu {
                 Button {
-                    AuraNavigationMemory.shared.pendingContextNavigation = AuraContextNavigationTarget(
-                        tmdbId: tmdbId,
-                        mediaType: mediaType,
-                        autoPlay: true,
-                        forcePicker: false,
-                        title: title,
-                        posterPath: posterPath,
-                        backdropPath: backdropPath,
-                        seasonNumber: seasonNumber,
-                        episodeNumber: episodeNumber,
-                        episodeTitle: episodeTitle,
-                        episodeStillPath: episodeStillPath,
-                        resumeTime: resumeTime
+                    AuraNavigationMemory.shared.triggerContextNavigation(
+                        AuraContextNavigationTarget(
+                            tmdbId: tmdbId,
+                            mediaType: mediaType,
+                            autoPlay: true,
+                            forcePicker: false,
+                            title: title,
+                            posterPath: posterPath,
+                            backdropPath: backdropPath,
+                            seasonNumber: seasonNumber,
+                            episodeNumber: episodeNumber,
+                            episodeTitle: episodeTitle,
+                            episodeStillPath: episodeStillPath,
+                            resumeTime: resumeTime
+                        )
                     )
                 } label: {
                     Label("Play Best Stream", systemImage: "play.fill")
                 }
 
                 Button {
-                    AuraNavigationMemory.shared.pendingContextNavigation = AuraContextNavigationTarget(
-                        tmdbId: tmdbId,
-                        mediaType: mediaType,
-                        autoPlay: true,
-                        forcePicker: true,
-                        title: title,
-                        posterPath: posterPath,
-                        backdropPath: backdropPath,
-                        seasonNumber: seasonNumber,
-                        episodeNumber: episodeNumber,
-                        episodeTitle: episodeTitle,
-                        episodeStillPath: episodeStillPath,
-                        resumeTime: resumeTime
+                    AuraNavigationMemory.shared.triggerContextNavigation(
+                        AuraContextNavigationTarget(
+                            tmdbId: tmdbId,
+                            mediaType: mediaType,
+                            autoPlay: true,
+                            forcePicker: true,
+                            title: title,
+                            posterPath: posterPath,
+                            backdropPath: backdropPath,
+                            seasonNumber: seasonNumber,
+                            episodeNumber: episodeNumber,
+                            episodeTitle: episodeTitle,
+                            episodeStillPath: episodeStillPath,
+                            resumeTime: resumeTime
+                        )
                     )
                 } label: {
                     Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
@@ -263,10 +270,12 @@ struct MediaPosterContextMenuModifier: ViewModifier {
                 }
 
                 Button {
-                    AuraNavigationMemory.shared.pendingContextNavigation = AuraContextNavigationTarget(
-                        tmdbId: tmdbId,
-                        mediaType: mediaType,
-                        autoPlay: false
+                    AuraNavigationMemory.shared.triggerContextNavigation(
+                        AuraContextNavigationTarget(
+                            tmdbId: tmdbId,
+                            mediaType: mediaType,
+                            autoPlay: false
+                        )
                     )
                 } label: {
                     Label("Details", systemImage: "info.circle")

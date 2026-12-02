@@ -303,6 +303,7 @@ struct HomeView: View {
                         .padding(.top, isAmbientHeroAtTop ? 0 : 114)
                     }
                     .coordinateSpace(name: "homeScroll")
+                    .auraSoftScrollEdge(.vertical)
                     .ignoresSafeArea(.container, edges: [.top, .horizontal])
                     .onChange(of: navMemory.homeScrollToTopTick) { _, _ in
                         withAnimation(.easeOut(duration: 0.35)) {
@@ -414,6 +415,8 @@ struct HomeView: View {
                     showHomeStreamPicker = false
                 }
             )
+            .presentationBackground(.ultraThinMaterial)
+            .preferredColorScheme(.dark)
         }
         .alert("Stream Unavailable", isPresented: .init(
             get: { homeStreamError != nil },
@@ -906,12 +909,10 @@ private struct HomeLandscapeMovieCard: View, Equatable {
                 backdropPath: overrideBackdropPath ?? movie.backdropPath ?? movie.posterPath,
                 logoPath: includeLogo ? overrideLogoPath : nil,
                 isWatched: isWatched && showWatchedBadge,
-                isFocused: isFocused,
                 placeholderIcon: "film"
             )
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onPlayPauseCommand {
@@ -1013,12 +1014,10 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
                 backdropPath: overrideBackdropPath ?? series.backdropPath ?? series.posterPath,
                 logoPath: includeLogo ? overrideLogoPath : nil,
                 isWatched: isWatched && showWatchedBadge,
-                isFocused: isFocused,
                 placeholderIcon: "tv"
             )
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onPlayPauseCommand {
@@ -1072,7 +1071,7 @@ private struct HomeLandscapeCardContent: View {
     let backdropPath: String?
     let logoPath: String?
     let isWatched: Bool
-    let isFocused: Bool
+    var isFocused: Bool = false
     let placeholderIcon: String
 
     var body: some View {
@@ -1131,17 +1130,7 @@ private struct HomeLandscapeCardContent: View {
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(
-                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                    )
-            )
-            .auraCardFocusPolish(
-                isFocused: isFocused,
-                cornerRadius: 18,
-                glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
-                    ? AppThemeCoordinator.shared.focusedGlowColor
-                    : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
+                    .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
             )
 
             VStack(alignment: .leading, spacing: 4) {
@@ -1267,17 +1256,7 @@ struct AddonCatalogMediaCard: View, Equatable {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(
-                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                        )
-                )
-                .auraCardFocusPolish(
-                    isFocused: isFocused,
-                    cornerRadius: 18,
-                    glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
-                        ? AppThemeCoordinator.shared.focusedGlowColor
-                        : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
+                        .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
                 )
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -1294,10 +1273,19 @@ struct AddonCatalogMediaCard: View, Equatable {
                 .frame(width: 415, alignment: .leading)
             }
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .onPlayPauseCommand {
+            Task {
+                await AddonCatalogContextMenuModifier.resolveAndNavigate(
+                    item: item,
+                    tabKey: memoryTabKey,
+                    autoPlay: true,
+                    forcePicker: false
+                )
+            }
+        }
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: memoryTabKey, itemId: focusId)
@@ -1313,7 +1301,7 @@ struct AddonCatalogMediaCard: View, Equatable {
                 }
             }
         }
-        .modifier(AddonCatalogContextMenuModifier(item: item))
+        .modifier(AddonCatalogContextMenuModifier(item: item, memoryTabKey: memoryTabKey))
     }
 
     private var cardPlaceholder: some View {
@@ -1324,6 +1312,7 @@ struct AddonCatalogMediaCard: View, Equatable {
 
 private struct AddonCatalogContextMenuModifier: ViewModifier {
     let item: StremioMetaPreview
+    var memoryTabKey: String = "Home"
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -1341,19 +1330,19 @@ private struct AddonCatalogContextMenuModifier: ViewModifier {
             content
                 .contextMenu {
                     Button {
-                        Task { await resolveAndNavigate(autoPlay: true, forcePicker: false) }
+                        Task { await Self.resolveAndNavigate(item: item, tabKey: memoryTabKey, autoPlay: true, forcePicker: false) }
                     } label: {
                         Label("Play Best Stream", systemImage: "play.fill")
                     }
 
                     Button {
-                        Task { await resolveAndNavigate(autoPlay: true, forcePicker: true) }
+                        Task { await Self.resolveAndNavigate(item: item, tabKey: memoryTabKey, autoPlay: true, forcePicker: true) }
                     } label: {
                         Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
                     }
 
                     Button {
-                        Task { await resolveAndNavigate(autoPlay: false, forcePicker: false) }
+                        Task { await Self.resolveAndNavigate(item: item, tabKey: memoryTabKey, autoPlay: false, forcePicker: false) }
                     } label: {
                         Label("Details", systemImage: "info.circle")
                     }
@@ -1362,7 +1351,12 @@ private struct AddonCatalogContextMenuModifier: ViewModifier {
     }
 
     @MainActor
-    private func resolveAndNavigate(autoPlay: Bool, forcePicker: Bool) async {
+    static func resolveAndNavigate(
+        item: StremioMetaPreview,
+        tabKey: String,
+        autoPlay: Bool,
+        forcePicker: Bool
+    ) async {
         let normalizedType = item.normalizedMediaType
         var resolvedId: Int? = item.tmdbIdIfAvailable
 
@@ -1385,15 +1379,18 @@ private struct AddonCatalogContextMenuModifier: ViewModifier {
         }
 
         if let resolvedId {
-            AuraNavigationMemory.shared.pendingContextNavigation = AuraContextNavigationTarget(
-                tmdbId: resolvedId,
-                mediaType: normalizedType,
-                autoPlay: autoPlay,
-                forcePicker: forcePicker,
-                title: item.displayName
+            AuraNavigationMemory.shared.triggerContextNavigation(
+                AuraContextNavigationTarget(
+                    tmdbId: resolvedId,
+                    mediaType: normalizedType,
+                    autoPlay: autoPlay,
+                    forcePicker: forcePicker,
+                    title: item.displayName
+                ),
+                tabKey: tabKey
             )
         } else {
-            AuraNavigationMemory.shared.pendingAddonNavigation = item
+            AuraNavigationMemory.shared.triggerAddonNavigation(item, tabKey: tabKey)
         }
     }
 }
@@ -1596,6 +1593,8 @@ struct AddonCustomMetaDetailView: View {
             }
         }) {
             streamPickerSheetContent
+                .presentationBackground(.ultraThinMaterial)
+                .preferredColorScheme(.dark)
         }
         .fullScreenCover(isPresented: $showPlayer) {
             PlayerView(viewModel: playerViewModel)
@@ -1709,15 +1708,7 @@ struct AddonCustomMetaDetailView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 30)
                     .frame(height: 66)
-                    .background {
-                        Capsule()
-                            .fill(.ultraThinMaterial)
-                            .environment(\.colorScheme, .dark)
-                            .overlay(Capsule().fill(Color.auraDarkGlassTint))
-                    }
-                    .overlay(
-                        Capsule().stroke(Color.auraGlassBorder, lineWidth: 1)
-                    )
+                    .auraLiquidGlass(in: Capsule(), interactive: true)
             }
             .buttonStyle(AuraButtonStyle())
             .focusEffectDisabled()

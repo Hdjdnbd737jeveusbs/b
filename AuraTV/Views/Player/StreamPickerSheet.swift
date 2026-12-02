@@ -21,7 +21,7 @@ struct StreamPickerSheet: View {
 
     var body: some View {
         ZStack {
-            Color.auraBackground
+            Color.black.opacity(0.28)
                 .ignoresSafeArea()
 
             VStack(alignment: .leading, spacing: 26) {
@@ -43,7 +43,7 @@ struct StreamPickerSheet: View {
                                 }
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 8)
-                                .background(Color.auraCardSurface, in: Capsule())
+                                .auraLiquidGlass(in: Capsule())
                             }
                         }
 
@@ -87,7 +87,13 @@ struct StreamPickerSheet: View {
                         .foregroundStyle(focusedControl == .cancel ? .black : .white)
                         .padding(.horizontal, 40)
                         .padding(.vertical, 15)
-                        .background(focusedControl == .cancel ? Color.white : Color.auraCardSurface, in: Capsule())
+                        .background {
+                            if focusedControl == .cancel {
+                                Capsule().fill(Color.white)
+                            } else {
+                                Color.clear.auraLiquidGlass(in: Capsule(), interactive: true)
+                            }
+                        }
                         .scaleEffect(focusedControl == .cancel ? 1.04 : 1.0)
                         .animation(.easeOut(duration: 0.10), value: focusedControl)
                 }
@@ -106,28 +112,28 @@ struct StreamPickerSheet: View {
     private var streamsList: some View {
         if streams.isEmpty {
             VStack(spacing: 14) {
-                Spacer()
                 if isLoadingMore {
+                    Spacer()
                     ProgressView()
                         .scaleEffect(1.5)
                         .tint(.white)
                     Text("Fetching Streams...")
                         .font(.system(size: 26, weight: .bold))
                         .foregroundStyle(.white)
+                    Spacer()
                 } else {
-                    Image(systemName: "play.slash")
-                        .font(.system(size: 54))
-                        .foregroundStyle(.white.opacity(0.3))
-                    Text("No Streams Available")
-                        .font(.system(size: 26, weight: .bold))
-                        .foregroundStyle(.white)
-                    Text("Configure a valid AIOStreams, Stremio, or Nuvio manifest URL in Settings → Servers & Accounts.")
-                        .font(.system(size: 20))
-                        .foregroundStyle(Color.auraSecondaryText)
+                    ContentUnavailableView {
+                        Label("No Streams Available", systemImage: "play.slash")
+                            .font(.system(size: 30, weight: .bold))
+                            .foregroundStyle(.white)
+                    } description: {
+                        Text("Configure a valid AIOStreams, Stremio, or Nuvio manifest URL in Settings → Servers & Accounts.")
+                            .font(.system(size: 20))
+                            .foregroundStyle(Color.auraSecondaryText)
+                    }
                 }
-                Spacer()
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 14) {
@@ -143,6 +149,7 @@ struct StreamPickerSheet: View {
                     }
                 }
             }
+            .auraSoftScrollEdge(.vertical)
         }
     }
 }
@@ -216,12 +223,19 @@ private struct StreamRowView: View, Equatable {
             }
             .padding(.horizontal, 26)
             .padding(.vertical, 18)
-            .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(isFocused ? Color.white : Color.auraCardSurface)
-            )
+            .background {
+                if isFocused {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.white)
+                } else {
+                    Color.clear.auraLiquidGlass(
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous),
+                        interactive: true
+                    )
+                }
+            }
             .overlay(
-                RoundedRectangle(cornerRadius: 16)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2.5 : 1)
             )
         }

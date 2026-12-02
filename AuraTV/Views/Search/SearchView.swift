@@ -42,7 +42,7 @@ struct SearchView: View {
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 18)
                                     .frame(height: 46)
-                                    .auraDarkGlass(cornerRadius: 999)
+                                    .auraLiquidGlass(in: Capsule(), interactive: true)
                             }
                             .buttonStyle(AuraButtonStyle())
                             .focusEffectDisabled()
@@ -54,7 +54,7 @@ struct SearchView: View {
                                         .foregroundStyle(.white.opacity(0.88))
                                         .padding(.horizontal, 16)
                                         .frame(height: 46)
-                                        .auraDarkGlass(cornerRadius: 999)
+                                        .auraLiquidGlass(in: Capsule(), interactive: true)
                                 }
                                 .buttonStyle(AuraButtonStyle())
                                 .focusEffectDisabled()
@@ -149,6 +149,7 @@ struct SearchView: View {
                 .padding(.vertical, 6)
             }
             .scrollClipDisabled()
+            .auraSoftScrollEdge(.horizontal)
         }
     }
 
@@ -267,6 +268,7 @@ struct SearchView: View {
                 .padding(.bottom, 60)
             }
             .coordinateSpace(name: "searchScroll")
+            .auraSoftScrollEdge(.vertical)
             .onChange(of: navMemory.restoreTick(for: "Search")) { _, _ in
                 if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Search") {
                     scrollProxy.scrollTo(scrollTarget, anchor: .center)
@@ -279,22 +281,24 @@ struct SearchView: View {
 
     @ViewBuilder
     private var emptyStateView: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            Image(systemName: viewModel.query.isEmpty ? "sparkle.magnifyingglass" : "questionmark.folder")
-                .font(.system(size: 64))
-                .foregroundStyle(Color.auraSecondaryText.opacity(0.6))
-
-            Text(viewModel.query.isEmpty ? "Discover Movies & Series" : "No results for \"\(viewModel.query)\"")
-                .font(.system(size: 30, weight: .bold))
-                .foregroundStyle(.white)
-
-            Text(viewModel.query.isEmpty ? "Type a title to search instantly across TMDB." : "Try searching with a different spelling or keyword.")
-                .font(.system(size: 22))
-                .foregroundStyle(Color.auraSecondaryText)
-            Spacer()
+        Group {
+            if viewModel.query.isEmpty {
+                ContentUnavailableView {
+                    Label("Discover Movies & Series", systemImage: "sparkle.magnifyingglass")
+                        .font(.system(size: 32, weight: .bold))
+                        .foregroundStyle(.white)
+                } description: {
+                    Text("Type a title to search instantly across TMDB.")
+                        .font(.system(size: 20))
+                        .foregroundStyle(Color.auraSecondaryText)
+                }
+            } else {
+                ContentUnavailableView.search(text: viewModel.query)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .focusable()
+        .auraLeftEdgeSidebarTrigger()
     }
 }
 
@@ -305,6 +309,7 @@ private struct SearchHistoryActionButton: View {
     let action: () -> Void
 
     @FocusState private var isFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
@@ -319,21 +324,18 @@ private struct SearchHistoryActionButton: View {
             .padding(.horizontal, 24)
             .frame(height: 52)
             .background {
-                Capsule()
-                    .fill(isFocused ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
-                    .environment(\.colorScheme, .dark)
-                    .overlay {
-                        if !isFocused {
-                            Capsule().fill(Color.auraDarkGlassTint)
-                        }
-                    }
+                if isFocused {
+                    Capsule().fill(Color.white)
+                } else {
+                    Color.clear.auraLiquidGlass(in: Capsule(), interactive: true)
+                }
             }
             .overlay(
                 Capsule()
                     .stroke(isFocused ? Color.white : Color.auraGlassBorder, lineWidth: isFocused ? 1.8 : 1)
             )
-            .scaleEffect(isFocused ? 1.055 : 1.0)
-            .animation(AuraMotion.quickSpring, value: isFocused)
+            .scaleEffect((isFocused && !reduceMotion) ? 1.055 : 1.0)
+            .animation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -401,17 +403,7 @@ private struct SearchResultCard: View, Equatable {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(
-                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                        )
-                )
-                .auraCardFocusPolish(
-                    isFocused: isFocused,
-                    cornerRadius: 14,
-                    glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
-                        ? AppThemeCoordinator.shared.focusedGlowColor
-                        : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
+                        .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
                 )
 
                 // Title & Subtitle/Rating underneath (22pt Semibold / 18pt Regular)
@@ -429,10 +421,23 @@ private struct SearchResultCard: View, Equatable {
                 .frame(width: cardWidth, alignment: .leading)
             }
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .onPlayPauseCommand {
+            AuraNavigationMemory.shared.triggerContextNavigation(
+                AuraContextNavigationTarget(
+                    tmdbId: result.id,
+                    mediaType: result.isMovie ? "movie" : "series",
+                    autoPlay: true,
+                    forcePicker: false,
+                    title: result.displayTitle,
+                    posterPath: result.posterPath,
+                    backdropPath: result.backdropPath
+                ),
+                tabKey: "Search"
+            )
+        }
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Search", itemId: focusId)

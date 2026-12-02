@@ -121,6 +121,7 @@
 		1085 /* ArabicSubtitleSanitizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2085 /* ArabicSubtitleSanitizer.swift */; };
 		1086 /* AuraHomeSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2086 /* AuraHomeSnapshot.swift */; };
 		1089 /* PersonDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2089 /* PersonDetailView.swift */; };
+		1090 /* SystemMediaIntegrationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2090 /* SystemMediaIntegrationService.swift */; };
 		B003 /* AetherEngine in Frameworks */ = {isa = PBXBuildFile; productRef = B002 /* AetherEngine */; };
 		B006 /* SwiftAssRenderer in Frameworks */ = {isa = PBXBuildFile; productRef = B005 /* SwiftAssRenderer */; };
 		B009 /* Nuke in Frameworks */ = {isa = PBXBuildFile; productRef = B008 /* Nuke */; };
@@ -241,6 +242,7 @@
 		2085 /* ArabicSubtitleSanitizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArabicSubtitleSanitizer.swift; sourceTree = "<group>"; };
 		2086 /* AuraHomeSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuraHomeSnapshot.swift; sourceTree = "<group>"; };
 		2089 /* PersonDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonDetailView.swift; sourceTree = "<group>"; };
+		2090 /* SystemMediaIntegrationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemMediaIntegrationService.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -363,6 +365,7 @@
 				2083 /* DialogueBoostService.swift */,
 				2084 /* SeekThumbnailService.swift */,
 				2085 /* ArabicSubtitleSanitizer.swift */,
+				2090 /* SystemMediaIntegrationService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -718,6 +721,7 @@
 				1085 /* ArabicSubtitleSanitizer.swift in Sources */,
 				1086 /* AuraHomeSnapshot.swift in Sources */,
 				1089 /* PersonDetailView.swift in Sources */,
+				1090 /* SystemMediaIntegrationService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

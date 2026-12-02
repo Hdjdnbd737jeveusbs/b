@@ -69,10 +69,7 @@ struct SeriesCardView: View, Equatable {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(
-                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                        )
+                        .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
                 )
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -88,17 +85,23 @@ struct SeriesCardView: View, Equatable {
                 }
                 .frame(width: cardWidth, alignment: .leading)
             }
-            .auraCardFocusPolish(
-                isFocused: isFocused,
-                cornerRadius: 14,
-                glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
-                    ? AuraFocusStyle.cardStrokeColor
-                    : AppThemeCoordinator.shared.focusedGlowColor
+        }
+        .buttonStyle(.borderless)
+        .focused($isFocused)
+        .onPlayPauseCommand {
+            AuraNavigationMemory.shared.triggerContextNavigation(
+                AuraContextNavigationTarget(
+                    tmdbId: series.id,
+                    mediaType: "series",
+                    autoPlay: true,
+                    forcePicker: false,
+                    title: series.name,
+                    posterPath: series.posterPath,
+                    backdropPath: overrideBackdropPath ?? series.backdropPath
+                ),
+                tabKey: memoryTabKey
             )
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
-        .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onChange(of: isFocused) { _, focused in
             if focused {

@@ -66,6 +66,10 @@ enum AuraMotion {
     static let quickSpring: Animation = .spring(response: 0.28, dampingFraction: 0.88)
     static let gentleCrossfade: Animation = .easeInOut(duration: 0.28)
     static let atmosphericTransition: Animation = .easeInOut(duration: 0.55)
+
+    static func adaptive(_ animation: Animation, reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeInOut(duration: 0.14) : animation
+    }
 }
 
 enum AuraFocusStyle {

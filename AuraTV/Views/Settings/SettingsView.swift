@@ -79,6 +79,7 @@ struct SettingsView: View {
     @State private var pendingAddonRemoval: InstalledJSONAddon? = nil
 
     @FocusState private var focusedCategory: SettingsCategory?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var visibleCategories: [SettingsCategory] {
         SettingsCategory.allCases.filter { $0 != .quickSetup }
@@ -103,7 +104,7 @@ struct SettingsView: View {
                     .focusSection()
             }
             .padding(.horizontal, 84)
-            .padding(.top, 92)
+            .padding(.top, 108)
             .padding(.bottom, 56)
         }
         .ignoresSafeArea()
@@ -132,7 +133,7 @@ struct SettingsView: View {
         }
         .onChange(of: focusedCategory) { _, newCat in
             if let newCat {
-                withAnimation(AuraMotion.quickSpring) {
+                withAnimation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion)) {
                     selectedCategory = newCat
                 }
             }
@@ -199,6 +200,8 @@ struct SettingsView: View {
             PhoneQRSetupView(settingsViewModel: viewModel) {
                 viewModel.loadSettings(context: modelContext)
             }
+            .presentationBackground(.ultraThinMaterial)
+            .preferredColorScheme(.dark)
         }
         .onDisappear {
             viewModel.saveSettings(context: modelContext)
@@ -243,23 +246,13 @@ struct SettingsView: View {
                                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                                         .fill(Color.white)
                                 } else if isSelected {
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .fill(.ultraThinMaterial)
-                                        .environment(\.colorScheme, .dark)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                                .fill(Color.auraDarkGlassTint)
-                                        )
+                                    Color.clear.auraLiquidGlass(
+                                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    )
                                 }
                             }
-                            .overlay {
-                                if isSelected && !isFocused {
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .stroke(Color.auraGlassBorder, lineWidth: 1)
-                                }
-                            }
-                            .scaleEffect(isFocused ? 1.03 : 1.0)
-                            .animation(AuraMotion.quickSpring, value: isFocused)
+                            .scaleEffect((isFocused && !reduceMotion) ? 1.03 : 1.0)
+                            .animation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
                         }
                         .buttonStyle(AuraButtonStyle())
                         .focusEffectDisabled()
@@ -269,10 +262,11 @@ struct SettingsView: View {
                 }
                 .padding(.vertical, 6)
             }
+            .auraSoftScrollEdge(.vertical)
         }
     }
 
-    // MARK: - Right Column (Native Grouped tvOS Form)
+    // MARK: - Right Column (Native Grouped tvOS List)
 
     private var rightFormPane: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -293,9 +287,12 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 16)
 
-            Form {
+            List {
                 categorySections(for: selectedCategory)
             }
+            .listStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .auraSoftScrollEdge(.vertical)
         }
     }
 
@@ -311,25 +308,13 @@ struct SettingsView: View {
         )
     }
 
-    @ViewBuilder
-    private func nativeToggle(_ title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
     // MARK: - Native Grouped Category Sections
 
     @ViewBuilder
     private func categorySections(for category: SettingsCategory) -> some View {
         switch category {
         case .playback:
-            Section("Playback & Resume") {
+            Section {
                 Picker("Resume Playback", selection: persistedBinding(\.resumePlaybackBehavior)) {
                     ForEach(SettingsViewModel.resumeOptions, id: \.self) { option in
                         Text(option).tag(option)
@@ -348,20 +333,16 @@ struct SettingsView: View {
                     }
                 }
 
-                nativeToggle(
-                    "Smart Auto-Play Best Stream",
-                    subtitle: "Short-press Play picks the best HDR10+ / Remux stream automatically. Long-press Play opens manual picker.",
-                    isOn: persistedBinding(\.autoPlayBestStream)
-                )
+                Toggle("Smart Auto-Play Best Stream", isOn: persistedBinding(\.autoPlayBestStream))
 
-                nativeToggle(
-                    "Play at Once (Auto-Play First Stream)",
-                    subtitle: "Preserves exact AIOStreams order and starts playing the first returned stream automatically.",
-                    isOn: persistedBinding(\.playAtOnce)
-                )
+                Toggle("Play at Once", isOn: persistedBinding(\.playAtOnce))
+            } header: {
+                Text("Playback & Resume")
+            } footer: {
+                Text("Smart Auto-Play picks the best HDR10+ / Remux stream on Play tap (long-press Play opens manual streams). Play at Once starts the first AIOStreams result immediately.")
             }
 
-            Section("Player & Audio") {
+            Section {
                 Picker("Player Engine", selection: persistedBinding(\.playerEngineName)) {
                     ForEach(SettingsViewModel.playerEngineOptions, id: \.self) { engine in
                         Text(engine).tag(engine)
@@ -386,23 +367,15 @@ struct SettingsView: View {
                     }
                 }
 
-                nativeToggle(
-                    "Dialogue Boost",
-                    subtitle: "Boosts speech clarity (1–4 kHz), softens heavy bass (< 150 Hz), and applies gentle dynamics compression.",
-                    isOn: persistedBinding(\.dialogueBoostEnabled)
-                )
+                Toggle("Dialogue Boost", isOn: persistedBinding(\.dialogueBoostEnabled))
 
-                nativeToggle(
-                    "Lossless Multichannel Audio",
-                    subtitle: "Bridge TrueHD and DTS tracks up to 7.1 lossless LPCM/FLAC.",
-                    isOn: persistedBinding(\.losslessMultichannelAudio)
-                )
+                Toggle("Lossless Multichannel Audio", isOn: persistedBinding(\.losslessMultichannelAudio))
 
-                nativeToggle(
-                    "TrueHD Atmos & DTS:X",
-                    subtitle: "Enable spatial height and object audio rendering when supported.",
-                    isOn: persistedBinding(\.objectAudioEnabled)
-                )
+                Toggle("TrueHD Atmos & DTS:X", isOn: persistedBinding(\.objectAudioEnabled))
+            } header: {
+                Text("Player & Audio")
+            } footer: {
+                Text("Dialogue Boost clarifies speech (1–4 kHz) and tames loud bass. Lossless Multichannel and Spatial Audio pass through 7.1 LPCM and object tracks when supported.")
             }
 
             Section("Audio Sync Offset") {
@@ -427,36 +400,16 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Dynamic Range & Caching") {
-                nativeToggle(
-                    "Dolby Vision Enabled",
-                    subtitle: "Present Dolby Vision on compatible displays.",
-                    isOn: persistedBinding(\.dolbyVisionEnabled)
-                )
+            Section {
+                Toggle("Dolby Vision Enabled", isOn: persistedBinding(\.dolbyVisionEnabled))
 
-                nativeToggle(
-                    "Dolby Vision Profile 7 to HDR10 Fallback",
-                    subtitle: "Convert Profile 7 enhancement streams to HDR10 for incompatible displays.",
-                    isOn: persistedBinding(\.dolbyVisionP7ToHDR10Fallback)
-                )
+                Toggle("DV Profile 7 to HDR10 Fallback", isOn: persistedBinding(\.dolbyVisionP7ToHDR10Fallback))
 
-                nativeToggle(
-                    "HDR Enabled",
-                    subtitle: "Allow HDR10 and HLG dynamic range output; turn off to force SDR tone-mapping.",
-                    isOn: persistedBinding(\.hdrEnabled)
-                )
+                Toggle("HDR Enabled", isOn: persistedBinding(\.hdrEnabled))
 
-                nativeToggle(
-                    "Match Content Frame Rate",
-                    subtitle: "Automatically switch display refresh rate and dynamic range criteria.",
-                    isOn: persistedBinding(\.matchContentFrameRate)
-                )
+                Toggle("Match Content Frame Rate", isOn: persistedBinding(\.matchContentFrameRate))
 
-                nativeToggle(
-                    "Seek Cache",
-                    subtitle: "Spools read-ahead cache (2–4 GB) to temporary disk while keeping RAM within safe tvOS limits.",
-                    isOn: persistedBinding(\.seekCacheEnabled)
-                )
+                Toggle("Seek Cache", isOn: persistedBinding(\.seekCacheEnabled))
 
                 Picker("Buffer Ahead", selection: persistedBinding(\.bufferAheadMode)) {
                     ForEach(SettingsViewModel.bufferAheadOptions, id: \.self) { option in
@@ -469,6 +422,10 @@ struct SettingsView: View {
                         Text(viewModel.displaySessionCacheLimit(gb)).tag(gb)
                     }
                 }
+            } header: {
+                Text("Dynamic Range & Caching")
+            } footer: {
+                Text("Match Content Frame Rate aligns TV refresh rate and dynamic range. Seek Cache spools 2–4 GB to disk to protect Apple TV memory.")
             }
 
         case .subtitles:
@@ -516,32 +473,24 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Behavior & Arabic Engine") {
+            Section {
                 Picker("Turn On Subtitles", selection: persistedBinding(\.subtitleAutoMode)) {
                     ForEach(SettingsViewModel.subtitleAutoOptions, id: \.self) { mode in
                         Text(mode).tag(mode)
                     }
                 }
 
-                nativeToggle(
-                    "Fix Arabic RTL Alignment",
-                    subtitle: "Applies proper right-to-left directional embedding to Arabic subtitle lines.",
-                    isOn: persistedBinding(\.fixArabicRTL)
-                )
+                Toggle("Fix Arabic RTL Alignment", isOn: persistedBinding(\.fixArabicRTL))
 
-                nativeToggle(
-                    "Fix Reversed Punctuation",
-                    subtitle: "Anchors commas, periods, dashes, and question marks on Arabic lines.",
-                    isOn: persistedBinding(\.fixReversedPunctuation)
-                )
+                Toggle("Fix Reversed Punctuation", isOn: persistedBinding(\.fixReversedPunctuation))
+            } header: {
+                Text("Behavior & Arabic Engine")
+            } footer: {
+                Text("Applies right-to-left directional embedding and anchors punctuation on Arabic subtitle lines.")
             }
 
-            Section("AI Live Subtitle Translation") {
-                nativeToggle(
-                    "AI Live Subtitle Translation",
-                    subtitle: "Translates upcoming SRT/VTT lines in batches ahead of playback (leaves ASS & PGS untouched).",
-                    isOn: persistedBinding(\.aiTranslationEnabled)
-                )
+            Section {
+                Toggle("AI Live Subtitle Translation", isOn: persistedBinding(\.aiTranslationEnabled))
 
                 Picker("Translation Provider", selection: persistedBinding(\.aiTranslationProvider)) {
                     ForEach(SettingsViewModel.aiTranslationProviderOptions, id: \.self) { provider in
@@ -582,10 +531,14 @@ struct SettingsView: View {
                     viewModel.saveSettings(context: modelContext)
                     showSavedAlert = true
                 }
+            } header: {
+                Text("AI Live Subtitle Translation")
+            } footer: {
+                Text("Translates upcoming SRT/VTT lines in batches ahead of playback while leaving ASS and PGS graphics untouched.")
             }
 
         case .skipIntroCredits:
-            Section("Intro, Recap & End Credits") {
+            Section {
                 Picker("Skip Intro", selection: persistedBinding(\.skipIntroMode)) {
                     ForEach(SettingsViewModel.skipModeOptions, id: \.self) { mode in
                         Text(mode).tag(mode)
@@ -610,15 +563,15 @@ struct SettingsView: View {
                     }
                 }
 
-                nativeToggle(
-                    "Use IntroDB",
-                    subtitle: "Ask online database for community intro, recap, and credits markers.",
-                    isOn: persistedBinding(\.useIntroDB)
-                )
+                Toggle("Use IntroDB", isOn: persistedBinding(\.useIntroDB))
+            } header: {
+                Text("Intro, Recap & End Credits")
+            } footer: {
+                Text("Queries IntroDB community markers for intros, recaps, and credits timestamps.")
             }
 
         case .appearance:
-            Section("Home Screen") {
+            Section {
                 NavigationLink {
                     SettingsHomeLayoutView(layoutStore: layoutStore, viewModel: viewModel)
                 } label: {
@@ -627,17 +580,9 @@ struct SettingsView: View {
                     }
                 }
 
-                nativeToggle(
-                    "Show TV Shows Row",
-                    subtitle: "Displays the built-in TV Shows shelf on Home. Reorder rows in Home Layout & Row Order.",
-                    isOn: persistedBinding(\.showHomeTVShowsRow)
-                )
+                Toggle("Show TV Shows Row", isOn: persistedBinding(\.showHomeTVShowsRow))
 
-                nativeToggle(
-                    "Show Movies Row",
-                    subtitle: "Displays the built-in Movies shelf on Home. Reorder rows in Home Layout & Row Order.",
-                    isOn: persistedBinding(\.showHomeMoviesRow)
-                )
+                Toggle("Show Movies Row", isOn: persistedBinding(\.showHomeMoviesRow))
 
                 Picker("Home Hero Layout", selection: persistedBinding(\.homeHeroStyle)) {
                     ForEach(SettingsViewModel.homeLayoutOptions, id: \.self) { style in
@@ -645,11 +590,11 @@ struct SettingsView: View {
                     }
                 }
 
-                nativeToggle(
-                    "Auto-Play Muted Trailers on Focus",
-                    subtitle: "Expands focused Home cards and plays muted TMDB trailer previews after 2 seconds.",
-                    isOn: persistedBinding(\.autoPlayMutedTrailers)
-                )
+                Toggle("Auto-Play Muted Trailers on Focus", isOn: persistedBinding(\.autoPlayMutedTrailers))
+            } header: {
+                Text("Home Screen")
+            } footer: {
+                Text("Manage row visibility, order, and titles in Home Layout & Row Order. Muted trailers play on focused Home cards after 2 seconds.")
             }
 
             Section("Theme & Browsing") {
@@ -672,24 +617,16 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Spoilers & Watched Status") {
-                nativeToggle(
-                    "Show Watched Indicator",
-                    subtitle: "Displays a small checkmark badge on watched movie and series posters.",
-                    isOn: persistedBinding(\.showWatchedIndicators)
-                )
+            Section {
+                Toggle("Show Watched Indicator", isOn: persistedBinding(\.showWatchedIndicators))
 
-                nativeToggle(
-                    "Blur Unwatched Episode Thumbnails",
-                    subtitle: "Blurs Series episode thumbnails for unwatched episodes until watched or revealed.",
-                    isOn: persistedBinding(\.blurUnwatchedEpisodeThumbnails)
-                )
+                Toggle("Blur Unwatched Episode Thumbnails", isOn: persistedBinding(\.blurUnwatchedEpisodeThumbnails))
 
-                nativeToggle(
-                    "Hide Unwatched Episode Descriptions",
-                    subtitle: "Hides Series episode synopses on unwatched episodes until watched, focused, or revealed.",
-                    isOn: persistedBinding(\.hideUnwatchedEpisodeDescriptions)
-                )
+                Toggle("Hide Unwatched Episode Descriptions", isOn: persistedBinding(\.hideUnwatchedEpisodeDescriptions))
+            } header: {
+                Text("Spoilers & Watched Status")
+            } footer: {
+                Text("Protects unwatched Series episode thumbnails and synopses until watched, focused, or revealed.")
             }
 
         case .library:
@@ -788,16 +725,12 @@ struct SettingsView: View {
             }
 
         case .trakt:
-            Section("Trakt Sync") {
+            Section {
                 TextField("Trakt Username", text: $viewModel.traktUsername)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
 
-                nativeToggle(
-                    "Scrobble to Trakt",
-                    subtitle: "Automatically updates Trakt progress and watched status at 80%.",
-                    isOn: persistedBinding(\.traktScrobbleEnabled)
-                )
+                Toggle("Scrobble to Trakt", isOn: persistedBinding(\.traktScrobbleEnabled))
 
                 LabeledContent("Auto-Sync Threshold", value: "80%")
 
@@ -805,15 +738,15 @@ struct SettingsView: View {
                     viewModel.saveSettings(context: modelContext)
                     showSavedAlert = true
                 }
+            } header: {
+                Text("Trakt Sync")
+            } footer: {
+                Text("Automatically updates Trakt progress and marks watched status once playback crosses 80%.")
             }
 
         case .artworkMetadata:
-            Section("Artwork & Subtitles") {
-                nativeToggle(
-                    "Official TMDB Logos on Home",
-                    subtitle: "Uses transparent studio title artwork in the Home hero banner.",
-                    isOn: persistedBinding(\.includeLogosInHome)
-                )
+            Section {
+                Toggle("Official TMDB Logos on Home", isOn: persistedBinding(\.includeLogosInHome))
 
                 Picker("Preferred Logo Language", selection: persistedBinding(\.preferredArtworkLanguage)) {
                     ForEach(SettingsViewModel.artworkLanguageOptions, id: \.self) { lang in
@@ -821,15 +754,15 @@ struct SettingsView: View {
                     }
                 }
 
-                nativeToggle(
-                    "Auto-Sync External Subtitles",
-                    subtitle: "Aligns downloaded SRT/VTT timing automatically when opening playback.",
-                    isOn: persistedBinding(\.autoSyncSubtitles)
-                )
+                Toggle("Auto-Sync External Subtitles", isOn: persistedBinding(\.autoSyncSubtitles))
 
                 Button("Restore All Default Artwork (\(artworkOverrides.count))", role: .destructive) {
                     showRestoreArtworkConfirmation = true
                 }
+            } header: {
+                Text("Artwork & Subtitles")
+            } footer: {
+                Text("Loads transparent TMDB ClearLogos on Home and auto-aligns external SRT/VTT subtitles on playback start.")
             }
 
         case .quickSetup:
@@ -946,7 +879,7 @@ private struct SettingsSubtitleStylePreviewView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            Form {
+            List {
                 Section("Mini LED Live Preview") {
                     VStack(spacing: 10) {
                         Text(SubtitleProcessor.process(
@@ -984,14 +917,14 @@ private struct SettingsSubtitleStylePreviewView: View {
                                     .frame(width: 22, height: 22)
                                     .overlay(Circle().stroke(Color.white.opacity(0.24), lineWidth: 1))
 
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(preset.name)
-                                    Text(preset.subtitle)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
+                                Text(preset.name)
 
                                 Spacer()
+
+                                Text(preset.subtitle)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
 
                                 if isSelected {
                                     Image(systemName: "checkmark")
@@ -1034,6 +967,9 @@ private struct SettingsSubtitleStylePreviewView: View {
                     }
                 }
             }
+            .listStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .auraSoftScrollEdge(.vertical)
         }
         .navigationTitle("Style & Preview")
     }
@@ -1047,7 +983,7 @@ private struct SettingsSubtitleSizePositionView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            Form {
+            List {
                 Section("Typography & Placement") {
                     Picker(
                         "Font Size",
@@ -1095,6 +1031,9 @@ private struct SettingsSubtitleSizePositionView: View {
                     }
                 }
             }
+            .listStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .auraSoftScrollEdge(.vertical)
         }
         .navigationTitle("Size & Position")
     }
@@ -1109,7 +1048,7 @@ private struct SettingsCustomFontsView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            Form {
+            List {
                 Section {
                     Button {
                         showPhoneQRSetup = true
@@ -1122,7 +1061,7 @@ private struct SettingsCustomFontsView: View {
                     ForEach(SettingsViewModel.fontNameOptions, id: \.self) { fontName in
                         let isSelected = viewModel.subtitleFontName == fontName
                         let sampleStyle = SubtitleStyle(
-                            fontSize: 24,
+                            fontSize: 22,
                             fontWeight: viewModel.subtitleFontWeight,
                             fontName: fontName,
                             textColor: viewModel.subtitleTextColor,
@@ -1138,15 +1077,15 @@ private struct SettingsCustomFontsView: View {
                             viewModel.saveSettings(context: modelContext)
                         } label: {
                             HStack {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(fontName)
-                                        .font(.headline)
-                                    Text("Sample subtitle text · خط الترجمة")
-                                        .font(sampleStyle.font)
-                                        .foregroundStyle(sampleStyle.colorValue)
-                                }
+                                Text(fontName)
+                                    .lineLimit(1)
 
                                 Spacer()
+
+                                Text("Aa · خط الترجمة")
+                                    .font(sampleStyle.font)
+                                    .foregroundStyle(sampleStyle.colorValue)
+                                    .lineLimit(1)
 
                                 if isSelected {
                                     Image(systemName: "checkmark")
@@ -1157,6 +1096,9 @@ private struct SettingsCustomFontsView: View {
                     }
                 }
             }
+            .listStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .auraSoftScrollEdge(.vertical)
         }
         .navigationTitle("Custom Fonts")
     }
@@ -1172,7 +1114,7 @@ private struct SettingsLanguagePickerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            Form {
+            List {
                 Section(title) {
                     ForEach(SettingsViewModel.languageOptions, id: \.code) { lang in
                         let isSelected = selection == lang.code
@@ -1195,6 +1137,9 @@ private struct SettingsLanguagePickerView: View {
                     }
                 }
             }
+            .listStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .auraSoftScrollEdge(.vertical)
         }
         .navigationTitle(title)
     }
@@ -1213,7 +1158,7 @@ private struct SettingsHomeLayoutView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            Form {
+            List {
                 Section {
                     Button {
                         layoutStore.resetToDefault()
@@ -1281,6 +1226,9 @@ private struct SettingsHomeLayoutView: View {
                     }
                 }
             }
+            .listStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .auraSoftScrollEdge(.vertical)
         }
         .navigationTitle("Home Layout")
         .alert(
@@ -1325,7 +1273,7 @@ private struct SettingsBackupRestoreView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            Form {
+            List {
                 Section("Phone / Web Browser") {
                     Button {
                         showPhoneQRSetup = true
@@ -1377,6 +1325,9 @@ private struct SettingsBackupRestoreView: View {
                     Text("Export or restore settings, addons, Home layout, watch history, and artwork without iCloud.")
                 }
             }
+            .listStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .auraSoftScrollEdge(.vertical)
         }
         .navigationTitle("Backup & Restore")
     }

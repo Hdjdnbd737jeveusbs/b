@@ -154,6 +154,7 @@ struct MoviesView: View {
                         }
                         .coordinateSpace(name: "moviesScroll")
                         .focusSection()
+                        .auraSoftScrollEdge(.vertical)
                         .onChange(of: navMemory.restoreTick(for: "Movies")) { _, _ in
                             if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Movies") {
                                 scrollProxy.scrollTo(scrollTarget, anchor: .center)
@@ -227,6 +228,7 @@ private struct MovieCategoryPillButton: View {
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
@@ -236,14 +238,11 @@ private struct MovieCategoryPillButton: View {
                 .padding(.horizontal, 28)
                 .frame(height: 56)
                 .background {
-                    Capsule()
-                        .fill((isSelected || isFocused) ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
-                        .environment(\.colorScheme, .dark)
-                        .overlay {
-                            if !(isSelected || isFocused) {
-                                Capsule().fill(Color.auraDarkGlassTint)
-                            }
-                        }
+                    if isSelected || isFocused {
+                        Capsule().fill(Color.white)
+                    } else {
+                        Color.clear.auraLiquidGlass(in: Capsule(), interactive: true)
+                    }
                 }
                 .clipShape(Capsule())
                 .overlay(
@@ -251,8 +250,8 @@ private struct MovieCategoryPillButton: View {
                         .stroke(Color.white.opacity(isFocused ? 1.0 : 0.14), lineWidth: isFocused ? 1.8 : 1)
                 )
                 .contentShape(Capsule())
-                .scaleEffect(isFocused ? 1.055 : 1.0)
-                .animation(AuraMotion.quickSpring, value: isFocused)
+                .scaleEffect((isFocused && !reduceMotion) ? 1.055 : 1.0)
+                .animation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
@@ -366,17 +365,39 @@ private struct MovieListRowView: View, Equatable {
                     .foregroundStyle(.white.opacity(0.5))
             }
             .padding(18)
-            .background(Color.white.opacity(isFocused ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: 18))
+            .background {
+                if isFocused {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(Color.white.opacity(0.14))
+                } else {
+                    Color.clear.auraLiquidGlass(
+                        in: RoundedRectangle(cornerRadius: 18, style: .continuous),
+                        interactive: true
+                    )
+                }
+            }
             .overlay(
-                RoundedRectangle(cornerRadius: 18)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2.5 : 1)
             )
-            .scaleEffect(isFocused ? 1.02 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
+        .onPlayPauseCommand {
+            AuraNavigationMemory.shared.triggerContextNavigation(
+                AuraContextNavigationTarget(
+                    tmdbId: movie.id,
+                    mediaType: "movie",
+                    autoPlay: true,
+                    forcePicker: false,
+                    title: movie.title,
+                    posterPath: overridePosterPath ?? movie.posterPath,
+                    backdropPath: overrideBackdropPath ?? movie.backdropPath
+                ),
+                tabKey: "Movies"
+            )
+        }
         .auraLeftEdgeSidebarTrigger()
         .onChange(of: isFocused) { _, focused in
             if focused {

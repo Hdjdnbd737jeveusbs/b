@@ -160,25 +160,17 @@ struct EpisodeCardView: View, Equatable {
                 .frame(width: 400, alignment: .leading)
             }
             .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(
-                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                    )
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
                     .frame(width: 400, height: 225),
                 alignment: .top
             )
-            .auraCardFocusPolish(
-                isFocused: isFocused,
-                cornerRadius: 14,
-                glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
-                    ? AuraFocusStyle.cardStrokeColor
-                    : AppThemeCoordinator.shared.focusedGlowColor
-            )
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
+        .onPlayPauseCommand {
+            onPlay?()
+        }
         .onChange(of: restoreFocusTick) { _, _ in
             let token = "S\(episode.seasonNumber)E\(episode.episodeNumber)"
             if restoreFocusToken == token {

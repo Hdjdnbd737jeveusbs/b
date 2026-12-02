@@ -91,9 +91,16 @@ struct SpotlightCarouselView: View {
     }
 
     private func updateHeroAmbientTheme(for item: TMDBMovie) {
-        AppThemeCoordinator.shared.updateFocusedArtwork(
+        AppThemeCoordinator.shared.onHomeCardFocused(
+            mediaType: "movie",
+            tmdbId: item.id,
+            title: item.title,
+            overview: item.overview,
             posterPath: item.posterPath,
-            backdropPath: customBackdrops[item.id] ?? item.backdropPath
+            backdropPath: customBackdrops[item.id] ?? item.backdropPath,
+            releaseYear: item.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+            voteAverage: item.voteAverage,
+            autoPlayTrailers: false
         )
     }
 

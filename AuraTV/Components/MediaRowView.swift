@@ -23,6 +23,7 @@ struct MediaRowView<Content: View>: View {
                 .padding(.vertical, 14)
             }
             .scrollClipDisabled()
+            .auraSoftScrollEdge(.horizontal)
             .focusSection()
         }
     }

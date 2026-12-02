@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import MediaPlayer
 import SwiftData
 import SwiftUI
 import UIKit
@@ -980,5 +981,84 @@ final class Phase5Tests: XCTestCase {
         XCTAssertTrue(SettingsCategory.allCases.contains(.trakt))
         XCTAssertTrue(SettingsCategory.allCases.contains(.artworkMetadata))
         XCTAssertTrue(SettingsCategory.allCases.contains(.about))
+    }
+
+    @MainActor
+    func testNowPlayingDisplayCriteriaAccessibilityAndScopedNavigation() {
+        // 1. NowPlayingMetadataBuilder for Movie & Series
+        let movieSnap = AuraNowPlayingSnapshot(
+            title: "Blade Runner 2099",
+            mediaType: "movie",
+            seasonNumber: nil,
+            episodeNumber: nil,
+            episodeTitle: nil,
+            duration: 7200,
+            elapsedTime: 1850,
+            playbackRate: 1.25,
+            isPlaying: true
+        )
+        let movieInfo = NowPlayingMetadataBuilder.buildInfoDictionary(from: movieSnap)
+        XCTAssertEqual(movieInfo[MPMediaItemPropertyTitle] as? String, "Blade Runner 2099")
+        XCTAssertNil(movieInfo[MPMediaItemPropertyArtist])
+        XCTAssertEqual(movieInfo[MPMediaItemPropertyPlaybackDuration] as? Double, 7200)
+        XCTAssertEqual(movieInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double, 1850)
+        XCTAssertEqual(movieInfo[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 1.25)
+        XCTAssertEqual(movieInfo[MPNowPlayingInfoPropertyMediaType] as? UInt, MPNowPlayingInfoMediaType.video.rawValue)
+
+        let seriesSnap = AuraNowPlayingSnapshot(
+            title: "Severance",
+            mediaType: "series",
+            seasonNumber: 2,
+            episodeNumber: 5,
+            episodeTitle: "Trojan's Horse",
+            duration: 3100,
+            elapsedTime: 420,
+            playbackRate: 1.0,
+            isPlaying: false
+        )
+        let seriesInfo = NowPlayingMetadataBuilder.buildInfoDictionary(from: seriesSnap)
+        XCTAssertEqual(seriesInfo[MPMediaItemPropertyTitle] as? String, "Severance")
+        XCTAssertEqual(seriesInfo[MPMediaItemPropertyArtist] as? String, "S2 • E5 · Trojan's Horse")
+        XCTAssertEqual(seriesInfo[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 0.0)
+        XCTAssertEqual(
+            NowPlayingMetadataBuilder.formattedSubtitle(mediaType: "series", seasonNumber: 1, episodeNumber: 3, episodeTitle: " "),
+            "S1 • E3"
+        )
+
+        // 2. AuraDisplayCriteriaMapper cinema FPS normalization & dynamic range mapping
+        XCTAssertEqual(AuraDisplayCriteriaMapper.normalizedCinemaFrameRate(23.978) ?? 0, Float(23.976), accuracy: 0.001)
+        XCTAssertEqual(AuraDisplayCriteriaMapper.normalizedCinemaFrameRate(24.0) ?? 0, Float(24.0), accuracy: 0.001)
+        XCTAssertEqual(AuraDisplayCriteriaMapper.normalizedCinemaFrameRate(59.95) ?? 0, Float(59.94), accuracy: 0.001)
+        XCTAssertNil(AuraDisplayCriteriaMapper.normalizedCinemaFrameRate(0))
+        XCTAssertNil(AuraDisplayCriteriaMapper.normalizedCinemaFrameRate(.nan))
+
+        XCTAssertEqual(
+            AuraDisplayCriteriaMapper.dynamicRangeKind(badge: "Dolby Vision", hdrEnabled: true, dolbyVisionEnabled: true),
+            .dolbyVision
+        )
+        XCTAssertEqual(
+            AuraDisplayCriteriaMapper.dynamicRangeKind(badge: "DV", hdrEnabled: true, dolbyVisionEnabled: false),
+            .hdr10
+        )
+        XCTAssertEqual(
+            AuraDisplayCriteriaMapper.dynamicRangeKind(badge: "HDR10+", hdrEnabled: false, dolbyVisionEnabled: false),
+            .sdr
+        )
+
+        // 3. Reduce Motion accessibility curve suppression
+        XCTAssertNotNil(AuraMotion.adaptive(AuraMotion.fluidSpring, reduceMotion: false))
+        XCTAssertNil(AuraMotion.adaptive(AuraMotion.fluidSpring, reduceMotion: true))
+
+        // 4. Tab-scoped context navigation routing
+        let nav = AuraNavigationMemory.shared
+        nav.activeTabKey = "Home"
+        nav.triggerContextNavigation(
+            AuraContextNavigationTarget(tmdbId: 99, mediaType: "series", autoPlay: true),
+            tabKey: "Movies"
+        )
+        XCTAssertEqual(nav.pendingContextTabKey, "Movies")
+        XCTAssertEqual(nav.pendingContextNavigation?.tmdbId, 99)
+        nav.pendingContextNavigation = nil
+        nav.pendingContextTabKey = nil
     }
 }

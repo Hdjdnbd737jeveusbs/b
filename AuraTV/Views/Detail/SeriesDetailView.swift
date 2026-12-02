@@ -180,6 +180,7 @@ struct SeriesDetailView: View {
                     }
                 }
                 .coordinateSpace(name: "detailScroll")
+                .auraSoftScrollEdge(.vertical)
 
                 if headerBlurProgress > 0.02 {
                     detailStickyHeaderBar
@@ -188,16 +189,12 @@ struct SeriesDetailView: View {
                         .transition(.opacity)
                 }
             }
-            .scaleEffect(detailEntered ? 1.0 : 0.97)
-            .opacity(detailEntered ? 1.0 : 0.0)
         }
         .ignoresSafeArea()
         .defaultFocus($focusedButton, .play)
         .onAppear {
             AuraNavigationMemory.shared.pushDetail(id: detailToken) { dismiss() }
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                detailEntered = true
-            }
+            detailEntered = true
             if focusedButton == nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                     if focusedButton == nil {
@@ -228,6 +225,10 @@ struct SeriesDetailView: View {
             } else if !showPlayer && !showStreamPicker && !showChangeArtwork && !showMoreOptions {
                 dismiss()
             }
+        }
+        .onPlayPauseCommand {
+            guard !showPlayer && !showStreamPicker && !showChangeArtwork && !showMoreOptions && !isLoadingStreams else { return }
+            playSeries()
         }
         .task {
             await viewModel.loadSeriesDetail(id: tmdbId, context: modelContext)
@@ -327,6 +328,8 @@ struct SeriesDetailView: View {
                     showStreamPicker = false
                 }
             )
+            .presentationBackground(.ultraThinMaterial)
+            .preferredColorScheme(.dark)
         }
         .fullScreenCover(isPresented: $showChangeArtwork) {
             ChangeArtworkView(
@@ -921,6 +924,7 @@ struct SeriesDetailView: View {
                         .padding(.vertical, 14)
                     }
                     .scrollClipDisabled()
+                    .auraSoftScrollEdge(.horizontal)
                     .focusSection()
                     .animation(.easeInOut(duration: 0.22), value: viewModel.selectedSeasonNumber)
                 }
@@ -957,7 +961,7 @@ struct SeriesDetailView: View {
                                 CastCardView(member: member, imageSize: 150, wrapInButton: false)
                                     .equatable()
                             }
-                            .buttonStyle(AuraButtonStyle())
+                            .buttonStyle(.borderless)
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: castURLs,
@@ -972,6 +976,7 @@ struct SeriesDetailView: View {
                     .padding(.vertical, 12)
                 }
                 .scrollClipDisabled()
+                .auraSoftScrollEdge(.horizontal)
             }
         }
     }
@@ -1013,6 +1018,7 @@ struct SeriesDetailView: View {
                     .padding(.vertical, 14)
                 }
                 .scrollClipDisabled()
+                .auraSoftScrollEdge(.horizontal)
             }
         }
     }

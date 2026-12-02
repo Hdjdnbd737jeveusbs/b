@@ -82,27 +82,29 @@ struct SeriesPosterCardView: View, Equatable {
                 }
             }
             .frame(width: posterWidth, height: posterWidth * 1.5)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(
-                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                    )
-            )
-            .auraCardFocusPolish(
-                isFocused: isFocused,
-                cornerRadius: 14,
-                glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
-                    ? AuraFocusStyle.cardStrokeColor
-                    : AppThemeCoordinator.shared.focusedGlowColor
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
             )
             .scaleEffect(isTrailerExpanded ? 1.02 : 1.0)
             .animation(AuraFocusStyle.spring, value: isTrailerExpanded)
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.card)
         .focused($isFocused)
+        .onPlayPauseCommand {
+            AuraNavigationMemory.shared.triggerContextNavigation(
+                AuraContextNavigationTarget(
+                    tmdbId: series.id,
+                    mediaType: "series",
+                    autoPlay: true,
+                    forcePicker: false,
+                    title: series.name,
+                    posterPath: overridePosterPath ?? series.posterPath,
+                    backdropPath: series.backdropPath
+                )
+            )
+        }
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .task(id: isFocused) {
             guard isFocused else {

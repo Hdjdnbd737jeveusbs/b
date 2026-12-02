@@ -158,6 +158,7 @@ struct MovieDetailView: View {
                     }
                 }
                 .coordinateSpace(name: "detailScroll")
+                .auraSoftScrollEdge(.vertical)
 
                 if headerBlurProgress > 0.02 {
                     detailStickyHeaderBar
@@ -166,16 +167,12 @@ struct MovieDetailView: View {
                         .transition(.opacity)
                 }
             }
-            .scaleEffect(detailEntered ? 1.0 : 0.97)
-            .opacity(detailEntered ? 1.0 : 0.0)
         }
         .ignoresSafeArea()
         .defaultFocus($focusedButton, .play)
         .onAppear {
             AuraNavigationMemory.shared.pushDetail(id: detailToken) { dismiss() }
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                detailEntered = true
-            }
+            detailEntered = true
             if focusedButton == nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                     if focusedButton == nil {
@@ -210,6 +207,10 @@ struct MovieDetailView: View {
             } else if !showPlayer && !showStreamPicker && !showChangeArtwork && !showMoreOptions {
                 dismiss()
             }
+        }
+        .onPlayPauseCommand {
+            guard !showPlayer && !showStreamPicker && !showChangeArtwork && !showMoreOptions && !isLoadingStreams else { return }
+            playMovie(forcePicker: false)
         }
         .task(id: effectiveBackdropPath ?? effectivePosterPath) {
             if let artworkPath = effectiveBackdropPath ?? effectivePosterPath,
@@ -308,6 +309,8 @@ struct MovieDetailView: View {
                     showStreamPicker = false
                 }
             )
+            .presentationBackground(.ultraThinMaterial)
+            .preferredColorScheme(.dark)
         }
         .fullScreenCover(isPresented: $showChangeArtwork) {
             ChangeArtworkView(
@@ -719,7 +722,7 @@ struct MovieDetailView: View {
                                 CastCardView(member: member, imageSize: 150, wrapInButton: false)
                                     .equatable()
                             }
-                            .buttonStyle(AuraButtonStyle())
+                            .buttonStyle(.borderless)
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: castURLs,
@@ -734,6 +737,7 @@ struct MovieDetailView: View {
                     .padding(.vertical, 12)
                 }
                 .scrollClipDisabled()
+                .auraSoftScrollEdge(.horizontal)
             }
         }
     }
@@ -779,6 +783,7 @@ struct MovieDetailView: View {
                     .padding(.vertical, 14)
                 }
                 .scrollClipDisabled()
+                .auraSoftScrollEdge(.horizontal)
             }
         }
     }
@@ -821,6 +826,7 @@ struct MovieDetailView: View {
                     .padding(.vertical, 14)
                 }
                 .scrollClipDisabled()
+                .auraSoftScrollEdge(.horizontal)
             }
         }
     }
@@ -1067,8 +1073,7 @@ private struct CollectionMovieCardView: View, Equatable {
                 }
             }
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
     }
 
@@ -1103,17 +1108,7 @@ private struct CollectionMovieCardView: View, Equatable {
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(
-                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                    )
-            )
-            .auraCardFocusPolish(
-                isFocused: isFocused,
-                cornerRadius: 18,
-                glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
-                    ? AppThemeCoordinator.shared.focusedGlowColor
-                    : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
+                    .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
             )
 
             VStack(alignment: .leading, spacing: 4) {

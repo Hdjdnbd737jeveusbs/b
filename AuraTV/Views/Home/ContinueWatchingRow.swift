@@ -62,6 +62,7 @@ struct ContinueWatchingRow: View {
                     .padding(.vertical, 14)
                 }
                 .scrollClipDisabled()
+                .auraSoftScrollEdge(.horizontal)
                 .focusSection()
             }
         }
@@ -172,17 +173,7 @@ private struct ContinueWatchingCard: View, Equatable {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(
-                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                        )
-                )
-                .auraCardFocusPolish(
-                    isFocused: isFocused,
-                    cornerRadius: 18,
-                    glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
-                        ? AppThemeCoordinator.shared.focusedGlowColor
-                        : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
+                        .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
                 )
 
                 // Compact S# • E# & remaining time subtitle underneath
@@ -193,8 +184,7 @@ private struct ContinueWatchingCard: View, Equatable {
                     .frame(width: 415, alignment: .leading)
             }
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onPlayPauseCommand {

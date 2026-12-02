@@ -38,9 +38,22 @@ final class AuraNavigationMemory {
 
     /// Root-level destination pushed from Hold-OK quick action menus anywhere in the app.
     var pendingContextNavigation: AuraContextNavigationTarget?
+    var pendingContextTabKey: String?
 
     /// Root-level destination pushed from Addon catalog quick action menus when TMDB resolution falls back.
     var pendingAddonNavigation: StremioMetaPreview?
+    var pendingAddonTabKey: String?
+
+    /// Trigger a context-menu navigation scoped cleanly to the specified or currently active tab.
+    func triggerContextNavigation(_ target: AuraContextNavigationTarget, tabKey: String? = nil) {
+        pendingContextTabKey = tabKey ?? activeTabKey
+        pendingContextNavigation = target
+    }
+
+    func triggerAddonNavigation(_ item: StremioMetaPreview, tabKey: String? = nil) {
+        pendingAddonTabKey = tabKey ?? activeTabKey
+        pendingAddonNavigation = item
+    }
 
     /// Incremented when returning inside a detail view or switching back cleanly.
     @ObservationIgnored var activeTabKey: String = "Home"
@@ -162,9 +175,39 @@ extension View {
         self.modifier(GlassMaterialModifier(cornerRadius: cornerRadius))
     }
 
-    /// Applies native dark tvOS translucent material over obsidian tint with crisp hairline rim.
+    /// Applies native tvOS Liquid Glass on tvOS 26+ (or dark translucent material on tvOS 18-25), respecting accessibility contrast/transparency.
     func auraDarkGlass(cornerRadius: CGFloat = 16, usesRegularMaterial: Bool = false) -> some View {
-        self.modifier(GlassMaterialModifier(cornerRadius: cornerRadius, usesRegularMaterial: usesRegularMaterial))
+        self.modifier(
+            AuraLiquidGlassModifier(
+                shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+                usesRegularMaterial: usesRegularMaterial,
+                interactive: false
+            )
+        )
+    }
+
+    func auraLiquidGlass<S: Shape>(
+        in shape: S,
+        usesRegularMaterial: Bool = false,
+        interactive: Bool = false
+    ) -> some View {
+        self.modifier(
+            AuraLiquidGlassModifier(
+                shape: shape,
+                usesRegularMaterial: usesRegularMaterial,
+                interactive: interactive
+            )
+        )
+    }
+
+    /// Applies tvOS 26+ soft blurred scroll edge fade cleanly without clipping overlays.
+    @ViewBuilder
+    func auraSoftScrollEdge(_ edges: Edge.Set = .all) -> some View {
+        if #available(tvOS 26.0, *) {
+            self.scrollEdgeEffectStyle(.soft, for: edges)
+        } else {
+            self
+        }
     }
 
     /// Applies native tvOS 3D parallax tilt, specular sheen, soft drop shadow, and subtle color-matched glow ONLY while focused.
@@ -180,48 +223,22 @@ extension View {
         ))
     }
 
-    /// Triggers opening the left navigation sidebar when pressing Left on leftmost elements.
+    /// Kept as pass-through: native TabView(.sidebarAdaptable) handles left-edge sidebar slide-in automatically.
     func auraLeftEdgeSidebarTrigger(_ enabled: Bool = true) -> some View {
-        self.modifier(AuraLeftEdgeSidebarModifier(enabled: enabled))
+        self
     }
 }
 
-// MARK: - Sidebar Open & Detail Pop Environment Keys
-
-private struct AuraOpenSidebarKey: EnvironmentKey {
-    static let defaultValue: (() -> Void)? = nil
-}
+// MARK: - Detail Pop Environment Key
 
 private struct AuraIsInsideDetailKey: EnvironmentKey {
     static let defaultValue: Bool = false
 }
 
 extension EnvironmentValues {
-    var auraOpenSidebar: (() -> Void)? {
-        get { self[AuraOpenSidebarKey.self] }
-        set { self[AuraOpenSidebarKey.self] = newValue }
-    }
-
     var auraIsInsideDetail: Bool {
         get { self[AuraIsInsideDetailKey.self] }
         set { self[AuraIsInsideDetailKey.self] = newValue }
-    }
-}
-
-private struct AuraLeftEdgeSidebarModifier: ViewModifier {
-    let enabled: Bool
-    @Environment(\.auraOpenSidebar) private var openSidebar
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content.onMoveCommand { direction in
-                if direction == .left {
-                    openSidebar?()
-                }
-            }
-        } else {
-            content
-        }
     }
 }
 
@@ -230,6 +247,7 @@ private struct AuraLeftEdgeSidebarModifier: ViewModifier {
 private struct FocusableCardModifier: ViewModifier {
     let cornerRadius: CGFloat
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
@@ -240,27 +258,34 @@ private struct FocusableCardModifier: ViewModifier {
                         lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
                     )
             )
-            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
+            .scaleEffect(isFocused && !reduceMotion ? AuraFocusStyle.cardScale : 1.0)
+            .animation(AuraMotion.adaptive(AuraFocusStyle.spring, reduceMotion: reduceMotion), value: isFocused)
     }
 }
 
-// MARK: - Native 3D Parallax, Sheen, Drop Shadow & Color-Matched Glow (Zero Unfocused Overhead)
+// MARK: - Native 3D Parallax, Sheen, Drop Shadow & Color-Matched Glow (Accessibility-Aware)
 
 private struct AuraCardFocusPolishModifier: ViewModifier {
     let isFocused: Bool
     let cornerRadius: CGFloat
     let glowColor: Color
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
     func body(content: Content) -> some View {
         content
             .overlay(
                 Group {
-                    if isFocused {
+                    if isFocused && contrast == .increased {
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                            .stroke(Color.white, lineWidth: 2.5)
+                            .allowsHitTesting(false)
+                    } else if isFocused {
                         LinearGradient(
                             stops: [
-                                .init(color: Color.white.opacity(0.20), location: 0.0),
-                                .init(color: Color.white.opacity(0.05), location: 0.34),
+                                .init(color: Color.white.opacity(0.18), location: 0.0),
+                                .init(color: Color.white.opacity(0.04), location: 0.34),
                                 .init(color: .clear, location: 0.62)
                             ],
                             startPoint: .topLeading,
@@ -272,7 +297,7 @@ private struct AuraCardFocusPolishModifier: ViewModifier {
                 }
             )
             .rotation3DEffect(
-                .degrees(isFocused ? 1.6 : 0),
+                .degrees((isFocused && !reduceMotion) ? 1.4 : 0),
                 axis: (x: 0.25, y: -1.0, z: 0),
                 perspective: 0.55
             )
@@ -288,31 +313,48 @@ private struct AuraCardFocusPolishModifier: ViewModifier {
                 x: 0,
                 y: isFocused ? 11 : 0
             )
-            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraMotion.quickSpring, value: isFocused)
+            .scaleEffect((isFocused && !reduceMotion) ? AuraFocusStyle.cardScale : 1.0)
+            .animation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
     }
 }
 
-// MARK: - GlassMaterialModifier
+// MARK: - Native tvOS 26+ Liquid Glass / Dark Material Fallback
 
-private struct GlassMaterialModifier: ViewModifier {
-    let cornerRadius: CGFloat
+private struct AuraLiquidGlassModifier<GlassShape: Shape>: ViewModifier {
+    let shape: GlassShape
     var usesRegularMaterial: Bool = false
+    var interactive: Bool = false
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
-        content
-            .background {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(usesRegularMaterial ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(.ultraThinMaterial))
-                    .environment(\.colorScheme, .dark)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(Color.auraDarkGlassTint)
-                    )
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(Color.auraGlassBorder, lineWidth: 1)
-            )
+        if reduceTransparency || contrast == .increased {
+            content
+                .background(shape.fill(Color(white: 0.11)))
+                .overlay(
+                    shape.stroke(Color.white.opacity(contrast == .increased ? 0.36 : 0.18), lineWidth: 1)
+                )
+        } else if #available(tvOS 26.0, *) {
+            let glassStyle: Glass = interactive
+                ? .regular.tint(Color.auraDarkGlassTint).interactive()
+                : .regular.tint(Color.auraDarkGlassTint)
+            content
+                .glassEffect(glassStyle, in: shape)
+                .overlay(
+                    shape.stroke(Color.auraGlassBorder.opacity(0.65), lineWidth: 0.8)
+                )
+        } else {
+            content
+                .background {
+                    shape
+                        .fill(usesRegularMaterial ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(.ultraThinMaterial))
+                        .environment(\.colorScheme, .dark)
+                        .overlay(shape.fill(Color.auraDarkGlassTint))
+                }
+                .overlay(
+                    shape.stroke(Color.auraGlassBorder, lineWidth: 1)
+                )
+        }
     }
 }

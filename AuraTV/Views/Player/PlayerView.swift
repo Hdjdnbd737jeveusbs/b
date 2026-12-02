@@ -144,6 +144,7 @@ struct PlayerView: View {
                 entryCurtainOpacity = 0.0
             }
             AuraAudioSessionHelper.configurePlaybackSessionIfNeeded()
+            AuraSystemMediaCoordinator.shared.attach(viewModel: viewModel)
             viewModel.loadSubtitleSettingsFromPreferences(context: modelContext)
             if viewModel.isResolvingStreams && viewModel.streamURL == nil {
                 viewModel.beginBackgroundStreamResolution(context: modelContext)
@@ -242,6 +243,8 @@ struct PlayerView: View {
         session.assCoordinator.clearAll()
         #endif
         viewModel.cleanup()
+        AuraSystemMediaCoordinator.shared.detach(viewModel: viewModel)
+        AuraDisplayCriteriaManager.shared.resetDisplayCriteria()
         CacheMaintenanceService.purgePlaybackSessionCache()
     }
 }
@@ -373,6 +376,7 @@ private struct PlayerVideoCommandBridgeView: View {
                 session.avCoordinator.seek(to: targetTime)
             }
             .onChange(of: viewModel.playbackRate) { _, newRate in
+                AuraSystemMediaCoordinator.shared.refreshNowPlaying(viewModel: viewModel, force: true)
                 #if canImport(AetherEngine)
                 if useAether {
                     session.aetherCoordinator.setPlaybackRate(Float(newRate))
@@ -702,6 +706,8 @@ private struct PlayerChromeHostView: View {
                     viewModel.refreshStreamsForManualPicker()
                 }
             }
+            .presentationBackground(.ultraThinMaterial)
+            .preferredColorScheme(.dark)
         }
         .onPlayPauseCommand {
             viewModel.togglePlayPause()
@@ -936,13 +942,7 @@ private enum AuraAudioSessionHelper {
     static func configurePlaybackSessionIfNeeded() {
         guard !didConfigurePlaybackSession else { return }
         didConfigurePlaybackSession = true
-        Task.detached(priority: .utility) {
-            let session = AVAudioSession.sharedInstance()
-            if session.category != .playback {
-                try? session.setCategory(.playback, mode: .moviePlayback, options: [])
-            }
-            try? session.setActive(true)
-        }
+        AuraAudioSessionCoordinator.configurePlaybackSession()
     }
 }
 
@@ -2309,6 +2309,10 @@ final class AVPlayerCoordinator: ObservableObject {
         viewModel.beginStartupTimeoutWatch()
 
         let playerItem = AVPlayerItem(url: url)
+        AuraDisplayCriteriaManager.shared.applyForAVAsset(
+            playerItem.asset,
+            matchContentFrameRate: viewModel.matchContentFrameRate
+        )
         switch viewModel.bufferAheadMode {
         case "Extended":
             playerItem.preferredForwardBufferDuration = 180
@@ -2532,6 +2536,7 @@ final class AVPlayerCoordinator: ObservableObject {
         player.rate = 0
         player.pause()
         player.replaceCurrentItem(with: nil)
+        AuraDisplayCriteriaManager.shared.resetDisplayCriteria()
         boundViewModel = nil
     }
 

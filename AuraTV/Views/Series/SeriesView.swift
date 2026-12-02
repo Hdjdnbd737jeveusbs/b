@@ -103,6 +103,7 @@ struct SeriesView: View {
                         }
                         .coordinateSpace(name: "seriesScroll")
                         .focusSection()
+                        .auraSoftScrollEdge(.vertical)
                         .onChange(of: navMemory.restoreTick(for: "Series")) { _, _ in
                             if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Series") {
                                 scrollProxy.scrollTo(scrollTarget, anchor: .center)
@@ -176,6 +177,7 @@ private struct SeriesCategoryPillButton: View {
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
@@ -185,14 +187,11 @@ private struct SeriesCategoryPillButton: View {
                 .padding(.horizontal, 28)
                 .frame(height: 56)
                 .background {
-                    Capsule()
-                        .fill((isSelected || isFocused) ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
-                        .environment(\.colorScheme, .dark)
-                        .overlay {
-                            if !(isSelected || isFocused) {
-                                Capsule().fill(Color.auraDarkGlassTint)
-                            }
-                        }
+                    if isSelected || isFocused {
+                        Capsule().fill(Color.white)
+                    } else {
+                        Color.clear.auraLiquidGlass(in: Capsule(), interactive: true)
+                    }
                 }
                 .clipShape(Capsule())
                 .overlay(
@@ -200,8 +199,8 @@ private struct SeriesCategoryPillButton: View {
                         .stroke(Color.white.opacity(isFocused ? 1.0 : 0.14), lineWidth: isFocused ? 1.8 : 1)
                 )
                 .contentShape(Capsule())
-                .scaleEffect(isFocused ? 1.055 : 1.0)
-                .animation(AuraMotion.quickSpring, value: isFocused)
+                .scaleEffect((isFocused && !reduceMotion) ? 1.055 : 1.0)
+                .animation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()

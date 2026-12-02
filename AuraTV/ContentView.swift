@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import os
 
-// MARK: - Content View (Native Glass Sidebar Navigation)
+// MARK: - Content View (Native tvOS sidebarAdaptable TabView + Lifecycle State Preservation)
 
 struct ContentView: View {
     private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "Navigation")
@@ -15,6 +15,18 @@ struct ContentView: View {
         case subtitleSync
         case playbackLoading
         case changeArtwork
+    }
+
+    private static var hasScreenshotLaunchArgument: Bool {
+        let args = ProcessInfo.processInfo.arguments
+        if let idx = args.firstIndex(of: "-screenshotTab"), args.indices.contains(idx + 1) {
+            return !args[idx + 1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        if let raw = UserDefaults.standard.string(forKey: "screenshotTab"),
+           !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return false
     }
 
     /// Reads `-screenshotTab <name>` from launch arguments (or NSArgumentDomain)
@@ -60,19 +72,20 @@ struct ContentView: View {
         return .home
     }
 
+    @Environment(\.scenePhase) private var scenePhase
+    @SceneStorage("auratv.selectedTabRaw") private var storedTabRaw: String = AppTab.home.rawValue
+
     @State private var selectedTab: AppTab = ContentView.initialTabFromArguments()
     @State private var launchMode: ScreenshotLaunchMode = ContentView.screenshotLaunchModeFromArguments()
     @State private var deepLinkDestination: DeepLinkDestination?
-    @State private var isSidebarExpanded: Bool = false
+    @State private var didRestoreSceneTab: Bool = false
 
-    // Persist tab ViewModels across tab switches so grids, lists, and selected categories stay instant
+    // Persist tab ViewModels across tab switches & backgrounding so grids, lists, and selected categories stay instant
     @State private var homeViewModel = HomeViewModel()
     @State private var seriesViewModel = SeriesViewModel()
     @State private var moviesViewModel = MoviesViewModel()
     @State private var searchViewModel = SearchViewModel()
     @State private var navMemory = AuraNavigationMemory.shared
-
-    @Namespace private var rootFocusScope
 
     private struct DeepLinkDestination: Identifiable, Hashable {
         let mediaType: String
@@ -125,69 +138,66 @@ struct ContentView: View {
                     )
                 }
             case .standard:
-                ZStack(alignment: .topLeading) {
-                    // Main Tab Content Zone (Prefers Initial Focus; preserves scroll & ViewModels across sidebar opens)
-                    NavigationStack {
-                        activeTabRootView
-                            .navigationDestination(item: Binding(
-                                get: { navMemory.pendingContextNavigation },
-                                set: { navMemory.pendingContextNavigation = $0 }
-                            )) { target in
-                                if target.mediaType == "series" {
-                                    SeriesDetailView(
-                                        tmdbId: target.tmdbId,
-                                        autoPlayOnAppear: target.autoPlay && !target.forcePicker,
-                                        forceStreamPickerOnAppear: target.forcePicker,
-                                        initialTitle: target.title,
-                                        initialPosterPath: target.posterPath,
-                                        initialBackdropPath: target.backdropPath
-                                    )
-                                } else {
-                                    MovieDetailView(
-                                        tmdbId: target.tmdbId,
-                                        autoPlayOnAppear: target.autoPlay && !target.forcePicker,
-                                        forceStreamPickerOnAppear: target.forcePicker,
-                                        initialTitle: target.title,
-                                        initialPosterPath: target.posterPath,
-                                        initialBackdropPath: target.backdropPath
-                                    )
-                                }
-                            }
-                            .navigationDestination(item: Binding(
-                                get: { navMemory.pendingAddonNavigation },
-                                set: { navMemory.pendingAddonNavigation = $0 }
-                            )) { addonItem in
-                                CatalogItemDestinationView(item: addonItem)
-                            }
+                TabView(selection: $selectedTab) {
+                    Tab(AppTab.search.rawValue, systemImage: AppTab.search.iconName, value: AppTab.search, role: .search) {
+                        NavigationStack {
+                            SearchView(viewModel: searchViewModel)
+                                .auraTabRootNavigationDestinations(tabKey: AppTab.search.rawValue, navMemory: navMemory)
+                        }
                     }
-                    .id(selectedTab)
-                    .environment(\.auraOpenSidebar, openSidebar)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .focusSection()
-                    .prefersDefaultFocus(true, in: rootFocusScope)
 
-                    // Isolated Floating Rounded Left Sidebar (hidden inside pushed Detail screens so Up/Left never traps Detail focus)
-                    if navMemory.detailStackDepth == 0 {
-                        FloatingSidebarOverlay(
-                            selectedTab: $selectedTab,
-                            isSidebarExpanded: $isSidebarExpanded,
-                            onOpenSidebar: openSidebar,
-                            onCloseReturningFocus: closeSidebarReturningFocus
-                        )
-                        .frame(maxHeight: .infinity, alignment: .topLeading)
-                        .focusSection()
+                    Tab(AppTab.home.rawValue, systemImage: AppTab.home.iconName, value: AppTab.home) {
+                        NavigationStack {
+                            HomeView(viewModel: homeViewModel)
+                                .auraTabRootNavigationDestinations(tabKey: AppTab.home.rawValue, navMemory: navMemory)
+                        }
+                    }
+
+                    Tab(AppTab.series.rawValue, systemImage: AppTab.series.iconName, value: AppTab.series) {
+                        NavigationStack {
+                            SeriesView(viewModel: seriesViewModel)
+                                .auraTabRootNavigationDestinations(tabKey: AppTab.series.rawValue, navMemory: navMemory)
+                        }
+                    }
+
+                    Tab(AppTab.movies.rawValue, systemImage: AppTab.movies.iconName, value: AppTab.movies) {
+                        NavigationStack {
+                            MoviesView(viewModel: moviesViewModel)
+                                .auraTabRootNavigationDestinations(tabKey: AppTab.movies.rawValue, navMemory: navMemory)
+                        }
+                    }
+
+                    Tab(AppTab.collections.rawValue, systemImage: AppTab.collections.iconName, value: AppTab.collections) {
+                        NavigationStack {
+                            CollectionsView()
+                                .auraTabRootNavigationDestinations(tabKey: AppTab.collections.rawValue, navMemory: navMemory)
+                        }
+                    }
+
+                    Tab(AppTab.settings.rawValue, systemImage: AppTab.settings.iconName, value: AppTab.settings) {
+                        NavigationStack {
+                            SettingsView()
+                                .auraTabRootNavigationDestinations(tabKey: AppTab.settings.rawValue, navMemory: navMemory)
+                        }
                     }
                 }
-                .focusScope(rootFocusScope)
+                .tabViewStyle(.sidebarAdaptable)
+                .tint(.white)
                 .ignoresSafeArea()
             }
         }
         .preferredColorScheme(.dark)
         .onAppear {
             launchMode = Self.screenshotLaunchModeFromArguments()
-            if case .standard(let requested) = launchMode, selectedTab != requested {
-                selectedTab = requested
+            if case .standard(let requested) = launchMode {
+                if !Self.hasScreenshotLaunchArgument && !didRestoreSceneTab,
+                   let persistedTab = AppTab(rawValue: storedTabRaw) {
+                    selectedTab = persistedTab
+                } else if selectedTab != requested {
+                    selectedTab = requested
+                }
             }
+            didRestoreSceneTab = true
             AuraNavigationMemory.shared.activeTabKey = selectedTab.rawValue
             let activeMode: String
             switch launchMode {
@@ -203,6 +213,7 @@ struct ContentView: View {
             print("[AuraTV] ContentView active tab: \(activeMode)")
         }
         .onChange(of: selectedTab) { _, newTab in
+            storedTabRaw = newTab.rawValue
             AuraNavigationMemory.shared.activeTabKey = newTab.rawValue
             AuraNavigationMemory.shared.setTopNavHidden(false)
             if newTab != .home {
@@ -213,15 +224,18 @@ struct ContentView: View {
                 AuraNavigationMemory.shared.requestRestoreFocus(for: newTab.rawValue)
             }
         }
-        .onExitCommand {
-            if isSidebarExpanded {
-                closeSidebarReturningFocus()
-            } else if AuraNavigationMemory.shared.hasActiveDetail {
-                _ = AuraNavigationMemory.shared.dismissTopDetail()
-            } else if selectedTab == .home && AuraNavigationMemory.shared.homeScrolledPastHero() {
-                AuraNavigationMemory.shared.requestHomeScrollToTop()
-            } else {
-                openSidebar()
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                AuraNavigationMemory.shared.activeTabKey = selectedTab.rawValue
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 80_000_000)
+                    AuraNavigationMemory.shared.requestRestoreFocus(for: selectedTab.rawValue)
+                }
+            case .background:
+                storedTabRaw = selectedTab.rawValue
+            default:
+                break
             }
         }
         .onOpenURL { url in
@@ -240,39 +254,8 @@ struct ContentView: View {
                     MovieDetailView(tmdbId: dest.tmdbId)
                 }
             }
-        }
-    }
-
-    // MARK: - Sidebar Focus Transitions
-
-    private func openSidebar() {
-        guard !isSidebarExpanded else { return }
-        withAnimation(AuraFocusStyle.overlaySpring) {
-            isSidebarExpanded = true
-        }
-    }
-
-    private func closeSidebarReturningFocus() {
-        withAnimation(AuraFocusStyle.overlaySpring) {
-            isSidebarExpanded = false
-        }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 40_000_000)
-            AuraNavigationMemory.shared.requestRestoreFocus(for: selectedTab.rawValue)
-        }
-    }
-
-    // MARK: - Active Tab View
-
-    @ViewBuilder
-    private var activeTabRootView: some View {
-        switch selectedTab {
-        case .search: SearchView(viewModel: searchViewModel)
-        case .home: HomeView(viewModel: homeViewModel)
-        case .series: SeriesView(viewModel: seriesViewModel)
-        case .movies: MoviesView(viewModel: moviesViewModel)
-        case .collections: CollectionsView()
-        case .settings: SettingsView()
+            .presentationBackground(.ultraThinMaterial)
+            .preferredColorScheme(.dark)
         }
     }
 
@@ -302,162 +285,60 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Isolated Floating Sidebar Overlay (350pt Expanded Card / Top-Left Collapsed Trigger)
+// MARK: - Root Context Navigation Destinations (Scoped per Tab NavigationStack)
 
-private struct FloatingSidebarOverlay: View {
-    @Binding var selectedTab: ContentView.AppTab
-    @Binding var isSidebarExpanded: Bool
-    let onOpenSidebar: () -> Void
-    let onCloseReturningFocus: () -> Void
-
-    @FocusState private var isCollapsedPillFocused: Bool
-    @FocusState private var focusedSidebarTab: ContentView.AppTab?
-    @State private var navMemory = AuraNavigationMemory.shared
-
-    private static let sidebarFill = Color(red: 0.04, green: 0.04, blue: 0.043).opacity(0.90)
-    private static let focusedRowFill = Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255) // #ECECEE
-    private static let focusedRowInk = Color(red: 17 / 255, green: 17 / 255, blue: 17 / 255)  // #111111
-
-    var body: some View {
-        Group {
-            if isSidebarExpanded {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(ContentView.AppTab.allCases, id: \.self) { tab in
-                        let isFocused = focusedSidebarTab == tab
-
-                        Button {
-                            selectedTab = tab
-                            isCollapsedPillFocused = false
-                            focusedSidebarTab = nil
-                            withAnimation(AuraFocusStyle.overlaySpring) {
-                                isSidebarExpanded = false
-                            }
-                        } label: {
-                            HStack(spacing: 18) {
-                                Image(systemName: tab.iconName)
-                                    .font(.system(size: 26, weight: isFocused ? .semibold : .medium))
-                                    .frame(width: 32)
-
-                                Text(tab.rawValue)
-                                    .font(.system(size: 26, weight: isFocused ? .semibold : .medium))
-
-                                Spacer(minLength: 0)
-                            }
-                            .foregroundStyle(isFocused ? Self.focusedRowInk : Color.white.opacity(0.75))
-                            .padding(.horizontal, 18)
-                            .frame(maxWidth: .infinity, minHeight: 68, maxHeight: 68, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .fill(isFocused ? Self.focusedRowFill : Color.clear)
-                            )
-                        }
-                        .buttonStyle(AuraButtonStyle())
-                        .focusEffectDisabled()
-                        .focused($focusedSidebarTab, equals: tab)
+private extension View {
+    func auraTabRootNavigationDestinations(
+        tabKey: String,
+        navMemory: AuraNavigationMemory
+    ) -> some View {
+        self
+            .navigationDestination(item: Binding(
+                get: {
+                    let owner = navMemory.pendingContextTabKey ?? navMemory.activeTabKey
+                    return owner == tabKey ? navMemory.pendingContextNavigation : nil
+                },
+                set: { newValue in
+                    navMemory.pendingContextNavigation = newValue
+                    if newValue == nil {
+                        navMemory.pendingContextTabKey = nil
                     }
                 }
-                .padding(16)
-                .frame(width: 350)
-                .background {
-                    RoundedRectangle(cornerRadius: 30, style: .continuous)
-                        .fill(.regularMaterial)
-                        .environment(\.colorScheme, .dark)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                                .fill(Self.sidebarFill)
-                        )
-                }
-                .overlay(
-                    RoundedRectangle(cornerRadius: 30, style: .continuous)
-                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.55), radius: 24, y: 12)
-                .padding(.top, 40)
-                .padding(.leading, 44)
-                .focusSection()
-                .onMoveCommand { direction in
-                    if direction == .right {
-                        focusedSidebarTab = nil
-                        isCollapsedPillFocused = false
-                        onCloseReturningFocus()
-                    }
-                }
-                .onExitCommand {
-                    focusedSidebarTab = nil
-                    isCollapsedPillFocused = false
-                    onCloseReturningFocus()
-                }
-                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
-                .onAppear {
-                    DispatchQueue.main.async {
-                        focusedSidebarTab = selectedTab
-                    }
-                }
-                .onChange(of: focusedSidebarTab) { oldTab, newTab in
-                    if oldTab != nil && newTab == nil && isSidebarExpanded {
-                        onCloseReturningFocus()
-                    }
-                }
-            } else if selectedTab != .settings {
-                let isHiddenByScroll = navMemory.isTopNavHidden && !isCollapsedPillFocused
-
-                Button {
-                    if !AuraNavigationMemory.shared.dismissTopDetail() {
-                        onOpenSidebar()
-                    }
-                } label: {
-                    HStack(spacing: 12) {
-                        ZStack {
-                            Circle()
-                                .fill(isCollapsedPillFocused ? Color.black.opacity(0.16) : Color(white: 0.28))
-                                .frame(width: 34, height: 34)
-
-                            Image(systemName: selectedTab.iconName)
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(isCollapsedPillFocused ? Color.black : Color.white)
-                        }
-
-                        Text(selectedTab.rawValue)
-                            .font(.system(size: 26, weight: .semibold))
-                            .foregroundStyle(isCollapsedPillFocused ? Color.black : Color.white)
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .background {
-                        Capsule()
-                            .fill(isCollapsedPillFocused ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
-                            .environment(\.colorScheme, .dark)
-                            .overlay {
-                                if !isCollapsedPillFocused {
-                                    Capsule().fill(Color.black.opacity(0.50))
-                                }
-                            }
-                            .navigationDestination(item: Binding(
-                                get: { navMemory.pendingAddonNavigation },
-                                set: { navMemory.pendingAddonNavigation = $0 }
-                            )) { addonItem in
-                                CatalogItemDestinationView(item: addonItem)
-                            }
-                    }
-                    .overlay(
-                        Capsule()
-                            .stroke(Color.white.opacity(isCollapsedPillFocused ? 1.0 : 0.14), lineWidth: isCollapsedPillFocused ? 1.8 : 1)
+            )) { target in
+                if target.mediaType == "series" {
+                    SeriesDetailView(
+                        tmdbId: target.tmdbId,
+                        autoPlayOnAppear: target.autoPlay && !target.forcePicker,
+                        forceStreamPickerOnAppear: target.forcePicker,
+                        initialTitle: target.title,
+                        initialPosterPath: target.posterPath,
+                        initialBackdropPath: target.backdropPath
                     )
-                    .scaleEffect(isCollapsedPillFocused ? 1.04 : 1.0)
-                    .animation(AuraMotion.quickSpring, value: isCollapsedPillFocused)
+                } else {
+                    MovieDetailView(
+                        tmdbId: target.tmdbId,
+                        autoPlayOnAppear: target.autoPlay && !target.forcePicker,
+                        forceStreamPickerOnAppear: target.forcePicker,
+                        initialTitle: target.title,
+                        initialPosterPath: target.posterPath,
+                        initialBackdropPath: target.backdropPath
+                    )
                 }
-                .buttonStyle(AuraButtonStyle())
-                .focusEffectDisabled()
-                .focused($isCollapsedPillFocused)
-                .auraLeftEdgeSidebarTrigger()
-                .padding(.top, 40)
-                .padding(.leading, 48)
-                .opacity(isHiddenByScroll ? 0.0 : 1.0)
-                .offset(y: isHiddenByScroll ? -28 : 0)
-                .allowsHitTesting(!isHiddenByScroll)
-                .animation(.easeInOut(duration: 0.24), value: isHiddenByScroll)
             }
-        }
+            .navigationDestination(item: Binding(
+                get: {
+                    let owner = navMemory.pendingAddonTabKey ?? navMemory.activeTabKey
+                    return owner == tabKey ? navMemory.pendingAddonNavigation : nil
+                },
+                set: { newValue in
+                    navMemory.pendingAddonNavigation = newValue
+                    if newValue == nil {
+                        navMemory.pendingAddonTabKey = nil
+                    }
+                }
+            )) { addonItem in
+                CatalogItemDestinationView(item: addonItem)
+            }
     }
 }
 

@@ -71,6 +71,7 @@ struct CollectionsView: View {
                                 .padding(.bottom, 60)
                             }
                             .focusSection()
+                            .auraSoftScrollEdge(.vertical)
                             .onChange(of: navMemory.restoreTick(for: "Collections")) { _, _ in
                                 if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Collections") {
                                     scrollProxy.scrollTo(scrollTarget, anchor: .center)
@@ -84,21 +85,14 @@ struct CollectionsView: View {
     }
 
     private var emptyWatchlistView: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            Image(systemName: "square.stack.3d.up.slash")
-                .font(.system(size: 64))
-                .foregroundStyle(Color.auraSecondaryText.opacity(0.5))
-
-            Text("Your Watchlist is Empty")
-                .font(.system(size: 26, weight: .bold))
+        ContentUnavailableView {
+            Label("Your Watchlist is Empty", systemImage: "square.stack.3d.up.slash")
+                .font(.system(size: 32, weight: .bold))
                 .foregroundStyle(.white)
-
+        } description: {
             Text("Browse movies and series, then click the + button to save them here.")
-                .font(.system(size: 17))
+                .font(.system(size: 20))
                 .foregroundStyle(Color.auraSecondaryText)
-                .multilineTextAlignment(.center)
-            Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .focusable()
@@ -158,11 +152,8 @@ private struct WatchlistCard: View, Equatable {
                         .padding(10)
                 }
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(
-                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                        )
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
                 )
 
                 // Title
@@ -172,12 +163,23 @@ private struct WatchlistCard: View, Equatable {
                     .lineLimit(1)
                     .frame(width: 260, alignment: .leading)
             }
-            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
+        .onPlayPauseCommand {
+            AuraNavigationMemory.shared.triggerContextNavigation(
+                AuraContextNavigationTarget(
+                    tmdbId: item.tmdbId,
+                    mediaType: item.mediaType,
+                    autoPlay: true,
+                    forcePicker: false,
+                    title: item.title,
+                    posterPath: overridePosterPath ?? item.posterPath,
+                    backdropPath: item.backdropPath
+                ),
+                tabKey: "Collections"
+            )
+        }
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onChange(of: isFocused) { _, focused in
             if focused {

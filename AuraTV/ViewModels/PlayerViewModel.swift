@@ -1100,6 +1100,7 @@ final class PlayerViewModel {
         if !isPlaying {
             isPlaying = true
         }
+        AuraSystemMediaCoordinator.shared.refreshNowPlaying(viewModel: self, force: true)
         resetHUDTimer()
     }
 
@@ -1108,6 +1109,7 @@ final class PlayerViewModel {
         if isPlaying {
             isPlaying = false
         }
+        AuraSystemMediaCoordinator.shared.refreshNowPlaying(viewModel: self, force: true)
         saveProgress()
         showHUD()
     }
@@ -1132,6 +1134,7 @@ final class PlayerViewModel {
         syncClockSnapshot(force: true)
         updateDiscreteOverlayStates()
         onASSClockTick?(target)
+        AuraSystemMediaCoordinator.shared.refreshNowPlaying(viewModel: self, force: true)
         showHUD()
 
         seekCommitTask?.cancel()
@@ -2152,6 +2155,7 @@ final class PlayerViewModel {
         } else {
             onBufferingEnded()
         }
+        AuraSystemMediaCoordinator.shared.refreshNowPlaying(viewModel: self, force: true)
     }
 
     @MainActor
@@ -2165,6 +2169,7 @@ final class PlayerViewModel {
         if hasPlaybackEverStarted {
             onBufferingEnded()
         }
+        AuraSystemMediaCoordinator.shared.refreshNowPlaying(viewModel: self, force: true)
     }
 
     @MainActor
@@ -2214,6 +2219,7 @@ final class PlayerViewModel {
         if duration.isFinite, duration > 0, duration < Double(Int.max) {
             rawTotalDuration = duration
         }
+        AuraSystemMediaCoordinator.shared.attach(viewModel: self)
 
         if resumeFromTime > 0 {
             let target = resumeFromTime
@@ -2266,6 +2272,7 @@ final class PlayerViewModel {
         // Throttled 4Hz UI timeline updates (paused completely while HUD is hidden OR a modal menu is open)
         syncClockSnapshot(force: false)
         onASSClockTick?(effectiveTime)
+        AuraSystemMediaCoordinator.shared.refreshNowPlaying(viewModel: self, force: false)
 
         let shouldEvaluateSubtitles = lastSubtitleEvalTime < 0
             || rawIsSeekingActive
@@ -3247,6 +3254,7 @@ final class PlayerViewModel {
         sleepTimerCountdown = nil
         stopPeriodicSave()
         saveProgress()
+        AuraSystemMediaCoordinator.shared.detach(viewModel: self)
         onASSClockTick = nil
         fetchTier1EmbeddedReference = nil
         clearTier1SecondaryTrack = nil
