@@ -1065,4 +1065,105 @@ final class Phase5Tests: XCTestCase {
         nav.pendingContextNavigation = nil
         nav.pendingContextTabKey = nil
     }
+
+    @MainActor
+    func testPhase1SDKMediaNowPlayingAndFocusRestoration() {
+        // 1. Info.plist includes UIBackgroundModes -> audio for AetherEngine Control Center Now Playing
+        let backgroundModes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
+        XCTAssertNotNil(backgroundModes)
+        XCTAssertTrue(backgroundModes?.contains("audio") == true)
+
+        // 2. AuraDisplayCriteriaManager unconditionally resets display criteria even when AetherEngine owns mode
+        let loadSpec = AuraPlaybackLoadSpec.resolve(
+            seekCacheEnabled: true,
+            sessionCacheLimitGB: 4,
+            bufferAheadMode: "Default",
+            matchContentFrameRate: true,
+            hdrEnabled: true,
+            dolbyVisionEnabled: true,
+            dolbyVisionP7ToHDR10Fallback: false,
+            audioSyncOffsetMs: 0
+        )
+        XCTAssertEqual(loadSpec.displayCriteriaMode, .engine)
+        XCTAssertTrue(loadSpec.clearsHostDisplayCriteriaOnTeardown)
+
+        let displayManager = AuraDisplayCriteriaManager.shared
+        displayManager.resetDisplayCriteria()
+        XCTAssertFalse(displayManager.didApplyCriteria)
+
+        let resetsBefore = displayManager.resetCallCount
+        displayManager.resetDisplayCriteria()
+        XCTAssertEqual(displayManager.resetCallCount, resetsBefore + 1)
+
+        let testWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        displayManager.resetDisplayCriteria(on: testWindow)
+        XCTAssertEqual(displayManager.resetCallCount, resetsBefore + 2)
+        XCTAssertNil(testWindow.avDisplayManager.preferredDisplayCriteria)
+
+        // 3. PlayerViewModel.updateTotalDuration(_:) & transport transitions refresh Now Playing synchronously
+        let vm = PlayerViewModel()
+        vm.configure(
+            url: URL(string: "https://cdn.example.com/dune-part-two.mkv")!,
+            title: "Dune Part Two",
+            backdropPath: nil,
+            posterPath: nil,
+            tmdbId: 693134,
+            mediaType: "movie"
+        )
+        let media = AuraSystemMediaCoordinator.shared
+        media.attach(viewModel: vm)
+        XCTAssertEqual(media.lastPublishedSnapshot?.duration, 0)
+
+        let refreshesBefore = media.nowPlayingRefreshCount
+        vm.updateTotalDuration(9960)
+        XCTAssertGreaterThan(media.nowPlayingRefreshCount, refreshesBefore)
+        XCTAssertEqual(media.lastPublishedSnapshot?.duration, 9960)
+
+        vm.onTransportPlaying(duration: 9960, hasFirstFrame: true)
+        XCTAssertEqual(media.lastPublishedSnapshot?.isPlaying, true)
+        XCTAssertEqual(
+            NowPlayingMetadataBuilder.effectivePlaybackRate(isPlaying: true, playbackRate: vm.playbackRate),
+            1.0
+        )
+
+        vm.onTransportPaused(duration: 9960)
+        XCTAssertEqual(media.lastPublishedSnapshot?.isPlaying, false)
+        XCTAssertEqual(
+            NowPlayingMetadataBuilder.effectivePlaybackRate(isPlaying: false, playbackRate: vm.playbackRate),
+            0.0
+        )
+        media.detach(viewModel: vm)
+
+        // 4. Focus restoration state keys for Settings, SeriesPosterCardView & off-screen LazyVGrid race protection
+        let nav = AuraNavigationMemory.shared
+        nav.clearPendingRestoreFocus(tab: SettingsView.focusMemoryTabKey)
+        nav.clearPendingRestoreFocus(tab: SeriesPosterCardView.defaultMemoryTabKey)
+
+        let appearanceID = SettingsView.categoryFocusID(for: .appearance)
+        nav.recordFocus(tab: SettingsView.focusMemoryTabKey, itemId: appearanceID)
+        XCTAssertEqual(nav.lastFocusedId(for: "Settings"), appearanceID)
+        XCTAssertEqual(SettingsView.category(forFocusID: nav.lastFocusedId(for: "Settings")), .appearance)
+
+        let settingsTickBefore = nav.restoreTick(for: "Settings")
+        nav.requestRestoreFocus(for: "Settings")
+        XCTAssertEqual(nav.restoreTick(for: "Settings"), settingsTickBefore + 1)
+        nav.markRestoreFocusClaimed(tab: "Settings", itemId: appearanceID)
+
+        nav.recordFocus(tab: "Settings", itemId: "settings_row_home_layout")
+        XCTAssertEqual(nav.lastFocusedId(for: "Settings"), "settings_row_home_layout")
+
+        let seriesFocusID = SeriesPosterCardView.focusIdentifier(seriesId: 1399)
+        XCTAssertEqual(seriesFocusID, "series_1399")
+        XCTAssertEqual(SeriesPosterCardView.defaultMemoryTabKey, "Series")
+        nav.recordFocus(tab: "Series", itemId: seriesFocusID)
+        nav.requestRestoreFocus(for: "Series")
+        XCTAssertTrue(nav.shouldClaimPendingRestoreFocus(tab: "Series", itemId: seriesFocusID))
+
+        // Transient top-row focus during LazyVGrid scrollTo settle must not clobber pending target
+        nav.recordFocus(tab: "Series", itemId: "series_cat_Popular")
+        XCTAssertEqual(nav.lastFocusedId(for: "Series"), seriesFocusID)
+
+        nav.markRestoreFocusClaimed(tab: "Series", itemId: seriesFocusID)
+        XCTAssertFalse(nav.shouldClaimPendingRestoreFocus(tab: "Series", itemId: seriesFocusID))
+    }
 }

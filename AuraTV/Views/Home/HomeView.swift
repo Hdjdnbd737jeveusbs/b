@@ -156,7 +156,6 @@ struct HomeView: View {
                     .tint(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .focusable()
-                    .auraLeftEdgeSidebarTrigger()
             } else {
                 ScrollViewReader { scrollProxy in
                     let resolvedLayoutRows = layoutStore.resolvedRows(loadedCatalogs: viewModel.addonCatalogs)
@@ -300,11 +299,10 @@ struct HomeView: View {
 
                             Spacer().frame(height: 60)
                         }
-                        .padding(.top, isAmbientHeroAtTop ? 0 : 114)
                     }
                     .coordinateSpace(name: "homeScroll")
                     .auraSoftScrollEdge(.vertical)
-                    .ignoresSafeArea(.container, edges: [.top, .horizontal])
+                    .ignoresSafeArea(.container, edges: isAmbientHeroAtTop ? [.top, .horizontal] : .horizontal)
                     .onChange(of: navMemory.homeScrollToTopTick) { _, _ in
                         withAnimation(.easeOut(duration: 0.35)) {
                             scrollProxy.scrollTo("home_top_anchor", anchor: .top)
@@ -914,7 +912,6 @@ private struct HomeLandscapeMovieCard: View, Equatable {
         }
         .buttonStyle(.borderless)
         .focused($isFocused)
-        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onPlayPauseCommand {
             onPlayItem?(movie, false)
         }
@@ -1019,7 +1016,6 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
         }
         .buttonStyle(.borderless)
         .focused($isFocused)
-        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onPlayPauseCommand {
             onPlayItem?(series, false)
         }
@@ -1275,7 +1271,6 @@ struct AddonCatalogMediaCard: View, Equatable {
         }
         .buttonStyle(.borderless)
         .focused($isFocused)
-        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onPlayPauseCommand {
             Task {
                 await AddonCatalogContextMenuModifier.resolveAndNavigate(

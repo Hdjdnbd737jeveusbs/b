@@ -186,7 +186,6 @@ private struct ContinueWatchingCard: View, Equatable {
         }
         .buttonStyle(.borderless)
         .focused($isFocused)
-        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onPlayPauseCommand {
             onPlayItem?(item, false)
         }

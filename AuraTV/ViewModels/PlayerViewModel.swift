@@ -631,6 +631,7 @@ final class PlayerViewModel {
         rawTotalDuration = duration
         syncClockSnapshot(force: true)
         updateDiscreteOverlayStates()
+        AuraSystemMediaCoordinator.shared.refreshNowPlaying(viewModel: self, force: true)
     }
 
     @MainActor
@@ -2198,12 +2199,16 @@ final class PlayerViewModel {
         startupTimeoutTask?.cancel()
         startupTimeoutTask = nil
         hasPlaybackEverStarted = true
+        if isTransportPlaying && !isPlaying {
+            isPlaying = true
+        }
         if isBuffering {
             isBuffering = false
         }
         refreshSubtitleHUDShift()
         syncClockSnapshot(force: true)
         updateDiscreteOverlayStates()
+        AuraSystemMediaCoordinator.shared.refreshNowPlaying(viewModel: self, force: true)
         if mediaType == "movie" {
             schedulePostMovieRecommendationsPrefetch(delayed: true)
         }

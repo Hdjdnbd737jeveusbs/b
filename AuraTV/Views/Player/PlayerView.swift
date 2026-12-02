@@ -143,8 +143,10 @@ struct PlayerView: View {
             withAnimation(.easeInOut(duration: 0.26)) {
                 entryCurtainOpacity = 0.0
             }
-            AuraAudioSessionHelper.configurePlaybackSessionIfNeeded()
-            AuraSystemMediaCoordinator.shared.attach(viewModel: viewModel)
+            if !viewModel.isPreviewMode {
+                AuraAudioSessionCoordinator.configurePlaybackSession()
+                AuraSystemMediaCoordinator.shared.attach(viewModel: viewModel)
+            }
             viewModel.loadSubtitleSettingsFromPreferences(context: modelContext)
             if viewModel.isResolvingStreams && viewModel.streamURL == nil {
                 viewModel.beginBackgroundStreamResolution(context: modelContext)
@@ -933,19 +935,6 @@ private struct SubtitleSyncToastView: View {
     }
 }
 
-// MARK: - Non-Blocking AVAudioSession Helper
-
-private enum AuraAudioSessionHelper {
-    @MainActor private static var didConfigurePlaybackSession = false
-
-    @MainActor
-    static func configurePlaybackSessionIfNeeded() {
-        guard !didConfigurePlaybackSession else { return }
-        didConfigurePlaybackSession = true
-        AuraAudioSessionCoordinator.configurePlaybackSession()
-    }
-}
-
 // MARK: - AetherEngine Player Coordinator
 
 #if canImport(AetherEngine)
@@ -1032,6 +1021,7 @@ final class AetherPlayerCoordinator: ObservableObject {
         )
 
         engine.videoGravity = Self.videoGravity(for: viewModel.aspectRatioMode)
+        AuraAudioSessionCoordinator.configurePlaybackSession()
         viewModel.telemetry.stats.activeEngine = "AetherEngine"
         if viewModel.streamEngineLabel != "AetherEngine" {
             viewModel.streamEngineLabel = "AetherEngine"
@@ -1828,6 +1818,7 @@ final class AetherPlayerCoordinator: ObservableObject {
     private func finalizeInitialPlaybackNotificationIfStarted(engine: AetherEngine, vm: PlayerViewModel) {
         guard !didNotifyReadyForCurrentLoad, vm.hasStartedPlayback else { return }
         didNotifyReadyForCurrentLoad = true
+        AuraSystemMediaCoordinator.shared.attach(viewModel: vm)
         if abs(vm.playbackRate - 1.0) > 0.01 {
             engine.setRate(Float(vm.playbackRate))
         }
@@ -2308,6 +2299,7 @@ final class AVPlayerCoordinator: ObservableObject {
         viewModel.onBufferingStarted()
         viewModel.beginStartupTimeoutWatch()
 
+        AuraAudioSessionCoordinator.configurePlaybackSession()
         let playerItem = AVPlayerItem(url: url)
         AuraDisplayCriteriaManager.shared.applyForAVAsset(
             playerItem.asset,

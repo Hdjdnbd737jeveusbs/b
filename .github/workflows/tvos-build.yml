@@ -8,19 +8,19 @@ on:
 jobs:
   build:
     name: Build AuraTV (tvOS)
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select latest Xcode 26
+      - name: Select latest Xcode 27
         run: |
           ls -d /Applications/Xcode*.app || true
-          XCODE_APP=$(ls -d /Applications/Xcode*26*.app 2>/dev/null | sort | tail -n 1 || true)
+          XCODE_APP=$(python3 -c "import glob, re; apps=glob.glob('/Applications/Xcode*27*.app'); apps.sort(key=lambda p:[int(x) for x in re.findall(r'\d+', p.split('/')[-1])]); print(apps[-1] if apps else '')")
           if [ -z "$XCODE_APP" ]; then
-            echo "::error::Xcode 26 is required by AetherEngine 7.47.0 (tvOS 26.0 SDK), but no Xcode 26 app was found in /Applications."
+            echo "::error::Xcode 27 is required for the tvOS 27 SDK, but no Xcode 27 app was found in /Applications."
             exit 1
           fi
           echo "Selecting Xcode: $XCODE_APP"
@@ -120,18 +120,19 @@ jobs:
 
   unit-tests:
     name: Unit Tests (tvOS)
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 25
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select latest Xcode 26
+      - name: Select latest Xcode 27
         run: |
-          XCODE_APP=$(ls -d /Applications/Xcode*26*.app 2>/dev/null | sort | tail -n 1 || true)
+          ls -d /Applications/Xcode*.app || true
+          XCODE_APP=$(python3 -c "import glob, re; apps=glob.glob('/Applications/Xcode*27*.app'); apps.sort(key=lambda p:[int(x) for x in re.findall(r'\d+', p.split('/')[-1])]); print(apps[-1] if apps else '')")
           if [ -z "$XCODE_APP" ]; then
-            echo "::error::Xcode 26 is required by AetherEngine 7.47.0 (tvOS 26.0 SDK), but no Xcode 26 app was found in /Applications."
+            echo "::error::Xcode 27 is required for the tvOS 27 SDK, but no Xcode 27 app was found in /Applications."
             exit 1
           fi
           sudo xcode-select -s "$XCODE_APP/Contents/Developer"
@@ -142,7 +143,7 @@ jobs:
 
           if [ -z "$DEVICE_UDID" ]; then
             RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; d=json.load(sys.stdin); tv=[r['identifier'] for r in d.get('runtimes',[]) if 'tvOS' in r.get('name','') and r.get('isAvailable',False)]; print(tv[-1] if tv else '')")
-            DEVTYPE=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=json.load(sys.stdin); types=[t['identifier'] for t in d.get('devicetypes',[]) if 'Apple-TV' in t.get('identifier','')]; pref=[t for t in types if 'Apple-TV-4K-3rd-generation' in t]; print((pref or types)[0] if types else '')")
+            DEVTYPE=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=json.load(sys.stdin); types=[t['identifier'] for t in d.get('devicetypes',[]) if 'Apple-TV' in t.get('identifier','')]; pref=[t for t in types if 'Apple-TV-4K-4th-generation' in t] or [t for t in types if 'Apple-TV-4K-3rd-generation' in t]; print((pref or types)[0] if types else '')")
             if [ -n "$RUNTIME" ] && [ -n "$DEVTYPE" ]; then
               DEVICE_UDID=$(xcrun simctl create 'AuraTV-CI-UnitTest' "$DEVTYPE" "$RUNTIME")
             fi
@@ -188,7 +189,7 @@ jobs:
   screenshots:
     if: github.event_name == 'pull_request'
     name: Simulator Screenshots (tvOS)
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 45
     needs: build
 
@@ -196,12 +197,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select latest Xcode 26
+      - name: Select latest Xcode 27
         run: |
           ls -d /Applications/Xcode*.app || true
-          XCODE_APP=$(ls -d /Applications/Xcode*26*.app 2>/dev/null | sort | tail -n 1 || true)
+          XCODE_APP=$(python3 -c "import glob, re; apps=glob.glob('/Applications/Xcode*27*.app'); apps.sort(key=lambda p:[int(x) for x in re.findall(r'\d+', p.split('/')[-1])]); print(apps[-1] if apps else '')")
           if [ -z "$XCODE_APP" ]; then
-            echo "::error::Xcode 26 is required by AetherEngine 7.47.0 (tvOS 26.0 SDK), but no Xcode 26 app was found in /Applications."
+            echo "::error::Xcode 27 is required for the tvOS 27 SDK, but no Xcode 27 app was found in /Applications."
             exit 1
           fi
           echo "Selecting Xcode: $XCODE_APP"
@@ -251,7 +252,7 @@ jobs:
           import json, sys
           d = json.load(sys.stdin)
           types = [t['identifier'] for t in d.get('devicetypes', []) if 'Apple-TV' in t.get('identifier', '')]
-          preferred = [t for t in types if 'Apple-TV-4K-3rd-generation' in t]
+          preferred = [t for t in types if 'Apple-TV-4K-4th-generation' in t] or [t for t in types if 'Apple-TV-4K-3rd-generation' in t]
           print((preferred or types)[0])
           ")
             if [ -n "$RUNTIME" ] && [ -n "$DEVTYPE" ]; then
@@ -261,7 +262,7 @@ jobs:
           fi
 
           if [ -z "$DEVICE_UDID" ]; then
-            echo "::error::No available tvOS Simulator runtime or device found under Xcode 26."
+            echo "::error::No available tvOS Simulator runtime or device found under Xcode 27."
             exit 1
           fi
 

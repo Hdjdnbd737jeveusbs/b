@@ -118,16 +118,15 @@ enum AuraDisplayCriteriaMapper {
 
 // MARK: - Audio Session Coordinator (Multichannel & Spatial Audio on tvOS)
 
+@MainActor
 enum AuraAudioSessionCoordinator {
     static func configurePlaybackSession() {
-        Task.detached(priority: .utility) {
-            let session = AVAudioSession.sharedInstance()
-            if session.category != .playback || session.mode != .moviePlayback {
-                try? session.setCategory(.playback, mode: .moviePlayback, options: [])
-            }
-            try? session.setSupportsMultichannelContent(true)
-            try? session.setActive(true)
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .playback || session.mode != .moviePlayback {
+            try? session.setCategory(.playback, mode: .moviePlayback, options: [])
         }
+        try? session.setSupportsMultichannelContent(true)
+        try? session.setActive(true)
     }
 }
 
@@ -138,7 +137,8 @@ final class AuraDisplayCriteriaManager {
     static let shared = AuraDisplayCriteriaManager()
 
     private var loadTask: Task<Void, Never>?
-    private var didApplyCriteria: Bool = false
+    private(set) var didApplyCriteria: Bool = false
+    private(set) var resetCallCount: Int = 0
 
     private init() {}
 
@@ -178,11 +178,26 @@ final class AuraDisplayCriteriaManager {
     }
 
     func resetDisplayCriteria() {
+        resetDisplayCriteria(on: nil)
+    }
+
+    /// Unconditionally resets window display criteria on playback teardown (including when AetherEngine owned criteria).
+    func resetDisplayCriteria(on explicitWindow: UIWindow?) {
         loadTask?.cancel()
         loadTask = nil
-        guard didApplyCriteria else { return }
         didApplyCriteria = false
-        Self.keyWindow()?.avDisplayManager.preferredDisplayCriteria = nil
+        resetCallCount += 1
+
+        if let explicitWindow {
+            explicitWindow.avDisplayManager.preferredDisplayCriteria = nil
+        } else {
+            let windows = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap(\.windows)
+            for window in windows {
+                window.avDisplayManager.preferredDisplayCriteria = nil
+            }
+        }
     }
 
     private static func keyWindow() -> UIWindow? {
@@ -211,7 +226,10 @@ final class AuraSystemMediaCoordinator {
     private var artworkLoadTask: Task<Void, Never>?
     private var commandsRegistered: Bool = false
     private var interruptionObserver: NSObjectProtocol?
+    private var routeChangeObserver: NSObjectProtocol?
     private var pausedByInterruption: Bool = false
+    private(set) var lastPublishedSnapshot: AuraNowPlayingSnapshot?
+    private(set) var nowPlayingRefreshCount: Int = 0
 
     private init() {}
 
@@ -223,9 +241,12 @@ final class AuraSystemMediaCoordinator {
         lastPeriodicSyncTime = 0
         pausedByInterruption = false
 
+        // Synchronously activate the playback audio session BEFORE binding remote commands or Now Playing info.
+        AuraAudioSessionCoordinator.configurePlaybackSession()
         UIApplication.shared.beginReceivingRemoteControlEvents()
         registerRemoteCommandsIfNeeded()
         registerInterruptionObserverIfNeeded()
+        registerRouteChangeObserverIfNeeded()
         loadArtworkIfNeeded(for: viewModel)
         refreshNowPlaying(viewModel: viewModel, force: true)
     }
@@ -259,11 +280,12 @@ final class AuraSystemMediaCoordinator {
             info[MPMediaItemPropertyArtwork] = artwork
         }
 
+        lastPublishedSnapshot = snapshot
+        nowPlayingRefreshCount += 1
+
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = info
-        if #available(tvOS 13.0, *) {
-            center.playbackState = viewModel.isPlaying ? .playing : .paused
-        }
+        center.playbackState = viewModel.isPlaying ? .playing : .paused
     }
 
     func detach(viewModel: PlayerViewModel) {
@@ -271,6 +293,7 @@ final class AuraSystemMediaCoordinator {
         activeSessionID = nil
         activeViewModel = nil
         pausedByInterruption = false
+        lastPublishedSnapshot = nil
         artworkLoadTask?.cancel()
         artworkLoadTask = nil
         cachedArtwork = nil
@@ -278,9 +301,7 @@ final class AuraSystemMediaCoordinator {
 
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = nil
-        if #available(tvOS 13.0, *) {
-            center.playbackState = .stopped
-        }
+        center.playbackState = .stopped
         setRemoteCommandsEnabled(false)
         UIApplication.shared.endReceivingRemoteControlEvents()
     }
@@ -420,6 +441,25 @@ final class AuraSystemMediaCoordinator {
                 @unknown default:
                     break
                 }
+            }
+        }
+    }
+
+    private func registerRouteChangeObserverIfNeeded() {
+        guard routeChangeObserver == nil else { return }
+        routeChangeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      let vm = self.activeViewModel,
+                      !vm.isPreviewMode else {
+                    return
+                }
+                AuraAudioSessionCoordinator.configurePlaybackSession()
+                self.refreshNowPlaying(viewModel: vm, force: true)
             }
         }
     }

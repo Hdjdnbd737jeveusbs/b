@@ -61,11 +61,25 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 // MARK: - Native tvOS Settings View
 
 struct SettingsView: View {
+    static let focusMemoryTabKey: String = "Settings"
+
+    static func categoryFocusID(for category: SettingsCategory) -> String {
+        "settings_cat_\(category.rawValue)"
+    }
+
+    static func category(forFocusID focusID: String?) -> SettingsCategory? {
+        guard let focusID else { return nil }
+        return SettingsCategory.allCases.first { categoryFocusID(for: $0) == focusID }
+    }
+
     @Environment(\.modelContext) private var modelContext
     @Query private var artworkOverrides: [CustomArtwork]
     @State private var viewModel = SettingsViewModel()
 
+    @SceneStorage("auratv.settingsCategoryRaw") private var storedCategoryRaw: String = SettingsCategory.playback.rawValue
     @State private var selectedCategory: SettingsCategory = .playback
+    @State private var didRestoreSceneCategory: Bool = false
+    @State private var navMemory = AuraNavigationMemory.shared
     @State private var showSavedAlert: Bool = false
     @State private var showPhoneQRSetup: Bool = false
     @State private var layoutStore = HomeCatalogLayoutStore.shared
@@ -79,6 +93,7 @@ struct SettingsView: View {
     @State private var pendingAddonRemoval: InstalledJSONAddon? = nil
 
     @FocusState private var focusedCategory: SettingsCategory?
+    @FocusState private var focusedRowID: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var visibleCategories: [SettingsCategory] {
@@ -104,16 +119,20 @@ struct SettingsView: View {
                     .focusSection()
             }
             .padding(.horizontal, 84)
-            .padding(.top, 108)
             .padding(.bottom, 56)
         }
-        .ignoresSafeArea()
         .defaultFocus($focusedCategory, .playback)
         .onAppear {
-            if focusedCategory == nil {
+            if !didRestoreSceneCategory {
+                didRestoreSceneCategory = true
+                if let saved = SettingsCategory(rawValue: storedCategoryRaw), saved != .quickSetup {
+                    selectedCategory = saved
+                }
+            }
+            if focusedCategory == nil && focusedRowID == nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                    if focusedCategory == nil {
-                        focusedCategory = selectedCategory
+                    if focusedCategory == nil && focusedRowID == nil {
+                        restoreRememberedSettingsFocus()
                     }
                 }
             }
@@ -124,6 +143,7 @@ struct SettingsView: View {
             await cacheService.refreshCacheSize()
         }
         .onChange(of: selectedCategory) { _, newCat in
+            storedCategoryRaw = newCat.rawValue
             if newCat == .library {
                 cacheService.clearStatusMessage()
                 Task {
@@ -133,10 +153,25 @@ struct SettingsView: View {
         }
         .onChange(of: focusedCategory) { _, newCat in
             if let newCat {
+                AuraNavigationMemory.shared.recordFocus(
+                    tab: Self.focusMemoryTabKey,
+                    itemId: Self.categoryFocusID(for: newCat)
+                )
                 withAnimation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion)) {
                     selectedCategory = newCat
                 }
             }
+        }
+        .onChange(of: focusedRowID) { _, newRowID in
+            if let newRowID {
+                AuraNavigationMemory.shared.recordFocus(
+                    tab: Self.focusMemoryTabKey,
+                    itemId: newRowID
+                )
+            }
+        }
+        .onChange(of: navMemory.restoreTick(for: Self.focusMemoryTabKey)) { _, _ in
+            restoreRememberedSettingsFocus()
         }
         .alert("Settings Saved", isPresented: $showSavedAlert) {
             Button("OK", role: .cancel) {}
@@ -208,6 +243,24 @@ struct SettingsView: View {
         }
     }
 
+    private func restoreRememberedSettingsFocus() {
+        let targetID = AuraNavigationMemory.shared.lastFocusedId(for: Self.focusMemoryTabKey)
+        if let targetID, targetID.hasPrefix("settings_row_") {
+            DispatchQueue.main.async {
+                focusedRowID = targetID
+            }
+        } else if let category = Self.category(forFocusID: targetID) {
+            selectedCategory = category
+            DispatchQueue.main.async {
+                focusedCategory = category
+            }
+        } else {
+            DispatchQueue.main.async {
+                focusedCategory = selectedCategory
+            }
+        }
+    }
+
     // MARK: - Left Category Navigation Rail
 
     private var leftSidebarColumn: some View {
@@ -220,11 +273,14 @@ struct SettingsView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 6) {
                     ForEach(visibleCategories) { category in
-                        let isFocused = focusedCategory == category
                         let isSelected = selectedCategory == category
 
                         Button {
                             selectedCategory = category
+                            AuraNavigationMemory.shared.recordFocus(
+                                tab: Self.focusMemoryTabKey,
+                                itemId: Self.categoryFocusID(for: category)
+                            )
                         } label: {
                             HStack(spacing: 18) {
                                 Image(systemName: category.iconName)
@@ -232,32 +288,20 @@ struct SettingsView: View {
                                     .frame(width: 32)
 
                                 Text(category.rawValue)
-                                    .font(.system(size: 26, weight: (isFocused || isSelected) ? .semibold : .medium))
+                                    .font(.system(size: 26, weight: isSelected ? .semibold : .medium))
                                     .lineLimit(1)
 
                                 Spacer(minLength: 0)
                             }
-                            .foregroundStyle(isFocused ? Color.black : Color.white.opacity(isSelected ? 0.96 : 0.72))
+                            .foregroundStyle(Color.white.opacity(isSelected ? 0.98 : 0.78))
                             .padding(.horizontal, 22)
                             .padding(.vertical, 17)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background {
-                                if isFocused {
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .fill(Color.white)
-                                } else if isSelected {
-                                    Color.clear.auraLiquidGlass(
-                                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    )
-                                }
-                            }
-                            .scaleEffect((isFocused && !reduceMotion) ? 1.03 : 1.0)
-                            .animation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
                         }
-                        .buttonStyle(AuraButtonStyle())
-                        .focusEffectDisabled()
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.roundedRectangle(radius: 16))
+                        .tint(isSelected ? Color.white.opacity(0.28) : Color.auraDarkGlassTint)
                         .focused($focusedCategory, equals: category)
-                        .auraLeftEdgeSidebarTrigger()
                     }
                 }
                 .padding(.vertical, 6)
@@ -431,25 +475,37 @@ struct SettingsView: View {
             Section("Style, Fonts & Languages") {
                 NavigationLink {
                     SettingsSubtitleStylePreviewView(viewModel: viewModel)
+                        .onDisappear {
+                            AuraNavigationMemory.shared.requestRestoreFocus(for: Self.focusMemoryTabKey)
+                        }
                 } label: {
                     LabeledContent("Style & Preview") {
                         Text("\(viewModel.subtitleTextColor) · \(Int((viewModel.subtitleTextOpacity * 100).rounded()))%")
                     }
                 }
+                .focused($focusedRowID, equals: "settings_row_style_preview")
 
                 NavigationLink {
                     SettingsSubtitleSizePositionView(viewModel: viewModel)
+                        .onDisappear {
+                            AuraNavigationMemory.shared.requestRestoreFocus(for: Self.focusMemoryTabKey)
+                        }
                 } label: {
                     LabeledContent("Size & Position") {
                         Text("\(Int(viewModel.subtitleFontSize)) pt · \(viewModel.subtitleFontWeight)")
                     }
                 }
+                .focused($focusedRowID, equals: "settings_row_size_position")
 
                 NavigationLink {
                     SettingsCustomFontsView(viewModel: viewModel, showPhoneQRSetup: $showPhoneQRSetup)
+                        .onDisappear {
+                            AuraNavigationMemory.shared.requestRestoreFocus(for: Self.focusMemoryTabKey)
+                        }
                 } label: {
                     LabeledContent("Custom Fonts", value: viewModel.subtitleFontName)
                 }
+                .focused($focusedRowID, equals: "settings_row_custom_fonts")
 
                 NavigationLink {
                     SettingsLanguagePickerView(
@@ -457,9 +513,13 @@ struct SettingsView: View {
                         selection: persistedBinding(\.subtitleLanguage),
                         viewModel: viewModel
                     )
+                    .onDisappear {
+                        AuraNavigationMemory.shared.requestRestoreFocus(for: Self.focusMemoryTabKey)
+                    }
                 } label: {
                     LabeledContent("First Language", value: viewModel.displayLanguageName(for: viewModel.subtitleLanguage))
                 }
+                .focused($focusedRowID, equals: "settings_row_first_language")
 
                 NavigationLink {
                     SettingsLanguagePickerView(
@@ -467,9 +527,13 @@ struct SettingsView: View {
                         selection: persistedBinding(\.secondarySubtitleLanguage),
                         viewModel: viewModel
                     )
+                    .onDisappear {
+                        AuraNavigationMemory.shared.requestRestoreFocus(for: Self.focusMemoryTabKey)
+                    }
                 } label: {
                     LabeledContent("Second Language", value: viewModel.displayLanguageName(for: viewModel.secondarySubtitleLanguage))
                 }
+                .focused($focusedRowID, equals: "settings_row_second_language")
             }
 
             Section {
@@ -573,11 +637,15 @@ struct SettingsView: View {
             Section {
                 NavigationLink {
                     SettingsHomeLayoutView(layoutStore: layoutStore, viewModel: viewModel)
+                        .onDisappear {
+                            AuraNavigationMemory.shared.requestRestoreFocus(for: Self.focusMemoryTabKey)
+                        }
                 } label: {
                     LabeledContent("Home Layout & Row Order") {
                         Text("\(layoutStore.rows.filter(\.isVisible).count) of \(layoutStore.rows.count) rows")
                     }
                 }
+                .focused($focusedRowID, equals: "settings_row_home_layout")
 
                 Toggle("Show TV Shows Row", isOn: persistedBinding(\.showHomeTVShowsRow))
 
@@ -634,9 +702,13 @@ struct SettingsView: View {
             Section("Backup & Data") {
                 NavigationLink {
                     SettingsBackupRestoreView(viewModel: viewModel, showPhoneQRSetup: $showPhoneQRSetup)
+                        .onDisappear {
+                            AuraNavigationMemory.shared.requestRestoreFocus(for: Self.focusMemoryTabKey)
+                        }
                 } label: {
                     LabeledContent("Backup & Restore", value: "QR Server / JSON URL")
                 }
+                .focused($focusedRowID, equals: "settings_row_backup_restore")
 
                 Button("Export Watch History (JSON)") {
                     _ = viewModel.exportWatchHistory(context: modelContext)

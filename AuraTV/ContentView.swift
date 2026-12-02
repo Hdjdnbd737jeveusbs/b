@@ -74,6 +74,9 @@ struct ContentView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @SceneStorage("auratv.selectedTabRaw") private var storedTabRaw: String = AppTab.home.rawValue
+    @SceneStorage("auratv.searchQuery") private var storedSearchQuery: String = ""
+    @SceneStorage("auratv.moviesCategoryRaw") private var storedMoviesCategoryRaw: String = MovieCategory.popular.rawValue
+    @SceneStorage("auratv.seriesCategoryRaw") private var storedSeriesCategoryRaw: String = SeriesCategory.popular.rawValue
 
     @State private var selectedTab: AppTab = ContentView.initialTabFromArguments()
     @State private var launchMode: ScreenshotLaunchMode = ContentView.screenshotLaunchModeFromArguments()
@@ -183,12 +186,22 @@ struct ContentView: View {
                 }
                 .tabViewStyle(.sidebarAdaptable)
                 .tint(.white)
-                .ignoresSafeArea()
             }
         }
         .preferredColorScheme(.dark)
         .onAppear {
             launchMode = Self.screenshotLaunchModeFromArguments()
+            if !didRestoreSceneTab {
+                if !storedSearchQuery.isEmpty && searchViewModel.query.isEmpty {
+                    searchViewModel.query = storedSearchQuery
+                }
+                if let savedMoviesCat = MovieCategory(rawValue: storedMoviesCategoryRaw) {
+                    moviesViewModel.selectedCategory = savedMoviesCat
+                }
+                if let savedSeriesCat = SeriesCategory(rawValue: storedSeriesCategoryRaw) {
+                    seriesViewModel.selectedCategory = savedSeriesCat
+                }
+            }
             if case .standard(let requested) = launchMode {
                 if !Self.hasScreenshotLaunchArgument && !didRestoreSceneTab,
                    let persistedTab = AppTab(rawValue: storedTabRaw) {
@@ -224,6 +237,15 @@ struct ContentView: View {
                 AuraNavigationMemory.shared.requestRestoreFocus(for: newTab.rawValue)
             }
         }
+        .onChange(of: searchViewModel.query) { _, newQuery in
+            storedSearchQuery = newQuery
+        }
+        .onChange(of: moviesViewModel.selectedCategory) { _, newCategory in
+            storedMoviesCategoryRaw = newCategory.rawValue
+        }
+        .onChange(of: seriesViewModel.selectedCategory) { _, newCategory in
+            storedSeriesCategoryRaw = newCategory.rawValue
+        }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
@@ -234,6 +256,10 @@ struct ContentView: View {
                 }
             case .background:
                 storedTabRaw = selectedTab.rawValue
+                storedSearchQuery = searchViewModel.query
+                storedMoviesCategoryRaw = moviesViewModel.selectedCategory.rawValue
+                storedSeriesCategoryRaw = seriesViewModel.selectedCategory.rawValue
+                AppThemeCoordinator.shared.clearHomePreview()
             default:
                 break
             }

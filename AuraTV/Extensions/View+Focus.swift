@@ -59,6 +59,7 @@ final class AuraNavigationMemory {
     @ObservationIgnored var activeTabKey: String = "Home"
     @ObservationIgnored private var lastFocusedItemByTab: [String: String] = [:]
     @ObservationIgnored private var lastScrollItemByTab: [String: String] = [:]
+    @ObservationIgnored private var pendingRestoreTargetByTab: [String: (itemId: String, expiresAt: CFAbsoluteTime)] = [:]
     @ObservationIgnored private var isHomeScrolledPastHero: Bool = false
     @ObservationIgnored private var detailDismissStack: [(id: UUID, dismiss: () -> Void)] = []
 
@@ -70,6 +71,15 @@ final class AuraNavigationMemory {
 
     /// Writes focused item IDs into non-reactive storage so leaf card focus moves NEVER re-evaluate parent grids.
     func recordFocus(tab tabKey: String, itemId: String, scrollId: String? = nil) {
+        if let pending = pendingRestoreTargetByTab[tabKey],
+           pending.expiresAt >= CFAbsoluteTimeGetCurrent() {
+            if pending.itemId == itemId {
+                pendingRestoreTargetByTab[tabKey] = nil
+            } else {
+                // Ignore transient default focus events while an off-screen cell is restoring focus.
+                return
+            }
+        }
         lastFocusedItemByTab[tabKey] = itemId
         if let scrollId {
             lastScrollItemByTab[tabKey] = scrollId
@@ -87,7 +97,28 @@ final class AuraNavigationMemory {
     }
 
     func requestRestoreFocus(for tabKey: String) {
+        if let targetId = lastFocusedItemByTab[tabKey] {
+            pendingRestoreTargetByTab[tabKey] = (itemId: targetId, expiresAt: CFAbsoluteTimeGetCurrent() + 1.2)
+        }
         restoreTickByTab[tabKey, default: 0] += 1
+    }
+
+    func shouldClaimPendingRestoreFocus(tab tabKey: String, itemId: String) -> Bool {
+        guard let pending = pendingRestoreTargetByTab[tabKey],
+              pending.expiresAt >= CFAbsoluteTimeGetCurrent() else {
+            return false
+        }
+        return pending.itemId == itemId
+    }
+
+    func markRestoreFocusClaimed(tab tabKey: String, itemId: String) {
+        if pendingRestoreTargetByTab[tabKey]?.itemId == itemId {
+            pendingRestoreTargetByTab[tabKey] = nil
+        }
+    }
+
+    func clearPendingRestoreFocus(tab tabKey: String) {
+        pendingRestoreTargetByTab[tabKey] = nil
     }
 
     func setHomeScrolledPastHero(_ scrolled: Bool) {
@@ -162,20 +193,15 @@ struct PlayerPlainButtonStyle: ButtonStyle {
     }
 }
 
-// MARK: - tvOS Focus Helpers
+// MARK: - tvOS Focus & Glass Helpers
 
 extension View {
-    /// Applies a crisp white tvOS focus border and responsive GPU spring scale lift.
-    func focusableCard(cornerRadius: CGFloat = 14) -> some View {
-        self.modifier(FocusableCardModifier(cornerRadius: cornerRadius))
-    }
-
     /// Applies a dark native tvOS translucent glass card surface with hairline border.
     func glassMaterial(cornerRadius: CGFloat = 16) -> some View {
         self.auraDarkGlass(cornerRadius: cornerRadius)
     }
 
-    /// Applies native tvOS Liquid Glass on tvOS 26+ (or dark translucent material on tvOS 18-25), respecting accessibility contrast/transparency.
+    /// Applies native tvOS Liquid Glass, respecting accessibility contrast and transparency settings.
     func auraDarkGlass(cornerRadius: CGFloat = 16, usesRegularMaterial: Bool = false) -> some View {
         self.modifier(
             AuraLiquidGlassModifier(
@@ -200,32 +226,9 @@ extension View {
         )
     }
 
-    /// Applies tvOS 26+ soft blurred scroll edge fade cleanly without clipping overlays.
-    @ViewBuilder
+    /// Applies tvOS soft blurred scroll edge fade cleanly without clipping overlays.
     func auraSoftScrollEdge(_ edges: Edge.Set = .all) -> some View {
-        if #available(tvOS 26.0, *) {
-            self.scrollEdgeEffectStyle(.soft, for: edges)
-        } else {
-            self
-        }
-    }
-
-    /// Applies native tvOS 3D parallax tilt, specular sheen, soft drop shadow, and subtle color-matched glow ONLY while focused.
-    func auraCardFocusPolish(
-        isFocused: Bool,
-        cornerRadius: CGFloat = 14,
-        glowColor: Color = Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
-    ) -> some View {
-        self.modifier(AuraCardFocusPolishModifier(
-            isFocused: isFocused,
-            cornerRadius: cornerRadius,
-            glowColor: glowColor
-        ))
-    }
-
-    /// Kept as pass-through: native TabView(.sidebarAdaptable) handles left-edge sidebar slide-in automatically.
-    func auraLeftEdgeSidebarTrigger(_ enabled: Bool = true) -> some View {
-        self
+        self.scrollEdgeEffectStyle(.soft, for: edges)
     }
 }
 
@@ -242,83 +245,7 @@ extension EnvironmentValues {
     }
 }
 
-// MARK: - FocusableCardModifier
-
-private struct FocusableCardModifier: ViewModifier {
-    let cornerRadius: CGFloat
-    @Environment(\.isFocused) private var isFocused
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        content
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .stroke(
-                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                    )
-            )
-            .scaleEffect(isFocused && !reduceMotion ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraMotion.adaptive(AuraFocusStyle.spring, reduceMotion: reduceMotion), value: isFocused)
-    }
-}
-
-// MARK: - Native 3D Parallax, Sheen, Drop Shadow & Color-Matched Glow (Accessibility-Aware)
-
-private struct AuraCardFocusPolishModifier: ViewModifier {
-    let isFocused: Bool
-    let cornerRadius: CGFloat
-    let glowColor: Color
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    func body(content: Content) -> some View {
-        content
-            .overlay(
-                Group {
-                    if isFocused && contrast == .increased {
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .stroke(Color.white, lineWidth: 2.5)
-                            .allowsHitTesting(false)
-                    } else if isFocused {
-                        LinearGradient(
-                            stops: [
-                                .init(color: Color.white.opacity(0.18), location: 0.0),
-                                .init(color: Color.white.opacity(0.04), location: 0.34),
-                                .init(color: .clear, location: 0.62)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                        .allowsHitTesting(false)
-                    }
-                }
-            )
-            .rotation3DEffect(
-                .degrees((isFocused && !reduceMotion) ? 1.4 : 0),
-                axis: (x: 0.25, y: -1.0, z: 0),
-                perspective: 0.55
-            )
-            .shadow(
-                color: isFocused ? (glowColor == .clear ? Color.white.opacity(0.10) : glowColor.opacity(0.22)) : .clear,
-                radius: isFocused ? 18 : 0,
-                x: 0,
-                y: isFocused ? 5 : 0
-            )
-            .shadow(
-                color: isFocused ? Color.black.opacity(0.62) : .clear,
-                radius: isFocused ? 20 : 0,
-                x: 0,
-                y: isFocused ? 11 : 0
-            )
-            .scaleEffect((isFocused && !reduceMotion) ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
-    }
-}
-
-// MARK: - Native tvOS 26+ Liquid Glass / Dark Material Fallback
+// MARK: - Native tvOS Liquid Glass (Accessibility-Aware)
 
 private struct AuraLiquidGlassModifier<GlassShape: Shape>: ViewModifier {
     let shape: GlassShape
@@ -335,7 +262,7 @@ private struct AuraLiquidGlassModifier<GlassShape: Shape>: ViewModifier {
                 .overlay(
                     shape.stroke(Color.white.opacity(contrast == .increased ? 0.36 : 0.18), lineWidth: 1)
                 )
-        } else if #available(tvOS 26.0, *) {
+        } else {
             let glassStyle: Glass = interactive
                 ? .regular.tint(Color.auraDarkGlassTint).interactive()
                 : .regular.tint(Color.auraDarkGlassTint)
@@ -343,17 +270,6 @@ private struct AuraLiquidGlassModifier<GlassShape: Shape>: ViewModifier {
                 .glassEffect(glassStyle, in: shape)
                 .overlay(
                     shape.stroke(Color.auraGlassBorder.opacity(0.65), lineWidth: 0.8)
-                )
-        } else {
-            content
-                .background {
-                    shape
-                        .fill(usesRegularMaterial ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(.ultraThinMaterial))
-                        .environment(\.colorScheme, .dark)
-                        .overlay(shape.fill(Color.auraDarkGlassTint))
-                }
-                .overlay(
-                    shape.stroke(Color.auraGlassBorder, lineWidth: 1)
                 )
         }
     }

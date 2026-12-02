@@ -43,6 +43,10 @@
         <string>TheYearofTheCamel-Medium.otf</string>
         <string>Tajawal-Bold.ttf</string>
     </array>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>audio</string>
+    </array>
     <key>NSLocalNetworkUsageDescription</key>
     <string>AuraTV runs a temporary local web server during Phone QR Setup so you can enter API keys and manifest URLs from your phone.</string>
     <key>CFBundleURLTypes</key>

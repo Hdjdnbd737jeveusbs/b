@@ -112,17 +112,13 @@ struct PhoneQRSetupView: View {
                     } label: {
                         Text("Done")
                             .font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(isDoneFocused ? Color.black : Color.white)
+                            .foregroundStyle(Color.white)
                             .padding(.horizontal, 40)
                             .padding(.vertical, 15)
-                            .background(
-                                Capsule().fill(isDoneFocused ? Color.white : Color.white.opacity(0.16))
-                            )
-                            .scaleEffect(isDoneFocused ? 1.05 : 1.0)
-                            .animation(.easeOut(duration: 0.16), value: isDoneFocused)
                     }
-                    .buttonStyle(AuraButtonStyle())
-                    .focusEffectDisabled()
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .tint(Color.auraDarkGlassTint)
                     .focused($isDoneFocused)
                 }
                 .frame(maxWidth: 680, alignment: .leading)

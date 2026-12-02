@@ -46,7 +46,6 @@ struct CollectionsView: View {
                         Spacer()
                     }
                     .padding(.horizontal, horizontalInset)
-                    .padding(.top, 114)
 
                     // Content
                     if watchlist.isEmpty {
@@ -96,7 +95,6 @@ struct CollectionsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .focusable()
-        .auraLeftEdgeSidebarTrigger()
     }
 }
 
@@ -180,7 +178,6 @@ private struct WatchlistCard: View, Equatable {
                 tabKey: "Collections"
             )
         }
-        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Collections", itemId: focusId)

@@ -8,6 +8,8 @@ struct SeriesView: View {
     @Query private var artworkOverrides: [CustomArtwork]
     let viewModel: SeriesViewModel
     @State private var navMemory = AuraNavigationMemory.shared
+    @SceneStorage("auratv.seriesCategoryRaw") private var storedCategoryRaw: String = SeriesCategory.popular.rawValue
+    @State private var didRestoreSceneCategory: Bool = false
 
     init(viewModel: SeriesViewModel = SeriesViewModel()) {
         self.viewModel = viewModel
@@ -39,11 +41,9 @@ struct SeriesView: View {
             ZStack {
                 ambientBackdropView
 
-                // Content pushed clearly below the floating tvOS sidebar pill (< Series)
                 VStack(alignment: .leading, spacing: 28) {
                     categoryBar
                         .padding(.horizontal, horizontalInset)
-                        .padding(.top, 114)
                         .focusSection()
 
                     ScrollViewReader { scrollProxy in
@@ -106,10 +106,25 @@ struct SeriesView: View {
                         .auraSoftScrollEdge(.vertical)
                         .onChange(of: navMemory.restoreTick(for: "Series")) { _, _ in
                             if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Series") {
-                                scrollProxy.scrollTo(scrollTarget, anchor: .center)
+                                var noAnim = Transaction()
+                                noAnim.disablesAnimations = true
+                                withTransaction(noAnim) {
+                                    scrollProxy.scrollTo(scrollTarget, anchor: .center)
+                                }
                             }
                         }
                     }
+                }
+            }
+        }
+        .onAppear {
+            if !didRestoreSceneCategory {
+                didRestoreSceneCategory = true
+                if let saved = SeriesCategory(rawValue: storedCategoryRaw),
+                   viewModel.selectedCategory != saved {
+                    viewModel.selectedCategory = saved
+                } else {
+                    storedCategoryRaw = viewModel.selectedCategory.rawValue
                 }
             }
         }
@@ -128,6 +143,8 @@ struct SeriesView: View {
             }
         }
         .onChange(of: viewModel.selectedCategory) { _, newCategory in
+            storedCategoryRaw = newCategory.rawValue
+            AuraNavigationMemory.shared.clearPendingRestoreFocus(tab: "Series")
             viewModel.prefetchSeries(Array(viewModel.series(for: newCategory).prefix(20)))
         }
         .onDisappear {
@@ -177,35 +194,19 @@ private struct SeriesCategoryPillButton: View {
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(isSelected || isFocused ? Color.black : Color.white)
+                .foregroundStyle(.white)
                 .padding(.horizontal, 28)
                 .frame(height: 56)
-                .background {
-                    if isSelected || isFocused {
-                        Capsule().fill(Color.white)
-                    } else {
-                        Color.clear.auraLiquidGlass(in: Capsule(), interactive: true)
-                    }
-                }
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(Color.white.opacity(isFocused ? 1.0 : 0.14), lineWidth: isFocused ? 1.8 : 1)
-                )
-                .contentShape(Capsule())
-                .scaleEffect((isFocused && !reduceMotion) ? 1.055 : 1.0)
-                .animation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .tint(isSelected ? Color.white.opacity(0.28) : Color.auraDarkGlassTint)
         .focused($isFocused)
-        .auraLeftEdgeSidebarTrigger(isFirst)
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Series", itemId: itemId)

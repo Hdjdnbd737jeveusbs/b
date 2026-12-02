@@ -11,6 +11,7 @@ struct SeriesCardView: View, Equatable {
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
+    @State private var focusRestoreTask: Task<Void, Never>?
 
     private var cardHeight: CGFloat { (cardWidth * 9.0 / 16.0).rounded() }
     private var focusId: String { "series_\(series.id)" }
@@ -102,11 +103,21 @@ struct SeriesCardView: View, Equatable {
                 tabKey: memoryTabKey
             )
         }
-        .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .onAppear {
+            if let tabKey = memoryTabKey,
+               AuraNavigationMemory.shared.shouldClaimPendingRestoreFocus(tab: tabKey, itemId: focusId) {
+                claimRestoredFocusIfNeeded()
+            }
+        }
+        .onDisappear {
+            focusRestoreTask?.cancel()
+            focusRestoreTask = nil
+        }
         .onChange(of: isFocused) { _, focused in
             if focused {
                 if let tabKey = memoryTabKey {
                     AuraNavigationMemory.shared.recordFocus(tab: tabKey, itemId: focusId)
+                    AuraNavigationMemory.shared.markRestoreFocusClaimed(tab: tabKey, itemId: focusId)
                 }
                 AppThemeCoordinator.shared.updateFocusedArtwork(
                     posterPath: series.posterPath,
@@ -115,12 +126,7 @@ struct SeriesCardView: View, Equatable {
             }
         }
         .onChange(of: navMemory.restoreTick(for: memoryTabKey ?? "")) { _, _ in
-            if let tabKey = memoryTabKey,
-               AuraNavigationMemory.shared.lastFocusedId(for: tabKey) == focusId {
-                DispatchQueue.main.async {
-                    isFocused = true
-                }
-            }
+            claimRestoredFocusIfNeeded()
         }
         .modifier(MediaPosterContextMenuModifier(
             tmdbId: series.id,
@@ -130,6 +136,28 @@ struct SeriesCardView: View, Equatable {
             backdropPath: overrideBackdropPath ?? series.backdropPath,
             initialWatched: false
         ))
+    }
+
+    @MainActor
+    private func claimRestoredFocusIfNeeded() {
+        guard let tabKey = memoryTabKey,
+              AuraNavigationMemory.shared.lastFocusedId(for: tabKey) == focusId else {
+            return
+        }
+        focusRestoreTask?.cancel()
+        focusRestoreTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 55_000_000)
+            guard !Task.isCancelled else { return }
+            isFocused = true
+            try? await Task.sleep(nanoseconds: 75_000_000)
+            guard !Task.isCancelled else { return }
+            if !isFocused {
+                isFocused = true
+            }
+            if isFocused {
+                AuraNavigationMemory.shared.markRestoreFocusClaimed(tab: tabKey, itemId: focusId)
+            }
+        }
     }
 
     private var backdropPlaceholder: some View {

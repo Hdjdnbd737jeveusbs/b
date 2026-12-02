@@ -39,6 +39,12 @@ struct AuraPlaybackLoadSpec: Equatable, Sendable {
     let audioDelaySeconds: Double
     let dialogueBoostEnabled: Bool
 
+    /// Ensures host `UIWindow.avDisplayManager.preferredDisplayCriteria` is cleared on teardown
+    /// even when `displayCriteriaMode == .engine` (e.g. AetherEngine-owned mode transitions).
+    var clearsHostDisplayCriteriaOnTeardown: Bool {
+        matchContentEnabled || displayCriteriaMode == .engine
+    }
+
     static func clampedDiskCacheGB(_ configuredGB: Int) -> Int {
         guard configuredGB > 0 else { return minDiskCacheGB }
         return min(max(configuredGB, minDiskCacheGB), maxDiskCacheGB)

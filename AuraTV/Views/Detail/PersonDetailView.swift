@@ -69,12 +69,11 @@ struct PersonDetailView: View {
                     headerSection
                     filmographySection
                 }
-                .padding(.top, isPresentedOverPlayer ? 64 : 114)
+                .padding(.top, isPresentedOverPlayer ? 32 : 0)
                 .padding(.bottom, 90)
             }
             .auraSoftScrollEdge(.vertical)
         }
-        .ignoresSafeArea()
         .onAppear {
             if !isPresentedOverPlayer {
                 AuraNavigationMemory.shared.pushDetail(id: detailToken) {

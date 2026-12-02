@@ -258,32 +258,25 @@ struct ChangeArtworkView: View {
     @ViewBuilder
     private func toolbarTabButton(tab: ArtworkTab) -> some View {
         let isSelected = selectedTab == tab
-        let isFocused = focusedToolbarItem == .tab(tab)
 
         Button {
             selectedTab = tab
         } label: {
             Text(tab.rawValue)
-                .font(.system(size: 15, weight: isSelected || isFocused ? .bold : .medium))
-                .foregroundStyle(isFocused ? Color.black : (isSelected ? Color.white : Color.white.opacity(0.7)))
+                .font(.system(size: 15, weight: isSelected ? .bold : .medium))
+                .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.75))
                 .padding(.horizontal, 18)
                 .padding(.vertical, 9)
-                .background(
-                    Capsule()
-                        .fill(isFocused ? Color.white : (isSelected ? Color.white.opacity(0.22) : Color.clear))
-                )
-                .scaleEffect(isFocused ? 1.04 : 1.0)
-                .animation(AuraFocusStyle.spring, value: isFocused)
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .tint(isSelected ? Color.white.opacity(0.28) : Color.auraDarkGlassTint)
         .focused($focusedToolbarItem, equals: .tab(tab))
     }
 
     @ViewBuilder
     private func sourcePill(source: ArtworkSource, icon: String) -> some View {
         let isSelected = selectedSource == source
-        let isFocused = focusedToolbarItem == .source(source)
 
         Button {
             selectedSource = source
@@ -294,18 +287,13 @@ struct ChangeArtworkView: View {
                 Text(source.rawValue)
                     .font(.system(size: 14, weight: .semibold))
             }
-            .foregroundStyle(isFocused ? Color.black : (isSelected ? Color.white : Color.white.opacity(0.6)))
+            .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.68))
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
-            .background(
-                Capsule()
-                    .fill(isFocused ? Color.white : (isSelected ? Color.white.opacity(0.16) : Color.clear))
-            )
-            .scaleEffect(isFocused ? 1.04 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .tint(isSelected ? Color.white.opacity(0.26) : Color.auraDarkGlassTint)
         .focused($focusedToolbarItem, equals: .source(source))
     }
 
@@ -316,8 +304,6 @@ struct ChangeArtworkView: View {
         control: ToolbarControl,
         action: @escaping () -> Void
     ) -> some View {
-        let isFocused = focusedToolbarItem == control
-
         Button(action: action) {
             HStack(spacing: 6) {
                 if let icon {
@@ -327,26 +313,19 @@ struct ChangeArtworkView: View {
                 Text(title)
                     .font(.system(size: 14, weight: .medium))
             }
-            .foregroundStyle(isFocused ? Color.black : Color.white.opacity(0.8))
+            .foregroundStyle(Color.white.opacity(0.88))
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(
-                Capsule()
-                    .fill(isFocused ? Color.white : Color.clear)
-            )
-            .scaleEffect(isFocused ? 1.04 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .tint(Color.auraDarkGlassTint)
         .focused($focusedToolbarItem, equals: control)
     }
 
     // MARK: - Sub-Row (Multiple Artwork)
 
     private var multipleArtworkRow: some View {
-        let isFocused = focusedToolbarItem == .multipleArtwork
-
         return HStack(spacing: 14) {
             Button {
                 isMultipleArtworkEnabled.toggle()
@@ -358,18 +337,13 @@ struct ChangeArtworkView: View {
                     Text("Multiple Artwork")
                         .font(.system(size: 14, weight: .semibold))
                 }
-                .foregroundStyle(isFocused ? Color.black : (isMultipleArtworkEnabled ? Color.white : Color.white.opacity(0.75)))
+                .foregroundStyle(isMultipleArtworkEnabled ? Color.white : Color.white.opacity(0.78))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
-                .background(
-                    Capsule()
-                        .fill(isFocused ? Color.white : (isMultipleArtworkEnabled ? Color.white.opacity(0.24) : Color.clear))
-                )
-                .scaleEffect(isFocused ? 1.03 : 1.0)
-                .animation(AuraFocusStyle.spring, value: isFocused)
             }
-            .buttonStyle(AuraButtonStyle())
-            .focusEffectDisabled()
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .tint(isMultipleArtworkEnabled ? Color.white.opacity(0.28) : Color.auraDarkGlassTint)
             .focused($focusedToolbarItem, equals: .multipleArtwork)
 
             if isMultipleArtworkEnabled {
@@ -442,7 +416,6 @@ struct ChangeArtworkView: View {
 
     @ViewBuilder
     private func artworkCard(for asset: TMDBImageAsset, isPortrait: Bool) -> some View {
-        let isFocused = focusedAssetPath == asset.filePath
         let isCurrent = isAssetActive(asset.filePath)
         let isMultiSelected = isAssetMultiSelected(asset.filePath)
         let ratio: CGFloat = isPortrait ? (2.0 / 3.0) : (16.0 / 9.0)
@@ -516,18 +489,9 @@ struct ChangeArtworkView: View {
                     }
                 }
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(
-                        isFocused ? AuraFocusStyle.cardStrokeColor : Color.white.opacity(0.08),
-                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 0.8
-                    )
-            )
-            .scaleEffect(isFocused ? 1.04 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.card)
         .focused($focusedAssetPath, equals: asset.filePath)
     }
 

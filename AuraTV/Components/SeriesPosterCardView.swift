@@ -3,6 +3,12 @@ import SwiftUI
 // MARK: - Series Poster Card View (Clean 2:3 Portrait Card for Home Row)
 
 struct SeriesPosterCardView: View, Equatable {
+    static let defaultMemoryTabKey: String = "Series"
+
+    static func focusIdentifier(seriesId: Int) -> String {
+        "series_\(seriesId)"
+    }
+
     let series: TMDBSeries
     var overridePosterPath: String? = nil
     var isWatched: Bool = false
@@ -10,9 +16,16 @@ struct SeriesPosterCardView: View, Equatable {
     var autoPlayTrailersOnFocus: Bool = false
     var isFirstInRow: Bool = false
     var posterWidth: CGFloat = 268
+    var memoryTabKey: String? = SeriesPosterCardView.defaultMemoryTabKey
 
     @FocusState private var isFocused: Bool
     @State private var isTrailerExpanded: Bool = false
+    @State private var navMemory = AuraNavigationMemory.shared
+    @State private var focusRestoreTask: Task<Void, Never>?
+
+    private var focusId: String {
+        Self.focusIdentifier(seriesId: series.id)
+    }
 
     static func == (lhs: SeriesPosterCardView, rhs: SeriesPosterCardView) -> Bool {
         lhs.series.id == rhs.series.id &&
@@ -20,7 +33,8 @@ struct SeriesPosterCardView: View, Equatable {
         lhs.isWatched == rhs.isWatched &&
         lhs.showWatchedBadge == rhs.showWatchedBadge &&
         lhs.autoPlayTrailersOnFocus == rhs.autoPlayTrailersOnFocus &&
-        lhs.isFirstInRow == rhs.isFirstInRow && lhs.posterWidth == rhs.posterWidth
+        lhs.isFirstInRow == rhs.isFirstInRow && lhs.posterWidth == rhs.posterWidth &&
+        lhs.memoryTabKey == rhs.memoryTabKey
     }
 
     var body: some View {
@@ -102,14 +116,28 @@ struct SeriesPosterCardView: View, Equatable {
                     title: series.name,
                     posterPath: overridePosterPath ?? series.posterPath,
                     backdropPath: series.backdropPath
-                )
+                ),
+                tabKey: memoryTabKey
             )
         }
-        .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .onAppear {
+            if let tabKey = memoryTabKey,
+               AuraNavigationMemory.shared.shouldClaimPendingRestoreFocus(tab: tabKey, itemId: focusId) {
+                claimRestoredFocusIfNeeded()
+            }
+        }
+        .onDisappear {
+            focusRestoreTask?.cancel()
+            focusRestoreTask = nil
+        }
         .task(id: isFocused) {
             guard isFocused else {
                 isTrailerExpanded = false
                 return
+            }
+            if let tabKey = memoryTabKey {
+                AuraNavigationMemory.shared.recordFocus(tab: tabKey, itemId: focusId)
+                AuraNavigationMemory.shared.markRestoreFocusClaimed(tab: tabKey, itemId: focusId)
             }
             AppThemeCoordinator.shared.onHomeCardFocused(
                 mediaType: "series",
@@ -129,6 +157,9 @@ struct SeriesPosterCardView: View, Equatable {
                 }
             }
         }
+        .onChange(of: navMemory.restoreTick(for: memoryTabKey ?? "")) { _, _ in
+            claimRestoredFocusIfNeeded()
+        }
         .onChange(of: isFocused) { _, focused in
             if !focused && autoPlayTrailersOnFocus {
                 isTrailerExpanded = false
@@ -143,6 +174,28 @@ struct SeriesPosterCardView: View, Equatable {
             backdropPath: series.backdropPath,
             initialWatched: isWatched
         ))
+    }
+
+    @MainActor
+    private func claimRestoredFocusIfNeeded() {
+        guard let tabKey = memoryTabKey,
+              AuraNavigationMemory.shared.lastFocusedId(for: tabKey) == focusId else {
+            return
+        }
+        focusRestoreTask?.cancel()
+        focusRestoreTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 55_000_000)
+            guard !Task.isCancelled else { return }
+            isFocused = true
+            try? await Task.sleep(nanoseconds: 75_000_000)
+            guard !Task.isCancelled else { return }
+            if !isFocused {
+                isFocused = true
+            }
+            if isFocused {
+                AuraNavigationMemory.shared.markRestoreFocusClaimed(tab: tabKey, itemId: focusId)
+            }
+        }
     }
 
     private var posterPlaceholder: some View {

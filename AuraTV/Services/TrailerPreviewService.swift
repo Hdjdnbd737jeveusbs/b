@@ -107,6 +107,7 @@ actor TrailerPreviewService {
 
 struct AuraMutedTrailerVideoView: UIViewRepresentable {
     let url: URL
+    @Environment(\.scenePhase) private var scenePhase
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -114,12 +115,18 @@ struct AuraMutedTrailerVideoView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> PlayerLayerUIView {
         let view = PlayerLayerUIView()
-        context.coordinator.configure(url: url, on: view)
+        if scenePhase != .background {
+            context.coordinator.configure(url: url, on: view)
+        }
         return view
     }
 
     func updateUIView(_ uiView: PlayerLayerUIView, context: Context) {
-        context.coordinator.configure(url: url, on: uiView)
+        if scenePhase == .background {
+            context.coordinator.pause()
+        } else {
+            context.coordinator.configure(url: url, on: uiView)
+        }
     }
 
     static func dismantleUIView(_ uiView: PlayerLayerUIView, coordinator: Coordinator) {
@@ -138,9 +145,12 @@ struct AuraMutedTrailerVideoView: UIViewRepresentable {
         private var queuePlayer: AVQueuePlayer?
 
         func configure(url: URL, on view: PlayerLayerUIView) {
-            if currentURL == url, queuePlayer != nil {
+            if currentURL == url, let queuePlayer {
                 view.playerLayer.player = queuePlayer
                 view.playerLayer.videoGravity = .resizeAspectFill
+                if queuePlayer.timeControlStatus != .playing {
+                    queuePlayer.play()
+                }
                 return
             }
 
@@ -159,6 +169,10 @@ struct AuraMutedTrailerVideoView: UIViewRepresentable {
             view.playerLayer.player = player
             view.playerLayer.videoGravity = .resizeAspectFill
             player.play()
+        }
+
+        func pause() {
+            queuePlayer?.pause()
         }
 
         func teardown() {

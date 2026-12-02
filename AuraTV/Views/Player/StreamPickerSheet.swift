@@ -66,12 +66,10 @@ struct StreamPickerSheet: View {
                             .foregroundStyle(.black)
                             .padding(.horizontal, 28)
                             .padding(.vertical, 16)
-                            .background(Color.white, in: Capsule())
-                            .scaleEffect(focusedControl == .autoBest ? 1.04 : 1.0)
-                            .animation(.easeOut(duration: 0.10), value: focusedControl)
                         }
-                        .buttonStyle(PlayerPlainButtonStyle())
-                        .focusEffectDisabled()
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
+                        .tint(.white)
                         .focused($focusedControl, equals: .autoBest)
                     }
                 }
@@ -84,21 +82,13 @@ struct StreamPickerSheet: View {
                 Button(action: onDismiss) {
                     Text("Close")
                         .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(focusedControl == .cancel ? .black : .white)
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 40)
                         .padding(.vertical, 15)
-                        .background {
-                            if focusedControl == .cancel {
-                                Capsule().fill(Color.white)
-                            } else {
-                                Color.clear.auraLiquidGlass(in: Capsule(), interactive: true)
-                            }
-                        }
-                        .scaleEffect(focusedControl == .cancel ? 1.04 : 1.0)
-                        .animation(.easeOut(duration: 0.10), value: focusedControl)
                 }
-                .buttonStyle(PlayerPlainButtonStyle())
-                .focusEffectDisabled()
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .tint(Color.auraDarkGlassTint)
                 .focused($focusedControl, equals: .cancel)
             }
             .padding(65)
@@ -176,14 +166,14 @@ private struct StreamRowView: View, Equatable {
                 if isActive {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 22))
-                        .foregroundStyle(isFocused ? .black : .green)
+                        .foregroundStyle(.green)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     if let provider = parsed.providerName, !provider.isEmpty {
                         Text(provider)
                             .font(.system(size: 24, weight: .semibold))
-                            .foregroundStyle(isFocused ? Color.black : Color.white)
+                            .foregroundStyle(Color.white)
                             .lineLimit(1)
                     }
 
@@ -191,7 +181,7 @@ private struct StreamRowView: View, Equatable {
                     if !details.isEmpty {
                         Text(details)
                             .font(.system(size: 19))
-                            .foregroundStyle(isFocused ? Color.black.opacity(0.75) : Color.white.opacity(0.68))
+                            .foregroundStyle(Color.white.opacity(0.68))
                             .lineLimit(2)
                     }
                 }
@@ -200,47 +190,33 @@ private struct StreamRowView: View, Equatable {
 
                 HStack(spacing: 8) {
                     if parsed.resolution != .unknown {
-                        BadgeView(text: parsed.resolution.displayName, style: isFocused ? .darkPill : .filled, fontSize: 13)
+                        BadgeView(text: parsed.resolution.displayName, style: .filled, fontSize: 13)
                     }
                     if parsed.isCached {
-                        BadgeView(text: "⚡ Cached", style: isFocused ? .darkPill : .filled, fontSize: 13)
+                        BadgeView(text: "⚡ Cached", style: .filled, fontSize: 13)
                     }
                     if let release = parsed.releaseType {
-                        BadgeView(text: release, style: isFocused ? .darkPill : .outlined, fontSize: 13)
+                        BadgeView(text: release, style: .outlined, fontSize: 13)
                     }
                     if let hdr = parsed.hdrType {
-                        BadgeView(text: hdr.displayName, style: isFocused ? .darkPill : .outlined, fontSize: 13)
+                        BadgeView(text: hdr.displayName, style: .outlined, fontSize: 13)
                     }
                     if let audio = parsed.audioCodec {
-                        BadgeView(text: audio, style: isFocused ? .darkPill : .outlined, fontSize: 13)
+                        BadgeView(text: audio, style: .outlined, fontSize: 13)
                     }
                     if let size = parsed.fileSize {
                         Text(size)
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(isFocused ? Color.black.opacity(0.8) : Color.white.opacity(0.65))
+                            .foregroundStyle(Color.white.opacity(0.65))
                     }
                 }
             }
             .padding(.horizontal, 26)
             .padding(.vertical, 18)
-            .background {
-                if isFocused {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color.white)
-                } else {
-                    Color.clear.auraLiquidGlass(
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous),
-                        interactive: true
-                    )
-                }
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2.5 : 1)
-            )
         }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.roundedRectangle(radius: 16))
+        .tint(isActive ? Color.white.opacity(0.22) : Color.auraDarkGlassTint)
         .focused($isFocused)
     }
 }

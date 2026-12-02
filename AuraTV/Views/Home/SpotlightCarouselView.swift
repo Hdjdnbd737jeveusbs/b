@@ -215,13 +215,9 @@ struct SpotlightCarouselView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
             .clipped()
-            .scaleEffect(isHeroFocused ? 1.006 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isHeroFocused)
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isHeroFocused)
-        .auraLeftEdgeSidebarTrigger()
         .onPlayPauseCommand {
             handlePlayAction(forcePicker: false)
         }
@@ -318,20 +314,9 @@ struct SpotlightCarouselView: View {
                         }
                         .frame(width: cardWidth, height: cardHeight)
                         .clipShape(RoundedRectangle(cornerRadius: 22))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 22)
-                                .stroke(
-                                    isHeroFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                                    lineWidth: isHeroFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                                )
-                        )
-                        .scaleEffect(isHeroFocused ? 1.015 : 1.0)
-                        .animation(AuraFocusStyle.spring, value: isHeroFocused)
                     }
-                    .buttonStyle(AuraButtonStyle())
-                    .focusEffectDisabled()
+                    .buttonStyle(.card)
                     .focused($isHeroFocused)
-                    .auraLeftEdgeSidebarTrigger()
                     .onPlayPauseCommand {
                         handlePlayAction(forcePicker: false)
                     }
