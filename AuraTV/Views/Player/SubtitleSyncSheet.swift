@@ -42,19 +42,17 @@ struct SubtitleSyncSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .trailing) {
-            Spacer()
-
-            VStack(alignment: .leading, spacing: 18) {
-                // Header block: Title + 54pt Offset + 2-line Stacked Description
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 20) {
+                // Header block: Title + Offset + Stacked Description
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Subtitle Sync")
-                        .font(.system(size: 30, weight: .bold))
+                        .font(.title3.bold())
                         .foregroundStyle(.white)
 
                     HStack(alignment: .center, spacing: 24) {
                         Text(SubtitleSyncEngine.formatOffset(settings.manualOffset))
-                            .font(.system(size: 54, weight: .bold).monospacedDigit())
+                            .font(.largeTitle.bold().monospacedDigit())
                             .contentTransition(.numericText())
                             .animation(AuraMotion.adaptive(.snappy, reduceMotion: reduceMotion), value: settings.manualOffset)
                             .foregroundStyle(.white)
@@ -62,12 +60,12 @@ struct SubtitleSyncSheet: View {
 
                         VStack(alignment: .leading, spacing: 4) {
                             Text(offsetDescriptionText)
-                                .font(.system(size: 20, weight: .regular))
+                                .font(.callout)
                                 .foregroundStyle(Color.white.opacity(0.85))
                                 .lineLimit(1)
 
                             Text("Saved for this file and subtitle. Playback keeps going.")
-                                .font(.system(size: 17, weight: .regular))
+                                .font(.caption)
                                 .foregroundStyle(Color.white.opacity(0.45))
                                 .lineLimit(1)
                         }
@@ -100,7 +98,7 @@ struct SubtitleSyncSheet: View {
                     }
                 }
 
-                // Group 1 (#242426, cornerRadius 18): Auto Sync & Sync Now
+                // Group 1: Auto Sync & Sync Now
                 VStack(spacing: 0) {
                     SubtitleSyncToggleRow(
                         title: "Auto Sync",
@@ -125,12 +123,12 @@ struct SubtitleSyncSheet: View {
 
                 // Muted helper caption between groups
                 Text(referenceCaptionText)
-                    .font(.system(size: 17, weight: .regular))
+                    .font(.caption)
                     .foregroundStyle(Color.white.opacity(0.48))
                     .lineLimit(1)
                     .padding(.horizontal, 4)
 
-                // Group 2 (#242426, cornerRadius 18): Fix RTL & Fix Reversed Punctuation
+                // Group 2: Fix RTL & Fix Reversed Punctuation
                 VStack(spacing: 0) {
                     SubtitleSyncToggleRow(
                         title: "Fix RTL",
@@ -159,13 +157,11 @@ struct SubtitleSyncSheet: View {
                 }
                 .padding(.top, 2)
             }
-            .padding(28)
-            .frame(width: 820)
-            .auraDarkGlass(cornerRadius: 28, usesRegularMaterial: true)
-            .padding(.trailing, 80)
-            .padding(.bottom, 48)
+            .padding(36)
+            .frame(maxWidth: 880)
+            .frame(maxWidth: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .auraSoftScrollEdge(.vertical)
         .focusSection()
         .onExitCommand {
             onDismiss()
@@ -186,7 +182,7 @@ private struct SubtitleSyncPillButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 20, weight: .medium))
+                .font(.callout.weight(.medium))
                 .foregroundStyle(isDisabled ? Color.white.opacity(0.35) : Color.white)
                 .lineLimit(1)
                 .fixedSize()
@@ -220,18 +216,18 @@ private struct SubtitleSyncToggleRow: View {
         Button { isOn.toggle() } label: {
             HStack(spacing: 16) {
                 Image(systemName: icon)
-                    .font(.system(size: 24, weight: .medium))
+                    .font(.headline.weight(.medium))
                     .foregroundStyle(Color.white.opacity(0.88))
                     .frame(width: 32)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                        .font(.system(size: 24, weight: .semibold))
+                        .font(.headline.weight(.semibold))
                         .foregroundStyle(Color.white)
                         .lineLimit(1)
 
                     Text(subtitle)
-                        .font(.system(size: 18, weight: .regular))
+                        .font(.subheadline)
                         .foregroundStyle(Color.white.opacity(0.62))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -240,7 +236,7 @@ private struct SubtitleSyncToggleRow: View {
                 Spacer(minLength: 16)
 
                 Text(isOn ? "On" : "Off")
-                    .font(.system(size: 22, weight: .medium))
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(Color.white.opacity(0.82))
                     .fixedSize()
             }
@@ -272,19 +268,19 @@ private struct SubtitleSyncActionRow: View {
                         .frame(width: 32)
                 } else {
                     Image(systemName: icon)
-                        .font(.system(size: 24, weight: .medium))
+                        .font(.headline.weight(.medium))
                         .foregroundStyle(Color.white.opacity(0.88))
                         .frame(width: 32)
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                        .font(.system(size: 24, weight: .semibold))
+                        .font(.headline.weight(.semibold))
                         .foregroundStyle(Color.white)
                         .lineLimit(1)
 
                     Text(subtitle)
-                        .font(.system(size: 18, weight: .regular))
+                        .font(.subheadline)
                         .foregroundStyle(Color.white.opacity(0.62))
                         .lineLimit(2)
                         .truncationMode(.tail)
@@ -293,7 +289,7 @@ private struct SubtitleSyncActionRow: View {
                 Spacer(minLength: 16)
 
                 Image(systemName: "arrow.right")
-                    .font(.system(size: 22, weight: .medium))
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(Color.white.opacity(0.75))
             }
             .padding(.horizontal, 18)
@@ -314,7 +310,7 @@ private struct SubtitleSyncDoneButton: View {
     var body: some View {
         Button(action: onDismiss) {
             Text("Done")
-                .font(.system(size: 25, weight: .bold))
+                .font(.headline.bold())
                 .foregroundStyle(Color.white)
                 .padding(.horizontal, 24)
                 .frame(height: 50)

@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UIKit
 import os
 
 // MARK: - Content View (Native tvOS sidebarAdaptable TabView + Lifecycle State Preservation)
@@ -89,6 +90,7 @@ struct ContentView: View {
     @State private var moviesViewModel = MoviesViewModel()
     @State private var searchViewModel = SearchViewModel()
     @State private var navMemory = AuraNavigationMemory.shared
+    @State private var pipManager = AuraPiPSessionManager.shared
 
     private struct DeepLinkDestination: Identifiable, Hashable {
         let mediaType: String
@@ -186,7 +188,34 @@ struct ContentView: View {
                     }
                 }
                 .tabViewStyle(.sidebarAdaptable)
+                .tabViewSidebarHeader {
+                    HStack(spacing: 12) {
+                        Image(systemName: "play.tv.fill")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.white)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("AuraTV")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(.white)
+                            Text("4K HDR Cinema")
+                                .font(.caption)
+                                .foregroundStyle(Color.auraSecondaryText)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                }
                 .tint(.white)
+            }
+        }
+        .background {
+            if pipManager.isPiPActive, let surfaceView = pipManager.surfaceAnchorView {
+                AuraPiPSurfaceAnchorRepresentable(surfaceView: surfaceView)
+                    .frame(width: 1, height: 1)
+                    .opacity(0.001)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
         .preferredColorScheme(.dark)
@@ -283,6 +312,9 @@ struct ContentView: View {
             }
             .presentationBackground(.ultraThinMaterial)
             .preferredColorScheme(.dark)
+        }
+        .fullScreenCover(item: $pipManager.restoredSession) { restored in
+            PlayerView(restoring: restored)
         }
     }
 
@@ -425,6 +457,31 @@ private struct PlayerPreviewHostView: View {
                 playerViewModel.configurePreviewHUD(mode: previewMode)
                 isReady = true
             }
+        }
+    }
+}
+
+private struct AuraPiPSurfaceAnchorRepresentable: UIViewRepresentable {
+    let surfaceView: UIView
+
+    func makeUIView(context: Context) -> UIView {
+        let host = UIView()
+        host.backgroundColor = .clear
+        host.isUserInteractionEnabled = false
+        attach(to: host)
+        return host
+    }
+
+    func updateUIView(_ host: UIView, context: Context) {
+        attach(to: host)
+    }
+
+    private func attach(to host: UIView) {
+        if surfaceView.superview !== host {
+            surfaceView.removeFromSuperview()
+            surfaceView.frame = host.bounds
+            surfaceView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            host.addSubview(surfaceView)
         }
     }
 }

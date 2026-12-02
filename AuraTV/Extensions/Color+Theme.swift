@@ -64,6 +64,7 @@ enum AppPalette {
 enum AuraMotion {
     static let fluidSpring: Animation = .spring(response: 0.38, dampingFraction: 0.86)
     static let quickSpring: Animation = .spring(response: 0.28, dampingFraction: 0.88)
+    static let smooth: Animation = .smooth(duration: 0.32)
     static let gentleCrossfade: Animation = .easeInOut(duration: 0.28)
     static let atmosphericTransition: Animation = .easeInOut(duration: 0.55)
 

@@ -23,83 +23,77 @@ struct SyncToLineSheet: View {
     @State private var defaultCueId: Int? = nil
 
     var body: some View {
-        VStack(alignment: .trailing) {
-            Spacer()
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Sync to a Line")
+                    .font(.title3.bold())
+                    .foregroundStyle(.white)
 
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text("Sync to a Line")
-                        .font(.system(size: 32, weight: .bold))
-                        .foregroundStyle(.white)
+                Spacer()
 
-                    Spacer()
+                Text(Self.formatTimestamp(currentTime))
+                    .font(.callout.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(Color.white.opacity(0.14), in: Capsule())
+            }
 
-                    Text(Self.formatTimestamp(currentTime))
-                        .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.9))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.14), in: Capsule())
-                }
+            Divider().background(Color.white.opacity(0.16))
 
-                Divider().background(Color.white.opacity(0.16))
-
-                if preparedItems.isEmpty {
-                    Text("No subtitle lines loaded for this track yet.")
-                        .font(.system(size: 26, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.68))
-                        .frame(maxWidth: .infinity, minHeight: 180, alignment: .center)
-                } else {
-                    ScrollViewReader { proxy in
-                        ScrollView(.vertical, showsIndicators: false) {
-                            LazyVStack(spacing: 6) {
-                                ForEach(preparedItems) { item in
-                                    SyncToLineCueRow(
-                                        timestampLabel: item.timestampLabel,
-                                        displayLine: item.displayLine,
-                                        isArabic: item.cue.isArabic,
-                                        isCurrentlyActive: item.isCurrentlyActive,
-                                        autoFocusOnAppear: item.id == defaultCueId
-                                    ) {
-                                        onSelectCue(item.cue)
-                                    }
-                                    .id(item.id)
+            if preparedItems.isEmpty {
+                Text("No subtitle lines loaded for this track yet.")
+                    .font(.headline.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.68))
+                    .frame(maxWidth: .infinity, minHeight: 180, alignment: .center)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(spacing: 6) {
+                            ForEach(preparedItems) { item in
+                                SyncToLineCueRow(
+                                    timestampLabel: item.timestampLabel,
+                                    displayLine: item.displayLine,
+                                    isArabic: item.cue.isArabic,
+                                    isCurrentlyActive: item.isCurrentlyActive,
+                                    autoFocusOnAppear: item.id == defaultCueId
+                                ) {
+                                    onSelectCue(item.cue)
                                 }
+                                .id(item.id)
                             }
-                            .padding(.vertical, 4)
                         }
-                        .frame(maxHeight: 480)
-                        .onAppear {
-                            if let targetId = defaultCueId {
-                                proxy.scrollTo(targetId, anchor: .center)
-                            }
+                        .padding(.vertical, 4)
+                    }
+                    .auraSoftScrollEdge(.vertical)
+                    .frame(maxHeight: 520)
+                    .onAppear {
+                        if let targetId = defaultCueId {
+                            proxy.scrollTo(targetId, anchor: .center)
                         }
                     }
                 }
-
-                Divider().background(Color.white.opacity(0.14))
-
-                HStack {
-                    SyncToLineCancelButton(
-                        autoFocusOnAppear: preparedItems.isEmpty,
-                        onDismiss: onDismiss
-                    )
-
-                    Spacer()
-
-                    Text("Offset \(SubtitleSyncEngine.formatOffset(currentOffset))")
-                        .font(.system(size: 22, weight: .medium, design: .rounded).monospacedDigit())
-                        .contentTransition(.numericText())
-                        .foregroundStyle(.white.opacity(0.72))
-                }
             }
-            .padding(26)
-            .frame(width: 600)
-            .auraDarkGlass(cornerRadius: 22, usesRegularMaterial: true)
-            .padding(.trailing, 70)
-            .padding(.bottom, 64)
+
+            Divider().background(Color.white.opacity(0.14))
+
+            HStack {
+                SyncToLineCancelButton(
+                    autoFocusOnAppear: preparedItems.isEmpty,
+                    onDismiss: onDismiss
+                )
+
+                Spacer()
+
+                Text("Offset \(SubtitleSyncEngine.formatOffset(currentOffset))")
+                    .font(.callout.weight(.medium).monospacedDigit())
+                    .contentTransition(.numericText())
+                    .foregroundStyle(.white.opacity(0.72))
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .padding(36)
+        .frame(maxWidth: 740)
+        .frame(maxWidth: .infinity)
         .focusSection()
         .onAppear {
             prepareSnapshotIfNeeded()
@@ -165,12 +159,12 @@ private struct SyncToLineCueRow: View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 14) {
                 Text(timestampLabel)
-                    .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
+                    .font(.callout.bold().monospacedDigit())
                     .foregroundStyle(Color.white.opacity(0.72))
                     .frame(width: 82, alignment: .leading)
 
                 Text(displayLine)
-                    .font(.system(size: 28, weight: .medium))
+                    .font(.headline.weight(.medium))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .multilineTextAlignment(isArabic ? .trailing : .leading)
@@ -202,7 +196,7 @@ private struct SyncToLineCancelButton: View {
     var body: some View {
         Button(action: onDismiss) {
             Text("Cancel")
-                .font(.system(size: 28, weight: .semibold))
+                .font(.headline.weight(.semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 28)
                 .frame(height: 68)

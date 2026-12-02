@@ -1,7 +1,9 @@
 import Foundation
 import AVFoundation
+import AVKit
 import CoreMedia
 import MediaPlayer
+import Observation
 import UIKit
 
 // MARK: - Pure Testable Now Playing & Display Criteria Helpers
@@ -116,17 +118,182 @@ enum AuraDisplayCriteriaMapper {
     }
 }
 
-// MARK: - Audio Session Coordinator (Multichannel & Spatial Audio on tvOS)
+// MARK: - Audio Session Coordinator (Multichannel, Spatial Audio & Long-Form Routing on tvOS)
 
 @MainActor
 enum AuraAudioSessionCoordinator {
     static func configurePlaybackSession() {
         let session = AVAudioSession.sharedInstance()
-        if session.category != .playback || session.mode != .moviePlayback {
-            try? session.setCategory(.playback, mode: .moviePlayback, options: [])
+        let needsCategoryUpdate = session.category != .playback
+            || session.mode != .moviePlayback
+            || session.routeSharingPolicy != .longFormVideo
+        if needsCategoryUpdate {
+            try? session.setCategory(
+                .playback,
+                mode: .moviePlayback,
+                policy: .longFormVideo,
+                options: []
+            )
         }
         try? session.setSupportsMultichannelContent(true)
         try? session.setActive(true)
+    }
+
+    /// Configures native `AVPlayer` automatic audio media selection criteria aligned with
+    /// the user's preferred language and Spatial/multichannel preferences.
+    static func configureAVPlayerMediaSelection(
+        player: AVPlayer,
+        preferredLanguage: String,
+        preferMultichannel: Bool
+    ) {
+        player.appliesMediaSelectionCriteriaAutomatically = true
+        var preferredLanguages = Locale.preferredLanguages
+        let trimmed = preferredLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            preferredLanguages.removeAll { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
+            preferredLanguages.insert(trimmed, at: 0)
+        }
+        let criteria = AVMediaSelectionCriteria(
+            preferredLanguages: preferredLanguages,
+            preferredMediaCharacteristics: preferMultichannel ? [.audible] : nil
+        )
+        player.setMediaSelectionCriteria(criteria, forMediaCharacteristic: .audible)
+    }
+}
+
+// MARK: - Shared Picture-in-Picture Session Manager (Browse AuraTV While Video Minimizes to PiP)
+
+struct AuraRestoredPiPSession: Identifiable {
+    let id = UUID()
+    let viewModel: PlayerViewModel
+    let coordinator: AnyObject
+}
+
+@MainActor
+@Observable
+final class AuraPiPSessionManager {
+    static let shared = AuraPiPSessionManager()
+
+    private(set) var isPiPActive: Bool = false
+    private(set) var activeViewModel: PlayerViewModel?
+    @ObservationIgnored private(set) var surfaceAnchorView: UIView?
+    var restoredSession: AuraRestoredPiPSession?
+
+    @ObservationIgnored private var retainedCoordinator: AnyObject?
+    @ObservationIgnored private var teardownClosure: (@MainActor () -> Void)?
+    @ObservationIgnored private var dismissPlayerClosure: (@MainActor () -> Void)?
+    @ObservationIgnored private var isRestoringToFullScreen: Bool = false
+
+    private init() {}
+
+    func beginPiP(
+        viewModel: PlayerViewModel,
+        coordinator: AnyObject,
+        surfaceView: UIView,
+        onTeardown: @escaping @MainActor () -> Void,
+        onDismissPlayer: @escaping @MainActor () -> Void
+    ) {
+        if let existingVM = activeViewModel, existingVM !== viewModel {
+            stopActivePiP()
+        }
+        activeViewModel = viewModel
+        retainedCoordinator = coordinator
+        surfaceAnchorView = surfaceView
+        teardownClosure = onTeardown
+        dismissPlayerClosure = onDismissPlayer
+        isRestoringToFullScreen = false
+        viewModel.isSuspendedForPiP = true
+        viewModel.isPictureInPictureActive = true
+        isPiPActive = true
+
+        // Allow ContentView's 1x1 hidden anchor host to adopt surfaceAnchorView first so window stays valid.
+        Task { @MainActor [weak self] in
+            await Task.yield()
+            guard let self, self.isPiPActive, !self.isRestoringToFullScreen else { return }
+            self.dismissPlayerClosure?()
+            self.dismissPlayerClosure = nil
+        }
+    }
+
+    func requestRestoreFromPiP(completionHandler: @escaping (Bool) -> Void) {
+        guard let vm = activeViewModel, let coord = retainedCoordinator else {
+            isPiPActive = false
+            completionHandler(false)
+            return
+        }
+        isRestoringToFullScreen = true
+        isPiPActive = false
+        vm.isSuspendedForPiP = false
+        vm.isPictureInPictureActive = false
+        restoredSession = AuraRestoredPiPSession(viewModel: vm, coordinator: coord)
+        completionHandler(true)
+    }
+
+    func finishRestoredPresentation() {
+        isRestoringToFullScreen = false
+        if restoredSession != nil {
+            restoredSession = nil
+        }
+        if !isPiPActive {
+            activeViewModel = nil
+            retainedCoordinator = nil
+            surfaceAnchorView = nil
+            teardownClosure = nil
+            dismissPlayerClosure = nil
+        }
+    }
+
+    func handlePiPDidStop() {
+        if isRestoringToFullScreen {
+            isRestoringToFullScreen = false
+            return
+        }
+        cleanupStoppedPiPSession()
+    }
+
+    func handlePiPFailedToStart() {
+        activeViewModel?.isSuspendedForPiP = false
+        activeViewModel?.isPictureInPictureActive = false
+        isPiPActive = false
+        isRestoringToFullScreen = false
+        activeViewModel = nil
+        retainedCoordinator = nil
+        surfaceAnchorView = nil
+        teardownClosure = nil
+        dismissPlayerClosure = nil
+    }
+
+    func stopActivePiPIfNeeded(excluding viewModel: PlayerViewModel) {
+        guard let activeViewModel, activeViewModel !== viewModel else { return }
+        stopActivePiP()
+    }
+
+    func stopActivePiP() {
+        guard isPiPActive || activeViewModel != nil else { return }
+        isRestoringToFullScreen = false
+        cleanupStoppedPiPSession()
+    }
+
+    private func cleanupStoppedPiPSession() {
+        let vm = activeViewModel
+        let teardown = teardownClosure
+        isPiPActive = false
+        activeViewModel = nil
+        retainedCoordinator = nil
+        surfaceAnchorView = nil
+        teardownClosure = nil
+        dismissPlayerClosure = nil
+        if let vm {
+            vm.isSuspendedForPiP = false
+            vm.isPictureInPictureActive = false
+        }
+        teardown?()
+        if let vm {
+            vm.cleanup()
+            AuraSystemMediaCoordinator.shared.detach(viewModel: vm)
+            AuraDisplayCriteriaManager.shared.resetDisplayCriteria()
+            CacheMaintenanceService.purgePlaybackSessionCache()
+        }
     }
 }
 

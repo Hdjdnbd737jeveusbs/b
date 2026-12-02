@@ -32,7 +32,19 @@ struct PosterCardView: View, Equatable {
 
     private var focusId: String { "movie_\(movie.id)" }
 
+    private var accessibilityCardLabel: String {
+        var parts: [String] = [movie.title]
+        if let date = movie.releaseDate, date.count >= 4 {
+            parts.append(String(date.prefix(4)))
+        }
+        if isWatched && showWatchedBadge {
+            parts.append("Watched")
+        }
+        return parts.joined(separator: ", ")
+    }
+
     var body: some View {
+        let isReduceMotion = reduceMotion
         NavigationLink(
             destination: MovieDetailView(
                 tmdbId: movie.id,
@@ -64,7 +76,7 @@ struct PosterCardView: View, Equatable {
                     VStack {
                         HStack {
                             Label("Trailer", systemImage: "play.fill")
-                                .font(.system(size: 11, weight: .bold))
+                                .font(.caption2.bold())
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 5)
@@ -80,7 +92,8 @@ struct PosterCardView: View, Equatable {
                 // Watched indicator badge (top-right circle checkmark)
                 if isWatched && showWatchedBadge {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.caption2.bold())
+                        .contentTransition(.symbolEffect(.replace))
                         .foregroundStyle(.white)
                         .frame(width: 26, height: 26)
                         .background(Color.black.opacity(0.65), in: Circle())
@@ -98,15 +111,29 @@ struct PosterCardView: View, Equatable {
                     .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
             )
             .scaleEffect(isTrailerExpanded ? 1.02 : 1.0)
-            .animation(AuraMotion.adaptive(AuraFocusStyle.spring, reduceMotion: reduceMotion), value: isTrailerExpanded)
+            .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: isReduceMotion), value: isTrailerExpanded)
         }
         .matchedTransitionSource(id: focusId, in: zoomNamespace)
         .scrollTransition { content, phase in
             content
-                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
+                .opacity(phase.isIdentity || isReduceMotion ? 1.0 : 0.86)
+        }
+        .visualEffect { content, proxy in
+            let scale: CGFloat
+            if isReduceMotion {
+                scale = 1.0
+            } else if let bounds = proxy.bounds(of: .scrollView(axis: .horizontal)) {
+                let frame = proxy.frame(in: .scrollView(axis: .horizontal))
+                let edgeFade = max(0, min(1, 1.0 - max(0, (frame.minX - bounds.maxX + 60) / 220)))
+                scale = 0.96 + (0.04 * edgeFade)
+            } else {
+                scale = 1.0
+            }
+            return content.scaleEffect(scale)
         }
         .buttonStyle(.card)
         .hoverEffect(.highlight)
+        .accessibilityLabel(accessibilityCardLabel)
         .focused($isFocused)
         .onPlayPauseCommand {
             AuraNavigationMemory.shared.triggerContextNavigation(
@@ -206,7 +233,7 @@ struct PosterCardView: View, Equatable {
             .frame(width: posterWidth, height: posterWidth * 1.5)
             .overlay(alignment: .bottom) {
                 Text(movie.title)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(.white.opacity(0.45))
                     .lineLimit(2)
                     .multilineTextAlignment(.center)

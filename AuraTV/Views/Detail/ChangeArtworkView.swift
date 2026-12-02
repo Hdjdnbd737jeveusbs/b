@@ -119,8 +119,8 @@ struct ChangeArtworkView: View {
             if mediaType == "movie" {
                 HStack(alignment: .top, spacing: 50) {
                     VStack(alignment: .leading, spacing: 18) {
-                        Text("CHANGE ARTWORK").font(.system(size: 19, weight: .medium)).tracking(2)
-                        Text(title).font(.system(size: 36, weight: .semibold))
+                        Text("CHANGE ARTWORK").font(.subheadline.weight(.medium)).tracking(2)
+                        Text(title).font(.title2.weight(.semibold))
                         floatingMiniPreviewCard
                         actionButtons
                         Spacer()
@@ -189,14 +189,14 @@ struct ChangeArtworkView: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: "paintpalette")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.footnote.weight(.semibold))
                 Text("Change Artwork")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
             }
             .foregroundStyle(.white.opacity(0.62))
 
             Text(title)
-                .font(.system(size: 26, weight: .bold))
+                .font(.title3.bold())
                 .foregroundStyle(.white)
                 .lineLimit(1)
 
@@ -263,7 +263,7 @@ struct ChangeArtworkView: View {
             selectedTab = tab
         } label: {
             Text(tab.rawValue)
-                .font(.system(size: 15, weight: isSelected ? .bold : .medium))
+                .font(.footnote.weight(isSelected ? .bold : .medium))
                 .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.75))
                 .padding(.horizontal, 18)
                 .padding(.vertical, 9)
@@ -283,9 +283,9 @@ struct ChangeArtworkView: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                 Text(source.rawValue)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.caption.weight(.semibold))
             }
             .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.68))
             .padding(.horizontal, 14)
@@ -308,10 +308,10 @@ struct ChangeArtworkView: View {
             HStack(spacing: 6) {
                 if let icon {
                     Image(systemName: icon)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.caption.weight(.semibold))
                 }
                 Text(title)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.caption.weight(.medium))
             }
             .foregroundStyle(Color.white.opacity(0.88))
             .padding(.horizontal, 14)
@@ -333,9 +333,9 @@ struct ChangeArtworkView: View {
             } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "square.stack")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.caption.weight(.semibold))
                     Text("Multiple Artwork")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.caption.weight(.semibold))
                 }
                 .foregroundStyle(isMultipleArtworkEnabled ? Color.white : Color.white.opacity(0.78))
                 .padding(.horizontal, 14)
@@ -348,11 +348,11 @@ struct ChangeArtworkView: View {
 
             if isMultipleArtworkEnabled {
                 Text("Posters: \(selectedMultiPosters.count) · Backdrops: \(selectedMultiBackdrops.count) · Every 5 Minutes")
-                    .font(.system(size: 13))
+                    .font(.caption)
                     .foregroundStyle(.white.opacity(0.55))
             } else {
                 Text("Show several posters and backdrops in turn")
-                    .font(.system(size: 13))
+                    .font(.caption)
                     .foregroundStyle(.white.opacity(0.45))
             }
 
@@ -375,10 +375,10 @@ struct ChangeArtworkView: View {
             VStack(spacing: 12) {
                 Spacer()
                 Text("Could not load artwork")
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.headline.bold())
                     .foregroundStyle(.white)
                 Text(errorMessage)
-                    .font(.system(size: 15))
+                    .font(.footnote)
                     .foregroundStyle(Color.auraSecondaryText)
                 Spacer()
             }
@@ -387,10 +387,10 @@ struct ChangeArtworkView: View {
             VStack(spacing: 12) {
                 Spacer()
                 Image(systemName: "photo.on.rectangle.angled")
-                    .font(.system(size: 46))
+                    .font(.largeTitle)
                     .foregroundStyle(.white.opacity(0.28))
                 Text(selectedSource == .mediux ? "Connect MediUX set or switch to TMDB" : "No \(selectedTab.rawValue) Available")
-                    .font(.system(size: 19, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.68))
                 Spacer()
             }
@@ -460,9 +460,9 @@ struct ChangeArtworkView: View {
                         HStack {
                             HStack(spacing: 4) {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 10, weight: .bold))
+                                    .font(.caption2.bold())
                                 Text("Current")
-                                    .font(.system(size: 11, weight: .bold))
+                                    .font(.caption2.bold())
                             }
                             .foregroundStyle(.black)
                             .padding(.horizontal, 9)
@@ -481,7 +481,8 @@ struct ChangeArtworkView: View {
                         HStack {
                             Spacer()
                             Image(systemName: isMultiSelected ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 20))
+                                .font(.callout)
+                                .contentTransition(.symbolEffect(.replace))
                                 .foregroundStyle(.white)
                                 .padding(8)
                         }
@@ -548,15 +549,15 @@ struct ChangeArtworkView: View {
                         )
 
                         Text("4K • Dolby Vision • \(mediaType == "series" ? "Series" : "Movie")")
-                            .font(.system(size: 7.5, weight: .medium))
+                            .font(.caption2.weight(.medium))
                             .foregroundStyle(.white.opacity(0.65))
 
                         HStack(spacing: 4) {
                             HStack(spacing: 3) {
                                 Image(systemName: "play.fill")
-                                    .font(.system(size: 6))
+                                    .font(.caption2)
                                 Text("Play")
-                                    .font(.system(size: 7.5, weight: .bold))
+                                    .font(.caption2.bold())
                             }
                             .foregroundStyle(.black)
                             .padding(.horizontal, 9)
@@ -565,7 +566,7 @@ struct ChangeArtworkView: View {
 
                             ForEach(["checkmark", "bookmark", "ellipsis"], id: \.self) { icon in
                                 Image(systemName: icon)
-                                    .font(.system(size: 6, weight: .bold))
+                                    .font(.caption2.bold())
                                     .foregroundStyle(.white)
                                     .frame(width: 14, height: 14)
                                     .background(Color.white.opacity(0.18), in: Circle())
@@ -574,7 +575,7 @@ struct ChangeArtworkView: View {
 
                         if mediaType == "series" {
                             Text("Episodes")
-                                .font(.system(size: 7, weight: .semibold))
+                                .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.white.opacity(0.7))
                                 .padding(.top, 4)
 
@@ -608,7 +609,7 @@ struct ChangeArtworkView: View {
                             }
                         }
                         Text(title)
-                            .font(.system(size: 7, weight: .medium))
+                            .font(.caption2.weight(.medium))
                             .foregroundStyle(.white.opacity(0.7))
                             .lineLimit(1)
                             .frame(width: 72)
@@ -627,14 +628,14 @@ struct ChangeArtworkView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Image(systemName: "hand.point.up.left")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.caption.weight(.semibold))
                     Text(previewActionLabel)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.caption.weight(.semibold))
                 }
                 .foregroundStyle(.white)
 
                 Text(previewDimensionCaption)
-                    .font(.system(size: 12))
+                    .font(.caption2)
                     .foregroundStyle(.white.opacity(0.45))
             }
             .padding(.horizontal, 4)

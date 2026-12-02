@@ -188,9 +188,9 @@ struct SpotlightCarouselView: View {
                         if let preview = trailerPreview {
                             HStack(spacing: 8) {
                                 Image(systemName: preview.trailerStreamURL != nil ? "speaker.slash.fill" : "play.tv.fill")
-                                    .font(.system(size: 12, weight: .bold))
+                                    .font(.caption2.bold())
                                 Text(preview.trailerName.map { "TRAILER PREVIEW · \($0.uppercased())" } ?? "TRAILER PREVIEW")
-                                    .font(.system(size: 13, weight: .bold))
+                                    .font(.caption.bold())
                                     .tracking(2.4)
                                     .lineLimit(1)
                             }
@@ -296,9 +296,9 @@ struct SpotlightCarouselView: View {
                                 if let preview = trailerPreview {
                                     HStack(spacing: 8) {
                                         Image(systemName: preview.trailerStreamURL != nil ? "speaker.slash.fill" : "play.tv.fill")
-                                            .font(.system(size: 12, weight: .bold))
+                                            .font(.caption2.bold())
                                         Text(preview.trailerName.map { "TRAILER PREVIEW · \($0.uppercased())" } ?? "TRAILER PREVIEW")
-                                            .font(.system(size: 13, weight: .bold))
+                                            .font(.caption.bold())
                                             .tracking(2.4)
                                             .lineLimit(1)
                                     }
@@ -477,15 +477,15 @@ struct SpotlightCarouselView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "star.fill")
                             .foregroundStyle(Color.white.opacity(0.76))
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.caption.weight(.semibold))
                         Text(String(format: "%.1f", vote))
-                            .font(.system(size: 16, weight: .semibold).monospacedDigit())
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
                             .contentTransition(.numericText())
                             .foregroundStyle(Color.white.opacity(0.92))
                     }
                 }
             }
-            .font(.system(size: 20, weight: .medium))
+            .font(.callout.weight(.medium))
             .foregroundStyle(.white.opacity(0.88))
         } else {
             metadataRow(for: currentItem)
@@ -547,16 +547,16 @@ struct SpotlightCarouselView: View {
                 }
                 HStack(spacing: 5) {
                     Image(systemName: "star.fill")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.white.opacity(0.76))
                     Text(String(format: "%.1f", vote))
-                        .font(.system(size: 20, weight: .semibold).monospacedDigit())
+                        .font(.callout.weight(.semibold).monospacedDigit())
                         .contentTransition(.numericText())
                         .foregroundStyle(Color.white.opacity(0.92))
                 }
             }
         }
-        .font(.system(size: 22, weight: .medium))
+        .font(.headline.weight(.medium))
         .foregroundStyle(Color.white.opacity(0.88))
     }
 

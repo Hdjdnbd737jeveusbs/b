@@ -63,7 +63,19 @@ struct EpisodeCardView: View, Equatable {
         hideDescription && !isWatched && !isSpoilerRevealed && !isFocused
     }
 
+    private var accessibilityCardLabel: String {
+        var parts = ["Episode \(episode.episodeNumber): \(episode.name)"]
+        if let runtime = episode.runtime, runtime > 0 {
+            parts.append(formatRuntime(runtime))
+        }
+        if isWatched {
+            parts.append("Watched")
+        }
+        return parts.joined(separator: ", ")
+    }
+
     var body: some View {
+        let isReduceMotion = reduceMotion
         Button(action: { onPlay?() }) {
             VStack(alignment: .leading, spacing: 10) {
                 // Episode still image (16:9 400x225)
@@ -92,9 +104,9 @@ struct EpisodeCardView: View, Equatable {
                                 .overlay {
                                     VStack(spacing: 6) {
                                         Image(systemName: "eye.slash.fill")
-                                            .font(.system(size: 22, weight: .semibold))
+                                            .font(.headline.weight(.semibold))
                                         Text("Spoiler Shield")
-                                            .font(.system(size: 14, weight: .semibold))
+                                            .font(.caption.weight(.semibold))
                                     }
                                     .foregroundStyle(.white.opacity(0.9))
                                     .padding(.horizontal, 14)
@@ -110,7 +122,8 @@ struct EpisodeCardView: View, Equatable {
                             HStack {
                                 Spacer()
                                 Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 18, weight: .bold))
+                                    .font(.subheadline.bold())
+                                    .contentTransition(.symbolEffect(.replace))
                                     .foregroundStyle(.white)
                                     .padding(6)
                                     .background(Color.black.opacity(0.65), in: Circle())
@@ -122,7 +135,7 @@ struct EpisodeCardView: View, Equatable {
 
                     if let runtime = episode.runtime, runtime > 0 {
                         Text(formatRuntime(runtime))
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -135,24 +148,24 @@ struct EpisodeCardView: View, Equatable {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
                         Text("E\(episode.episodeNumber)")
-                            .font(.system(size: 22, weight: .bold))
+                            .font(.headline.bold())
                             .foregroundStyle(Color.auraAccent)
 
                         Text(episode.name)
-                            .font(.system(size: 22, weight: .semibold))
+                            .font(.headline.weight(.semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                     }
 
                     if shouldHideDescription {
                         Text("Synopsis hidden · Focus or mark watched to reveal")
-                            .font(.system(size: 18))
+                            .font(.subheadline)
                             .foregroundStyle(.white.opacity(0.45))
                             .italic()
                             .lineLimit(2)
                     } else if let overview = episode.overview, !overview.isEmpty {
                         Text(overview)
-                            .font(.system(size: 18))
+                            .font(.subheadline)
                             .foregroundStyle(Color.auraSecondaryText)
                             .lineLimit(2)
                             .lineSpacing(2)
@@ -169,10 +182,25 @@ struct EpisodeCardView: View, Equatable {
         }
         .buttonStyle(.borderless)
         .hoverEffect(.highlight)
+        .accessibilityLabel(accessibilityCardLabel)
         .scrollTransition { content, phase in
             content
-                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
+                .opacity(phase.isIdentity || isReduceMotion ? 1.0 : 0.86)
         }
+        .visualEffect { content, proxy in
+            let scale: CGFloat
+            if isReduceMotion {
+                scale = 1.0
+            } else if let bounds = proxy.bounds(of: .scrollView(axis: .horizontal)) {
+                let frame = proxy.frame(in: .scrollView(axis: .horizontal))
+                let edgeFade = max(0, min(1, 1.0 - max(0, (frame.minX - bounds.maxX + 60) / 220)))
+                scale = 0.96 + (0.04 * edgeFade)
+            } else {
+                scale = 1.0
+            }
+            return content.scaleEffect(scale)
+        }
+        .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: isReduceMotion), value: isFocused)
         .focused($isFocused)
         .onPlayPauseCommand {
             onPlay?()
@@ -228,7 +256,7 @@ struct EpisodeCardView: View, Equatable {
             .frame(width: 400, height: 225)
             .overlay(alignment: .bottom) {
                 Text("Episode \(episode.episodeNumber)")
-                    .font(.system(size: 16))
+                    .font(.footnote)
                     .foregroundStyle(.white.opacity(0.35))
                     .padding(.bottom, 16)
             }

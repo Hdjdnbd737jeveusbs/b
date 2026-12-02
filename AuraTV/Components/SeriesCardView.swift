@@ -41,6 +41,7 @@ struct SeriesCardView: View, Equatable {
     }
 
     var body: some View {
+        let isReduceMotion = reduceMotion
         NavigationLink(
             destination: SeriesDetailView(
                 tmdbId: series.id,
@@ -78,12 +79,12 @@ struct SeriesCardView: View, Equatable {
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(series.name)
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.headline.weight(.semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
                     Text(subtitleLine)
-                        .font(.system(size: 18, weight: .regular))
+                        .font(.subheadline)
                         .foregroundStyle(Color.auraSecondaryText)
                         .lineLimit(1)
                 }
@@ -93,10 +94,25 @@ struct SeriesCardView: View, Equatable {
         .matchedTransitionSource(id: focusId, in: zoomNamespace)
         .scrollTransition { content, phase in
             content
-                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
+                .opacity(phase.isIdentity || isReduceMotion ? 1.0 : 0.86)
+        }
+        .visualEffect { content, proxy in
+            let scale: CGFloat
+            if isReduceMotion {
+                scale = 1.0
+            } else if let bounds = proxy.bounds(of: .scrollView(axis: .horizontal)) {
+                let frame = proxy.frame(in: .scrollView(axis: .horizontal))
+                let edgeFade = max(0, min(1, 1.0 - max(0, (frame.minX - bounds.maxX + 60) / 220)))
+                scale = 0.96 + (0.04 * edgeFade)
+            } else {
+                scale = 1.0
+            }
+            return content.scaleEffect(scale)
         }
         .buttonStyle(.borderless)
         .hoverEffect(.highlight)
+        .accessibilityLabel("\(series.name), \(subtitleLine)")
+        .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: isReduceMotion), value: isFocused)
         .focused($isFocused)
         .onPlayPauseCommand {
             AuraNavigationMemory.shared.triggerContextNavigation(

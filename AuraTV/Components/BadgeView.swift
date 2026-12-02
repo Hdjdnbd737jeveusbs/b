@@ -158,6 +158,7 @@ struct DetailPlayPillButton: View {
     let action: () -> Void
 
     @Environment(\.isFocused) private var isFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var suppressTapUntil: CFAbsoluteTime = 0
 
     var body: some View {
@@ -167,7 +168,8 @@ struct DetailPlayPillButton: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "play.fill")
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.headline.weight(.bold))
+                    .symbolEffect(.bounce, value: reduceMotion ? false : isFocused)
 
                 if let progress, progress > 0 && progress < 0.90 {
                     ZStack(alignment: .leading) {
@@ -308,7 +310,7 @@ struct DetailSecondaryPillButton: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: systemName)
-                    .font(.system(size: 21, weight: .semibold))
+                    .font(.headline.weight(.semibold))
                 Text(title)
                     .font(.headline.weight(.semibold))
             }
@@ -329,6 +331,8 @@ struct DetailCircleGlassButton: View {
     var isActive: Bool = false
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private var resolvedAccessibilityLabel: String {
         if let accessibilityLabel, !accessibilityLabel.isEmpty {
             return accessibilityLabel
@@ -348,7 +352,9 @@ struct DetailCircleGlassButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .font(.system(size: 22, weight: .semibold))
+                .font(.title3.weight(.semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: reduceMotion ? false : isActive)
                 .foregroundStyle(.white)
                 .frame(width: 66, height: 66)
         }

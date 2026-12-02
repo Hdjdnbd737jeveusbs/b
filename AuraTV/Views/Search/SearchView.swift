@@ -40,7 +40,7 @@ struct SearchView: View {
                                 jumpToFirstResultTick += 1
                             } label: {
                                 Text("Results (\(viewModel.searchResults.count))")
-                                    .font(.system(size: 20, weight: .semibold))
+                                    .font(.callout.weight(.semibold))
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 18)
                                     .frame(height: 46)
@@ -52,7 +52,7 @@ struct SearchView: View {
                             if !viewModel.query.isEmpty {
                                 Button(action: { viewModel.clearSearch() }) {
                                     Label("Clear", systemImage: "xmark.circle.fill")
-                                        .font(.system(size: 19, weight: .medium))
+                                        .font(.callout.weight(.medium))
                                         .foregroundStyle(.white.opacity(0.92))
                                         .padding(.horizontal, 16)
                                         .frame(height: 46)
@@ -144,7 +144,7 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Recent Searches")
-                    .font(.system(size: 28, weight: .bold))
+                    .font(.title3.bold())
                     .foregroundStyle(.white)
                 Spacer()
                 SearchHistoryActionButton(title: "Clear", systemName: "trash") {
@@ -203,10 +203,10 @@ struct SearchView: View {
                         VStack(alignment: .leading, spacing: 18) {
                             HStack(spacing: 12) {
                                 Text("Movies")
-                                    .font(.system(size: 30, weight: .bold))
+                                    .font(.title3.bold())
                                     .foregroundStyle(.white)
                                 Text("\(movieResults.count)")
-                                    .font(.system(size: 18, weight: .semibold))
+                                    .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.white.opacity(0.62))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 4)
@@ -238,10 +238,10 @@ struct SearchView: View {
                         VStack(alignment: .leading, spacing: 18) {
                             HStack(spacing: 12) {
                                 Text("Series")
-                                    .font(.system(size: 30, weight: .bold))
+                                    .font(.title3.bold())
                                     .foregroundStyle(.white)
                                 Text("\(seriesResults.count)")
-                                    .font(.system(size: 18, weight: .semibold))
+                                    .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.white.opacity(0.62))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 4)
@@ -303,11 +303,12 @@ struct SearchView: View {
             if viewModel.query.isEmpty {
                 ContentUnavailableView {
                     Label("Discover Movies & Series", systemImage: "sparkle.magnifyingglass")
-                        .font(.system(size: 32, weight: .bold))
+                        .font(.title3.bold())
+                        .symbolEffect(.pulse, isActive: viewModel.isSearching)
                         .foregroundStyle(.white)
                 } description: {
                     Text("Type a title to search instantly across TMDB.")
-                        .font(.system(size: 20))
+                        .font(.callout)
                         .foregroundStyle(Color.auraSecondaryText)
                 }
             } else {
@@ -331,9 +332,9 @@ private struct SearchHistoryActionButton: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: systemName)
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                 Text(title)
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.headline.weight(.semibold))
                     .lineLimit(1)
             }
             .foregroundStyle(.white)
@@ -386,6 +387,7 @@ private struct SearchResultCard: View, Equatable {
     }
 
     var body: some View {
+        let isReduceMotion = reduceMotion
         NavigationLink(
             destination: destinationView
                 .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
@@ -414,15 +416,15 @@ private struct SearchResultCard: View, Equatable {
                         .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
                 )
 
-                // Title & Subtitle/Rating underneath (22pt Semibold / 18pt Regular)
+                // Title & Subtitle/Rating underneath
                 VStack(alignment: .leading, spacing: 4) {
                     Text(result.displayTitle)
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.headline.weight(.semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
                     Text(subtitleLine)
-                        .font(.system(size: 18, weight: .regular))
+                        .font(.subheadline)
                         .foregroundStyle(Color.auraSecondaryText)
                         .lineLimit(1)
                 }
@@ -432,10 +434,12 @@ private struct SearchResultCard: View, Equatable {
         .matchedTransitionSource(id: focusId, in: zoomNamespace)
         .scrollTransition { content, phase in
             content
-                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
+                .opacity(phase.isIdentity || isReduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
         .hoverEffect(.highlight)
+        .accessibilityLabel("\(result.displayTitle), \(subtitleLine)")
+        .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: isReduceMotion), value: isFocused)
         .focused($isFocused)
         .onPlayPauseCommand {
             AuraNavigationMemory.shared.triggerContextNavigation(

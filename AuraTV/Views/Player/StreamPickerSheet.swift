@@ -30,7 +30,7 @@ struct StreamPickerSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 16) {
                             Text("Select Stream")
-                                .font(.system(size: 48, weight: .bold))
+                                .font(.largeTitle.bold())
                                 .foregroundStyle(.white)
 
                             if isLoadingMore {
@@ -38,7 +38,7 @@ struct StreamPickerSheet: View {
                                     ProgressView()
                                         .tint(.white)
                                     Text("Loading more addons...")
-                                        .font(.system(size: 18, weight: .medium))
+                                        .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.white.opacity(0.72))
                                 }
                                 .padding(.horizontal, 16)
@@ -48,7 +48,7 @@ struct StreamPickerSheet: View {
                         }
 
                         Text(title)
-                            .font(.system(size: 22, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(.white.opacity(0.68))
                     }
 
@@ -62,7 +62,7 @@ struct StreamPickerSheet: View {
                                 Image(systemName: "bolt.fill")
                                 Text("Play First Stream")
                             }
-                            .font(.system(size: 20, weight: .bold))
+                            .font(.callout.bold())
                             .foregroundStyle(.black)
                             .padding(.horizontal, 28)
                             .padding(.vertical, 16)
@@ -81,7 +81,7 @@ struct StreamPickerSheet: View {
 
                 Button(action: onDismiss) {
                     Text("Close")
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.headline.weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 40)
                         .padding(.vertical, 15)
@@ -108,17 +108,17 @@ struct StreamPickerSheet: View {
                         .scaleEffect(1.5)
                         .tint(.white)
                     Text("Fetching Streams...")
-                        .font(.system(size: 26, weight: .bold))
+                        .font(.title3.bold())
                         .foregroundStyle(.white)
                     Spacer()
                 } else {
                     ContentUnavailableView {
                         Label("No Streams Available", systemImage: "play.slash")
-                            .font(.system(size: 30, weight: .bold))
+                            .font(.title3.bold())
                             .foregroundStyle(.white)
                     } description: {
                         Text("Configure a valid AIOStreams, Stremio, or Nuvio manifest URL in Settings → Servers & Accounts.")
-                            .font(.system(size: 20))
+                            .font(.callout)
                             .foregroundStyle(Color.auraSecondaryText)
                     }
                 }
@@ -165,14 +165,15 @@ private struct StreamRowView: View, Equatable {
             HStack(spacing: 18) {
                 if isActive {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 22))
+                        .font(.headline)
+                        .contentTransition(.symbolEffect(.replace))
                         .foregroundStyle(.green)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     if let provider = parsed.providerName, !provider.isEmpty {
                         Text(provider)
-                            .font(.system(size: 24, weight: .semibold))
+                            .font(.headline.weight(.semibold))
                             .foregroundStyle(Color.white)
                             .lineLimit(1)
                     }
@@ -180,7 +181,7 @@ private struct StreamRowView: View, Equatable {
                     let details = stream.displayDetails
                     if !details.isEmpty {
                         Text(details)
-                            .font(.system(size: 19))
+                            .font(.callout)
                             .foregroundStyle(Color.white.opacity(0.68))
                             .lineLimit(2)
                     }
@@ -206,7 +207,7 @@ private struct StreamRowView: View, Equatable {
                     }
                     if let size = parsed.fileSize {
                         Text(size)
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Color.white.opacity(0.65))
                     }
                 }

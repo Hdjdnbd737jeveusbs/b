@@ -376,7 +376,7 @@ struct MovieDetailView: View {
                             .scaleEffect(1.5)
                             .tint(.white)
                         Text("Finding streams...")
-                            .font(.system(size: 20, weight: .medium))
+                            .font(.callout.weight(.medium))
                             .foregroundStyle(.white)
                     }
                 }
@@ -420,6 +420,7 @@ struct MovieDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .backgroundExtensionEffect()
         .ignoresSafeArea()
         .overlay {
             if let ambientGlowColor, backgroundStyle != "OLED Black" {

@@ -1,4 +1,5 @@
 import SwiftUI
+import AVKit
 import UIKit
 
 // MARK: - Player HUD View (Zero-Blast-Radius 10-Foot tvOS HUD + Isolated Timeline & Menus)
@@ -42,22 +43,6 @@ struct PlayerHUDView: View {
         .defaultFocus($focusedControl, Optional(viewModel.requestedHUDFocusControl ?? .subtitles))
         .onAppear {
             applyRequestedHUDFocus(fallback: .subtitles)
-        }
-        .sheet(isPresented: $viewModel.showSubtitlePicker, onDismiss: {
-            if !viewModel.showSubtitleSyncSheet && !viewModel.showSyncToLineSheet && !viewModel.showSubtitleStyleSheet {
-                viewModel.dismissHUDPopover(defaultControl: .subtitles)
-            }
-        }) {
-            SubtitlePickerSheetView(viewModel: viewModel)
-                .presentationBackground(.ultraThinMaterial)
-                .preferredColorScheme(.dark)
-        }
-        .sheet(isPresented: $viewModel.showInfoPanel, onDismiss: {
-            viewModel.dismissHUDPopover(defaultControl: .info)
-        }) {
-            InfoPanelSheetView(viewModel: viewModel)
-                .presentationBackground(.ultraThinMaterial)
-                .preferredColorScheme(.dark)
         }
         .onChange(of: focusedControl) { _, control in
             if control != nil && !viewModel.hasActiveModalOverlay {
@@ -286,16 +271,46 @@ private struct PlayerHUDBottomBar: View {
                                     )
                                 }
                             } label: {
-                                PlayerHUDIconLabel(icon: "waveform")
+                                PlayerHUDIconLabel(
+                                    icon: "waveform",
+                                    isSymbolPulsing: viewModel.dialogueBoostEnabled && !reduceMotion
+                                )
                             }
                             .buttonStyle(.glass)
                             .buttonBorderShape(.circle)
-                            .tint(Color.auraDarkGlassTint)
+                            .tint(viewModel.dialogueBoostEnabled ? Color.white.opacity(0.26) : Color.auraDarkGlassTint)
                             .hoverEffect(.highlight)
                             .glassEffectID("hud_audio", in: hudNamespace)
                             .accessibilityLabel("Audio and Dialogue Boost")
                             .accessibilityIdentifier("hud-audio")
                             .focused(focusedControl, equals: .audio)
+
+                            AuraHUDRoutePickerButton(
+                                onWillBeginPresenting: {
+                                    viewModel.lastOpenedModalControl = .airplay
+                                    viewModel.pauseHUDTimer()
+                                },
+                                onDidEndPresenting: {
+                                    viewModel.resetHUDTimer()
+                                    viewModel.requestedHUDFocusControl = .airplay
+                                    viewModel.focusRestoreNonce &+= 1
+                                }
+                            )
+                            .glassEffectID("hud_airplay", in: hudNamespace)
+                            .focused(focusedControl, equals: .airplay)
+
+                            if viewModel.isPictureInPicturePossible {
+                                PlayerHUDIconButton(
+                                    icon: viewModel.isPictureInPictureActive ? "pip.exit" : "pip.enter",
+                                    accessibilityLabel: "Picture in Picture",
+                                    control: .pip,
+                                    focusedControl: focusedControl
+                                ) {
+                                    viewModel.pauseHUDTimer()
+                                    viewModel.onRequestPictureInPicture?()
+                                }
+                                .glassEffectID("hud_pip", in: hudNamespace)
+                            }
 
                             Menu {
                                 Menu {
@@ -331,8 +346,9 @@ private struct PlayerHUDBottomBar: View {
                                 Divider()
 
                                 Button {
-                                    viewModel.showLiveStatsHUD.toggle()
-                                    viewModel.resetHUDTimer()
+                                    viewModel.lastOpenedModalControl = .chapters
+                                    viewModel.pauseHUDTimer()
+                                    viewModel.showLiveStatsHUD = true
                                 } label: {
                                     Label(
                                         viewModel.showLiveStatsHUD ? "Hide Live Stats" : "Show Live Stats",
@@ -413,6 +429,7 @@ private struct PlayerHUDBottomBar: View {
 private struct PlayerHUDIconLabel: View {
     var icon: String? = nil
     var textLabel: String? = nil
+    var isSymbolPulsing: Bool = false
 
     var body: some View {
         let diameter: CGFloat = 66
@@ -420,6 +437,8 @@ private struct PlayerHUDIconLabel: View {
             if let icon {
                 Image(systemName: icon)
                     .font(.title3.weight(.medium))
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.pulse, isActive: isSymbolPulsing)
             } else if let textLabel {
                 Text(textLabel)
                     .font(.headline.weight(.semibold))
@@ -430,6 +449,113 @@ private struct PlayerHUDIconLabel: View {
     }
 }
 
+// MARK: - Native AirPlay Route Picker Pill Button
+
+private struct AuraHUDRoutePickerButton: View {
+    let onWillBeginPresenting: () -> Void
+    let onDidEndPresenting: () -> Void
+
+    var body: some View {
+        AuraRoutePickerRepresentable(
+            onWillBeginPresenting: onWillBeginPresenting,
+            onDidEndPresenting: onDidEndPresenting
+        )
+        .frame(width: 66, height: 66)
+        .auraLiquidGlass(in: Circle(), interactive: true)
+        .hoverEffect(.highlight)
+        .accessibilityLabel("AirPlay and Audio Output")
+        .accessibilityIdentifier("hud-airplay")
+    }
+}
+
+private struct AuraRoutePickerRepresentable: UIViewRepresentable {
+    let onWillBeginPresenting: () -> Void
+    let onDidEndPresenting: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            onWillBeginPresenting: onWillBeginPresenting,
+            onDidEndPresenting: onDidEndPresenting
+        )
+    }
+
+    func makeUIView(context: Context) -> FocusableAVRoutePickerView {
+        let picker = FocusableAVRoutePickerView()
+        picker.prioritizesVideoDevices = true
+        picker.tintColor = .white
+        picker.activeTintColor = .systemBlue
+        picker.backgroundColor = .clear
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIView(_ uiView: FocusableAVRoutePickerView, context: Context) {
+        context.coordinator.onWillBeginPresenting = onWillBeginPresenting
+        context.coordinator.onDidEndPresenting = onDidEndPresenting
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, AVRoutePickerViewDelegate {
+        var onWillBeginPresenting: () -> Void
+        var onDidEndPresenting: () -> Void
+
+        init(onWillBeginPresenting: @escaping () -> Void, onDidEndPresenting: @escaping () -> Void) {
+            self.onWillBeginPresenting = onWillBeginPresenting
+            self.onDidEndPresenting = onDidEndPresenting
+        }
+
+        nonisolated func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+            MainActor.assumeIsolated {
+                self.onWillBeginPresenting()
+            }
+        }
+
+        nonisolated func routePickerViewDidEndPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+            MainActor.assumeIsolated {
+                self.onDidEndPresenting()
+            }
+        }
+    }
+}
+
+private final class FocusableAVRoutePickerView: AVRoutePickerView {
+    override var canBecomeFocused: Bool {
+        findInternalButton(in: self) == nil
+    }
+
+    override var preferredFocusEnvironments: [UIFocusEnvironment] {
+        if let button = findInternalButton(in: self) {
+            return [button]
+        }
+        return super.preferredFocusEnvironments
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        var handled = false
+        for press in presses where press.type == .select {
+            if let button = findInternalButton(in: self) {
+                button.sendActions(for: .primaryActionTriggered)
+                handled = true
+            }
+        }
+        if !handled {
+            super.pressesEnded(presses, with: event)
+        }
+    }
+
+    private func findInternalButton(in root: UIView) -> UIButton? {
+        for subview in root.subviews {
+            if let button = subview as? UIButton {
+                return button
+            }
+            if let nested = findInternalButton(in: subview) {
+                return nested
+            }
+        }
+        return nil
+    }
+}
+
 private struct PlayerHUDIconButton: View {
     var icon: String? = nil
     var textLabel: String? = nil
@@ -437,10 +563,28 @@ private struct PlayerHUDIconButton: View {
     let control: HUDFocusTarget
     var focusedControl: FocusState<HUDFocusTarget?>.Binding
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var triggerCount: Int = 0
 
     var body: some View {
-        Button(action: action) {
-            PlayerHUDIconLabel(icon: icon, textLabel: textLabel)
+        Button {
+            triggerCount &+= 1
+            action()
+        } label: {
+            let diameter: CGFloat = 66
+            Group {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.title3.weight(.medium))
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.bounce, value: reduceMotion ? 0 : triggerCount)
+                } else if let textLabel {
+                    Text(textLabel)
+                        .font(.headline.weight(.semibold))
+                }
+            }
+            .foregroundStyle(.white)
+            .frame(width: diameter, height: diameter)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
@@ -454,7 +598,7 @@ private struct PlayerHUDIconButton: View {
 
 // MARK: - Native Subtitle Picker Sheet (Liquid Glass + Searchable + Timing Controls)
 
-private struct SubtitlePickerSheetView: View {
+struct SubtitlePickerSheetView: View {
     @Bindable var viewModel: PlayerViewModel
     @Environment(\.dismiss) private var dismiss
 
@@ -488,6 +632,7 @@ private struct SubtitlePickerSheetView: View {
                             if viewModel.selectedExternalSubtitle == nil && viewModel.selectedSubtitleTrackId == -1 {
                                 Image(systemName: "checkmark")
                                     .fontWeight(.bold)
+                                    .contentTransition(.symbolEffect(.replace))
                             }
                         }
                     }
@@ -512,6 +657,7 @@ private struct SubtitlePickerSheetView: View {
                                     if viewModel.selectedExternalSubtitle?.id == track.id {
                                         Image(systemName: "checkmark")
                                             .fontWeight(.bold)
+                                            .contentTransition(.symbolEffect(.replace))
                                     }
                                 }
                             }
@@ -532,6 +678,7 @@ private struct SubtitlePickerSheetView: View {
                                 if viewModel.selectedSubtitleTrackId == embeddedTrack.id && viewModel.selectedExternalSubtitle == nil {
                                     Image(systemName: "checkmark")
                                         .fontWeight(.bold)
+                                        .contentTransition(.symbolEffect(.replace))
                                 }
                             }
                         }
@@ -558,30 +705,21 @@ private struct SubtitlePickerSheetView: View {
 
                     Button {
                         viewModel.lastOpenedModalControl = .subtitles
-                        viewModel.pauseHUDTimer()
-                        viewModel.showSubtitleSyncSheet = true
-                        viewModel.showSubtitlePicker = false
-                        viewModel.refreshSubtitleHUDShift()
+                        viewModel.transitionModalSheet(to: .subtitleSync)
                     } label: {
                         Label("Subtitle Sync...", systemImage: "clock.arrow.circlepath")
                     }
 
                     Button {
                         viewModel.lastOpenedModalControl = .subtitles
-                        viewModel.pauseHUDTimer()
-                        viewModel.showSyncToLineSheet = true
-                        viewModel.showSubtitlePicker = false
-                        viewModel.refreshSubtitleHUDShift()
+                        viewModel.transitionModalSheet(to: .syncToLine)
                     } label: {
                         Label("Sync to a Line...", systemImage: "text.line.first.and.arrowtriangle.forward")
                     }
 
                     Button {
                         viewModel.lastOpenedModalControl = .subtitles
-                        viewModel.pauseHUDTimer()
-                        viewModel.showSubtitleStyleSheet = true
-                        viewModel.showSubtitlePicker = false
-                        viewModel.refreshSubtitleHUDShift()
+                        viewModel.transitionModalSheet(to: .subtitleStyle)
                     } label: {
                         Label("Subtitle Appearance...", systemImage: "textformat.size")
                     }
@@ -621,7 +759,7 @@ private struct SubtitlePickerSheetView: View {
 
 // MARK: - Native Stream & Media Info Sheet
 
-private struct InfoPanelSheetView: View {
+struct InfoPanelSheetView: View {
     @Bindable var viewModel: PlayerViewModel
     @Environment(\.dismiss) private var dismiss
 

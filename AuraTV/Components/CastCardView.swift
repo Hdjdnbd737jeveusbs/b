@@ -16,15 +16,25 @@ struct CastCardView: View, Equatable {
         lhs.wrapInButton == rhs.wrapInButton
     }
 
+    private var accessibilityMemberLabel: String {
+        if let character = member.character, !character.isEmpty {
+            return "\(member.name) as \(character)"
+        }
+        return member.name
+    }
+
     var body: some View {
         if wrapInButton {
             Button(action: {}) {
                 cardContent
             }
             .buttonStyle(.borderless)
+            .accessibilityLabel(accessibilityMemberLabel)
             .focused($isFocused)
         } else {
             cardContent
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityMemberLabel)
                 .focused($isFocused)
         }
     }
@@ -55,7 +65,7 @@ struct CastCardView: View, Equatable {
 
             // Actor Name
             Text(member.name)
-                .font(.system(size: 22, weight: .semibold))
+                .font(.headline.weight(.semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .frame(width: max(imageSize, 148))
@@ -63,7 +73,7 @@ struct CastCardView: View, Equatable {
             // Character Name
             if let character = member.character, !character.isEmpty {
                 Text(character)
-                    .font(.system(size: 18))
+                    .font(.subheadline)
                     .foregroundStyle(Color.auraSecondaryText)
                     .lineLimit(1)
                     .frame(width: max(imageSize, 148))
@@ -78,7 +88,7 @@ struct CastCardView: View, Equatable {
             .frame(width: imageSize, height: imageSize)
             .overlay {
                 Image(systemName: "person.fill")
-                    .font(.system(size: imageSize * 0.32))
+                    .font(.title2)
                     .foregroundStyle(.white.opacity(0.25))
             }
     }
