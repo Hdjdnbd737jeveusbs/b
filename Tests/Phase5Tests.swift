@@ -1028,7 +1028,10 @@ final class Phase5Tests: XCTestCase {
         // 2. AuraDisplayCriteriaMapper cinema FPS normalization & dynamic range mapping
         XCTAssertEqual(AuraDisplayCriteriaMapper.normalizedCinemaFrameRate(23.978) ?? 0, Float(23.976), accuracy: 0.001)
         XCTAssertEqual(AuraDisplayCriteriaMapper.normalizedCinemaFrameRate(24.0) ?? 0, Float(24.0), accuracy: 0.001)
+        XCTAssertEqual(AuraDisplayCriteriaMapper.normalizedCinemaFrameRate(29.97) ?? 0, Float(29.97), accuracy: 0.001)
+        XCTAssertEqual(AuraDisplayCriteriaMapper.normalizedCinemaFrameRate(30.0) ?? 0, Float(30.0), accuracy: 0.001)
         XCTAssertEqual(AuraDisplayCriteriaMapper.normalizedCinemaFrameRate(59.95) ?? 0, Float(59.94), accuracy: 0.001)
+        XCTAssertEqual(AuraDisplayCriteriaMapper.normalizedCinemaFrameRate(60.0) ?? 0, Float(60.0), accuracy: 0.001)
         XCTAssertNil(AuraDisplayCriteriaMapper.normalizedCinemaFrameRate(0))
         XCTAssertNil(AuraDisplayCriteriaMapper.normalizedCinemaFrameRate(.nan))
 
@@ -1045,9 +1048,10 @@ final class Phase5Tests: XCTestCase {
             .sdr
         )
 
-        // 3. Reduce Motion accessibility curve suppression
-        XCTAssertNotNil(AuraMotion.adaptive(AuraMotion.fluidSpring, reduceMotion: false))
-        XCTAssertNil(AuraMotion.adaptive(AuraMotion.fluidSpring, reduceMotion: true))
+        // 3. Reduce Motion accessibility curve replaces spring with gentle fade
+        XCTAssertEqual(AuraMotion.adaptive(AuraMotion.fluidSpring, reduceMotion: false), AuraMotion.fluidSpring)
+        XCTAssertEqual(AuraMotion.adaptive(AuraMotion.fluidSpring, reduceMotion: true), .easeInOut(duration: 0.14))
+        XCTAssertNotEqual(AuraMotion.adaptive(AuraMotion.fluidSpring, reduceMotion: true), AuraMotion.fluidSpring)
 
         // 4. Tab-scoped context navigation routing
         let nav = AuraNavigationMemory.shared

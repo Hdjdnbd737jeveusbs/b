@@ -89,10 +89,9 @@ enum AuraDisplayCriteriaMapper {
     static func normalizedCinemaFrameRate(_ fps: Double) -> Float? {
         guard fps.isFinite, fps >= 12.0, fps <= 240.0 else { return nil }
         let standards: [Double] = [23.976, 24.0, 25.0, 29.97, 30.0, 47.952, 48.0, 50.0, 59.94, 60.0]
-        for standard in standards {
-            if abs(fps - standard) < 0.06 {
-                return Float(standard)
-            }
+        if let closest = standards.min(by: { abs(fps - $0) < abs(fps - $1) }),
+           abs(fps - closest) < 0.06 {
+            return Float(closest)
         }
         return Float(fps)
     }
