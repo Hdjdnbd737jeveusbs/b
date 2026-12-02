@@ -307,8 +307,7 @@ final class AuraSystemMediaCoordinator {
                 return
             }
             guard let self, let viewModel, self.activeSessionID == ObjectIdentifier(viewModel) else { return }
-            nonisolated(unsafe) let box = image
-            self.cachedArtwork = MPMediaItemArtwork(boundsSize: box.size) { _ in box }
+            self.cachedArtwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             self.refreshNowPlaying(viewModel: viewModel, force: true)
         }
     }
