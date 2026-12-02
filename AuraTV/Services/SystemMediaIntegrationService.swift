@@ -148,7 +148,7 @@ enum AuraAudioSessionCoordinator {
         }
         let matchedOptions = AVMediaSelectionGroup.mediaSelectionOptions(
             from: audioGroup.options,
-            withPreferredLanguages: preferredLanguages
+            filteredAndSortedAccordingToPreferredLanguages: preferredLanguages
         )
         if let chosen = matchedOptions.first {
             playerItem.select(chosen, in: audioGroup)
