@@ -89,7 +89,8 @@ struct SyncToLineSheet: View {
 
                     Text("Offset \(SubtitleSyncEngine.formatOffset(currentOffset))")
                         .font(.system(size: 22, weight: .medium, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.65))
+                        .contentTransition(.numericText())
+                        .foregroundStyle(.white.opacity(0.72))
                 }
             }
             .padding(26)
@@ -165,25 +166,22 @@ private struct SyncToLineCueRow: View {
             HStack(alignment: .center, spacing: 14) {
                 Text(timestampLabel)
                     .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(isFocused ? Color.black.opacity(0.75) : Color.white.opacity(0.68))
+                    .foregroundStyle(Color.white.opacity(0.72))
                     .frame(width: 82, alignment: .leading)
 
                 Text(displayLine)
                     .font(.system(size: 28, weight: .medium))
-                    .foregroundStyle(isFocused ? Color.black : .white)
+                    .foregroundStyle(.white)
                     .lineLimit(1)
                     .multilineTextAlignment(isArabic ? .trailing : .leading)
                     .frame(maxWidth: .infinity, alignment: isArabic ? .trailing : .leading)
             }
             .padding(.horizontal, 18)
             .frame(minHeight: 74)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(isFocused ? Color.white : (isCurrentlyActive ? Color.white.opacity(0.14) : Color.clear))
-            )
         }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.roundedRectangle(radius: 14))
+        .tint(isCurrentlyActive ? Color.white.opacity(0.20) : Color.clear)
         .focused($isFocused)
         .onAppear {
             if autoFocusOnAppear {
@@ -205,15 +203,13 @@ private struct SyncToLineCancelButton: View {
         Button(action: onDismiss) {
             Text("Cancel")
                 .font(.system(size: 28, weight: .semibold))
-                .foregroundStyle(isFocused ? Color.black : Color.white)
+                .foregroundStyle(.white)
                 .padding(.horizontal, 28)
                 .frame(height: 68)
-                .background(
-                    Capsule().fill(isFocused ? Color.white : Color.white.opacity(0.14))
-                )
         }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .tint(Color.auraDarkGlassTint)
         .focused($isFocused)
         .onAppear {
             if autoFocusOnAppear {

@@ -16,6 +16,7 @@ struct EpisodeCardView: View, Equatable {
     var onChooseSource: (() -> Void)? = nil
 
     @FocusState private var isFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static func == (lhs: EpisodeCardView, rhs: EpisodeCardView) -> Bool {
         lhs.episode.id == rhs.episode.id &&
@@ -167,6 +168,10 @@ struct EpisodeCardView: View, Equatable {
             )
         }
         .buttonStyle(.borderless)
+        .scrollTransition { content, phase in
+            content
+                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
+        }
         .focused($isFocused)
         .onPlayPauseCommand {
             onPlay?()

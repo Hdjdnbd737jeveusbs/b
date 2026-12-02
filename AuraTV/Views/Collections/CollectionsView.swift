@@ -106,6 +106,8 @@ private struct WatchlistCard: View, Equatable {
     var isFirstInRow: Bool = false
 
     @FocusState private var isFocused: Bool
+    @Namespace private var zoomNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var navMemory = AuraNavigationMemory.shared
 
     private var focusId: String {
@@ -121,7 +123,10 @@ private struct WatchlistCard: View, Equatable {
     }
 
     var body: some View {
-        NavigationLink(destination: destinationView) {
+        NavigationLink(
+            destination: destinationView
+                .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
+        ) {
             VStack(alignment: .leading, spacing: 10) {
                 // Poster
                 ZStack(alignment: .topTrailing) {
@@ -161,6 +166,11 @@ private struct WatchlistCard: View, Equatable {
                     .lineLimit(1)
                     .frame(width: 260, alignment: .leading)
             }
+        }
+        .matchedTransitionSource(id: focusId, in: zoomNamespace)
+        .scrollTransition { content, phase in
+            content
+                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
         .focused($isFocused)

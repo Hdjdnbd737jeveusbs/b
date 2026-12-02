@@ -9,7 +9,10 @@ struct SubtitleSyncSheet: View {
     let onSyncNow: () -> Void
     let onDismiss: () -> Void
 
-    private static let innerGroupFill = Color(red: 36 / 255, green: 36 / 255, blue: 38 / 255) // #242426
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var syncNamespace
+
+    private static let innerGroupFill = Color.white.opacity(0.06)
 
     private var offsetDescriptionText: String {
         if abs(settings.manualOffset) < 0.005 {
@@ -52,6 +55,8 @@ struct SubtitleSyncSheet: View {
                     HStack(alignment: .center, spacing: 24) {
                         Text(SubtitleSyncEngine.formatOffset(settings.manualOffset))
                             .font(.system(size: 54, weight: .bold).monospacedDigit())
+                            .contentTransition(.numericText())
+                            .animation(AuraMotion.adaptive(.snappy, reduceMotion: reduceMotion), value: settings.manualOffset)
                             .foregroundStyle(.white)
                             .fixedSize()
 
@@ -70,21 +75,28 @@ struct SubtitleSyncSheet: View {
                 }
 
                 // Exact 5-capsule Quick-Adjust Row (48pt height, 12pt spacing)
-                HStack(spacing: 12) {
-                    SubtitleSyncPillButton(title: "− Earlier 0.1 s", autoFocusOnAppear: true) {
-                        settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: -0.1)
-                    }
-                    SubtitleSyncPillButton(title: "+ Later 0.1 s") {
-                        settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: 0.1)
-                    }
-                    SubtitleSyncPillButton(title: "−1 s") {
-                        settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: -1.0)
-                    }
-                    SubtitleSyncPillButton(title: "+1 s") {
-                        settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: 1.0)
-                    }
-                    SubtitleSyncPillButton(title: "↺ Reset", isDisabled: isResetDisabled) {
-                        settings.manualOffset = SubtitleSyncEngine.resetOffset()
+                GlassEffectContainer(spacing: 12) {
+                    HStack(spacing: 12) {
+                        SubtitleSyncPillButton(title: "− Earlier 0.1 s", autoFocusOnAppear: true) {
+                            settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: -0.1)
+                        }
+                        .glassEffectID("sync_earlier_01", in: syncNamespace)
+                        SubtitleSyncPillButton(title: "+ Later 0.1 s") {
+                            settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: 0.1)
+                        }
+                        .glassEffectID("sync_later_01", in: syncNamespace)
+                        SubtitleSyncPillButton(title: "−1 s") {
+                            settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: -1.0)
+                        }
+                        .glassEffectID("sync_earlier_10", in: syncNamespace)
+                        SubtitleSyncPillButton(title: "+1 s") {
+                            settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: 1.0)
+                        }
+                        .glassEffectID("sync_later_10", in: syncNamespace)
+                        SubtitleSyncPillButton(title: "↺ Reset", isDisabled: isResetDisabled) {
+                            settings.manualOffset = SubtitleSyncEngine.resetOffset()
+                        }
+                        .glassEffectID("sync_reset", in: syncNamespace)
                     }
                 }
 
@@ -149,11 +161,7 @@ struct SubtitleSyncSheet: View {
             }
             .padding(28)
             .frame(width: 820)
-            .background(Color.auraPopoverSurface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
-            )
+            .auraDarkGlass(cornerRadius: 28, usesRegularMaterial: true)
             .padding(.trailing, 80)
             .padding(.bottom, 48)
         }
@@ -165,16 +173,7 @@ struct SubtitleSyncSheet: View {
     }
 }
 
-// MARK: - Sync Palette & Leaf Controls (Isolated @FocusState, Zero Implicit Row Animation)
-
-private let syncCapsuleFill = Color(red: 44 / 255, green: 44 / 255, blue: 46 / 255)         // #2C2C2E
-private let syncCapsuleInk = Color(red: 235 / 255, green: 235 / 255, blue: 237 / 255)         // #EBEBED
-private let syncDisabledCapsuleFill = Color(red: 34 / 255, green: 34 / 255, blue: 36 / 255) // #222224
-private let syncDisabledCapsuleInk = Color(red: 99 / 255, green: 99 / 255, blue: 102 / 255) // #636366
-private let syncFocusedPillFill = Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)  // #ECECEE
-private let syncFocusedRowFill = Color(red: 181 / 255, green: 181 / 255, blue: 184 / 255)   // #B5B5B8
-private let syncFocusedInk = Color(red: 17 / 255, green: 17 / 255, blue: 17 / 255)          // #111111
-private let syncFocusedSubInk = Color(red: 58 / 255, green: 58 / 255, blue: 60 / 255)       // #3A3A3C
+// MARK: - Sync Leaf Controls (Native tvOS Liquid Glass + Focus Engine)
 
 private struct SubtitleSyncPillButton: View {
     let title: String
@@ -185,26 +184,18 @@ private struct SubtitleSyncPillButton: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        let activeFocus = isFocused && !isDisabled
-        let fill: Color = isDisabled
-            ? syncDisabledCapsuleFill
-            : (activeFocus ? syncFocusedPillFill : syncCapsuleFill)
-        let ink: Color = isDisabled
-            ? syncDisabledCapsuleInk
-            : (activeFocus ? syncFocusedInk : syncCapsuleInk)
-
         Button(action: action) {
             Text(title)
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(ink)
+                .foregroundStyle(isDisabled ? Color.white.opacity(0.35) : Color.white)
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 20)
                 .frame(height: 48)
-                .background(fill, in: Capsule())
         }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .tint(isDisabled ? Color.white.opacity(0.05) : Color.auraDarkGlassTint)
         .disabled(isDisabled)
         .focused($isFocused)
         .onAppear {
@@ -230,18 +221,18 @@ private struct SubtitleSyncToggleRow: View {
             HStack(spacing: 16) {
                 Image(systemName: icon)
                     .font(.system(size: 24, weight: .medium))
-                    .foregroundStyle(isFocused ? syncFocusedInk : Color.white.opacity(0.88))
+                    .foregroundStyle(Color.white.opacity(0.88))
                     .frame(width: 32)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
                         .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(isFocused ? syncFocusedInk : Color.white)
+                        .foregroundStyle(Color.white)
                         .lineLimit(1)
 
                     Text(subtitle)
                         .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(isFocused ? syncFocusedSubInk : Color.white.opacity(0.55))
+                        .foregroundStyle(Color.white.opacity(0.62))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -250,18 +241,15 @@ private struct SubtitleSyncToggleRow: View {
 
                 Text(isOn ? "On" : "Off")
                     .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(isFocused ? syncFocusedInk : Color.white.opacity(0.75))
+                    .foregroundStyle(Color.white.opacity(0.82))
                     .fixedSize()
             }
             .padding(.horizontal, 18)
             .frame(minHeight: 82, maxHeight: 82)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(isFocused ? syncFocusedRowFill : Color.clear)
-            )
         }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.roundedRectangle(radius: 14))
+        .tint(Color.clear)
         .focused($isFocused)
     }
 }
@@ -280,24 +268,24 @@ private struct SubtitleSyncActionRow: View {
             HStack(spacing: 16) {
                 if isBusy {
                     ProgressView()
-                        .tint(isFocused ? syncFocusedInk : .white)
+                        .tint(.white)
                         .frame(width: 32)
                 } else {
                     Image(systemName: icon)
                         .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(isFocused ? syncFocusedInk : Color.white.opacity(0.88))
+                        .foregroundStyle(Color.white.opacity(0.88))
                         .frame(width: 32)
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
                         .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(isFocused ? syncFocusedInk : Color.white)
+                        .foregroundStyle(Color.white)
                         .lineLimit(1)
 
                     Text(subtitle)
                         .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(isFocused ? syncFocusedSubInk : Color.white.opacity(0.55))
+                        .foregroundStyle(Color.white.opacity(0.62))
                         .lineLimit(2)
                         .truncationMode(.tail)
                 }
@@ -306,18 +294,15 @@ private struct SubtitleSyncActionRow: View {
 
                 Image(systemName: "arrow.right")
                     .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(isFocused ? syncFocusedInk : Color.white.opacity(0.75))
+                    .foregroundStyle(Color.white.opacity(0.75))
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
             .frame(minHeight: 82)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(isFocused ? syncFocusedRowFill : Color.clear)
-            )
         }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.roundedRectangle(radius: 14))
+        .tint(Color.clear)
         .focused($isFocused)
     }
 }
@@ -330,16 +315,13 @@ private struct SubtitleSyncDoneButton: View {
         Button(action: onDismiss) {
             Text("Done")
                 .font(.system(size: 25, weight: .bold))
-                .foregroundStyle(isFocused ? syncFocusedInk : Color.white)
-                .padding(.horizontal, isFocused ? 24 : 8)
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 24)
                 .frame(height: 50)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(isFocused ? syncFocusedPillFill : Color.clear)
-                )
         }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .tint(Color.auraDarkGlassTint)
         .focused($isFocused)
     }
 }

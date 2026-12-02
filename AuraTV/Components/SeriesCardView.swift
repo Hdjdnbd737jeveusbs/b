@@ -10,6 +10,8 @@ struct SeriesCardView: View, Equatable {
     var memoryTabKey: String? = "Series"
 
     @FocusState private var isFocused: Bool
+    @Namespace private var zoomNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var focusRestoreTask: Task<Void, Never>?
 
@@ -49,6 +51,7 @@ struct SeriesCardView: View, Equatable {
                 initialYear: series.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
                 initialVoteAverage: series.voteAverage
             )
+            .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 ZStack {
@@ -86,6 +89,11 @@ struct SeriesCardView: View, Equatable {
                 }
                 .frame(width: cardWidth, alignment: .leading)
             }
+        }
+        .matchedTransitionSource(id: focusId, in: zoomNamespace)
+        .scrollTransition { content, phase in
+            content
+                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
         .focused($isFocused)

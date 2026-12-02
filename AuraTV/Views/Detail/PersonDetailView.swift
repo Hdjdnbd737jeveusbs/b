@@ -13,6 +13,7 @@ struct PersonDetailView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var zoomNamespace
     @State private var detailToken = UUID()
     @State private var detail: TMDBPersonDetail?
     @State private var works: [TMDBPersonCredit] = []
@@ -142,24 +143,14 @@ struct PersonDetailView: View {
                         Button(action: onClose) {
                             Label("Resume", systemImage: "xmark")
                                 .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(isCloseFocused ? Color.black : Color.white)
+                                .foregroundStyle(.white)
                                 .padding(.horizontal, 24)
                                 .padding(.vertical, 12)
-                                .background {
-                                    if isCloseFocused {
-                                        Capsule().fill(Color.white)
-                                    } else {
-                                        Capsule()
-                                            .fill(Color.clear)
-                                            .auraLiquidGlass(in: Capsule(), interactive: true)
-                                    }
-                                }
                         }
-                        .buttonStyle(AuraButtonStyle())
-                        .focusEffectDisabled()
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                        .tint(Color.auraDarkGlassTint)
                         .focused($isCloseFocused)
-                        .scaleEffect((isCloseFocused && !reduceMotion) ? 1.06 : 1.0)
-                        .animation(AuraMotion.adaptive(AuraFocusStyle.spring, reduceMotion: reduceMotion), value: isCloseFocused)
                     }
                 }
 
@@ -173,26 +164,23 @@ struct PersonDetailView: View {
                 if let bio = detail?.biography?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !bio.isEmpty {
                     Button {
-                        withAnimation(AuraFocusStyle.spring) {
+                        withAnimation(AuraMotion.adaptive(AuraFocusStyle.spring, reduceMotion: reduceMotion)) {
                             bioExpanded.toggle()
                         }
                     } label: {
                         Text(bio)
                             .font(.system(size: 22))
-                            .foregroundStyle(.white.opacity(0.84))
+                            .foregroundStyle(.white.opacity(0.92))
                             .lineSpacing(5)
                             .lineLimit(bioExpanded ? nil : 4)
                             .multilineTextAlignment(.leading)
                             .frame(maxWidth: 980, alignment: .leading)
-                            .padding(.horizontal, isBioFocused ? 14 : 0)
-                            .padding(.vertical, isBioFocused ? 10 : 0)
-                            .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(isBioFocused ? Color.white.opacity(0.08) : Color.clear)
-                            )
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
                     }
-                    .buttonStyle(AuraButtonStyle())
-                    .focusEffectDisabled()
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.roundedRectangle(radius: 16))
+                    .tint(Color.clear)
                     .focused($isBioFocused)
                 } else if isLoading {
                     ProgressView()
@@ -248,9 +236,11 @@ struct PersonDetailView: View {
                                     initialYear: credit.releaseYear,
                                     initialVoteAverage: credit.voteAverage
                                 )
+                                .navigationTransition(.zoom(sourceID: credit.uniqueCreditKey, in: zoomNamespace))
                             ) {
                                 PersonCreditPosterTile(credit: credit)
                             }
+                            .matchedTransitionSource(id: credit.uniqueCreditKey, in: zoomNamespace)
                             .buttonStyle(.borderless)
                         } else {
                             PosterCardView(

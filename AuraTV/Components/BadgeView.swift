@@ -140,6 +140,7 @@ struct TechnicalMetadataBadgeStrip: View {
                         .foregroundStyle(Color.white.opacity(0.76))
                     Text(String(format: "%.1f", rating))
                         .font(.system(size: 18, weight: .semibold).monospacedDigit())
+                        .contentTransition(.numericText())
                         .foregroundStyle(Color.white.opacity(0.92))
                 }
                 .padding(.leading, 4)
@@ -157,7 +158,6 @@ struct DetailPlayPillButton: View {
     let action: () -> Void
 
     @Environment(\.isFocused) private var isFocused
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var suppressTapUntil: CFAbsoluteTime = 0
 
     var body: some View {
@@ -172,10 +172,10 @@ struct DetailPlayPillButton: View {
                 if let progress, progress > 0 && progress < 0.90 {
                     ZStack(alignment: .leading) {
                         Capsule()
-                            .fill(isFocused ? Color.black.opacity(0.22) : Color.white.opacity(0.24))
+                            .fill(Color.white.opacity(0.24))
                             .frame(width: 48, height: 5)
                         Capsule()
-                            .fill(isFocused ? Color.black.opacity(0.88) : Color.white.opacity(0.92))
+                            .fill(Color.white.opacity(0.92))
                             .frame(width: max(8, 48 * min(max(progress, 0), 1)), height: 5)
                     }
                 }
@@ -184,25 +184,9 @@ struct DetailPlayPillButton: View {
                     .font(.system(size: 25, weight: .semibold))
                     .lineLimit(1)
             }
+            .foregroundStyle(.white)
             .padding(.horizontal, 36)
             .frame(height: 66)
-            .background {
-                if isFocused {
-                    Capsule().fill(Color.white)
-                } else {
-                    Color.clear
-                        .auraLiquidGlass(in: Capsule(), interactive: true)
-                }
-            }
-            .foregroundStyle(isFocused ? Color.black : Color.white)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(Color.white.opacity(isFocused ? 0.95 : 0.16), lineWidth: isFocused ? 2 : 1)
-            )
-            .shadow(color: isFocused ? Color.white.opacity(0.22) : Color.black.opacity(0.45), radius: isFocused ? 18 : 10, y: 6)
-            .scaleEffect((isFocused && !reduceMotion) ? 1.06 : 1.0)
-            .animation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
             .background(
                 Group {
                     if let onLongPress {
@@ -214,8 +198,9 @@ struct DetailPlayPillButton: View {
                 }
             )
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .tint(Color.auraDarkGlassTint)
         .onPlayPauseCommand {
             action()
         }
@@ -318,9 +303,6 @@ struct DetailSecondaryPillButton: View {
     let systemName: String
     let action: () -> Void
 
-    @Environment(\.isFocused) private var isFocused
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
@@ -329,68 +311,48 @@ struct DetailSecondaryPillButton: View {
                 Text(title)
                     .font(.system(size: 23, weight: .semibold))
             }
+            .foregroundStyle(.white)
             .padding(.horizontal, 26)
             .frame(height: 66)
-            .background {
-                if isFocused {
-                    Capsule().fill(Color.white)
-                } else {
-                    Color.clear
-                        .auraLiquidGlass(in: Capsule(), interactive: true)
-                }
-            }
-            .foregroundStyle(isFocused ? .black : .white)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(Color.white.opacity(isFocused ? 1.0 : 0.16), lineWidth: isFocused ? 2 : 1)
-            )
-            .shadow(color: isFocused ? Color.black.opacity(0.45) : .clear, radius: isFocused ? 14 : 0, y: 6)
-            .scaleEffect((isFocused && !reduceMotion) ? 1.06 : 1.0)
-            .animation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .tint(Color.auraDarkGlassTint)
     }
 }
 
 struct DetailCircleGlassButton: View {
     let systemName: String
+    var accessibilityLabel: String? = nil
     var isActive: Bool = false
     let action: () -> Void
 
-    @Environment(\.isFocused) private var isFocused
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var resolvedAccessibilityLabel: String {
+        if let accessibilityLabel, !accessibilityLabel.isEmpty {
+            return accessibilityLabel
+        }
+        switch systemName {
+        case "checkmark", "checkmark.circle", "checkmark.circle.fill":
+            return isActive ? "Watched" : "Mark as Watched"
+        case "paintpalette":
+            return "Change Artwork"
+        case "ellipsis":
+            return "More Options"
+        default:
+            return systemName
+        }
+    }
 
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(.white)
                 .frame(width: 66, height: 66)
-                .background {
-                    if isFocused {
-                        Circle().fill(Color.white)
-                    } else {
-                        Color.clear
-                            .auraLiquidGlass(in: Circle(), interactive: true)
-                            .overlay {
-                                if isActive {
-                                    Circle().fill(Color.white.opacity(0.14))
-                                }
-                            }
-                    }
-                }
-                .foregroundStyle(isFocused ? Color.black : Color.white)
-                .clipShape(Circle())
-                .overlay(
-                    Circle()
-                        .stroke(Color.white.opacity(isFocused ? 1.0 : (isActive ? 0.34 : 0.16)), lineWidth: isFocused ? 2 : 1)
-                )
-                .shadow(color: isFocused ? Color.black.opacity(0.45) : .clear, radius: isFocused ? 14 : 0, y: 6)
-                .scaleEffect((isFocused && !reduceMotion) ? 1.07 : 1.0)
-                .animation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .tint(isActive ? Color.white.opacity(0.28) : Color.auraDarkGlassTint)
+        .accessibilityLabel(resolvedAccessibilityLabel)
     }
 }

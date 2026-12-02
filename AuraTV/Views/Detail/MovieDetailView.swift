@@ -17,6 +17,8 @@ struct MovieDetailView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var detailZoomNamespace
     @Query private var settingsList: [AppSettings]
     @Query private var artworkOverrides: [CustomArtwork]
     @State private var viewModel = DetailViewModel()
@@ -571,6 +573,7 @@ struct MovieDetailView: View {
                             .foregroundStyle(Color.white.opacity(0.72))
                         Text(String(format: "%.1f", rating))
                             .font(.system(size: 18, weight: .semibold).monospacedDigit())
+                            .contentTransition(.numericText())
                             .foregroundStyle(Color.white.opacity(0.88))
                     }
                 }
@@ -579,13 +582,7 @@ struct MovieDetailView: View {
         .padding(.horizontal, 80)
         .frame(maxWidth: .infinity)
         .frame(height: 102)
-        .background(.ultraThinMaterial)
-        .background(Color.black.opacity(0.45))
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.white.opacity(0.10))
-                .frame(height: 1)
-        }
+        .auraLiquidGlass(in: Rectangle())
     }
 
     @ViewBuilder
@@ -633,63 +630,75 @@ struct MovieDetailView: View {
 
     @ViewBuilder
     private var actionButtons: some View {
-        HStack(spacing: 16) {
-            let hasProgress = viewModel.watchProgress.map { $0.progress > 0 && !$0.isCompleted } ?? false
-            let playLabel = hasProgress
-                ? (viewModel.watchProgress?.remainingTimeFormatted.isEmpty == false ? viewModel.watchProgress!.remainingTimeFormatted : "Resume")
-                : "Play"
+        GlassEffectContainer(spacing: 16) {
+            HStack(spacing: 16) {
+                let hasProgress = viewModel.watchProgress.map { $0.progress > 0 && !$0.isCompleted } ?? false
+                let playLabel = hasProgress
+                    ? (viewModel.watchProgress?.remainingTimeFormatted.isEmpty == false ? viewModel.watchProgress!.remainingTimeFormatted : "Resume")
+                    : "Play"
 
-            DetailPlayPillButton(
-                title: playLabel,
-                progress: hasProgress ? viewModel.watchProgress?.progress : nil,
-                onLongPress: {
+                DetailPlayPillButton(
+                    title: playLabel,
+                    progress: hasProgress ? viewModel.watchProgress?.progress : nil,
+                    onLongPress: {
+                        lastActionButton = .play
+                        playMovie(forcePicker: true)
+                    }
+                ) {
                     lastActionButton = .play
-                    playMovie(forcePicker: true)
+                    playMovie()
                 }
-            ) {
-                lastActionButton = .play
-                playMovie()
-            }
-            .focused($focusedButton, equals: .play)
+                .glassEffectID("movie_action_play", in: detailZoomNamespace)
+                .focused($focusedButton, equals: .play)
 
-            if hasProgress {
-                DetailSecondaryPillButton(title: "Rewatch", systemName: "arrow.counterclockwise") {
-                    lastActionButton = .rewatch
-                    rewatchMovie()
+                if hasProgress {
+                    DetailSecondaryPillButton(title: "Rewatch", systemName: "arrow.counterclockwise") {
+                        lastActionButton = .rewatch
+                        rewatchMovie()
+                    }
+                    .glassEffectID("movie_action_rewatch", in: detailZoomNamespace)
+                    .focused($focusedButton, equals: .rewatch)
                 }
-                .focused($focusedButton, equals: .rewatch)
-            }
 
-            DetailCircleGlassButton(
-                systemName: viewModel.isWatched ? "checkmark.circle.fill" : "checkmark.circle",
-                isActive: viewModel.isWatched
-            ) {
-                lastActionButton = .watched
-                viewModel.toggleWatched(
-                    tmdbId: tmdbId,
-                    mediaType: "movie",
-                    title: viewModel.movieDetail?.title ?? "",
-                    posterPath: effectivePosterPath,
-                    backdropPath: effectiveBackdropPath,
-                    context: modelContext
-                )
-            }
-            .focused($focusedButton, equals: .watched)
+                DetailCircleGlassButton(
+                    systemName: viewModel.isWatched ? "checkmark.circle.fill" : "checkmark.circle",
+                    accessibilityLabel: viewModel.isWatched ? "Mark as Unwatched" : "Mark as Watched",
+                    isActive: viewModel.isWatched
+                ) {
+                    lastActionButton = .watched
+                    viewModel.toggleWatched(
+                        tmdbId: tmdbId,
+                        mediaType: "movie",
+                        title: viewModel.movieDetail?.title ?? "",
+                        posterPath: effectivePosterPath,
+                        backdropPath: effectiveBackdropPath,
+                        context: modelContext
+                    )
+                }
+                .glassEffectID("movie_action_watched", in: detailZoomNamespace)
+                .focused($focusedButton, equals: .watched)
 
-            DetailCircleGlassButton(
-                systemName: "paintpalette",
-                isActive: customArtwork != nil
-            ) {
-                lastActionButton = .artwork
-                showChangeArtwork = true
-            }
-            .focused($focusedButton, equals: .artwork)
+                DetailCircleGlassButton(
+                    systemName: "paintpalette",
+                    accessibilityLabel: "Change Artwork",
+                    isActive: customArtwork != nil
+                ) {
+                    lastActionButton = .artwork
+                    showChangeArtwork = true
+                }
+                .glassEffectID("movie_action_artwork", in: detailZoomNamespace)
+                .focused($focusedButton, equals: .artwork)
 
-            DetailCircleGlassButton(systemName: "ellipsis") {
-                lastActionButton = .more
-                showMoreOptions = true
+                DetailCircleGlassButton(
+                    systemName: "ellipsis",
+                    accessibilityLabel: "More Options"
+                ) {
+                    lastActionButton = .more
+                    showMoreOptions = true
+                }
+                .glassEffectID("movie_action_more", in: detailZoomNamespace)
+                .focused($focusedButton, equals: .more)
             }
-            .focused($focusedButton, equals: .more)
         }
     }
 
@@ -718,9 +727,15 @@ struct MovieDetailView: View {
                                     initialName: member.name,
                                     initialProfilePath: member.profilePath
                                 )
+                                .navigationTransition(.zoom(sourceID: "cast_\(member.id)", in: detailZoomNamespace))
                             ) {
                                 CastCardView(member: member, imageSize: 150, wrapInButton: false)
                                     .equatable()
+                            }
+                            .matchedTransitionSource(id: "cast_\(member.id)", in: detailZoomNamespace)
+                            .scrollTransition { content, phase in
+                                content
+                                    .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
                             }
                             .buttonStyle(.borderless)
                             .onAppear {
@@ -1038,6 +1053,8 @@ private struct CollectionMovieCardView: View, Equatable {
     let isCurrentTitle: Bool
 
     @FocusState private var isFocused: Bool
+    @Namespace private var zoomNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static func == (lhs: CollectionMovieCardView, rhs: CollectionMovieCardView) -> Bool {
         lhs.movie == rhs.movie && lhs.isCurrentTitle == rhs.isCurrentTitle
@@ -1068,10 +1085,16 @@ private struct CollectionMovieCardView: View, Equatable {
                         initialYear: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
                         initialVoteAverage: movie.voteAverage
                     )
+                    .navigationTransition(.zoom(sourceID: "movie_\(movie.id)", in: zoomNamespace))
                 ) {
                     cardContent
                 }
+                .matchedTransitionSource(id: "movie_\(movie.id)", in: zoomNamespace)
             }
+        }
+        .scrollTransition { content, phase in
+            content
+                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
         .focused($isFocused)

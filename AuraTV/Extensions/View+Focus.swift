@@ -174,25 +174,6 @@ final class AuraNavigationMemory {
     }
 }
 
-// MARK: - Custom Platter-Free tvOS Button Style
-
-/// Opts out of UIKit's default tvOS white focus platter so custom cards,
-/// hero banners, and pills render strictly with their own focus borders/scales.
-struct AuraButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.88 : 1.0)
-    }
-}
-
-/// Lightweight platter-free player button style (.plain equivalent: zero card parallax, drop shadows, or blur).
-struct PlayerPlainButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.85 : 1.0)
-    }
-}
-
 // MARK: - tvOS Focus & Glass Helpers
 
 extension View {

@@ -137,7 +137,7 @@ enum ImportedSubtitleFonts {
         for file in files where file.pathExtension == "font" {
             guard let data = try? Data(contentsOf: file), data.count <= maximumBytes,
                   let font = makeFont(data), let name = font.postScriptName as String? else { continue }
-            if CTFontManagerRegisterGraphicsFont(font, nil) {
+            if CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil) {
                 registered[name] = file.lastPathComponent
             }
         }
@@ -166,7 +166,7 @@ enum ImportedSubtitleFonts {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = directory.appendingPathComponent(filename)
         try data.write(to: file, options: .atomic)
-        guard CTFontManagerRegisterGraphicsFont(font, nil) else {
+        guard CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil) else {
             try? FileManager.default.removeItem(at: file)
             throw FontImportError.conflict
         }

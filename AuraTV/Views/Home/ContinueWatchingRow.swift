@@ -84,6 +84,8 @@ private struct ContinueWatchingCard: View, Equatable {
     var onMarkWatched: ((WatchHistory) -> Void)? = nil
 
     @FocusState private var isFocused: Bool
+    @Namespace private var zoomNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var navMemory = AuraNavigationMemory.shared
 
     private var focusId: String { "cw_\(item.mediaType)_\(item.tmdbId)" }
@@ -104,7 +106,10 @@ private struct ContinueWatchingCard: View, Equatable {
     }
 
     var body: some View {
-        NavigationLink(destination: destinationView) {
+        NavigationLink(
+            destination: destinationView
+                .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
+        ) {
             VStack(alignment: .leading, spacing: 10) {
                 // Wide 16:9 Card (415x233pt, cornerRadius 18pt) with ClearLogo overlay + edge-to-edge bottom progress bar
                 ZStack(alignment: .bottomLeading) {
@@ -183,6 +188,11 @@ private struct ContinueWatchingCard: View, Equatable {
                     .lineLimit(1)
                     .frame(width: 415, alignment: .leading)
             }
+        }
+        .matchedTransitionSource(id: focusId, in: zoomNamespace)
+        .scrollTransition { content, phase in
+            content
+                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
         .focused($isFocused)

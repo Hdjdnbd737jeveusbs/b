@@ -358,6 +358,8 @@ private struct SearchResultCard: View, Equatable {
     var onSelect: (() -> Void)? = nil
 
     @FocusState private var isFocused: Bool
+    @Namespace private var zoomNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var navMemory = AuraNavigationMemory.shared
 
     private var cardHeight: CGFloat { (cardWidth * 9.0 / 16.0).rounded() }
@@ -384,7 +386,10 @@ private struct SearchResultCard: View, Equatable {
     }
 
     var body: some View {
-        NavigationLink(destination: destinationView) {
+        NavigationLink(
+            destination: destinationView
+                .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
+        ) {
             VStack(alignment: .leading, spacing: 10) {
                 ZStack {
                     if let path = result.backdropPath ?? result.posterPath,
@@ -423,6 +428,11 @@ private struct SearchResultCard: View, Equatable {
                 }
                 .frame(width: cardWidth, alignment: .leading)
             }
+        }
+        .matchedTransitionSource(id: focusId, in: zoomNamespace)
+        .scrollTransition { content, phase in
+            content
+                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
         .focused($isFocused)

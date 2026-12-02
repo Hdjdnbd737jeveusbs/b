@@ -36,6 +36,8 @@ struct SpotlightCarouselView: View {
     @State private var previewStore = HeroTrailerPreviewStore.shared
     @State private var navMemory = AuraNavigationMemory.shared
     @FocusState private var isHeroFocused: Bool
+    @Namespace private var heroZoomNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var trailerPreview: HomeFocusedTrailerPreview? {
         autoPlayTrailersOnFocus ? previewStore.heroTrailerPreview : nil
@@ -58,7 +60,7 @@ struct SpotlightCarouselView: View {
             .onReceive(timer) { _ in
                 guard !isHeroFocused, trailerPreview == nil, items.count > 1 else { return }
                 let nextIdx = (currentIndex + 1) % items.count
-                withAnimation(.easeInOut(duration: 0.65)) {
+                withAnimation(AuraMotion.adaptive(.easeInOut(duration: 0.65), reduceMotion: reduceMotion)) {
                     currentIndex = nextIdx
                 }
                 prefetchUpcomingSlides(from: nextIdx)
@@ -75,7 +77,7 @@ struct SpotlightCarouselView: View {
                 metadataVisible = false
                 triggerKenBurnsCycle()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                    withAnimation(.easeOut(duration: 0.30)) {
+                    withAnimation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion)) {
                         metadataVisible = true
                     }
                 }
@@ -85,6 +87,7 @@ struct SpotlightCarouselView: View {
 
     private func triggerKenBurnsCycle() {
         kenBurnsExpanded = false
+        guard !reduceMotion else { return }
         withAnimation(.linear(duration: 14.0)) {
             kenBurnsExpanded = true
         }
@@ -216,6 +219,7 @@ struct SpotlightCarouselView: View {
             .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
             .clipped()
         }
+        .matchedTransitionSource(id: "hero_zoom", in: heroZoomNamespace)
         .buttonStyle(.borderless)
         .focused($isHeroFocused)
         .onPlayPauseCommand {
@@ -315,6 +319,7 @@ struct SpotlightCarouselView: View {
                         .frame(width: cardWidth, height: cardHeight)
                         .clipShape(RoundedRectangle(cornerRadius: 22))
                     }
+                    .matchedTransitionSource(id: "hero_zoom", in: heroZoomNamespace)
                     .buttonStyle(.card)
                     .focused($isHeroFocused)
                     .onPlayPauseCommand {
@@ -395,41 +400,44 @@ struct SpotlightCarouselView: View {
 
     @ViewBuilder
     private var activeHeroDestination: some View {
-        if let preview = trailerPreview {
-            if preview.mediaType == "series" {
-                SeriesDetailView(
-                    tmdbId: preview.tmdbId,
-                    initialTitle: preview.title,
-                    initialOverview: preview.overview,
-                    initialPosterPath: preview.posterPath,
-                    initialBackdropPath: preview.backdropPath,
-                    initialYear: preview.releaseYear,
-                    initialVoteAverage: preview.voteAverage
-                )
+        Group {
+            if let preview = trailerPreview {
+                if preview.mediaType == "series" {
+                    SeriesDetailView(
+                        tmdbId: preview.tmdbId,
+                        initialTitle: preview.title,
+                        initialOverview: preview.overview,
+                        initialPosterPath: preview.posterPath,
+                        initialBackdropPath: preview.backdropPath,
+                        initialYear: preview.releaseYear,
+                        initialVoteAverage: preview.voteAverage
+                    )
+                } else {
+                    MovieDetailView(
+                        tmdbId: preview.tmdbId,
+                        initialTitle: preview.title,
+                        initialOverview: preview.overview,
+                        initialPosterPath: preview.posterPath,
+                        initialBackdropPath: preview.backdropPath,
+                        initialLogoPath: showLogos ? logos[preview.tmdbId] : nil,
+                        initialYear: preview.releaseYear,
+                        initialVoteAverage: preview.voteAverage
+                    )
+                }
             } else {
                 MovieDetailView(
-                    tmdbId: preview.tmdbId,
-                    initialTitle: preview.title,
-                    initialOverview: preview.overview,
-                    initialPosterPath: preview.posterPath,
-                    initialBackdropPath: preview.backdropPath,
-                    initialLogoPath: showLogos ? logos[preview.tmdbId] : nil,
-                    initialYear: preview.releaseYear,
-                    initialVoteAverage: preview.voteAverage
+                    tmdbId: currentItem.id,
+                    initialTitle: currentItem.title,
+                    initialOverview: currentItem.overview,
+                    initialPosterPath: currentItem.posterPath,
+                    initialBackdropPath: customBackdrops[currentItem.id] ?? currentItem.backdropPath,
+                    initialLogoPath: showLogos ? logos[currentItem.id] : nil,
+                    initialYear: currentItem.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                    initialVoteAverage: currentItem.voteAverage
                 )
             }
-        } else {
-            MovieDetailView(
-                tmdbId: currentItem.id,
-                initialTitle: currentItem.title,
-                initialOverview: currentItem.overview,
-                initialPosterPath: currentItem.posterPath,
-                initialBackdropPath: customBackdrops[currentItem.id] ?? currentItem.backdropPath,
-                initialLogoPath: showLogos ? logos[currentItem.id] : nil,
-                initialYear: currentItem.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
-                initialVoteAverage: currentItem.voteAverage
-            )
         }
+        .navigationTransition(.zoom(sourceID: "hero_zoom", in: heroZoomNamespace))
     }
 
     @ViewBuilder
@@ -472,6 +480,7 @@ struct SpotlightCarouselView: View {
                             .font(.system(size: 14, weight: .semibold))
                         Text(String(format: "%.1f", vote))
                             .font(.system(size: 16, weight: .semibold).monospacedDigit())
+                            .contentTransition(.numericText())
                             .foregroundStyle(Color.white.opacity(0.92))
                     }
                 }
@@ -542,6 +551,7 @@ struct SpotlightCarouselView: View {
                         .foregroundStyle(Color.white.opacity(0.76))
                     Text(String(format: "%.1f", vote))
                         .font(.system(size: 20, weight: .semibold).monospacedDigit())
+                        .contentTransition(.numericText())
                         .foregroundStyle(Color.white.opacity(0.92))
                 }
             }

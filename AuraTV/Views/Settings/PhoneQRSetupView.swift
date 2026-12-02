@@ -19,8 +19,6 @@ struct PhoneQRSetupView: View {
 
     var body: some View {
         ZStack {
-            Color.auraBackground.ignoresSafeArea()
-
             HStack(spacing: 56) {
                 // LEFT: QR Code Card + URL
                 VStack(spacing: 22) {
@@ -48,7 +46,7 @@ struct PhoneQRSetupView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 20)
                             .padding(.vertical, 10)
-                            .background(Color.white.opacity(0.08), in: Capsule())
+                            .auraLiquidGlass(in: Capsule())
 
                         HStack(spacing: 8) {
                             Circle()
@@ -156,11 +154,7 @@ struct PhoneQRSetupView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
-        )
+        .auraLiquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func generateQRCode(from text: String) -> CGImage? {

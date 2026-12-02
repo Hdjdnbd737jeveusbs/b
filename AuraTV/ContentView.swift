@@ -156,31 +156,32 @@ struct ContentView: View {
                         }
                     }
 
-                    Tab(AppTab.series.rawValue, systemImage: AppTab.series.iconName, value: AppTab.series) {
-                        NavigationStack {
-                            SeriesView(viewModel: seriesViewModel)
-                                .auraTabRootNavigationDestinations(tabKey: AppTab.series.rawValue, navMemory: navMemory)
+                    TabSection("Library") {
+                        Tab(AppTab.series.rawValue, systemImage: AppTab.series.iconName, value: AppTab.series) {
+                            NavigationStack {
+                                SeriesView(viewModel: seriesViewModel)
+                                    .auraTabRootNavigationDestinations(tabKey: AppTab.series.rawValue, navMemory: navMemory)
+                            }
+                        }
+
+                        Tab(AppTab.movies.rawValue, systemImage: AppTab.movies.iconName, value: AppTab.movies) {
+                            NavigationStack {
+                                MoviesView(viewModel: moviesViewModel)
+                                    .auraTabRootNavigationDestinations(tabKey: AppTab.movies.rawValue, navMemory: navMemory)
+                            }
+                        }
+
+                        Tab(AppTab.collections.rawValue, systemImage: AppTab.collections.iconName, value: AppTab.collections) {
+                            NavigationStack {
+                                CollectionsView()
+                                    .auraTabRootNavigationDestinations(tabKey: AppTab.collections.rawValue, navMemory: navMemory)
+                            }
                         }
                     }
 
-                    Tab(AppTab.movies.rawValue, systemImage: AppTab.movies.iconName, value: AppTab.movies) {
-                        NavigationStack {
-                            MoviesView(viewModel: moviesViewModel)
-                                .auraTabRootNavigationDestinations(tabKey: AppTab.movies.rawValue, navMemory: navMemory)
-                        }
-                    }
-
-                    Tab(AppTab.collections.rawValue, systemImage: AppTab.collections.iconName, value: AppTab.collections) {
-                        NavigationStack {
-                            CollectionsView()
-                                .auraTabRootNavigationDestinations(tabKey: AppTab.collections.rawValue, navMemory: navMemory)
-                        }
-                    }
-
-                    Tab(AppTab.settings.rawValue, systemImage: AppTab.settings.iconName, value: AppTab.settings) {
-                        NavigationStack {
+                    TabSection("Preferences") {
+                        Tab(AppTab.settings.rawValue, systemImage: AppTab.settings.iconName, value: AppTab.settings) {
                             SettingsView()
-                                .auraTabRootNavigationDestinations(tabKey: AppTab.settings.rawValue, navMemory: navMemory)
                         }
                     }
                 }

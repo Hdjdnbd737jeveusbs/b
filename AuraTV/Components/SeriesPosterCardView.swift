@@ -19,6 +19,8 @@ struct SeriesPosterCardView: View, Equatable {
     var memoryTabKey: String? = SeriesPosterCardView.defaultMemoryTabKey
 
     @FocusState private var isFocused: Bool
+    @Namespace private var zoomNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isTrailerExpanded: Bool = false
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var focusRestoreTask: Task<Void, Never>?
@@ -48,6 +50,7 @@ struct SeriesPosterCardView: View, Equatable {
                 initialYear: series.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
                 initialVoteAverage: series.voteAverage
             )
+            .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
         ) {
             ZStack(alignment: .topTrailing) {
                 if let path = overridePosterPath ?? series.posterPath ?? series.backdropPath,
@@ -102,7 +105,12 @@ struct SeriesPosterCardView: View, Equatable {
                     .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
             )
             .scaleEffect(isTrailerExpanded ? 1.02 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isTrailerExpanded)
+            .animation(AuraMotion.adaptive(AuraFocusStyle.spring, reduceMotion: reduceMotion), value: isTrailerExpanded)
+        }
+        .matchedTransitionSource(id: focusId, in: zoomNamespace)
+        .scrollTransition { content, phase in
+            content
+                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.card)
         .focused($isFocused)

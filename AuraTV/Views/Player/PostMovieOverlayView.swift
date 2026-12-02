@@ -193,7 +193,7 @@ private struct PostMovieRecommendationCard: View {
 
     private var cardPlaceholder: some View {
         RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .fill(AppPalette.charcoal)
+            .fill(Color.auraSurface)
             .frame(width: 360, height: 202)
             .overlay {
                 Image(systemName: "film")

@@ -28,6 +28,7 @@ private final class PlayerSessionCoordinators: ObservableObject {
 struct PlayerView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State var viewModel: PlayerViewModel
     @StateObject private var session = PlayerSessionCoordinators()
     @State private var didPerformTeardown: Bool = false
@@ -87,7 +88,7 @@ struct PlayerView: View {
             )
             .padding(.top, viewModel.isCinematicUpNextActive ? 56 : 0)
             .padding(.leading, viewModel.isCinematicUpNextActive ? 72 : 0)
-            .animation(AuraFocusStyle.spring, value: viewModel.isCinematicUpNextActive)
+            .animation(AuraMotion.adaptive(AuraFocusStyle.spring, reduceMotion: reduceMotion), value: viewModel.isCinematicUpNextActive)
 
             PlayerVideoCommandBridgeView(
                 viewModel: viewModel,
@@ -132,15 +133,15 @@ struct PlayerView: View {
                 .ignoresSafeArea()
                 .opacity(viewModel.isFadingToBlackForExit ? 1.0 : entryCurtainOpacity)
                 .allowsHitTesting(false)
-                .animation(.easeInOut(duration: 0.24), value: entryCurtainOpacity)
-                .animation(.easeInOut(duration: 0.22), value: viewModel.isFadingToBlackForExit)
+                .animation(AuraMotion.adaptive(.easeInOut(duration: 0.24), reduceMotion: reduceMotion), value: entryCurtainOpacity)
+                .animation(AuraMotion.adaptive(.easeInOut(duration: 0.22), reduceMotion: reduceMotion), value: viewModel.isFadingToBlackForExit)
         }
         .ignoresSafeArea()
         .persistentSystemOverlays(.hidden)
         .onAppear {
             didPerformTeardown = false
             entryCurtainOpacity = 1.0
-            withAnimation(.easeInOut(duration: 0.26)) {
+            withAnimation(AuraMotion.adaptive(.easeInOut(duration: 0.26), reduceMotion: reduceMotion)) {
                 entryCurtainOpacity = 0.0
             }
             if !viewModel.isPreviewMode {
@@ -515,6 +516,8 @@ private struct PlayerChromeHostView: View {
     let session: PlayerSessionCoordinators
     let performTeardown: () -> Void
     let dismiss: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var errorActionsNamespace
 
     var body: some View {
         ZStack {
@@ -682,7 +685,7 @@ private struct PlayerChromeHostView: View {
                 playbackErrorOverlay(message: errorMessage)
             }
         }
-        .animation(.easeInOut(duration: 0.22), value: viewModel.isHUDVisible)
+        .animation(AuraMotion.adaptive(.easeInOut(duration: 0.22), reduceMotion: reduceMotion), value: viewModel.isHUDVisible)
         .sheet(isPresented: $viewModel.showStreamPicker) {
             StreamPickerSheet(
                 title: viewModel.title,
@@ -742,33 +745,32 @@ private struct PlayerChromeHostView: View {
                     .lineLimit(3)
                     .frame(maxWidth: 720)
 
-                HStack(spacing: 18) {
-                    if viewModel.playerEngineName != "AVPlayer" {
-                        PlayerErrorActionButton(title: "Try AVPlayer Fallback", isPrimary: true) {
-                            #if canImport(AetherEngine)
-                            session.aetherCoordinator.stop()
-                            #endif
-                            viewModel.playbackError = nil
-                            viewModel.isBuffering = true
-                            viewModel.playerEngineName = "AVPlayer"
+                GlassEffectContainer(spacing: 18) {
+                    HStack(spacing: 18) {
+                        if viewModel.playerEngineName != "AVPlayer" {
+                            PlayerErrorActionButton(title: "Try AVPlayer Fallback", isPrimary: true) {
+                                #if canImport(AetherEngine)
+                                session.aetherCoordinator.stop()
+                                #endif
+                                viewModel.playbackError = nil
+                                viewModel.isBuffering = true
+                                viewModel.playerEngineName = "AVPlayer"
+                            }
+                            .glassEffectID("error_fallback", in: errorActionsNamespace)
                         }
-                    }
 
-                    PlayerErrorActionButton(title: "Close", isPrimary: false) {
-                        performTeardown()
-                        dismiss()
+                        PlayerErrorActionButton(title: "Close", isPrimary: false) {
+                            performTeardown()
+                            dismiss()
+                        }
+                        .glassEffectID("error_close", in: errorActionsNamespace)
                     }
                 }
                 .padding(.top, 6)
             }
             .padding(.horizontal, 48)
             .padding(.vertical, 36)
-            .background(Color.auraPlayerSurface)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(Color.auraGlassBorder, lineWidth: 1)
-            )
+            .auraDarkGlass(cornerRadius: 24, usesRegularMaterial: true)
         }
     }
 
@@ -781,7 +783,7 @@ private struct PlayerChromeHostView: View {
 
     private func dismissSubtitleSyncSheet() {
         viewModel.saveSubtitlePreferences()
-        withAnimation(AuraFocusStyle.overlaySpring) {
+        withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) {
             viewModel.showSubtitleSyncSheet = false
         }
         restoreFocusAfterModalDismiss(defaultControl: .subtitles)
@@ -789,14 +791,14 @@ private struct PlayerChromeHostView: View {
 
     private func dismissSubtitleStyleSheet() {
         viewModel.saveSubtitlePreferences()
-        withAnimation(AuraFocusStyle.overlaySpring) {
+        withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) {
             viewModel.showSubtitleStyleSheet = false
         }
         restoreFocusAfterModalDismiss(defaultControl: .subtitleStyle)
     }
 
     private func dismissSyncToLineSheet() {
-        withAnimation(AuraFocusStyle.overlaySpring) {
+        withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) {
             viewModel.showSyncToLineSheet = false
         }
         restoreFocusAfterModalDismiss(defaultControl: .subtitles)
@@ -859,13 +861,13 @@ private struct PlayerChromeHostView: View {
             viewModel.showStreamPicker = false
             restoreFocusAfterModalDismiss(defaultControl: .chapters)
         } else if viewModel.showAudioPicker {
-            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .audio) }
+            withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) { viewModel.dismissHUDPopover(defaultControl: .audio) }
         } else if viewModel.showSubtitlePicker {
-            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .subtitles) }
+            withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) { viewModel.dismissHUDPopover(defaultControl: .subtitles) }
         } else if viewModel.showOptionsMenu {
-            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .chapters) }
+            withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) { viewModel.dismissHUDPopover(defaultControl: .chapters) }
         } else if viewModel.showInfoPanel {
-            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .info) }
+            withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) { viewModel.dismissHUDPopover(defaultControl: .info) }
         } else if viewModel.showUpNextOverlay && !viewModel.isHUDVisible {
             viewModel.dismissUpNext()
         } else if viewModel.isHUDVisible && !viewModel.isPreviewMode {
@@ -920,11 +922,7 @@ private struct SubtitleSyncToastView: View {
                 }
                 .padding(.horizontal, 22)
                 .padding(.vertical, 12)
-                .background(Color.auraPopoverSurface, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(Color.white.opacity(0.10), lineWidth: 1)
-                )
+                .auraLiquidGlass(in: Capsule(), usesRegularMaterial: true)
 
                 Spacer()
             }
@@ -2581,82 +2579,90 @@ private struct PlayerErrorActionButton: View {
     let title: String
     let isPrimary: Bool
     let action: () -> Void
-    @Environment(\.isFocused) private var isFocused
 
     var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(isFocused || isPrimary ? Color.black : Color.auraText)
-                .padding(.horizontal, 28)
-                .padding(.vertical, 14)
-                .background(
-                    isFocused || isPrimary
-                        ? Color.white.opacity(isFocused ? 1.0 : 0.88)
-                        : Color.auraGlassFill
-                )
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(isFocused ? Color.white : Color.auraGlassBorder, lineWidth: isFocused ? 2 : 1)
-                )
-                .scaleEffect(isFocused ? 1.06 : 1.0)
-                .animation(.easeOut(duration: 0.10), value: isFocused)
+        if isPrimary {
+            Button(action: action) {
+                Text(title)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(Color.black)
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 14)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .tint(.white)
+        } else {
+            Button(action: action) {
+                Text(title)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 14)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .tint(Color.auraDarkGlassTint)
         }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
     }
 }
 
 private struct FloatingPlayerActionOverlayView: View {
     let viewModel: PlayerViewModel
     let bottomPadding: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var floatingActionsNamespace
 
     var body: some View {
         VStack {
             Spacer()
-            HStack(alignment: .bottom, spacing: 20) {
-                if viewModel.showSkipIntroPill {
-                    FloatingSkipPillButton(
-                        title: "Skip Intro",
-                        icon: "forward.fill",
-                        shouldAutoFocus: !viewModel.isHUDVisible
-                    ) {
-                        viewModel.skipIntro()
+            GlassEffectContainer(spacing: 20) {
+                HStack(alignment: .bottom, spacing: 20) {
+                    if viewModel.showSkipIntroPill {
+                        FloatingSkipPillButton(
+                            title: "Skip Intro",
+                            icon: "forward.fill",
+                            shouldAutoFocus: !viewModel.isHUDVisible
+                        ) {
+                            viewModel.skipIntro()
+                        }
+                        .glassEffectID("floating_skip_intro", in: floatingActionsNamespace)
+                        .focusSection()
                     }
-                    .focusSection()
-                }
 
-                Spacer()
+                    Spacer()
 
-                if viewModel.mediaType == "series",
-                   viewModel.showUpNextOverlay,
-                   let nextEp = viewModel.nextEpisode {
-                    FloatingEndOfEpisodeCard(
-                        episode: nextEp,
-                        fallbackBackdropPath: viewModel.backdropPath,
-                        isSleepAtEndOfEpisode: viewModel.sleepTimerOption == -1,
-                        shouldAutoFocus: !viewModel.isHUDVisible && !viewModel.showSkipIntroPill,
-                        onPrimaryAction: {
-                            viewModel.playNextEpisodeNow()
-                        },
-                        onDismiss: { viewModel.dismissUpNext() }
-                    )
-                    .focusSection()
-                } else if viewModel.showSkipCreditsPill {
-                    FloatingSkipPillButton(
-                        title: "Skip Credits",
-                        icon: "forward.end.fill",
-                        shouldAutoFocus: !viewModel.isHUDVisible && !viewModel.showSkipIntroPill
-                    ) {
-                        viewModel.skipCredits()
+                    if viewModel.mediaType == "series",
+                       viewModel.showUpNextOverlay,
+                       let nextEp = viewModel.nextEpisode {
+                        FloatingEndOfEpisodeCard(
+                            episode: nextEp,
+                            fallbackBackdropPath: viewModel.backdropPath,
+                            isSleepAtEndOfEpisode: viewModel.sleepTimerOption == -1,
+                            shouldAutoFocus: !viewModel.isHUDVisible && !viewModel.showSkipIntroPill,
+                            onPrimaryAction: {
+                                viewModel.playNextEpisodeNow()
+                            },
+                            onDismiss: { viewModel.dismissUpNext() }
+                        )
+                        .glassEffectID("floating_up_next", in: floatingActionsNamespace)
+                        .focusSection()
+                    } else if viewModel.showSkipCreditsPill {
+                        FloatingSkipPillButton(
+                            title: "Skip Credits",
+                            icon: "forward.end.fill",
+                            shouldAutoFocus: !viewModel.isHUDVisible && !viewModel.showSkipIntroPill
+                        ) {
+                            viewModel.skipCredits()
+                        }
+                        .glassEffectID("floating_skip_credits", in: floatingActionsNamespace)
+                        .focusSection()
                     }
-                    .focusSection()
                 }
             }
             .padding(.horizontal, 70)
             .padding(.bottom, bottomPadding)
-            .animation(.easeOut(duration: 0.18), value: bottomPadding)
+            .animation(AuraMotion.adaptive(AuraFocusStyle.quickSpring, reduceMotion: reduceMotion), value: bottomPadding)
         }
     }
 }
@@ -2677,19 +2683,13 @@ private struct FloatingSkipPillButton: View {
                 Text(title)
                     .font(.system(size: 24, weight: .semibold))
             }
-            .foregroundStyle(isFocused ? Color.black : Color.white)
+            .foregroundStyle(.white)
             .padding(.horizontal, 30)
             .frame(height: 62)
-            .background(isFocused ? Color.white : Color.auraPlayerSurface, in: Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(Color.white.opacity(isFocused ? 1.0 : 0.28), lineWidth: isFocused ? 2 : 1)
-            )
-            .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
         }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .tint(Color.auraDarkGlassTint)
         .focused($isFocused)
         .onAppear {
             guard shouldAutoFocus else { return }
@@ -2719,6 +2719,7 @@ private struct FloatingEndOfEpisodeCard: View {
     let onDismiss: () -> Void
 
     @FocusState private var focusedButton: EndCardFocus?
+    @Namespace private var cardNamespace
 
     private enum EndCardFocus: Hashable {
         case primary
@@ -2726,89 +2727,76 @@ private struct FloatingEndOfEpisodeCard: View {
     }
 
     var body: some View {
-        let isPrimaryFocused = focusedButton == .primary
-        let isDismissFocused = focusedButton == .dismiss
-
-        HStack(spacing: 16) {
-            // Sleek Apple TV+ style Up Next card (tapping card launches pre-fetched episode immediately; NO countdown)
-            Button(action: onPrimaryAction) {
-                HStack(spacing: 16) {
-                    ZStack(alignment: .center) {
-                        if let path = episode.stillPath ?? fallbackBackdropPath,
-                           let url = TMDBService.shared.imageURL(path: path, size: "w500") {
-                            AuraCachedImage(url: url, targetSize: CGSize(width: 176, height: 99), crossfadeDuration: 0.22) { image in
-                                image
-                                    .resizable()
-                                    .aspectRatio(16/9, contentMode: .fill)
-                                    .frame(width: 176, height: 99)
-                                    .clipped()
-                            } placeholder: {
+        GlassEffectContainer(spacing: 16) {
+            HStack(spacing: 16) {
+                // Sleek Apple TV+ style Up Next card (tapping card launches pre-fetched episode immediately; NO countdown)
+                Button(action: onPrimaryAction) {
+                    HStack(spacing: 16) {
+                        ZStack(alignment: .center) {
+                            if let path = episode.stillPath ?? fallbackBackdropPath,
+                               let url = TMDBService.shared.imageURL(path: path, size: "w500") {
+                                AuraCachedImage(url: url, targetSize: CGSize(width: 176, height: 99), crossfadeDuration: 0.22) { image in
+                                    image
+                                        .resizable()
+                                        .aspectRatio(16/9, contentMode: .fill)
+                                        .frame(width: 176, height: 99)
+                                        .clipped()
+                                } placeholder: {
+                                    thumbnailPlaceholder
+                                }
+                            } else {
                                 thumbnailPlaceholder
                             }
-                        } else {
-                            thumbnailPlaceholder
+
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 40, height: 40)
+                                .background(Color.black.opacity(0.62), in: Circle())
                         }
+                        .frame(width: 176, height: 99)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 40, height: 40)
-                            .background(Color.black.opacity(0.62), in: Circle())
-                    }
-                    .frame(width: 176, height: 99)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("UP NEXT · S\(episode.seasonNumber) • E\(episode.episodeNumber)")
+                                .font(.system(size: 14, weight: .bold))
+                                .tracking(1.4)
+                                .foregroundStyle(.white.opacity(0.74))
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("UP NEXT · S\(episode.seasonNumber) • E\(episode.episodeNumber)")
-                            .font(.system(size: 14, weight: .bold))
-                            .tracking(1.4)
-                            .foregroundStyle(isPrimaryFocused ? Color.black.opacity(0.65) : .white.opacity(0.70))
+                            Text(episode.name)
+                                .font(.system(size: 21, weight: .bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
 
-                        Text(episode.name)
-                            .font(.system(size: 21, weight: .bold))
-                            .foregroundStyle(isPrimaryFocused ? Color.black : .white)
-                            .lineLimit(2)
-
-                        if isSleepAtEndOfEpisode {
-                            Text("Sleep After Episode")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(isPrimaryFocused ? Color.black.opacity(0.7) : .white.opacity(0.75))
+                            if isSleepAtEndOfEpisode {
+                                Text("Sleep After Episode")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.78))
+                            }
                         }
+                        .frame(width: 240, alignment: .leading)
                     }
-                    .frame(width: 240, alignment: .leading)
+                    .padding(14)
                 }
-                .padding(14)
-                .background(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(isPrimaryFocused ? Color.white : Color.auraPlayerSurface)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .stroke(Color.white.opacity(isPrimaryFocused ? 1.0 : 0.22), lineWidth: isPrimaryFocused ? 2.5 : 1)
-                )
-                .scaleEffect(isPrimaryFocused ? 1.04 : 1.0)
-                .animation(AuraFocusStyle.spring, value: isPrimaryFocused)
-            }
-            .buttonStyle(PlayerPlainButtonStyle())
-            .focusEffectDisabled()
-            .focused($focusedButton, equals: .primary)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.roundedRectangle(radius: 20))
+                .tint(Color.auraDarkGlassTint)
+                .glassEffectID("end_card_play", in: cardNamespace)
+                .focused($focusedButton, equals: .primary)
 
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(isDismissFocused ? Color.black : Color.white)
-                    .frame(width: 50, height: 50)
-                    .background(isDismissFocused ? Color.white : Color.auraCardSurface, in: Circle())
-                    .overlay(
-                        Circle()
-                            .stroke(Color.white.opacity(isDismissFocused ? 1.0 : 0.22), lineWidth: isDismissFocused ? 2 : 1)
-                    )
-                    .scaleEffect(isDismissFocused ? 1.06 : 1.0)
-                    .animation(AuraFocusStyle.spring, value: isDismissFocused)
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 50, height: 50)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .tint(Color.auraDarkGlassTint)
+                .glassEffectID("end_card_dismiss", in: cardNamespace)
+                .accessibilityLabel("Dismiss Up Next")
+                .focused($focusedButton, equals: .dismiss)
             }
-            .buttonStyle(PlayerPlainButtonStyle())
-            .focusEffectDisabled()
-            .focused($focusedButton, equals: .dismiss)
         }
         .onAppear {
             guard shouldAutoFocus else { return }
@@ -2883,6 +2871,8 @@ private struct CinematicUpNextOverlayView: View {
 
     @State private var elapsedCountdown: Double = 0
     @FocusState private var focusedButton: UpNextFocusTarget?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var cinematicNamespace
 
     private enum UpNextFocusTarget: Hashable {
         case playNext
@@ -2904,9 +2894,6 @@ private struct CinematicUpNextOverlayView: View {
     }
 
     var body: some View {
-        let isPlayFocused = focusedButton == .playNext
-        let isCreditsFocused = focusedButton == .watchCredits
-
         VStack(alignment: .leading, spacing: 0) {
             // Leave clear space for top-left 480x270 live PiP tile (y: 56..326)
             Spacer().frame(height: 374)
@@ -2931,91 +2918,70 @@ private struct CinematicUpNextOverlayView: View {
                         .frame(maxWidth: 880, alignment: .leading)
                 }
 
-                HStack(spacing: 20) {
-                    Button {
-                        viewModel.playNextEpisodeNow()
-                    } label: {
-                        HStack(spacing: 14) {
-                            ZStack {
-                                Circle()
-                                    .stroke(
-                                        isPlayFocused ? Color.black.opacity(0.20) : Color.white.opacity(0.24),
-                                        lineWidth: 3
-                                    )
-                                    .frame(width: 34, height: 34)
-
-                                if totalCountdown > 0 {
+                GlassEffectContainer(spacing: 20) {
+                    HStack(spacing: 20) {
+                        Button {
+                            viewModel.playNextEpisodeNow()
+                        } label: {
+                            HStack(spacing: 14) {
+                                ZStack {
                                     Circle()
-                                        .trim(from: 0, to: progressFraction)
-                                        .stroke(
-                                            isPlayFocused ? Color.black : Color.white,
-                                            style: StrokeStyle(lineWidth: 3, lineCap: .round)
-                                        )
+                                        .stroke(Color.white.opacity(0.24), lineWidth: 3)
                                         .frame(width: 34, height: 34)
-                                        .rotationEffect(.degrees(-90))
+
+                                    if totalCountdown > 0 {
+                                        Circle()
+                                            .trim(from: 0, to: progressFraction)
+                                            .stroke(
+                                                Color.white,
+                                                style: StrokeStyle(lineWidth: 3, lineCap: .round)
+                                            )
+                                            .frame(width: 34, height: 34)
+                                            .rotationEffect(.degrees(-90))
+                                    }
+
+                                    Image(systemName: "play.fill")
+                                        .font(.system(size: 13, weight: .bold))
                                 }
 
-                                Image(systemName: "play.fill")
-                                    .font(.system(size: 13, weight: .bold))
+                                Text(
+                                    totalCountdown > 0
+                                        ? "Play Next Episode · \(remainingSeconds)s"
+                                        : "Play Next Episode"
+                                )
+                                .font(.system(size: 23, weight: .semibold).monospacedDigit())
+                                .contentTransition(.numericText(countsDown: true))
+                                .animation(AuraMotion.adaptive(.snappy, reduceMotion: reduceMotion), value: remainingSeconds)
                             }
-
-                            Text(
-                                totalCountdown > 0
-                                    ? "Play Next Episode · \(remainingSeconds)s"
-                                    : "Play Next Episode"
-                            )
-                            .font(.system(size: 23, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 28)
+                            .frame(height: 66)
                         }
-                        .foregroundStyle(isPlayFocused ? Color.black : Color.white)
-                        .padding(.horizontal, 28)
-                        .frame(height: 66)
-                        .background(
-                            isPlayFocused ? Color.white : Color.white.opacity(0.16),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke(
-                                    isPlayFocused ? Color.white : Color.white.opacity(0.28),
-                                    lineWidth: isPlayFocused ? 2 : 1
-                                )
-                        )
-                        .scaleEffect(isPlayFocused ? 1.06 : 1.0)
-                        .animation(AuraFocusStyle.spring, value: isPlayFocused)
-                    }
-                    .buttonStyle(PlayerPlainButtonStyle())
-                    .focusEffectDisabled()
-                    .focused($focusedButton, equals: .playNext)
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                        .tint(Color.auraDarkGlassTint)
+                        .glassEffectID("upnext_play", in: cinematicNamespace)
+                        .focused($focusedButton, equals: .playNext)
 
-                    Button {
-                        viewModel.dismissUpNext()
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "film")
-                                .font(.system(size: 18, weight: .semibold))
-                            Text("Watch Credits")
-                                .font(.system(size: 22, weight: .semibold))
+                        Button {
+                            viewModel.dismissUpNext()
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "film")
+                                    .font(.system(size: 18, weight: .semibold))
+                                Text("Watch Credits")
+                                    .font(.system(size: 22, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 26)
+                            .frame(height: 66)
                         }
-                        .foregroundStyle(isCreditsFocused ? Color.black : Color.white.opacity(0.92))
-                        .padding(.horizontal, 26)
-                        .frame(height: 66)
-                        .background(
-                            isCreditsFocused ? Color.white : Color.white.opacity(0.12),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke(
-                                    isCreditsFocused ? Color.white : Color.white.opacity(0.22),
-                                    lineWidth: isCreditsFocused ? 2 : 1
-                                )
-                        )
-                        .scaleEffect(isCreditsFocused ? 1.06 : 1.0)
-                        .animation(AuraFocusStyle.spring, value: isCreditsFocused)
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                        .tint(Color.auraDarkGlassTint)
+                        .glassEffectID("upnext_credits", in: cinematicNamespace)
+                        .focused($focusedButton, equals: .watchCredits)
                     }
-                    .buttonStyle(PlayerPlainButtonStyle())
-                    .focusEffectDisabled()
-                    .focused($focusedButton, equals: .watchCredits)
                 }
                 .padding(.top, 10)
             }
@@ -3067,11 +3033,7 @@ private struct ExitConfirmationToastView: View {
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
-                .background(Color.auraPopoverSurface, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
-                )
+                .auraLiquidGlass(in: Capsule(), usesRegularMaterial: true)
 
                 Spacer()
             }

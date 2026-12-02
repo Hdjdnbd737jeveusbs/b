@@ -17,6 +17,8 @@ struct SeriesDetailView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var detailZoomNamespace
     @Query private var settingsList: [AppSettings]
     @Query private var artworkOverrides: [CustomArtwork]
     @State private var viewModel = DetailViewModel()
@@ -588,6 +590,7 @@ struct SeriesDetailView: View {
                             .foregroundStyle(Color.white.opacity(0.72))
                         Text(String(format: "%.1f", rating))
                             .font(.system(size: 18, weight: .semibold).monospacedDigit())
+                            .contentTransition(.numericText())
                             .foregroundStyle(Color.white.opacity(0.88))
                     }
                 }
@@ -596,13 +599,7 @@ struct SeriesDetailView: View {
         .padding(.horizontal, 80)
         .frame(maxWidth: .infinity)
         .frame(height: 102)
-        .background(.ultraThinMaterial)
-        .background(Color.black.opacity(0.45))
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.white.opacity(0.10))
-                .frame(height: 1)
-        }
+        .auraLiquidGlass(in: Rectangle())
     }
 
     // MARK: - Technical Badges + Star Rating (16pt Semibold, ~25% Larger)
@@ -688,61 +685,73 @@ struct SeriesDetailView: View {
             return "S\(currentEp.seasonNumber) · E\(currentEp.episodeNumber)"
         }()
 
-        HStack(spacing: 16) {
-            DetailPlayPillButton(
-                title: playButtonLabel,
-                progress: isResumingSameEpisode ? viewModel.watchProgress?.progress : nil,
-                onLongPress: {
+        GlassEffectContainer(spacing: 16) {
+            HStack(spacing: 16) {
+                DetailPlayPillButton(
+                    title: playButtonLabel,
+                    progress: isResumingSameEpisode ? viewModel.watchProgress?.progress : nil,
+                    onLongPress: {
+                        lastActionButton = .play
+                        lastLaunchFromEpisode = false
+                        playSeries(forcePicker: true)
+                    }
+                ) {
                     lastActionButton = .play
                     lastLaunchFromEpisode = false
-                    playSeries(forcePicker: true)
+                    playSeries()
                 }
-            ) {
-                lastActionButton = .play
-                lastLaunchFromEpisode = false
-                playSeries()
-            }
-            .focused($focusedButton, equals: .play)
+                .glassEffectID("series_action_play", in: detailZoomNamespace)
+                .focused($focusedButton, equals: .play)
 
-            if viewModel.watchProgress != nil && (isResumingSameEpisode || (viewModel.watchProgress?.currentTime ?? 0) > 0) {
-                DetailSecondaryPillButton(title: "Rewatch", systemName: "arrow.counterclockwise") {
-                    lastActionButton = .rewatch
-                    lastLaunchFromEpisode = false
-                    rewatchSeries()
+                if viewModel.watchProgress != nil && (isResumingSameEpisode || (viewModel.watchProgress?.currentTime ?? 0) > 0) {
+                    DetailSecondaryPillButton(title: "Rewatch", systemName: "arrow.counterclockwise") {
+                        lastActionButton = .rewatch
+                        lastLaunchFromEpisode = false
+                        rewatchSeries()
+                    }
+                    .glassEffectID("series_action_rewatch", in: detailZoomNamespace)
+                    .focused($focusedButton, equals: .rewatch)
                 }
-                .focused($focusedButton, equals: .rewatch)
-            }
 
-            DetailCircleGlassButton(
-                systemName: viewModel.isWatched ? "checkmark.circle.fill" : "checkmark",
-                isActive: viewModel.isWatched
-            ) {
-                lastActionButton = .watched
-                viewModel.toggleWatched(
-                    tmdbId: tmdbId,
-                    mediaType: "series",
-                    title: viewModel.seriesDetail?.name ?? "",
-                    posterPath: effectivePosterPath,
-                    backdropPath: effectiveBackdropPath,
-                    context: modelContext
-                )
-            }
-            .focused($focusedButton, equals: .watched)
+                DetailCircleGlassButton(
+                    systemName: viewModel.isWatched ? "checkmark.circle.fill" : "checkmark",
+                    accessibilityLabel: viewModel.isWatched ? "Mark Series as Unwatched" : "Mark Series as Watched",
+                    isActive: viewModel.isWatched
+                ) {
+                    lastActionButton = .watched
+                    viewModel.toggleWatched(
+                        tmdbId: tmdbId,
+                        mediaType: "series",
+                        title: viewModel.seriesDetail?.name ?? "",
+                        posterPath: effectivePosterPath,
+                        backdropPath: effectiveBackdropPath,
+                        context: modelContext
+                    )
+                }
+                .glassEffectID("series_action_watched", in: detailZoomNamespace)
+                .focused($focusedButton, equals: .watched)
 
-            DetailCircleGlassButton(
-                systemName: "paintpalette",
-                isActive: customArtwork != nil
-            ) {
-                lastActionButton = .artwork
-                showChangeArtwork = true
-            }
-            .focused($focusedButton, equals: .artwork)
+                DetailCircleGlassButton(
+                    systemName: "paintpalette",
+                    accessibilityLabel: "Change Artwork",
+                    isActive: customArtwork != nil
+                ) {
+                    lastActionButton = .artwork
+                    showChangeArtwork = true
+                }
+                .glassEffectID("series_action_artwork", in: detailZoomNamespace)
+                .focused($focusedButton, equals: .artwork)
 
-            DetailCircleGlassButton(systemName: "ellipsis") {
-                lastActionButton = .more
-                showMoreOptions = true
+                DetailCircleGlassButton(
+                    systemName: "ellipsis",
+                    accessibilityLabel: "More Options"
+                ) {
+                    lastActionButton = .more
+                    showMoreOptions = true
+                }
+                .glassEffectID("series_action_more", in: detailZoomNamespace)
+                .focused($focusedButton, equals: .more)
             }
-            .focused($focusedButton, equals: .more)
         }
     }
 
@@ -762,18 +771,18 @@ struct SeriesDetailView: View {
                         .foregroundStyle(.white)
 
                     if !seasons.isEmpty || blurUnwatchedThumbnails || hideUnwatchedDescriptions {
-                        HStack(spacing: 14) {
-                            if !seasons.isEmpty {
-                                let selectedSeason = seasons.first(where: { $0.seasonNumber == viewModel.selectedSeasonNumber }) ?? seasons.first
-                                let selectedSeasonLabel = {
-                                    if let selectedSeason {
-                                        return selectedSeason.name.isEmpty ? "Season \(selectedSeason.seasonNumber)" : selectedSeason.name
-                                    }
-                                    return "Season \(viewModel.selectedSeasonNumber)"
-                                }()
-                                let menuFocused = focusedSeasonControl == .seasonMenu
+                        GlassEffectContainer(spacing: 16) {
+                            HStack(spacing: 14) {
+                                if !seasons.isEmpty {
+                                    let selectedSeason = seasons.first(where: { $0.seasonNumber == viewModel.selectedSeasonNumber }) ?? seasons.first
+                                    let selectedSeasonLabel = {
+                                        if let selectedSeason {
+                                            return selectedSeason.name.isEmpty ? "Season \(selectedSeason.seasonNumber)" : selectedSeason.name
+                                        }
+                                        return "Season \(viewModel.selectedSeasonNumber)"
+                                    }()
 
-                                Menu {
+                                    Menu {
                                     ForEach(seasons) { season in
                                         let seasonTitle = season.name.isEmpty ? "Season \(season.seasonNumber)" : season.name
                                         let isSelected = season.seasonNumber == viewModel.selectedSeasonNumber
@@ -800,35 +809,20 @@ struct SeriesDetailView: View {
                                         Image(systemName: "chevron.up.chevron.down")
                                             .font(.system(size: 15, weight: .bold))
                                     }
-                                    .foregroundStyle(menuFocused ? .black : .white)
+                                    .foregroundStyle(.white)
                                     .padding(.horizontal, 22)
                                     .frame(height: 52)
-                                    .background {
-                                        Capsule()
-                                            .fill(menuFocused ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
-                                            .environment(\.colorScheme, .dark)
-                                            .overlay {
-                                                if !menuFocused {
-                                                    Capsule().fill(Color.auraDarkGlassTint)
-                                                }
-                                            }
-                                    }
-                                    .overlay(
-                                        Capsule()
-                                            .stroke(Color.white.opacity(menuFocused ? 1.0 : 0.18), lineWidth: menuFocused ? 2 : 1)
-                                    )
-                                    .scaleEffect(menuFocused ? 1.05 : 1.0)
-                                    .animation(AuraMotion.quickSpring, value: menuFocused)
                                 }
-                                .buttonStyle(AuraButtonStyle())
-                                .focusEffectDisabled()
+                                .buttonStyle(.glass)
+                                .buttonBorderShape(.capsule)
+                                .tint(Color.auraDarkGlassTint)
+                                .glassEffectID("season_menu", in: detailZoomNamespace)
                                 .focused($focusedSeasonControl, equals: .seasonMenu)
                             }
 
                             Spacer(minLength: 0)
 
                             if blurUnwatchedThumbnails || hideUnwatchedDescriptions {
-                                let spoilerFocused = focusedSeasonControl == .spoilerToggle
                                 Button {
                                     viewModel.showAllSpoilers.toggle()
                                 } label: {
@@ -838,32 +832,19 @@ struct SeriesDetailView: View {
                                         Text(viewModel.showAllSpoilers ? "Hide Spoilers" : "Reveal Spoilers")
                                             .font(.system(size: 24, weight: .semibold))
                                     }
-                                    .foregroundStyle(spoilerFocused ? .black : .white.opacity(0.92))
+                                    .foregroundStyle(.white)
                                     .padding(.horizontal, 22)
                                     .frame(height: 52)
-                                    .background {
-                                        Capsule()
-                                            .fill(spoilerFocused ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
-                                            .environment(\.colorScheme, .dark)
-                                            .overlay {
-                                                if !spoilerFocused {
-                                                    Capsule().fill(Color.auraDarkGlassTint)
-                                                }
-                                            }
-                                    }
-                                    .overlay(
-                                        Capsule()
-                                            .stroke(Color.white.opacity(spoilerFocused ? 1.0 : 0.18), lineWidth: spoilerFocused ? 2 : 1)
-                                    )
-                                    .scaleEffect(spoilerFocused ? 1.05 : 1.0)
-                                    .animation(AuraMotion.quickSpring, value: spoilerFocused)
                                 }
-                                .buttonStyle(AuraButtonStyle())
-                                .focusEffectDisabled()
+                                .buttonStyle(.glass)
+                                .buttonBorderShape(.capsule)
+                                .tint(viewModel.showAllSpoilers ? Color.white.opacity(0.28) : Color.auraDarkGlassTint)
+                                .glassEffectID("spoiler_toggle", in: detailZoomNamespace)
                                 .focused($focusedSeasonControl, equals: .spoilerToggle)
                             }
+                            }
+                            .focusSection()
                         }
-                        .focusSection()
                     }
                 }
                 .padding(.horizontal, 80)
@@ -957,9 +938,15 @@ struct SeriesDetailView: View {
                                     initialName: member.name,
                                     initialProfilePath: member.profilePath
                                 )
+                                .navigationTransition(.zoom(sourceID: "cast_\(member.id)", in: detailZoomNamespace))
                             ) {
                                 CastCardView(member: member, imageSize: 150, wrapInButton: false)
                                     .equatable()
+                            }
+                            .matchedTransitionSource(id: "cast_\(member.id)", in: detailZoomNamespace)
+                            .scrollTransition { content, phase in
+                                content
+                                    .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
                             }
                             .buttonStyle(.borderless)
                             .onAppear {

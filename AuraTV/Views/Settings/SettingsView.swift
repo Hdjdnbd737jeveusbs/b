@@ -77,7 +77,9 @@ struct SettingsView: View {
     @State private var viewModel = SettingsViewModel()
 
     @SceneStorage("auratv.settingsCategoryRaw") private var storedCategoryRaw: String = SettingsCategory.playback.rawValue
-    @State private var selectedCategory: SettingsCategory = .playback
+    @State private var selectedCategory: SettingsCategory? = nil
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var preferredCompactColumn: NavigationSplitViewColumn = .sidebar
     @State private var didRestoreSceneCategory: Bool = false
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var showSavedAlert: Bool = false
@@ -94,40 +96,72 @@ struct SettingsView: View {
 
     @FocusState private var focusedCategory: SettingsCategory?
     @FocusState private var focusedRowID: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var visibleCategories: [SettingsCategory] {
         SettingsCategory.allCases.filter { $0 != .quickSetup }
     }
 
+    private var rememberedCategory: SettingsCategory {
+        if let saved = SettingsCategory(rawValue: storedCategoryRaw), saved != .quickSetup {
+            return saved
+        }
+        return .playback
+    }
+
     var body: some View {
-        ZStack {
+        NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $preferredCompactColumn) {
+            List(visibleCategories, selection: $selectedCategory) { category in
+                NavigationLink(value: category) {
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(category.rawValue)
+                                .font(.system(size: 26, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+
+                            Text(category.summarySubtitle)
+                                .font(.system(size: 18, weight: .regular))
+                                .foregroundStyle(Color.auraSecondaryText)
+                                .lineLimit(1)
+                        }
+                    } icon: {
+                        Image(systemName: category.iconName)
+                            .font(.system(size: 24, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .frame(width: 32)
+                    }
+                    .padding(.vertical, 6)
+                }
+                .focused($focusedCategory, equals: category)
+            }
+            .listStyle(.grouped)
+            .navigationTitle("Settings")
+            .auraSoftScrollEdge(.vertical)
+            .defaultFocus($focusedCategory, rememberedCategory)
+        } detail: {
+            let activeCategory = selectedCategory ?? rememberedCategory
+            NavigationStack {
+                List {
+                    categorySections(for: activeCategory)
+                }
+                .listStyle(.grouped)
+                .navigationTitle(activeCategory.rawValue)
+                .auraSoftScrollEdge(.vertical)
+            }
+            .focusSection()
+        }
+        .navigationSplitViewStyle(.balanced)
+        .background {
             AuraDynamicBackgroundView(
                 styleSetting: viewModel.backgroundStyle,
                 fallbackBackdropURL: viewModel.ambientBannerBackdropPath.flatMap {
                     TMDBService.shared.imageURL(path: $0, size: "w780")
                 }
             )
-
-            HStack(alignment: .top, spacing: 52) {
-                leftSidebarColumn
-                    .frame(width: 440, alignment: .leading)
-                    .focusSection()
-
-                rightFormPane
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .focusSection()
-            }
-            .padding(.horizontal, 84)
-            .padding(.bottom, 56)
         }
-        .defaultFocus($focusedCategory, .playback)
         .onAppear {
             if !didRestoreSceneCategory {
                 didRestoreSceneCategory = true
-                if let saved = SettingsCategory(rawValue: storedCategoryRaw), saved != .quickSetup {
-                    selectedCategory = saved
-                }
             }
             if focusedCategory == nil && focusedRowID == nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
@@ -143,6 +177,7 @@ struct SettingsView: View {
             await cacheService.refreshCacheSize()
         }
         .onChange(of: selectedCategory) { _, newCat in
+            guard let newCat else { return }
             storedCategoryRaw = newCat.rawValue
             if newCat == .library {
                 cacheService.clearStatusMessage()
@@ -157,9 +192,6 @@ struct SettingsView: View {
                     tab: Self.focusMemoryTabKey,
                     itemId: Self.categoryFocusID(for: newCat)
                 )
-                withAnimation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion)) {
-                    selectedCategory = newCat
-                }
             }
         }
         .onChange(of: focusedRowID) { _, newRowID in
@@ -250,92 +282,13 @@ struct SettingsView: View {
                 focusedRowID = targetID
             }
         } else if let category = Self.category(forFocusID: targetID) {
-            selectedCategory = category
             DispatchQueue.main.async {
                 focusedCategory = category
             }
         } else {
             DispatchQueue.main.async {
-                focusedCategory = selectedCategory
+                focusedCategory = selectedCategory ?? rememberedCategory
             }
-        }
-    }
-
-    // MARK: - Left Category Navigation Rail
-
-    private var leftSidebarColumn: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            Text("Settings")
-                .font(.system(size: 50, weight: .bold))
-                .foregroundStyle(.white)
-                .padding(.leading, 14)
-
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 6) {
-                    ForEach(visibleCategories) { category in
-                        let isSelected = selectedCategory == category
-
-                        Button {
-                            selectedCategory = category
-                            AuraNavigationMemory.shared.recordFocus(
-                                tab: Self.focusMemoryTabKey,
-                                itemId: Self.categoryFocusID(for: category)
-                            )
-                        } label: {
-                            HStack(spacing: 18) {
-                                Image(systemName: category.iconName)
-                                    .font(.system(size: 24, weight: .medium))
-                                    .frame(width: 32)
-
-                                Text(category.rawValue)
-                                    .font(.system(size: 26, weight: isSelected ? .semibold : .medium))
-                                    .lineLimit(1)
-
-                                Spacer(minLength: 0)
-                            }
-                            .foregroundStyle(Color.white.opacity(isSelected ? 0.98 : 0.78))
-                            .padding(.horizontal, 22)
-                            .padding(.vertical, 17)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.roundedRectangle(radius: 16))
-                        .tint(isSelected ? Color.white.opacity(0.28) : Color.auraDarkGlassTint)
-                        .focused($focusedCategory, equals: category)
-                    }
-                }
-                .padding(.vertical, 6)
-            }
-            .auraSoftScrollEdge(.vertical)
-        }
-    }
-
-    // MARK: - Right Column (Native Grouped tvOS List)
-
-    private var rightFormPane: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 14) {
-                    Image(systemName: selectedCategory.iconName)
-                        .font(.system(size: 28, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.88))
-                    Text(selectedCategory.rawValue)
-                        .font(.system(size: 40, weight: .bold))
-                        .foregroundStyle(.white)
-                }
-
-                Text(selectedCategory.summarySubtitle)
-                    .font(.system(size: 20, weight: .regular))
-                    .foregroundStyle(Color.auraSecondaryText)
-                    .lineLimit(2)
-            }
-            .padding(.horizontal, 16)
-
-            List {
-                categorySections(for: selectedCategory)
-            }
-            .listStyle(.grouped)
-            .auraSoftScrollEdge(.vertical)
         }
     }
 

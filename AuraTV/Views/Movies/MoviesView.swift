@@ -289,6 +289,7 @@ private struct MovieListRowView: View, Equatable {
     let showWatchedBadge: Bool
 
     @FocusState private var isFocused: Bool
+    @Namespace private var zoomNamespace
     @State private var navMemory = AuraNavigationMemory.shared
 
     private var focusId: String { "movie_\(movie.id)" }
@@ -312,6 +313,7 @@ private struct MovieListRowView: View, Equatable {
                 initialYear: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
                 initialVoteAverage: movie.voteAverage
             )
+            .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
         ) {
             HStack(spacing: 24) {
                 if let path = overridePosterPath ?? movie.posterPath ?? movie.backdropPath,
@@ -375,6 +377,7 @@ private struct MovieListRowView: View, Equatable {
             }
             .padding(18)
         }
+        .matchedTransitionSource(id: focusId, in: zoomNamespace)
         .buttonStyle(.glass)
         .buttonBorderShape(.roundedRectangle(radius: 18))
         .tint(Color.auraDarkGlassTint)
