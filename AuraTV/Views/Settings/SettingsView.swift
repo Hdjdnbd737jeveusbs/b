@@ -620,7 +620,7 @@ struct SettingsView: View {
         case .appearance:
             Section("Home Screen") {
                 NavigationLink {
-                    SettingsHomeLayoutView(layoutStore: layoutStore)
+                    SettingsHomeLayoutView(layoutStore: layoutStore, viewModel: viewModel)
                 } label: {
                     LabeledContent("Home Layout & Row Order") {
                         Text("\(layoutStore.rows.filter(\.isVisible).count) of \(layoutStore.rows.count) rows")
@@ -1201,7 +1201,9 @@ private struct SettingsLanguagePickerView: View {
 }
 
 private struct SettingsHomeLayoutView: View {
+    @Environment(\.modelContext) private var modelContext
     let layoutStore: HomeCatalogLayoutStore
+    let viewModel: SettingsViewModel
     @State private var editingLayoutRow: HomeCatalogRowConfig? = nil
     @State private var editingLayoutRowDraft: String = ""
 
@@ -1214,7 +1216,8 @@ private struct SettingsHomeLayoutView: View {
             Form {
                 Section {
                     Button {
-                        layoutStore.resetToDefaults()
+                        layoutStore.resetToDefault()
+                        viewModel.syncHomeLayoutFromStore(layoutStore, context: modelContext)
                     } label: {
                         Label("Reset Home Layout to Default Order", systemImage: "arrow.counterclockwise")
                     }
@@ -1236,19 +1239,22 @@ private struct SettingsHomeLayoutView: View {
                                     get: { row.isVisible },
                                     set: { _ in
                                         layoutStore.toggleVisibility(id: row.id)
+                                        viewModel.syncHomeLayoutFromStore(layoutStore, context: modelContext)
                                     }
                                 )
                             )
 
                             Button {
-                                layoutStore.moveRow(id: row.id, direction: -1)
+                                layoutStore.moveUp(id: row.id)
+                                viewModel.syncHomeLayoutFromStore(layoutStore, context: modelContext)
                             } label: {
                                 Label("Move Up", systemImage: "arrow.up")
                             }
                             .disabled(index == 0)
 
                             Button {
-                                layoutStore.moveRow(id: row.id, direction: 1)
+                                layoutStore.moveDown(id: row.id)
+                                viewModel.syncHomeLayoutFromStore(layoutStore, context: modelContext)
                             } label: {
                                 Label("Move Down", systemImage: "arrow.down")
                             }
@@ -1263,7 +1269,8 @@ private struct SettingsHomeLayoutView: View {
 
                             if row.hasCustomTitle {
                                 Button("Reset to \"\(row.defaultTitle)\"") {
-                                    layoutStore.renameRow(id: row.id, title: nil)
+                                    layoutStore.resetName(id: row.id)
+                                    viewModel.syncHomeLayoutFromStore(layoutStore, context: modelContext)
                                 }
                             }
                         } header: {
@@ -1286,12 +1293,14 @@ private struct SettingsHomeLayoutView: View {
         ) { row in
             TextField("Row Title (Arabic or English)", text: $editingLayoutRowDraft)
             Button("Save") {
-                layoutStore.renameRow(id: row.id, title: editingLayoutRowDraft)
+                layoutStore.rename(id: row.id, to: editingLayoutRowDraft)
+                viewModel.syncHomeLayoutFromStore(layoutStore, context: modelContext)
                 editingLayoutRow = nil
             }
             if row.hasCustomTitle {
                 Button("Reset Name") {
-                    layoutStore.renameRow(id: row.id, title: nil)
+                    layoutStore.resetName(id: row.id)
+                    viewModel.syncHomeLayoutFromStore(layoutStore, context: modelContext)
                     editingLayoutRow = nil
                 }
             }
