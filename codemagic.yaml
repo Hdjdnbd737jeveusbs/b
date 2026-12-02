@@ -1,7 +1,6 @@
 workflows:
   tvos-unsigned-ipa:
     name: AuraTV tvOS Unsigned IPA
-    instance_type: mac_mini_m1
     max_build_duration: 60
     environment:
       xcode: latest
