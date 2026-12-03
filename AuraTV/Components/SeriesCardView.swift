@@ -74,17 +74,21 @@ struct SeriesCardView: View, Equatable {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
+                        .stroke(isFocused ? Color.white : AuraFocusStyle.unfocusedStrokeColor, lineWidth: isFocused ? 2.5 : 1)
                 )
+                .scaleEffect(isFocused ? 1.04 : 1.0)
+                .shadow(color: isFocused ? Color.black.opacity(0.45) : .clear, radius: 16, y: 8)
+                .hoverEffect(.highlight)
+                .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: isReduceMotion), value: isFocused)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(series.name)
-                        .font(.headline.weight(.semibold))
+                        .font(.system(size: 21, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
                     Text(subtitleLine)
-                        .font(.subheadline)
+                        .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(Color.auraSecondaryText)
                         .lineLimit(1)
                 }
@@ -110,9 +114,7 @@ struct SeriesCardView: View, Equatable {
             return content.scaleEffect(scale)
         }
         .buttonStyle(.borderless)
-        .hoverEffect(.highlight)
         .accessibilityLabel("\(series.name), \(subtitleLine)")
-        .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: isReduceMotion), value: isFocused)
         .focused($isFocused)
         .onPlayPauseCommand {
             AuraNavigationMemory.shared.triggerContextNavigation(

@@ -17,7 +17,7 @@ struct ContinueWatchingRow: View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Continue Watching")
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -178,12 +178,16 @@ private struct ContinueWatchingCard: View, Equatable {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
+                        .stroke(isFocused ? Color.white : AuraFocusStyle.unfocusedStrokeColor, lineWidth: isFocused ? 2.5 : 1)
                 )
+                .scaleEffect(isFocused ? 1.04 : 1.0)
+                .shadow(color: isFocused ? Color.black.opacity(0.45) : .clear, radius: 16, y: 8)
+                .hoverEffect(.highlight)
+                .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: reduceMotion), value: isFocused)
 
                 // Compact S# • E# & remaining time subtitle underneath
                 Text(subtitleText)
-                    .font(.system(size: 20, weight: .medium))
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.66))
                     .lineLimit(1)
                     .frame(width: 415, alignment: .leading)
@@ -195,7 +199,6 @@ private struct ContinueWatchingCard: View, Equatable {
                 .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
-        .hoverEffect(.highlight)
         .focused($isFocused)
         .onPlayPauseCommand {
             onPlayItem?(item, false)

@@ -135,7 +135,7 @@ struct EpisodeCardView: View, Equatable {
 
                     if let runtime = episode.runtime, runtime > 0 {
                         Text(formatRuntime(runtime))
-                            .font(.caption.weight(.semibold))
+                            .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -143,29 +143,39 @@ struct EpisodeCardView: View, Equatable {
                             .padding(8)
                     }
                 }
+                .frame(width: 400, height: 225)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(isFocused ? Color.white : AuraFocusStyle.unfocusedStrokeColor, lineWidth: isFocused ? 2.5 : 1)
+                )
+                .scaleEffect(isFocused ? 1.04 : 1.0)
+                .shadow(color: isFocused ? Color.black.opacity(0.45) : .clear, radius: 16, y: 8)
+                .hoverEffect(.highlight)
+                .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: isReduceMotion), value: isFocused)
 
                 // Episode Metadata
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
                         Text("E\(episode.episodeNumber)")
-                            .font(.headline.bold())
+                            .font(.system(size: 21, weight: .bold))
                             .foregroundStyle(Color.auraAccent)
 
                         Text(episode.name)
-                            .font(.headline.weight(.semibold))
+                            .font(.system(size: 21, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                     }
 
                     if shouldHideDescription {
                         Text("Synopsis hidden · Focus or mark watched to reveal")
-                            .font(.subheadline)
+                            .font(.system(size: 17, weight: .regular))
                             .foregroundStyle(.white.opacity(0.45))
                             .italic()
                             .lineLimit(2)
                     } else if let overview = episode.overview, !overview.isEmpty {
                         Text(overview)
-                            .font(.subheadline)
+                            .font(.system(size: 17, weight: .regular))
                             .foregroundStyle(Color.auraSecondaryText)
                             .lineLimit(2)
                             .lineSpacing(2)
@@ -173,15 +183,8 @@ struct EpisodeCardView: View, Equatable {
                 }
                 .frame(width: 400, alignment: .leading)
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
-                    .frame(width: 400, height: 225),
-                alignment: .top
-            )
         }
         .buttonStyle(.borderless)
-        .hoverEffect(.highlight)
         .accessibilityLabel(accessibilityCardLabel)
         .scrollTransition { content, phase in
             content

@@ -556,11 +556,11 @@ struct SeriesDetailView: View {
                         .overlay(Capsule().stroke(AppPalette.badgeBorder, lineWidth: 1))
                 }
             }
-            .font(.callout.weight(.medium))
+            .font(.system(size: 20, weight: .medium))
             .foregroundStyle(Color.white.opacity(0.84))
         } else if let initialYear, !initialYear.isEmpty {
             Text(initialYear)
-                .font(.callout.weight(.medium))
+                .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.84))
         }
     }
@@ -637,7 +637,7 @@ struct SeriesDetailView: View {
             : ((viewModel.addonMeta?.description?.isEmpty == false) ? viewModel.addonMeta?.description : initialOverview)
         if let overview = effectiveOverview, !overview.isEmpty {
             Text(overview)
-                .font(.body)
+                .font(.system(size: 23, weight: .regular))
                 .foregroundStyle(Color.white.opacity(0.84))
                 .lineLimit(3)
                 .lineSpacing(5)
@@ -652,7 +652,7 @@ struct SeriesDetailView: View {
     private var currentEpisodeSubtitle: some View {
         if let ep = activeEpisode {
             Text("S\(ep.seasonNumber) · E\(ep.episodeNumber) — \(ep.name)")
-                .font(.callout.weight(.semibold))
+                .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.92))
                 .lineLimit(1)
         }
@@ -771,7 +771,7 @@ struct SeriesDetailView: View {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Episodes")
-                        .font(.title3.bold())
+                        .font(.system(size: 28, weight: .bold))
                         .foregroundStyle(.white)
 
                     if !seasons.isEmpty || blurUnwatchedThumbnails || hideUnwatchedDescriptions {
@@ -924,7 +924,7 @@ struct SeriesDetailView: View {
         if !viewModel.cast.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Cast")
-                    .font(.title3.bold())
+                    .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -984,7 +984,7 @@ struct SeriesDetailView: View {
             }
             VStack(alignment: .leading, spacing: 18) {
                 Text("More Like This")
-                    .font(.title3.bold())
+                    .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 

@@ -265,10 +265,10 @@ struct SpotlightCarouselView: View {
     // MARK: - Style B: Spotlight Rounded Carousel (With Peeking Next Card)
 
     private var spotlightHero: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             GeometryReader { geometry in
                 let cardWidth = max(geometry.size.width - 200, 960)
-                let cardHeight: CGFloat = 490
+                let cardHeight: CGFloat = 588
 
                 HStack(spacing: 28) {
                     // Main Active Hero Card
@@ -389,7 +389,7 @@ struct SpotlightCarouselView: View {
                 }
                 .padding(.leading, 80)
             }
-            .frame(height: 516)
+            .frame(height: 614)
 
             // Centered pagination dots underneath Spotlight card
             paginationDots(activeWidth: 22, dotWidth: 8, height: 5)
@@ -477,15 +477,15 @@ struct SpotlightCarouselView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "star.fill")
                             .foregroundStyle(Color.white.opacity(0.76))
-                            .font(.caption.weight(.semibold))
+                            .font(.system(size: 16, weight: .semibold))
                         Text(String(format: "%.1f", vote))
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .font(.system(size: 20, weight: .semibold).monospacedDigit())
                             .contentTransition(.numericText())
                             .foregroundStyle(Color.white.opacity(0.92))
                     }
                 }
             }
-            .font(.callout.weight(.medium))
+            .font(.system(size: 20, weight: .medium))
             .foregroundStyle(.white.opacity(0.88))
         } else {
             metadataRow(for: currentItem)
@@ -547,16 +547,16 @@ struct SpotlightCarouselView: View {
                 }
                 HStack(spacing: 5) {
                     Image(systemName: "star.fill")
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.76))
                     Text(String(format: "%.1f", vote))
-                        .font(.callout.weight(.semibold).monospacedDigit())
+                        .font(.system(size: 20, weight: .semibold).monospacedDigit())
                         .contentTransition(.numericText())
                         .foregroundStyle(Color.white.opacity(0.92))
                 }
             }
         }
-        .font(.headline.weight(.medium))
+        .font(.system(size: 20, weight: .medium))
         .foregroundStyle(Color.white.opacity(0.88))
     }
 

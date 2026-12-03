@@ -139,7 +139,6 @@ struct SeriesPosterCardView: View, Equatable {
             return content.scaleEffect(scale)
         }
         .buttonStyle(.card)
-        .hoverEffect(.highlight)
         .accessibilityLabel(accessibilityCardLabel)
         .focused($isFocused)
         .onPlayPauseCommand {

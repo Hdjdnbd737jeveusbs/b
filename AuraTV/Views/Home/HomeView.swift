@@ -167,7 +167,7 @@ struct HomeView: View {
                     )
 
                     ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: isAmbientHeroAtTop ? 12 : 24) {
+                        LazyVStack(alignment: .leading, spacing: isAmbientHeroAtTop ? 12 : 18) {
                             if shouldRenderHeroCarousel {
                                 // Hero Spotlight / Ambient Banner (zero top spacing offset so Ambient stays full-bleed)
                                 SpotlightCarouselView(
@@ -911,6 +911,7 @@ private struct HomeLandscapeMovieCard: View, Equatable {
                 backdropPath: overrideBackdropPath ?? movie.backdropPath ?? movie.posterPath,
                 logoPath: includeLogo ? overrideLogoPath : nil,
                 isWatched: isWatched && showWatchedBadge,
+                isFocused: isFocused,
                 placeholderIcon: "film"
             )
         }
@@ -920,7 +921,6 @@ private struct HomeLandscapeMovieCard: View, Equatable {
                 .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
-        .hoverEffect(.highlight)
         .focused($isFocused)
         .onPlayPauseCommand {
             onPlayItem?(movie, false)
@@ -1024,6 +1024,7 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
                 backdropPath: overrideBackdropPath ?? series.backdropPath ?? series.posterPath,
                 logoPath: includeLogo ? overrideLogoPath : nil,
                 isWatched: isWatched && showWatchedBadge,
+                isFocused: isFocused,
                 placeholderIcon: "tv"
             )
         }
@@ -1033,7 +1034,6 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
                 .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
-        .hoverEffect(.highlight)
         .focused($isFocused)
         .onPlayPauseCommand {
             onPlayItem?(series, false)
@@ -1088,6 +1088,8 @@ private struct HomeLandscapeCardContent: View {
     let isWatched: Bool
     var isFocused: Bool = false
     let placeholderIcon: String
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1145,17 +1147,21 @@ private struct HomeLandscapeCardContent: View {
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
+                    .stroke(isFocused ? Color.white : AuraFocusStyle.unfocusedStrokeColor, lineWidth: isFocused ? 2.5 : 1)
             )
+            .scaleEffect(isFocused ? 1.04 : 1.0)
+            .shadow(color: isFocused ? Color.black.opacity(0.45) : .clear, radius: 16, y: 8)
+            .hoverEffect(.highlight)
+            .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: reduceMotion), value: isFocused)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.headline)
+                    .font(.system(size: 21, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
 
                 Text(subtitle)
-                    .font(.subheadline)
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.60))
                     .lineLimit(1)
             }
@@ -1276,17 +1282,21 @@ struct AddonCatalogMediaCard: View, Equatable {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
+                        .stroke(isFocused ? Color.white : AuraFocusStyle.unfocusedStrokeColor, lineWidth: isFocused ? 2.5 : 1)
                 )
+                .scaleEffect(isFocused ? 1.04 : 1.0)
+                .shadow(color: isFocused ? Color.black.opacity(0.45) : .clear, radius: 16, y: 8)
+                .hoverEffect(.highlight)
+                .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: reduceMotion), value: isFocused)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.displayName)
-                        .font(.headline)
+                        .font(.system(size: 21, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
                     Text(subtitleLine)
-                        .font(.subheadline)
+                        .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(Color.auraSecondaryText)
                         .lineLimit(1)
                 }
@@ -1299,7 +1309,6 @@ struct AddonCatalogMediaCard: View, Equatable {
                 .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
         }
         .buttonStyle(.borderless)
-        .hoverEffect(.highlight)
         .focused($isFocused)
         .onPlayPauseCommand {
             Task {

@@ -523,13 +523,13 @@ struct MovieDetailView: View {
             if !text.isEmpty {
                 HStack(spacing: 12) {
                     Text(text)
-                        .font(.callout.weight(.medium))
+                        .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.84))
                         .lineLimit(1)
 
                     if let metaSource = viewModel.addonMetaSourceName, !metaSource.isEmpty {
                         Text(metaSource)
-                            .font(.caption.weight(.semibold))
+                            .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.84))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
@@ -540,7 +540,7 @@ struct MovieDetailView: View {
             }
         } else if let initialYear, !initialYear.isEmpty {
             Text(initialYear)
-                .font(.callout.weight(.medium))
+                .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.84))
                 .lineLimit(1)
         }
@@ -621,7 +621,7 @@ struct MovieDetailView: View {
             : ((viewModel.addonMeta?.description?.isEmpty == false) ? viewModel.addonMeta?.description : initialOverview)
         if let overview = effectiveOverview, !overview.isEmpty {
             Text(overview)
-                .font(.body)
+                .font(.system(size: 23, weight: .regular))
                 .foregroundStyle(Color.white.opacity(0.84))
                 .lineLimit(3)
                 .lineSpacing(5)
@@ -713,7 +713,7 @@ struct MovieDetailView: View {
         if !viewModel.cast.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Cast")
-                    .font(.title3.bold())
+                    .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -777,7 +777,7 @@ struct MovieDetailView: View {
             }
             VStack(alignment: .leading, spacing: 18) {
                 Text("Part of \(collectionTitle)")
-                    .font(.title3.bold())
+                    .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -820,7 +820,7 @@ struct MovieDetailView: View {
             }
             VStack(alignment: .leading, spacing: 18) {
                 Text("More Like This")
-                    .font(.title3.bold())
+                    .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
