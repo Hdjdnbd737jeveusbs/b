@@ -296,9 +296,9 @@ struct SpotlightCarouselView: View {
                                 if let preview = trailerPreview {
                                     HStack(spacing: 8) {
                                         Image(systemName: preview.trailerStreamURL != nil ? "speaker.slash.fill" : "play.tv.fill")
-                                            .font(.caption2.bold())
+                                            .font(.system(size: 12, weight: .bold))
                                         Text(preview.trailerName.map { "TRAILER PREVIEW · \($0.uppercased())" } ?? "TRAILER PREVIEW")
-                                            .font(.caption.bold())
+                                            .font(.system(size: 13, weight: .bold))
                                             .tracking(2.4)
                                             .lineLimit(1)
                                     }

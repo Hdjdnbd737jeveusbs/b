@@ -264,3 +264,47 @@ struct AuraFocusAdaptiveForeground<Content: View>: View {
             .foregroundStyle(isFocused ? Color.black : Color.white)
     }
 }
+
+/// Deep glossy translucent black pill/circle button style that turns pure white with dark text on focus.
+struct AuraDarkGlassButtonStyle<GlassShape: InsettableShape>: ButtonStyle {
+    let shape: GlassShape
+    var isActive: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        BodyView(configuration: configuration, shape: shape, isActive: isActive)
+    }
+
+    private struct BodyView: View {
+        let configuration: Configuration
+        let shape: GlassShape
+        let isActive: Bool
+
+        @Environment(\.isFocused) private var isFocused
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(isFocused ? Color.black : Color.white)
+                .background {
+                    if isFocused {
+                        shape.fill(Color.white)
+                    } else {
+                        ZStack {
+                            shape.fill(.ultraThinMaterial)
+                            shape.fill(isActive ? Color(white: 0.14).opacity(0.84) : Color.black.opacity(0.76))
+                        }
+                    }
+                }
+                .overlay {
+                    if !isFocused {
+                        shape.strokeBorder(Color.white.opacity(isActive ? 0.24 : 0.14), lineWidth: 0.8)
+                    }
+                }
+                .clipShape(shape)
+                .scaleEffect(configuration.isPressed ? 0.97 : (isFocused ? 1.05 : 1.0))
+                .shadow(color: isFocused ? Color.black.opacity(0.42) : .clear, radius: 14, y: 6)
+                .animation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
+                .animation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: configuration.isPressed)
+        }
+    }
+}

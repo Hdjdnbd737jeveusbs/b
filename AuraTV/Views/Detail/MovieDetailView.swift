@@ -742,7 +742,6 @@ struct MovieDetailView: View {
                                     .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
                             }
                             .buttonStyle(.borderless)
-                            .hoverEffect(.highlight)
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: castURLs,

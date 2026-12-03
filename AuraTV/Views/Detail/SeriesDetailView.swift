@@ -809,18 +809,14 @@ struct SeriesDetailView: View {
                                 } label: {
                                     HStack(spacing: 10) {
                                         Text(selectedSeasonLabel)
-                                            .font(.callout.weight(.semibold))
+                                            .font(.system(size: 19, weight: .semibold))
                                         Image(systemName: "chevron.up.chevron.down")
-                                            .font(.caption.bold())
+                                            .font(.system(size: 13, weight: .bold))
                                     }
-                                    .foregroundStyle(focusedSeasonControl == .seasonMenu ? Color.black : Color.white)
-                                    .padding(.horizontal, 22)
-                                    .frame(height: 52)
+                                    .padding(.horizontal, 20)
+                                    .frame(height: 46)
                                 }
-                                .buttonStyle(.glass)
-                                .buttonBorderShape(.capsule)
-                                .tint(Color.auraDarkGlassTint)
-                                .glassEffectID("season_menu", in: detailZoomNamespace)
+                                .buttonStyle(AuraDarkGlassButtonStyle(shape: Capsule()))
                                 .focused($focusedSeasonControl, equals: .seasonMenu)
                             }
 
@@ -832,18 +828,14 @@ struct SeriesDetailView: View {
                                 } label: {
                                     HStack(spacing: 10) {
                                         Image(systemName: viewModel.showAllSpoilers ? "eye.fill" : "eye.slash.fill")
-                                            .font(.subheadline.weight(.semibold))
+                                            .font(.system(size: 16, weight: .semibold))
                                         Text(viewModel.showAllSpoilers ? "Hide Spoilers" : "Reveal Spoilers")
-                                            .font(.callout.weight(.semibold))
+                                            .font(.system(size: 18, weight: .semibold))
                                     }
-                                    .foregroundStyle(focusedSeasonControl == .spoilerToggle ? Color.black : Color.white)
-                                    .padding(.horizontal, 22)
-                                    .frame(height: 52)
+                                    .padding(.horizontal, 20)
+                                    .frame(height: 46)
                                 }
-                                .buttonStyle(.glass)
-                                .buttonBorderShape(.capsule)
-                                .tint(viewModel.showAllSpoilers ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
-                                .glassEffectID("spoiler_toggle", in: detailZoomNamespace)
+                                .buttonStyle(AuraDarkGlassButtonStyle(shape: Capsule(), isActive: viewModel.showAllSpoilers))
                                 .focused($focusedSeasonControl, equals: .spoilerToggle)
                             }
                             }
@@ -953,7 +945,6 @@ struct SeriesDetailView: View {
                                     .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
                             }
                             .buttonStyle(.borderless)
-                            .hoverEffect(.highlight)
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: castURLs,

@@ -8,6 +8,7 @@ struct CastCardView: View, Equatable {
     var wrapInButton: Bool = true
 
     @FocusState private var isFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static func == (lhs: CastCardView, rhs: CastCardView) -> Bool {
         lhs.member.id == rhs.member.id &&
@@ -60,23 +61,27 @@ struct CastCardView: View, Equatable {
             }
             .overlay(
                 Circle()
-                    .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
+                    .stroke(isFocused ? Color.white : AuraFocusStyle.unfocusedStrokeColor, lineWidth: isFocused ? 2.5 : 1)
             )
+            .scaleEffect(isFocused ? 1.06 : 1.0)
+            .shadow(color: isFocused ? Color.black.opacity(0.45) : .clear, radius: 14, y: 6)
+            .hoverEffect(.highlight)
+            .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: reduceMotion), value: isFocused)
 
             // Actor Name
             Text(member.name)
-                .font(.headline.weight(.semibold))
+                .font(.system(size: 21, weight: .semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
-                .frame(width: max(imageSize, 148))
+                .frame(width: max(imageSize, 160))
 
             // Character Name
             if let character = member.character, !character.isEmpty {
                 Text(character)
-                    .font(.subheadline)
+                    .font(.system(size: 17, weight: .regular))
                     .foregroundStyle(Color.auraSecondaryText)
                     .lineLimit(1)
-                    .frame(width: max(imageSize, 148))
+                    .frame(width: max(imageSize, 160))
             }
         }
         .padding(6)
@@ -88,7 +93,7 @@ struct CastCardView: View, Equatable {
             .frame(width: imageSize, height: imageSize)
             .overlay {
                 Image(systemName: "person.fill")
-                    .font(.title2)
+                    .font(.system(size: imageSize * 0.32))
                     .foregroundStyle(.white.opacity(0.25))
             }
     }

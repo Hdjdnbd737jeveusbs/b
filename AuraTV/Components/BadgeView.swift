@@ -167,29 +167,29 @@ struct DetailPlayPillButton: View {
             action()
         } label: {
             AuraFocusAdaptiveForeground { focusedLabel in
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     Image(systemName: "play.fill")
-                        .font(.headline.weight(.bold))
+                        .font(.system(size: 18, weight: .bold))
                         .symbolEffect(.bounce, value: reduceMotion ? false : isFocused)
 
                     if let progress, progress > 0 && progress < 0.90 {
                         ZStack(alignment: .leading) {
                             Capsule()
                                 .fill(focusedLabel ? Color.black.opacity(0.22) : Color.white.opacity(0.24))
-                                .frame(width: 48, height: 5)
+                                .frame(width: 44, height: 5)
                             Capsule()
                                 .fill(focusedLabel ? Color.black.opacity(0.90) : Color.white.opacity(0.92))
-                                .frame(width: max(8, 48 * min(max(progress, 0), 1)), height: 5)
+                                .frame(width: max(8, 44 * min(max(progress, 0), 1)), height: 5)
                         }
                     }
 
                     Text(title)
-                        .font(.headline.weight(.semibold))
+                        .font(.system(size: 20, weight: .semibold))
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 36)
-            .frame(height: 66)
+            .padding(.horizontal, 28)
+            .frame(height: 56)
             .background(
                 Group {
                     if let onLongPress {
@@ -201,9 +201,7 @@ struct DetailPlayPillButton: View {
                 }
             )
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .tint(Color.auraDarkGlassTint)
+        .buttonStyle(AuraDarkGlassButtonStyle(shape: Capsule()))
         .onPlayPauseCommand {
             action()
         }
@@ -308,20 +306,16 @@ struct DetailSecondaryPillButton: View {
 
     var body: some View {
         Button(action: action) {
-            AuraFocusAdaptiveForeground { _ in
-                HStack(spacing: 10) {
-                    Image(systemName: systemName)
-                        .font(.headline.weight(.semibold))
-                    Text(title)
-                        .font(.headline.weight(.semibold))
-                }
+            HStack(spacing: 10) {
+                Image(systemName: systemName)
+                    .font(.system(size: 18, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 20, weight: .semibold))
             }
-            .padding(.horizontal, 26)
-            .frame(height: 66)
+            .padding(.horizontal, 24)
+            .frame(height: 56)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .tint(Color.auraDarkGlassTint)
+        .buttonStyle(AuraDarkGlassButtonStyle(shape: Capsule()))
     }
 }
 
@@ -351,17 +345,13 @@ struct DetailCircleGlassButton: View {
 
     var body: some View {
         Button(action: action) {
-            AuraFocusAdaptiveForeground { _ in
-                Image(systemName: systemName)
-                    .font(.title3.weight(.semibold))
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: reduceMotion ? false : isActive)
-            }
-            .frame(width: 66, height: 66)
+            Image(systemName: systemName)
+                .font(.system(size: 20, weight: .semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: reduceMotion ? false : isActive)
+                .frame(width: 56, height: 56)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .tint(isActive ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
+        .buttonStyle(AuraDarkGlassButtonStyle(shape: Circle(), isActive: isActive))
         .accessibilityLabel(resolvedAccessibilityLabel)
     }
 }
