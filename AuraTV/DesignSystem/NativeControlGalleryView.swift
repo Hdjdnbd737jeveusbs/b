@@ -223,22 +223,16 @@ struct NativeControlGalleryView: View {
                 .font(AuraTypography.sectionTitle)
 
             AuraNativeGlassActionGroup(spacing: AuraDesignMetrics.detailActionSpacing) {
-                AuraNativeCapsuleButton(title: "Play", systemImage: AuraSymbols.play, prominent: false) {
+                AuraNativeCapsuleButton(title: "Play", systemImage: AuraSymbols.play) {
                     lastActionMessage = "Play Tapped"
                 }
                 .focused($focusedControl, equals: .detailPlay)
                 .measureControlFrame(.detailPlay, into: $measuredSizes)
                 .accessibilityIdentifier(GalleryControlID.detailPlay.rawValue)
 
-                Button {
+                AuraNativePlayCapsuleButton(title: "1h 43m", progress: 0.42) {
                     lastActionMessage = "Resume 1h 43m"
-                } label: {
-                    AuraNativePlayProgressLabel(remainingTimeText: "1h 43m", progress: 0.42)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 32)
                 }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.capsule)
                 .focused($focusedControl, equals: .detailResume)
                 .measureControlFrame(.detailResume, into: $measuredSizes)
                 .accessibilityIdentifier(GalleryControlID.detailResume.rawValue)
@@ -259,7 +253,8 @@ struct NativeControlGalleryView: View {
 
                 AuraNativeCapsuleButton(
                     title: isInWatchlist ? "In Watchlist" : "Watchlist",
-                    systemImage: isInWatchlist ? AuraSymbols.checkmark : AuraSymbols.add
+                    systemImage: isInWatchlist ? AuraSymbols.checkmark : AuraSymbols.add,
+                    isSelected: isInWatchlist
                 ) {
                     isInWatchlist.toggle()
                     lastActionMessage = isInWatchlist ? "Added to Watchlist" : "Removed from Watchlist"
@@ -270,7 +265,8 @@ struct NativeControlGalleryView: View {
 
                 AuraNativeCircleButton(
                     systemImage: isWatched ? AuraSymbols.watchedFill : AuraSymbols.checkmark,
-                    accessibilityTitle: "Toggle Watched"
+                    accessibilityTitle: isWatched ? "Marked as Watched" : "Mark as Watched",
+                    isSelected: isWatched
                 ) {
                     isWatched.toggle()
                     lastActionMessage = isWatched ? "Marked Watched" : "Marked Unwatched"
@@ -290,7 +286,7 @@ struct NativeControlGalleryView: View {
                 .measureControlFrame(.detailArtwork, into: $measuredSizes)
                 .accessibilityIdentifier(GalleryControlID.detailArtwork.rawValue)
 
-                Menu {
+                AuraNativeMoreMenu {
                     Button {
                         lastActionMessage = "Play with Stream Picker"
                     } label: {
@@ -301,19 +297,11 @@ struct NativeControlGalleryView: View {
                     } label: {
                         Label("Open Confirmation Dialog...", systemImage: AuraSymbols.info)
                     }
-                } label: {
-                    Image(systemName: AuraSymbols.more)
-                        .font(AuraTypography.actionLabel)
-                        .frame(width: 32, height: 32)
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
                 .focused($focusedControl, equals: .detailMore)
                 .measureControlFrame(.detailMore, into: $measuredSizes)
-                .accessibilityLabel("More Options")
                 .accessibilityIdentifier(GalleryControlID.detailMore.rawValue)
             }
-            .scrollClipDisabled()
         }
     }
 

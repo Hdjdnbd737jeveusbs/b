@@ -72,6 +72,99 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertTrue(statusReadout.waitForExistence(timeout: 5))
     }
 
+    func testMovieDetailActionBarAndMoreMenu() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-screenshotTab", "MovieDetail"]
+        app.launch()
+
+        let playButton = app.buttons["detail-play-button"]
+        let rewatchButton = app.buttons["detail-rewatch-button"]
+        let watchedButton = app.buttons["detail-watched-button"]
+        let artworkButton = app.buttons["detail-artwork-button"]
+        let moreMenu = app.descendants(matching: .any).matching(identifier: "detail-more-menu").firstMatch
+
+        waitForFocus(playButton)
+        let playFocusedFrame = playButton.frame
+        let rewatchUnfocusedFrame = rewatchButton.frame
+        let watchedUnfocusedFrame = watchedButton.frame
+
+        let remote = XCUIRemote.shared
+        remote.press(.right)
+        waitForFocus(rewatchButton)
+        let rewatchFocusedFrame = rewatchButton.frame
+
+        remote.press(.right)
+        waitForFocus(watchedButton)
+        let watchedFocusedFrame = watchedButton.frame
+
+        remote.press(.right)
+        waitForFocus(artworkButton)
+
+        remote.press(.right)
+        waitForFocus(moreMenu)
+
+        let summary = "Production MovieDetail Frames — Play(focused): \(playFocusedFrame), Rewatch(unfocused/focused): \(rewatchUnfocusedFrame)/\(rewatchFocusedFrame), Watched(unfocused/focused): \(watchedUnfocusedFrame)/\(watchedFocusedFrame), MoreMenu: \(moreMenu.frame)"
+        print(summary)
+        XCTContext.runActivity(named: summary) { _ in }
+
+        XCTAssertGreaterThan(playFocusedFrame.width, 100)
+        XCTAssertEqual(playFocusedFrame.height, rewatchFocusedFrame.height, accuracy: 8)
+        XCTAssertEqual(watchedUnfocusedFrame.width, watchedUnfocusedFrame.height, accuracy: 6)
+        XCTAssertEqual(watchedFocusedFrame.width, watchedFocusedFrame.height, accuracy: 6)
+
+        // Activate native More Options menu and capture attachment
+        remote.press(.select)
+        let streamMenuOption = app.buttons["Choose Stream Source..."]
+        XCTAssertTrue(streamMenuOption.waitForExistence(timeout: 8))
+
+        let menuAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        menuAttachment.name = "MovieDetail_MoreOptionsMenu"
+        menuAttachment.lifetime = .keepAlways
+        add(menuAttachment)
+
+        remote.press(.menu)
+        waitForFocus(moreMenu)
+    }
+
+    func testSeriesDetailSeasonSelector() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-screenshotTab", "SeriesDetail"]
+        app.launch()
+
+        let playButton = app.buttons["detail-play-button"]
+        waitForFocus(playButton)
+
+        let seasonSelector = app.descendants(matching: .any).matching(identifier: "series-season-selector").firstMatch
+        XCTAssertTrue(seasonSelector.waitForExistence(timeout: 12))
+
+        let remote = XCUIRemote.shared
+        remote.press(.down)
+        waitForFocus(seasonSelector)
+        let collapsedFrame = seasonSelector.frame
+
+        remote.press(.select)
+        let season2Option = app.buttons["Season 2"]
+        XCTAssertTrue(season2Option.waitForExistence(timeout: 8))
+
+        let expandedAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        expandedAttachment.name = "SeriesDetail_SeasonSelectorExpanded"
+        expandedAttachment.lifetime = .keepAlways
+        add(expandedAttachment)
+
+        remote.press(.down)
+        remote.press(.select)
+
+        let updatedSeasonPredicate = NSPredicate { _, _ in
+            seasonSelector.exists && (seasonSelector.label.contains("Season 2") || (seasonSelector.value as? String)?.contains("Season 2") == true)
+        }
+        let updatedExp = XCTNSPredicateExpectation(predicate: updatedSeasonPredicate, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [updatedExp], timeout: 10), .completed)
+
+        let summary = "Series Season Selector — collapsed: \(collapsedFrame), selected label: \(seasonSelector.label)"
+        print(summary)
+        XCTContext.runActivity(named: summary) { _ in }
+    }
+
     private func waitForFocus(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         let focused = NSPredicate { _, _ in element.exists && element.hasFocus }
         let condition = XCTNSPredicateExpectation(predicate: focused, object: nil)

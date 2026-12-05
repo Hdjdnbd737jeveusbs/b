@@ -9,7 +9,6 @@ struct SearchView: View {
     @FocusState private var resultsButtonFocused: Bool
     @FocusState private var clearButtonFocused: Bool
     @ScaledMetric(relativeTo: .title3) private var sectionHeaderSize: CGFloat = 26
-    @ScaledMetric(relativeTo: .headline) private var pillFontSize: CGFloat = 19
     @ScaledMetric(relativeTo: .title3) private var emptyTitleSize: CGFloat = 26
     @ScaledMetric(relativeTo: .body) private var emptySubtitleSize: CGFloat = 18
 
@@ -36,40 +35,20 @@ struct SearchView: View {
 
                 VStack(alignment: .leading, spacing: 24) {
                     if !viewModel.searchResults.isEmpty {
-                        HStack(spacing: 14) {
+                        AuraNativeGlassActionGroup(spacing: 14) {
                             Spacer()
 
-                            Button {
+                            AuraNativeCapsuleButton(title: "Results (\(viewModel.searchResults.count))") {
                                 jumpToFirstResultTick += 1
-                            } label: {
-                                Text("Results (\(viewModel.searchResults.count))")
-                                    .font(.system(size: pillFontSize, weight: .semibold))
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 22)
-                                    .frame(height: 50)
-                                    .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: resultsButtonFocused)
-                                    .scaleEffect(resultsButtonFocused ? 1.05 : 1.0)
-                                    .animation(AuraMotion.quickSpring, value: resultsButtonFocused)
                             }
-                            .buttonStyle(AuraButtonStyle())
-                            .focusEffectDisabled()
                             .focused($resultsButtonFocused)
                             .accessibilityLabel("Jump to \(viewModel.searchResults.count) search results")
                             .accessibilityHint("Moves focus to the first search result")
 
                             if !viewModel.query.isEmpty {
-                                Button(action: { viewModel.clearSearch() }) {
-                                    Label("Clear", systemImage: "xmark.circle.fill")
-                                        .font(.system(size: pillFontSize, weight: .medium))
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 20)
-                                        .frame(height: 50)
-                                        .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: clearButtonFocused)
-                                        .scaleEffect(clearButtonFocused ? 1.05 : 1.0)
-                                        .animation(AuraMotion.quickSpring, value: clearButtonFocused)
+                                AuraNativeCapsuleButton(title: "Clear", systemImage: "xmark.circle.fill") {
+                                    viewModel.clearSearch()
                                 }
-                                .buttonStyle(AuraButtonStyle())
-                                .focusEffectDisabled()
                                 .focused($clearButtonFocused)
                                 .accessibilityLabel("Clear search")
                                 .accessibilityHint("Clears the current search query")
@@ -144,24 +123,23 @@ struct SearchView: View {
                     .font(.system(size: sectionHeaderSize, weight: .bold))
                     .foregroundStyle(.white)
                 Spacer()
-                SearchHistoryActionButton(title: "Clear", systemName: "trash") {
+                AuraNativeCapsuleButton(title: "Clear", systemImage: "trash") {
                     viewModel.clearRecentSearches()
                 }
+                .controlSize(.small)
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 16) {
+                AuraNativeGlassActionGroup(spacing: 16) {
                     ForEach(viewModel.recentSearches, id: \.self) { term in
-                        SearchHistoryActionButton(
+                        AuraNativeCapsuleButton(
                             title: term,
-                            systemName: "clock.arrow.circlepath",
-                            isFirst: term == viewModel.recentSearches.first
+                            systemImage: "clock.arrow.circlepath"
                         ) {
                             viewModel.selectRecentSearch(term)
                         }
                     }
                 }
-                .padding(.vertical, 6)
             }
             .scrollClipDisabled()
         }
@@ -297,37 +275,6 @@ struct SearchView: View {
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-private struct SearchHistoryActionButton: View {
-    let title: String
-    let systemName: String
-    var isFirst: Bool = false
-    let action: () -> Void
-
-    @FocusState private var isFocused: Bool
-    @ScaledMetric(relativeTo: .headline) private var labelFontSize: CGFloat = 20
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: systemName)
-                    .font(.system(size: 17, weight: .semibold))
-                Text(title)
-                    .font(.system(size: labelFontSize, weight: .semibold))
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 24)
-            .frame(height: 54)
-            .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: isFocused)
-            .scaleEffect(isFocused ? 1.055 : 1.0)
-            .animation(AuraMotion.quickSpring, value: isFocused)
-        }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
-        .focused($isFocused)
-        .accessibilityLabel(title)
     }
 }
 

@@ -12,6 +12,8 @@ struct AuraTVApp: App {
     #if DEBUG
     private nonisolated static let previewFixtureArguments: Set<String> = [
         "moviedetail",
+        "seriesdetail",
+        "streampicker",
         "playerhud",
         "subtitlesmenu",
         "subtitlesync",

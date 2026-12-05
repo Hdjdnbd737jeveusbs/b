@@ -129,14 +129,14 @@ enum AuraDesignMetrics {
     /// Horizontal gap between adjacent shelf cards.
     static let shelfCardSpacing: CGFloat = 32
 
-    /// Standard vertical height for both primary/secondary detail capsules and `1:1` circle buttons.
-    static let detailActionHeight: CGFloat = 64
+    /// Verified intrinsic unfocused height of compact native `.glass` controls at `.controlSize(.small)`.
+    static let detailActionIntrinsicHeight: CGFloat = 52
 
-    /// Horizontal label padding inside primary prominent detail capsules.
-    static let detailPrimaryCapsulePadding: CGFloat = 32
+    /// Verified focus-lifted height of compact native `.glass` controls on tvOS 27.2.
+    static let detailActionFocusedHeight: CGFloat = 60
 
-    /// Horizontal label padding inside secondary glass detail capsules.
-    static let detailSecondaryCapsulePadding: CGFloat = 26
+    /// Vertical headroom reserved around grouped action bars so `52 -> 60pt` native focus lift never clips.
+    static let detailActionFocusClearancePadding: CGFloat = 10
 
     /// Gap between adjacent buttons inside a `GlassEffectContainer` detail action bar.
     static let detailActionSpacing: CGFloat = 16
@@ -230,6 +230,8 @@ struct AuraNativeGlassActionGroup<Content: View>: View {
             }
         }
         .controlSize(.small)
+        .padding(.vertical, AuraDesignMetrics.detailActionFocusClearancePadding)
+        .scrollClipDisabled()
     }
 }
 
@@ -238,22 +240,27 @@ struct AuraNativeCapsuleButton: View {
     let title: String
     var systemImage: String? = nil
     var prominent: Bool = false
+    var isSelected: Bool = false
     let action: () -> Void
 
     var body: some View {
-        if prominent {
-            Button(action: action) {
-                labelView
+        Group {
+            if prominent {
+                Button(action: action) {
+                    labelView
+                }
+                .buttonStyle(.glassProminent)
+            } else {
+                Button(action: action) {
+                    labelView
+                }
+                .buttonStyle(.glass)
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
-        } else {
-            Button(action: action) {
-                labelView
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.capsule)
         }
+        .buttonBorderShape(.capsule)
+        .accessibilityLabel(title)
+        .accessibilityValue(isSelected ? "Selected" : "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var labelView: some View {
@@ -264,9 +271,59 @@ struct AuraNativeCapsuleButton: View {
             }
             Text(title)
                 .font(AuraTypography.actionLabel)
+                .lineLimit(1)
         }
-        .padding(.horizontal, prominent ? 14 : 10)
+        .padding(.horizontal, 12)
         .frame(minHeight: 32)
+    }
+}
+
+/// Genuine native primary Play/Resume capsule button with optional inline progress track and long-press stream picker support.
+struct AuraNativePlayCapsuleButton: View {
+    let title: String
+    var progress: Double? = nil
+    var onLongPress: (() -> Void)? = nil
+    let action: () -> Void
+
+    @Environment(\.isFocused) private var isFocused
+    @State private var suppressTapUntil: CFAbsoluteTime = 0
+
+    var body: some View {
+        Button {
+            guard CFAbsoluteTimeGetCurrent() >= suppressTapUntil else { return }
+            action()
+        } label: {
+            Group {
+                if let progress, progress > 0 && progress < 0.90 {
+                    AuraNativePlayProgressLabel(remainingTimeText: title, progress: progress)
+                } else {
+                    HStack(spacing: 10) {
+                        Image(systemName: AuraSymbols.play)
+                            .font(AuraTypography.actionLabel)
+                        Text(title)
+                            .font(AuraTypography.actionLabel)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 32)
+            .background {
+                if let onLongPress {
+                    TvOSPlayLongPressBridge(isEnabled: isFocused) {
+                        suppressTapUntil = CFAbsoluteTimeGetCurrent() + 1.1
+                        onLongPress()
+                    }
+                }
+            }
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .accessibilityLabel(title)
+        .accessibilityHint("Starts playback. Press and hold to choose another stream.")
+        .onPlayPauseCommand {
+            action()
+        }
     }
 }
 
@@ -274,31 +331,54 @@ struct AuraNativeCapsuleButton: View {
 struct AuraNativeCircleButton: View {
     let systemImage: String
     let accessibilityTitle: String
+    var accessibilityHintText: String? = nil
+    var isSelected: Bool = false
     var prominent: Bool = false
     let action: () -> Void
 
     var body: some View {
-        if prominent {
-            Button(action: action) {
-                iconLabel
+        Group {
+            if prominent {
+                Button(action: action) {
+                    iconLabel
+                }
+                .buttonStyle(.glassProminent)
+            } else {
+                Button(action: action) {
+                    iconLabel
+                }
+                .buttonStyle(.glass)
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.circle)
-            .accessibilityLabel(accessibilityTitle)
-        } else {
-            Button(action: action) {
-                iconLabel
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .accessibilityLabel(accessibilityTitle)
         }
+        .buttonBorderShape(.circle)
+        .accessibilityLabel(accessibilityTitle)
+        .accessibilityHint(accessibilityHintText ?? "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var iconLabel: some View {
         Image(systemName: systemImage)
             .font(AuraTypography.actionLabel)
             .frame(width: 32, height: 32)
+    }
+}
+
+/// Genuine native circular `Menu` control (`•••` More Options) for detail action bars.
+struct AuraNativeMoreMenu<MenuContent: View>: View {
+    var accessibilityTitle: String = "More Options"
+    @ViewBuilder var menuContent: () -> MenuContent
+
+    var body: some View {
+        Menu {
+            menuContent()
+        } label: {
+            Image(systemName: AuraSymbols.more)
+                .font(AuraTypography.actionLabel)
+                .frame(width: 32, height: 32)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .accessibilityLabel(accessibilityTitle)
     }
 }
 
@@ -330,6 +410,41 @@ struct AuraNativePlayProgressLabel: View {
 
             Text(remainingTimeText)
                 .font(AuraTypography.tabularMetric)
+                .lineLimit(1)
         }
+    }
+}
+
+// MARK: - Native Floating Liquid Glass Container Surface
+
+private struct AuraNativeGlassContainerSurfaceModifier: ViewModifier {
+    let cornerRadius: CGFloat
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if reduceTransparency || contrast == .increased {
+            content
+                .background(AuraColorSystem.reducedTransparencySurface, in: shape)
+                .overlay(
+                    shape.stroke(
+                        Color.white.opacity(AuraAccessibility.hairlineOpacity(increasedContrast: contrast == .increased)),
+                        lineWidth: 1
+                    )
+                )
+        } else {
+            content
+                .glassEffect(.regular.tint(AuraColorSystem.elevatedSurface.opacity(0.76)), in: shape)
+        }
+    }
+}
+
+extension View {
+    /// Applies a genuine native tvOS 27.2 Liquid Glass container surface with accessibility fallbacks.
+    func auraNativeGlassContainerSurface(cornerRadius: CGFloat = 16) -> some View {
+        modifier(AuraNativeGlassContainerSurfaceModifier(cornerRadius: cornerRadius))
     }
 }

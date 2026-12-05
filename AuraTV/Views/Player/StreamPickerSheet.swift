@@ -59,19 +59,19 @@ struct StreamPickerSheet: View {
                         } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "bolt.fill")
+                                    .font(AuraTypography.actionLabel)
                                 Text("Play First Stream")
+                                    .font(AuraTypography.actionLabel)
+                                    .lineLimit(1)
                             }
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 28)
-                            .padding(.vertical, 16)
-                            .background(Color.white, in: Capsule())
-                            .scaleEffect(focusedControl == .autoBest ? 1.04 : 1.0)
-                            .animation(.easeOut(duration: 0.10), value: focusedControl)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 34)
                         }
-                        .buttonStyle(PlayerPlainButtonStyle())
-                        .focusEffectDisabled()
+                        .buttonStyle(.glassProminent)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
                         .focused($focusedControl, equals: .autoBest)
+                        .accessibilityIdentifier("stream-picker-play-first")
                     }
                 }
                 .focusSection()
@@ -80,19 +80,12 @@ struct StreamPickerSheet: View {
                 streamsList
                     .focusSection()
 
-                Button(action: onDismiss) {
-                    Text("Close")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(focusedControl == .cancel ? .black : .white)
-                        .padding(.horizontal, 40)
-                        .padding(.vertical, 15)
-                        .background(focusedControl == .cancel ? Color.white : Color.auraCardSurface, in: Capsule())
-                        .scaleEffect(focusedControl == .cancel ? 1.04 : 1.0)
-                        .animation(.easeOut(duration: 0.10), value: focusedControl)
-                }
-                .buttonStyle(PlayerPlainButtonStyle())
-                .focusEffectDisabled()
-                .focused($focusedControl, equals: .cancel)
+                Button("Close", role: .cancel, action: onDismiss)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .focused($focusedControl, equals: .cancel)
+                    .accessibilityIdentifier("stream-picker-close")
             }
             .padding(65)
         }
@@ -166,16 +159,16 @@ private struct StreamRowView: View, Equatable {
         Button(action: onSelect) {
             HStack(spacing: 18) {
                 if isActive {
-                    Image(systemName: "checkmark.circle.fill")
+                    Image(systemName: AuraSymbols.watchedFill)
                         .font(.system(size: 22))
-                        .foregroundStyle(isFocused ? .black : .green)
+                        .foregroundStyle(isFocused ? Color.black : Color.green)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     if let provider = parsed.providerName, !provider.isEmpty {
                         Text(provider)
                             .font(.system(size: 24, weight: .semibold))
-                            .foregroundStyle(isFocused ? Color.black : Color.white)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                     }
 
@@ -183,7 +176,7 @@ private struct StreamRowView: View, Equatable {
                     if !details.isEmpty {
                         Text(details)
                             .font(.system(size: 19))
-                            .foregroundStyle(isFocused ? Color.black.opacity(0.75) : Color.white.opacity(0.68))
+                            .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
                 }
@@ -209,23 +202,15 @@ private struct StreamRowView: View, Equatable {
                     if let size = parsed.fileSize {
                         Text(size)
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(isFocused ? Color.black.opacity(0.8) : Color.white.opacity(0.65))
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
-            .padding(.horizontal, 26)
-            .padding(.vertical, 18)
-            .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(isFocused ? Color.white : Color.auraCardSurface)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2.5 : 1)
-            )
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
         }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.roundedRectangle)
         .focused($isFocused)
     }
 }

@@ -2627,30 +2627,10 @@ private struct PlayerErrorActionButton: View {
     let title: String
     let isPrimary: Bool
     let action: () -> Void
-    @Environment(\.isFocused) private var isFocused
 
     var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(isFocused || isPrimary ? Color.black : Color.auraText)
-                .padding(.horizontal, 28)
-                .padding(.vertical, 14)
-                .background(
-                    isFocused || isPrimary
-                        ? Color.white.opacity(isFocused ? 1.0 : 0.88)
-                        : Color.auraGlassFill
-                )
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(isFocused ? Color.white : Color.auraGlassBorder, lineWidth: isFocused ? 2 : 1)
-                )
-                .scaleEffect(isFocused ? 1.06 : 1.0)
-                .animation(.easeOut(duration: 0.10), value: isFocused)
-        }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
+        AuraNativeCapsuleButton(title: title, prominent: isPrimary, action: action)
+            .controlSize(.small)
     }
 }
 
@@ -2661,7 +2641,7 @@ private struct FloatingPlayerActionOverlayView: View {
     var body: some View {
         VStack {
             Spacer()
-            HStack(alignment: .bottom, spacing: 20) {
+            AuraNativeGlassActionGroup(spacing: 20) {
                 if viewModel.showSkipIntroPill {
                     FloatingSkipPillButton(
                         title: "Skip Intro",
@@ -2716,43 +2696,24 @@ private struct FloatingSkipPillButton: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 20, weight: .bold))
-                Text(title)
-                    .font(.system(size: 24, weight: .semibold))
-            }
-            .foregroundStyle(isFocused ? Color.black : Color.white)
-            .padding(.horizontal, 30)
-            .frame(height: 62)
-            .background(isFocused ? Color.white : Color.auraPlayerSurface, in: Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(Color.white.opacity(isFocused ? 1.0 : 0.28), lineWidth: isFocused ? 2 : 1)
-            )
-            .scaleEffect(isFocused ? 1.06 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
-        }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
-        .focused($isFocused)
-        .onAppear {
-            guard shouldAutoFocus else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                if shouldAutoFocus {
-                    isFocused = true
+        AuraNativeCapsuleButton(title: title, systemImage: icon, action: action)
+            .focused($isFocused)
+            .onAppear {
+                guard shouldAutoFocus else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    if shouldAutoFocus {
+                        isFocused = true
+                    }
                 }
             }
-        }
-        .onChange(of: shouldAutoFocus) { _, canAutoFocus in
-            guard canAutoFocus else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                if shouldAutoFocus {
-                    isFocused = true
+            .onChange(of: shouldAutoFocus) { _, canAutoFocus in
+                guard canAutoFocus else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    if shouldAutoFocus {
+                        isFocused = true
+                    }
                 }
             }
-        }
     }
 }
 
@@ -2772,9 +2733,6 @@ private struct FloatingEndOfEpisodeCard: View {
     }
 
     var body: some View {
-        let isPrimaryFocused = focusedButton == .primary
-        let isDismissFocused = focusedButton == .dismiss
-
         HStack(spacing: 16) {
             // Sleek Apple TV+ style Up Next card (tapping card launches pre-fetched episode immediately; NO countdown)
             Button(action: onPrimaryAction) {
@@ -2808,52 +2766,33 @@ private struct FloatingEndOfEpisodeCard: View {
                         Text("UP NEXT · S\(episode.seasonNumber) • E\(episode.episodeNumber)")
                             .font(.system(size: 14, weight: .bold))
                             .tracking(1.4)
-                            .foregroundStyle(isPrimaryFocused ? Color.black.opacity(0.65) : .white.opacity(0.70))
+                            .foregroundStyle(.secondary)
 
                         Text(episode.name)
                             .font(.system(size: 21, weight: .bold))
-                            .foregroundStyle(isPrimaryFocused ? Color.black : .white)
+                            .foregroundStyle(.primary)
                             .lineLimit(2)
 
                         if isSleepAtEndOfEpisode {
                             Text("Sleep After Episode")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(isPrimaryFocused ? Color.black.opacity(0.7) : .white.opacity(0.75))
+                                .foregroundStyle(.secondary)
                         }
                     }
                     .frame(width: 240, alignment: .leading)
                 }
-                .padding(14)
-                .background(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(isPrimaryFocused ? Color.white : Color.auraPlayerSurface)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .stroke(Color.white.opacity(isPrimaryFocused ? 1.0 : 0.22), lineWidth: isPrimaryFocused ? 2.5 : 1)
-                )
-                .scaleEffect(isPrimaryFocused ? 1.04 : 1.0)
-                .animation(AuraFocusStyle.spring, value: isPrimaryFocused)
+                .padding(8)
             }
-            .buttonStyle(PlayerPlainButtonStyle())
-            .focusEffectDisabled()
+            .buttonStyle(.glass)
+            .buttonBorderShape(.roundedRectangle)
             .focused($focusedButton, equals: .primary)
 
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(isDismissFocused ? Color.black : Color.white)
-                    .frame(width: 50, height: 50)
-                    .background(isDismissFocused ? Color.white : Color.auraCardSurface, in: Circle())
-                    .overlay(
-                        Circle()
-                            .stroke(Color.white.opacity(isDismissFocused ? 1.0 : 0.22), lineWidth: isDismissFocused ? 2 : 1)
-                    )
-                    .scaleEffect(isDismissFocused ? 1.06 : 1.0)
-                    .animation(AuraFocusStyle.spring, value: isDismissFocused)
-            }
-            .buttonStyle(PlayerPlainButtonStyle())
-            .focusEffectDisabled()
+            AuraNativeCircleButton(
+                systemImage: AuraSymbols.dismiss,
+                accessibilityTitle: "Dismiss",
+                action: onDismiss
+            )
+            .controlSize(.small)
             .focused($focusedButton, equals: .dismiss)
         }
         .onAppear {
@@ -2950,9 +2889,6 @@ private struct CinematicUpNextOverlayView: View {
     }
 
     var body: some View {
-        let isPlayFocused = focusedButton == .playNext
-        let isCreditsFocused = focusedButton == .watchCredits
-
         VStack(alignment: .leading, spacing: 0) {
             // Leave clear space for top-left 480x270 live PiP tile (y: 56..326)
             Spacer().frame(height: 374)
@@ -2977,32 +2913,26 @@ private struct CinematicUpNextOverlayView: View {
                         .frame(maxWidth: 880, alignment: .leading)
                 }
 
-                HStack(spacing: 20) {
+                AuraNativeGlassActionGroup(spacing: 20) {
                     Button {
                         viewModel.playNextEpisodeNow()
                     } label: {
                         HStack(spacing: 14) {
                             ZStack {
                                 Circle()
-                                    .stroke(
-                                        isPlayFocused ? Color.black.opacity(0.20) : Color.white.opacity(0.24),
-                                        lineWidth: 3
-                                    )
-                                    .frame(width: 34, height: 34)
+                                    .stroke(.secondary.opacity(0.35), lineWidth: 3)
+                                    .frame(width: 30, height: 30)
 
                                 if totalCountdown > 0 {
                                     Circle()
                                         .trim(from: 0, to: progressFraction)
-                                        .stroke(
-                                            isPlayFocused ? Color.black : Color.white,
-                                            style: StrokeStyle(lineWidth: 3, lineCap: .round)
-                                        )
-                                        .frame(width: 34, height: 34)
+                                        .stroke(.primary, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                                        .frame(width: 30, height: 30)
                                         .rotationEffect(.degrees(-90))
                                 }
 
-                                Image(systemName: "play.fill")
-                                    .font(.system(size: 13, weight: .bold))
+                                Image(systemName: AuraSymbols.play)
+                                    .font(.system(size: 12, weight: .bold))
                             }
 
                             Text(
@@ -3010,57 +2940,19 @@ private struct CinematicUpNextOverlayView: View {
                                     ? "Play Next Episode · \(remainingSeconds)s"
                                     : "Play Next Episode"
                             )
-                            .font(.system(size: 23, weight: .semibold))
+                            .font(AuraTypography.actionLabel)
+                            .lineLimit(1)
                         }
-                        .foregroundStyle(isPlayFocused ? Color.black : Color.white)
-                        .padding(.horizontal, 28)
-                        .frame(height: 66)
-                        .background(
-                            isPlayFocused ? Color.white : Color.white.opacity(0.16),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke(
-                                    isPlayFocused ? Color.white : Color.white.opacity(0.28),
-                                    lineWidth: isPlayFocused ? 2 : 1
-                                )
-                        )
-                        .scaleEffect(isPlayFocused ? 1.06 : 1.0)
-                        .animation(AuraFocusStyle.spring, value: isPlayFocused)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 34)
                     }
-                    .buttonStyle(PlayerPlainButtonStyle())
-                    .focusEffectDisabled()
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
                     .focused($focusedButton, equals: .playNext)
 
-                    Button {
+                    AuraNativeCapsuleButton(title: "Watch Credits", systemImage: AuraSymbols.trailer) {
                         viewModel.dismissUpNext()
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "film")
-                                .font(.system(size: 18, weight: .semibold))
-                            Text("Watch Credits")
-                                .font(.system(size: 22, weight: .semibold))
-                        }
-                        .foregroundStyle(isCreditsFocused ? Color.black : Color.white.opacity(0.92))
-                        .padding(.horizontal, 26)
-                        .frame(height: 66)
-                        .background(
-                            isCreditsFocused ? Color.white : Color.white.opacity(0.12),
-                            in: Capsule()
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke(
-                                    isCreditsFocused ? Color.white : Color.white.opacity(0.22),
-                                    lineWidth: isCreditsFocused ? 2 : 1
-                                )
-                        )
-                        .scaleEffect(isCreditsFocused ? 1.06 : 1.0)
-                        .animation(AuraFocusStyle.spring, value: isCreditsFocused)
                     }
-                    .buttonStyle(PlayerPlainButtonStyle())
-                    .focusEffectDisabled()
                     .focused($focusedButton, equals: .watchCredits)
                 }
                 .padding(.top, 10)

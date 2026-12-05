@@ -16,12 +16,6 @@ extension Color {
     /// Deep charcoal obsidian fill for player popovers and Sync sheets.
     static let auraPopoverSurface = Color(white: 0.085).opacity(0.95)
 
-    /// Subtle dark tint layered over native tvOS `.ultraThinMaterial` / `.regularMaterial`.
-    static let auraDarkGlassTint = Color.black.opacity(0.46)
-
-    /// Subtle frosted glass card fill.
-    static let auraGlassFill = Color.white.opacity(0.06)
-
     /// Subtle hairline border for glass containers.
     static let auraGlassBorder = Color.white.opacity(0.14)
 
@@ -44,18 +38,10 @@ enum AppPalette {
     static let background = Color.black
     static let charcoalDeep = Color(white: 0.08)
     static let charcoal = Color(white: 0.11)
-    static let charcoalElevated = Color(white: 0.16)
-    static let rowSurface = Color.white.opacity(0.06)
-    static let fieldSurface = Color.black.opacity(0.45)
     static let badgeFill = Color(white: 0.16)
     static let badgeBorder = Color.white.opacity(0.20)
-    static let border = Color.white.opacity(0.12)
-    static let borderFocused = Color.white
     static let textPrimary = Color.white
     static let textSecondary = Color.white.opacity(0.70)
-    static let textMuted = Color.white.opacity(0.48)
-    static let focusedFill = Color.white
-    static let focusedInk = Color.black
     static let errorInk = Color(red: 0.94, green: 0.42, blue: 0.38)
 }
 
@@ -73,7 +59,6 @@ enum AuraFocusStyle {
     static let overlaySpring: Animation = .easeOut(duration: 0.16)
     static let crossfade: Animation = AuraMotion.gentleCrossfade
     static let cardStrokeColor = Color.white.opacity(0.92)
-    static let unfocusedStrokeColor = Color.white.opacity(0.12)
     static let cardFocusedLineWidth: CGFloat = 1.6
     static let cardScale: CGFloat = 1.055
 }

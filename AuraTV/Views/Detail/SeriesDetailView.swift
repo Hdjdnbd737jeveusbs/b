@@ -26,7 +26,6 @@ struct SeriesDetailView: View {
     @State private var headerBlurProgress: CGFloat = 0
     @State private var detailEntered = false
     @State private var ambientGlowColor: Color? = nil
-    @ScaledMetric(relativeTo: .subheadline) private var seasonButtonFontSize: CGFloat = 19
     @ScaledMetric(relativeTo: .body) private var overviewFontSize: CGFloat = 22
     @ScaledMetric(relativeTo: .title3) private var sectionHeaderFontSize: CGFloat = 26
     @ScaledMetric(relativeTo: .caption) private var episodeSubtitleFontSize: CGFloat = 16
@@ -35,7 +34,6 @@ struct SeriesDetailView: View {
     @State private var showStreamPicker = false
     @State private var showPlayer = false
     @State private var pendingPlayerPresentation = false
-    @State private var showMoreOptions = false
     @State private var showChangeArtwork = false
     @State private var availableStreams: [StremioStream] = []
     @State private var selectedStream: StremioStream?
@@ -202,6 +200,16 @@ struct SeriesDetailView: View {
             withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
                 detailEntered = true
             }
+            #if DEBUG
+            if let idx = ProcessInfo.processInfo.arguments.firstIndex(of: "-detailFocus"),
+               ProcessInfo.processInfo.arguments.indices.contains(idx + 1),
+               ProcessInfo.processInfo.arguments[idx + 1].lowercased() == "season" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    focusedSeasonControl = .seasonMenu
+                }
+                return
+            }
+            #endif
             if focusedButton == nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                     if focusedButton == nil {
@@ -229,7 +237,7 @@ struct SeriesDetailView: View {
             } else if streamError != nil {
                 streamError = nil
                 restoreSeriesDetailFocus()
-            } else if !showPlayer && !showStreamPicker && !showChangeArtwork && !showMoreOptions {
+            } else if !showPlayer && !showStreamPicker && !showChangeArtwork {
                 dismiss()
             }
         }
@@ -277,13 +285,6 @@ struct SeriesDetailView: View {
             if !isPresented {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                     focusedButton = .artwork
-                }
-            }
-        }
-        .onChange(of: showMoreOptions) { _, isPresented in
-            if !isPresented && !showStreamPicker && !showChangeArtwork && !showPlayer {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    focusedButton = .more
                 }
             }
         }
@@ -343,38 +344,6 @@ struct SeriesDetailView: View {
         }
         .fullScreenCover(isPresented: $showPlayer) {
             PlayerView(viewModel: playerViewModel)
-        }
-        .confirmationDialog("Options", isPresented: $showMoreOptions, titleVisibility: .visible) {
-            Button("Choose Stream Source...") {
-                playSeries(forcePicker: true)
-            }
-            Button(viewModel.isInWatchlist ? "Remove from Watchlist" : "Add to Watchlist") {
-                viewModel.toggleWatchlist(
-                    tmdbId: tmdbId,
-                    mediaType: "series",
-                    title: viewModel.seriesDetail?.name ?? "",
-                    posterPath: effectivePosterPath,
-                    backdropPath: effectiveBackdropPath,
-                    context: modelContext
-                )
-            }
-            Button("Change Artwork...") {
-                showChangeArtwork = true
-            }
-            Button(viewModel.isWatched ? "Mark as Unwatched" : "Mark as Watched") {
-                viewModel.toggleWatched(
-                    tmdbId: tmdbId,
-                    mediaType: "series",
-                    title: viewModel.seriesDetail?.name ?? "",
-                    posterPath: effectivePosterPath,
-                    backdropPath: effectiveBackdropPath,
-                    context: modelContext
-                )
-            }
-            Button("Restart from S1 • E1") {
-                rewatchSeries()
-            }
-            Button("Cancel", role: .cancel) {}
         }
         .overlay {
             if isLoadingStreams {
@@ -663,7 +632,7 @@ struct SeriesDetailView: View {
         viewModel.resolveActiveEpisode(tmdbId: tmdbId)
     }
 
-    // MARK: - Action Buttons Row (72pt Scale + Smart Queue Label ▶ S1 · E5)
+    // MARK: - Action Buttons Row (Genuine Native tvOS 27.2 Glass Action Bar)
 
     @ViewBuilder
     private var actionButtons: some View {
@@ -690,8 +659,8 @@ struct SeriesDetailView: View {
             return "S\(currentEp.seasonNumber) · E\(currentEp.episodeNumber)"
         }()
 
-        HStack(spacing: 16) {
-            DetailPlayPillButton(
+        AuraNativeGlassActionGroup(spacing: AuraDesignMetrics.detailActionSpacing) {
+            AuraNativePlayCapsuleButton(
                 title: playButtonLabel,
                 progress: isResumingSameEpisode ? viewModel.watchProgress?.progress : nil,
                 onLongPress: {
@@ -705,19 +674,22 @@ struct SeriesDetailView: View {
                 playSeries()
             }
             .focused($focusedButton, equals: .play)
+            .accessibilityIdentifier("detail-play-button")
 
             if viewModel.watchProgress != nil && (isResumingSameEpisode || (viewModel.watchProgress?.currentTime ?? 0) > 0) {
-                DetailSecondaryPillButton(title: "Rewatch", systemName: "arrow.counterclockwise") {
+                AuraNativeCapsuleButton(title: "Rewatch", systemImage: AuraSymbols.rewatch) {
                     lastActionButton = .rewatch
                     lastLaunchFromEpisode = false
                     rewatchSeries()
                 }
                 .focused($focusedButton, equals: .rewatch)
+                .accessibilityIdentifier("detail-rewatch-button")
             }
 
-            DetailCircleGlassButton(
-                systemName: viewModel.isWatched ? "checkmark.circle.fill" : "checkmark",
-                isActive: viewModel.isWatched
+            AuraNativeCircleButton(
+                systemImage: viewModel.isWatched ? AuraSymbols.watchedFill : AuraSymbols.checkmark,
+                accessibilityTitle: viewModel.isWatched ? "Marked as Watched" : "Mark as Watched",
+                isSelected: viewModel.isWatched
             ) {
                 lastActionButton = .watched
                 viewModel.toggleWatched(
@@ -730,25 +702,81 @@ struct SeriesDetailView: View {
                 )
             }
             .focused($focusedButton, equals: .watched)
+            .accessibilityIdentifier("detail-watched-button")
 
-            DetailCircleGlassButton(
-                systemName: "paintpalette",
-                isActive: customArtwork != nil
+            AuraNativeCircleButton(
+                systemImage: AuraSymbols.artwork,
+                accessibilityTitle: "Change Artwork",
+                isSelected: customArtwork != nil
             ) {
                 lastActionButton = .artwork
                 showChangeArtwork = true
             }
             .focused($focusedButton, equals: .artwork)
+            .accessibilityIdentifier("detail-artwork-button")
 
-            DetailCircleGlassButton(systemName: "ellipsis") {
-                lastActionButton = .more
-                showMoreOptions = true
+            AuraNativeMoreMenu {
+                Button {
+                    lastActionButton = .more
+                    playSeries(forcePicker: true)
+                } label: {
+                    Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
+                }
+
+                Button {
+                    lastActionButton = .more
+                    viewModel.toggleWatchlist(
+                        tmdbId: tmdbId,
+                        mediaType: "series",
+                        title: viewModel.seriesDetail?.name ?? "",
+                        posterPath: effectivePosterPath,
+                        backdropPath: effectiveBackdropPath,
+                        context: modelContext
+                    )
+                } label: {
+                    Label(
+                        viewModel.isInWatchlist ? "Remove from Watchlist" : "Add to Watchlist",
+                        systemImage: viewModel.isInWatchlist ? "bookmark.slash" : "bookmark"
+                    )
+                }
+
+                Button {
+                    lastActionButton = .more
+                    showChangeArtwork = true
+                } label: {
+                    Label("Change Artwork...", systemImage: AuraSymbols.artwork)
+                }
+
+                Button {
+                    lastActionButton = .more
+                    viewModel.toggleWatched(
+                        tmdbId: tmdbId,
+                        mediaType: "series",
+                        title: viewModel.seriesDetail?.name ?? "",
+                        posterPath: effectivePosterPath,
+                        backdropPath: effectiveBackdropPath,
+                        context: modelContext
+                    )
+                } label: {
+                    Label(
+                        viewModel.isWatched ? "Mark as Unwatched" : "Mark as Watched",
+                        systemImage: viewModel.isWatched ? "eye.slash" : AuraSymbols.checkmark
+                    )
+                }
+
+                Button {
+                    lastActionButton = .more
+                    rewatchSeries()
+                } label: {
+                    Label("Restart from S1 • E1", systemImage: AuraSymbols.rewatch)
+                }
             }
             .focused($focusedButton, equals: .more)
+            .accessibilityIdentifier("detail-more-menu")
         }
     }
 
-    // MARK: - Episodes Section (32pt Bold Header + 56pt Season Picker Pill)
+    // MARK: - Episodes Section (Native Season Menu Picker & Spoiler Toggle)
 
     @ViewBuilder
     private var episodesSection: some View {
@@ -773,44 +801,32 @@ struct SeriesDetailView: View {
                                     }
                                     return "Season \(viewModel.selectedSeasonNumber)"
                                 }()
-                                let menuFocused = focusedSeasonControl == .seasonMenu
-
-                                Menu {
-                                    ForEach(seasons) { season in
-                                        let seasonTitle = season.name.isEmpty ? "Season \(season.seasonNumber)" : season.name
-                                        let isSelected = season.seasonNumber == viewModel.selectedSeasonNumber
-                                        Button {
-                                            guard season.seasonNumber != viewModel.selectedSeasonNumber else { return }
-                                            Task {
-                                                await viewModel.loadSeasonDetail(
-                                                    seriesId: tmdbId,
-                                                    seasonNumber: season.seasonNumber
-                                                )
-                                            }
-                                        } label: {
-                                            if isSelected {
-                                                Label(seasonTitle, systemImage: "checkmark")
-                                            } else {
-                                                Text(seasonTitle)
-                                            }
+                                let seasonSelection = Binding<Int>(
+                                    get: { viewModel.selectedSeasonNumber },
+                                    set: { newSeason in
+                                        guard newSeason != viewModel.selectedSeasonNumber else { return }
+                                        Task {
+                                            await viewModel.loadSeasonDetail(
+                                                seriesId: tmdbId,
+                                                seasonNumber: newSeason
+                                            )
                                         }
                                     }
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Text(selectedSeasonLabel)
-                                            .font(.system(size: seasonButtonFontSize, weight: .semibold))
-                                        Image(systemName: "chevron.up.chevron.down")
-                                            .font(.system(size: 14, weight: .bold))
+                                )
+
+                                Picker("Season", selection: seasonSelection) {
+                                    ForEach(seasons) { season in
+                                        let seasonTitle = season.name.isEmpty ? "Season \(season.seasonNumber)" : season.name
+                                        Text(seasonTitle).tag(season.seasonNumber)
                                     }
-                                    .padding(.horizontal, 24)
-                                    .frame(height: 54)
-                                    .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: menuFocused)
-                                    .scaleEffect(menuFocused ? 1.05 : 1.0)
-                                    .animation(AuraMotion.quickSpring, value: menuFocused)
                                 }
-                                .buttonStyle(AuraButtonStyle())
-                                .focusEffectDisabled()
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .buttonStyle(.glass)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
                                 .focused($focusedSeasonControl, equals: .seasonMenu)
+                                .accessibilityIdentifier("series-season-selector")
                                 .accessibilityLabel("Season selector, \(selectedSeasonLabel)")
                                 .accessibilityHint("Choose a season to browse episodes")
                             }
@@ -818,33 +834,20 @@ struct SeriesDetailView: View {
                             Spacer(minLength: 0)
 
                             if blurUnwatchedThumbnails || hideUnwatchedDescriptions {
-                                let spoilerFocused = focusedSeasonControl == .spoilerToggle
-                                Button {
+                                AuraNativeCapsuleButton(
+                                    title: viewModel.showAllSpoilers ? "Hide Spoilers" : "Reveal Spoilers",
+                                    systemImage: viewModel.showAllSpoilers ? "eye.fill" : "eye.slash.fill",
+                                    isSelected: viewModel.showAllSpoilers
+                                ) {
                                     viewModel.showAllSpoilers.toggle()
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: viewModel.showAllSpoilers ? "eye.fill" : "eye.slash.fill")
-                                            .font(.system(size: 17, weight: .semibold))
-                                        Text(viewModel.showAllSpoilers ? "Hide Spoilers" : "Reveal Spoilers")
-                                            .font(.system(size: seasonButtonFontSize, weight: .semibold))
-                                    }
-                                    .padding(.horizontal, 24)
-                                    .frame(height: 54)
-                                    .auraDeepGlossyBlackGlass(
-                                        in: Capsule(),
-                                        isFocused: spoilerFocused,
-                                        isActive: viewModel.showAllSpoilers
-                                    )
-                                    .scaleEffect(spoilerFocused ? 1.05 : 1.0)
-                                    .animation(AuraMotion.quickSpring, value: spoilerFocused)
                                 }
-                                .buttonStyle(AuraButtonStyle())
-                                .focusEffectDisabled()
+                                .controlSize(.small)
                                 .focused($focusedSeasonControl, equals: .spoilerToggle)
-                                .accessibilityLabel(viewModel.showAllSpoilers ? "Hide Spoilers" : "Reveal Spoilers")
                                 .accessibilityHint("Toggles visibility of unwatched episode artwork and descriptions")
+                                .accessibilityIdentifier("series-spoiler-toggle")
                             }
                         }
+                        .padding(.vertical, AuraDesignMetrics.detailActionFocusClearancePadding)
                         .focusSection()
                     }
                 }

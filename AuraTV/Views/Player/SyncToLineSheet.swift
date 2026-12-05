@@ -94,7 +94,7 @@ struct SyncToLineSheet: View {
             }
             .padding(26)
             .frame(width: 600)
-            .auraDarkGlass(cornerRadius: 22, usesRegularMaterial: true)
+            .auraNativeGlassContainerSurface(cornerRadius: 22)
             .padding(.trailing, 70)
             .padding(.bottom, 64)
         }
@@ -161,30 +161,22 @@ private struct SyncToLineCueRow: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        Button(action: action) {
-            HStack(alignment: .center, spacing: 14) {
-                Text(timestampLabel)
-                    .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(isFocused ? Color.black.opacity(0.75) : Color.white.opacity(0.68))
-                    .frame(width: 82, alignment: .leading)
-
-                Text(displayLine)
-                    .font(.system(size: 28, weight: .medium))
-                    .foregroundStyle(isFocused ? Color.black : .white)
-                    .lineLimit(1)
-                    .multilineTextAlignment(isArabic ? .trailing : .leading)
-                    .frame(maxWidth: .infinity, alignment: isArabic ? .trailing : .leading)
+        Group {
+            if isCurrentlyActive {
+                Button(action: action) {
+                    rowContent
+                }
+                .buttonStyle(.glassProminent)
+            } else {
+                Button(action: action) {
+                    rowContent
+                }
+                .buttonStyle(.glass)
             }
-            .padding(.horizontal, 18)
-            .frame(minHeight: 74)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(isFocused ? Color.white : (isCurrentlyActive ? Color.white.opacity(0.14) : Color.clear))
-            )
         }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
+        .buttonBorderShape(.roundedRectangle)
         .focused($isFocused)
+        .accessibilityAddTraits(isCurrentlyActive ? .isSelected : [])
         .onAppear {
             if autoFocusOnAppear {
                 DispatchQueue.main.async {
@@ -192,6 +184,24 @@ private struct SyncToLineCueRow: View {
                 }
             }
         }
+    }
+
+    private var rowContent: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Text(timestampLabel)
+                .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 82, alignment: .leading)
+
+            Text(displayLine)
+                .font(.system(size: 28, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .multilineTextAlignment(isArabic ? .trailing : .leading)
+                .frame(maxWidth: .infinity, alignment: isArabic ? .trailing : .leading)
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 54)
     }
 }
 
@@ -202,25 +212,17 @@ private struct SyncToLineCancelButton: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        Button(action: onDismiss) {
-            Text("Cancel")
-                .font(.system(size: 28, weight: .semibold))
-                .foregroundStyle(isFocused ? Color.black : Color.white)
-                .padding(.horizontal, 28)
-                .frame(height: 68)
-                .background(
-                    Capsule().fill(isFocused ? Color.white : Color.white.opacity(0.14))
-                )
-        }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
-        .focused($isFocused)
-        .onAppear {
-            if autoFocusOnAppear {
-                DispatchQueue.main.async {
-                    isFocused = true
+        Button("Cancel", role: .cancel, action: onDismiss)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .focused($isFocused)
+            .onAppear {
+                if autoFocusOnAppear {
+                    DispatchQueue.main.async {
+                        isFocused = true
+                    }
                 }
             }
-        }
     }
 }

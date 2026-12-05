@@ -42,7 +42,6 @@ struct ChangeArtworkView: View {
     }
 
     enum ToolbarControl: Hashable {
-        case tab(ArtworkTab)
         case fromLink
         case addLogo
         case restoreDefault
@@ -205,26 +204,35 @@ struct ChangeArtworkView: View {
     }
 
     private var artworkTabs: some View {
-        HStack(spacing: 6) {
-            ForEach(ArtworkTab.allCases.filter { mediaType != "movie" || $0 != .seasonPosters }) { tab in
-                toolbarTabButton(tab: tab)
+        let tabs = ArtworkTab.allCases.filter { mediaType != "movie" || $0 != .seasonPosters }
+        return Picker("Artwork Category", selection: $selectedTab) {
+            ForEach(tabs) { tab in
+                Text(tab.rawValue).tag(tab)
             }
         }
-        .padding(5)
-        .background(Color.white.opacity(0.065), in: Capsule())
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("artwork-category-picker")
     }
 
     private var actionButtons: some View {
-        HStack(spacing: 10) {
-            actionToolbarButton(title: "From Link", icon: "link", control: .fromLink) {
+        AuraNativeGlassActionGroup(spacing: 12) {
+            AuraNativeCapsuleButton(title: "From Link", systemImage: "link") {
                 showFromLinkAlert = true
             }
+            .focused($focusedToolbarItem, equals: .fromLink)
+
             if mediaType != "movie" {
-                actionToolbarButton(title: "Aa Add Logo", icon: nil, control: .addLogo) { selectedTab = .logos }
+                AuraNativeCapsuleButton(title: "Aa Add Logo") {
+                    selectedTab = .logos
+                }
+                .focused($focusedToolbarItem, equals: .addLogo)
             }
-            actionToolbarButton(title: "Restore Default", icon: "arrow.counterclockwise", control: .restoreDefault) {
+
+            AuraNativeCapsuleButton(title: "Restore Default", systemImage: AuraSymbols.rewatch) {
                 restoreDefaultArtwork()
             }
+            .focused($focusedToolbarItem, equals: .restoreDefault)
         }
     }
 
@@ -235,92 +243,20 @@ struct ChangeArtworkView: View {
         return index % columns >= (columns + 1) / 2
     }
 
-    @ViewBuilder
-    private func toolbarTabButton(tab: ArtworkTab) -> some View {
-        let isSelected = selectedTab == tab
-        let isFocused = focusedToolbarItem == .tab(tab)
-
-        Button {
-            selectedTab = tab
-        } label: {
-            Text(tab.rawValue)
-                .font(.system(size: 15, weight: isSelected || isFocused ? .bold : .medium))
-                .foregroundStyle(isFocused ? Color.black : (isSelected ? Color.white : Color.white.opacity(0.7)))
-                .padding(.horizontal, 18)
-                .padding(.vertical, 9)
-                .background(
-                    Capsule()
-                        .fill(isFocused ? Color.white : (isSelected ? Color.white.opacity(0.22) : Color.clear))
-                )
-                .scaleEffect(isFocused ? 1.04 : 1.0)
-                .animation(AuraFocusStyle.spring, value: isFocused)
-        }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
-        .focused($focusedToolbarItem, equals: .tab(tab))
-    }
-
-    @ViewBuilder
-    private func actionToolbarButton(
-        title: String,
-        icon: String?,
-        control: ToolbarControl,
-        action: @escaping () -> Void
-    ) -> some View {
-        let isFocused = focusedToolbarItem == control
-
-        Button(action: action) {
-            HStack(spacing: 6) {
-                if let icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 13, weight: .semibold))
-                }
-                Text(title)
-                    .font(.system(size: 14, weight: .medium))
-            }
-            .foregroundStyle(isFocused ? Color.black : Color.white.opacity(0.8))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(
-                Capsule()
-                    .fill(isFocused ? Color.white : Color.clear)
-            )
-            .scaleEffect(isFocused ? 1.04 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
-        }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
-        .focused($focusedToolbarItem, equals: control)
-    }
-
     // MARK: - Sub-Row (Multiple Artwork)
 
     private var multipleArtworkRow: some View {
-        let isFocused = focusedToolbarItem == .multipleArtwork
-
-        return HStack(spacing: 14) {
-            Button {
+        HStack(spacing: 14) {
+            AuraNativeCapsuleButton(
+                title: "Multiple Artwork",
+                systemImage: "square.stack",
+                prominent: isMultipleArtworkEnabled,
+                isSelected: isMultipleArtworkEnabled
+            ) {
                 isMultipleArtworkEnabled.toggle()
                 saveRotation()
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "square.stack")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("Multiple Artwork")
-                        .font(.system(size: 14, weight: .semibold))
-                }
-                .foregroundStyle(isFocused ? Color.black : (isMultipleArtworkEnabled ? Color.white : Color.white.opacity(0.75)))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(
-                    Capsule()
-                        .fill(isFocused ? Color.white : (isMultipleArtworkEnabled ? Color.white.opacity(0.24) : Color.clear))
-                )
-                .scaleEffect(isFocused ? 1.03 : 1.0)
-                .animation(AuraFocusStyle.spring, value: isFocused)
             }
-            .buttonStyle(AuraButtonStyle())
-            .focusEffectDisabled()
+            .controlSize(.small)
             .focused($focusedToolbarItem, equals: .multipleArtwork)
 
             if isMultipleArtworkEnabled {
@@ -622,7 +558,7 @@ struct ChangeArtworkView: View {
             .padding(.horizontal, 4)
         }
         .padding(14)
-        .auraDarkGlass(cornerRadius: 16, usesRegularMaterial: true)
+        .auraNativeGlassContainerSurface(cornerRadius: 16)
     }
 
     private var previewActionLabel: String {

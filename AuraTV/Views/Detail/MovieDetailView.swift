@@ -33,7 +33,6 @@ struct MovieDetailView: View {
     @State private var showStreamPicker = false
     @State private var showPlayer = false
     @State private var pendingPlayerPresentation = false
-    @State private var showMoreOptions = false
     @State private var showChangeArtwork = false
     @State private var availableStreams: [StremioStream] = []
     @State private var selectedStream: StremioStream?
@@ -93,6 +92,22 @@ struct MovieDetailView: View {
         case watched
         case artwork
         case more
+    }
+
+    private static var initialDetailFocusFromArguments: DetailButton {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let idx = args.firstIndex(of: "-detailFocus"), args.indices.contains(idx + 1) {
+            switch args[idx + 1].lowercased() {
+            case "rewatch": return .rewatch
+            case "watched": return .watched
+            case "artwork": return .artwork
+            case "more": return .more
+            default: break
+            }
+        }
+        #endif
+        return .play
     }
 
     @FocusState private var focusedButton: DetailButton?
@@ -172,7 +187,7 @@ struct MovieDetailView: View {
             .opacity(detailEntered ? 1.0 : 0.0)
         }
         .ignoresSafeArea()
-        .defaultFocus($focusedButton, .play)
+        .defaultFocus($focusedButton, Self.initialDetailFocusFromArguments)
         .onAppear {
             AuraNavigationMemory.shared.pushDetail(id: detailToken) { dismiss() }
             withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
@@ -181,7 +196,7 @@ struct MovieDetailView: View {
             if focusedButton == nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                     if focusedButton == nil {
-                        focusedButton = .play
+                        focusedButton = Self.initialDetailFocusFromArguments
                     }
                 }
             }
@@ -209,7 +224,7 @@ struct MovieDetailView: View {
                 DispatchQueue.main.async {
                     focusedButton = lastActionButton
                 }
-            } else if !showPlayer && !showStreamPicker && !showChangeArtwork && !showMoreOptions {
+            } else if !showPlayer && !showStreamPicker && !showChangeArtwork {
                 dismiss()
             }
         }
@@ -241,7 +256,7 @@ struct MovieDetailView: View {
                 backdropPath: effectiveBackdropPath
             )
             if focusedButton == nil {
-                focusedButton = .play
+                focusedButton = Self.initialDetailFocusFromArguments
             }
             if forceStreamPickerOnAppear && !didTriggerAutoPlay {
                 didTriggerAutoPlay = true
@@ -270,13 +285,6 @@ struct MovieDetailView: View {
             if !isPresented {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                     focusedButton = .artwork
-                }
-            }
-        }
-        .onChange(of: showMoreOptions) { _, isPresented in
-            if !isPresented && !showStreamPicker && !showChangeArtwork && !showPlayer {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    focusedButton = .more
                 }
             }
         }
@@ -331,35 +339,6 @@ struct MovieDetailView: View {
                 initialYear: target.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
                 initialVoteAverage: target.voteAverage
             )
-        }
-        .confirmationDialog("Options", isPresented: $showMoreOptions, titleVisibility: .visible) {
-            Button("Choose Stream Source...") {
-                playMovie(forcePicker: true)
-            }
-            Button(viewModel.isInWatchlist ? "Remove from Watchlist" : "Add to Watchlist") {
-                viewModel.toggleWatchlist(
-                    tmdbId: tmdbId,
-                    mediaType: "movie",
-                    title: viewModel.movieDetail?.title ?? "",
-                    posterPath: effectivePosterPath,
-                    backdropPath: effectiveBackdropPath,
-                    context: modelContext
-                )
-            }
-            Button("Change Artwork...") {
-                showChangeArtwork = true
-            }
-            Button(viewModel.isWatched ? "Mark as Unwatched" : "Mark as Watched") {
-                viewModel.toggleWatched(
-                    tmdbId: tmdbId,
-                    mediaType: "movie",
-                    title: viewModel.movieDetail?.title ?? "",
-                    posterPath: effectivePosterPath,
-                    backdropPath: effectiveBackdropPath,
-                    context: modelContext
-                )
-            }
-            Button("Cancel", role: .cancel) {}
         }
         .overlay {
             if isLoadingStreams {
@@ -627,17 +606,17 @@ struct MovieDetailView: View {
         }
     }
 
-    // MARK: - Action Buttons Row (72pt Scale + Isolated Leaf Focus)
+    // MARK: - Action Buttons Row (Genuine Native tvOS 27.2 Glass Action Bar)
 
     @ViewBuilder
     private var actionButtons: some View {
-        HStack(spacing: 16) {
-            let hasProgress = viewModel.watchProgress.map { $0.progress > 0 && !$0.isCompleted } ?? false
-            let playLabel = hasProgress
-                ? (viewModel.watchProgress?.remainingTimeFormatted.isEmpty == false ? viewModel.watchProgress!.remainingTimeFormatted : "Resume")
-                : "Play"
+        let hasProgress = viewModel.watchProgress.map { $0.progress > 0 && !$0.isCompleted } ?? false
+        let playLabel = hasProgress
+            ? (viewModel.watchProgress?.remainingTimeFormatted.isEmpty == false ? viewModel.watchProgress!.remainingTimeFormatted : "Resume")
+            : "Play"
 
-            DetailPlayPillButton(
+        AuraNativeGlassActionGroup(spacing: AuraDesignMetrics.detailActionSpacing) {
+            AuraNativePlayCapsuleButton(
                 title: playLabel,
                 progress: hasProgress ? viewModel.watchProgress?.progress : nil,
                 onLongPress: {
@@ -649,18 +628,21 @@ struct MovieDetailView: View {
                 playMovie()
             }
             .focused($focusedButton, equals: .play)
+            .accessibilityIdentifier("detail-play-button")
 
             if hasProgress {
-                DetailSecondaryPillButton(title: "Rewatch", systemName: "arrow.counterclockwise") {
+                AuraNativeCapsuleButton(title: "Rewatch", systemImage: AuraSymbols.rewatch) {
                     lastActionButton = .rewatch
                     rewatchMovie()
                 }
                 .focused($focusedButton, equals: .rewatch)
+                .accessibilityIdentifier("detail-rewatch-button")
             }
 
-            DetailCircleGlassButton(
-                systemName: viewModel.isWatched ? "checkmark.circle.fill" : "checkmark.circle",
-                isActive: viewModel.isWatched
+            AuraNativeCircleButton(
+                systemImage: viewModel.isWatched ? AuraSymbols.watchedFill : AuraSymbols.checkmark,
+                accessibilityTitle: viewModel.isWatched ? "Marked as Watched" : "Mark as Watched",
+                isSelected: viewModel.isWatched
             ) {
                 lastActionButton = .watched
                 viewModel.toggleWatched(
@@ -673,21 +655,70 @@ struct MovieDetailView: View {
                 )
             }
             .focused($focusedButton, equals: .watched)
+            .accessibilityIdentifier("detail-watched-button")
 
-            DetailCircleGlassButton(
-                systemName: "paintpalette",
-                isActive: customArtwork != nil
+            AuraNativeCircleButton(
+                systemImage: AuraSymbols.artwork,
+                accessibilityTitle: "Change Artwork",
+                isSelected: customArtwork != nil
             ) {
                 lastActionButton = .artwork
                 showChangeArtwork = true
             }
             .focused($focusedButton, equals: .artwork)
+            .accessibilityIdentifier("detail-artwork-button")
 
-            DetailCircleGlassButton(systemName: "ellipsis") {
-                lastActionButton = .more
-                showMoreOptions = true
+            AuraNativeMoreMenu {
+                Button {
+                    lastActionButton = .more
+                    playMovie(forcePicker: true)
+                } label: {
+                    Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
+                }
+
+                Button {
+                    lastActionButton = .more
+                    viewModel.toggleWatchlist(
+                        tmdbId: tmdbId,
+                        mediaType: "movie",
+                        title: viewModel.movieDetail?.title ?? "",
+                        posterPath: effectivePosterPath,
+                        backdropPath: effectiveBackdropPath,
+                        context: modelContext
+                    )
+                } label: {
+                    Label(
+                        viewModel.isInWatchlist ? "Remove from Watchlist" : "Add to Watchlist",
+                        systemImage: viewModel.isInWatchlist ? "bookmark.slash" : "bookmark"
+                    )
+                }
+
+                Button {
+                    lastActionButton = .more
+                    showChangeArtwork = true
+                } label: {
+                    Label("Change Artwork...", systemImage: AuraSymbols.artwork)
+                }
+
+                Button {
+                    lastActionButton = .more
+                    viewModel.toggleWatched(
+                        tmdbId: tmdbId,
+                        mediaType: "movie",
+                        title: viewModel.movieDetail?.title ?? "",
+                        posterPath: effectivePosterPath,
+                        backdropPath: effectiveBackdropPath,
+                        context: modelContext
+                    )
+                } label: {
+                    Label(
+                        viewModel.isWatched ? "Mark as Unwatched" : "Mark as Watched",
+                        systemImage: viewModel.isWatched ? "eye.slash" : AuraSymbols.checkmark
+                    )
+                }
             }
             .focused($focusedButton, equals: .more)
+            .accessibilityIdentifier("detail-more-menu")
         }
     }
 

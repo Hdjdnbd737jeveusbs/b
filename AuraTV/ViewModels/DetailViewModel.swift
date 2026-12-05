@@ -256,6 +256,14 @@ final class DetailViewModel {
                     similarMovieParts: self.similarMovies
                 )
             } catch {
+                #if DEBUG
+                if let arg = AuraTVApp.rawScreenshotTabArgument()?.lowercased(),
+                   arg == "moviedetail",
+                   id == 37724 {
+                    applyOfflineMoviePreviewFixture()
+                    return
+                }
+                #endif
                 guard !Self.isCancellationError(error), !Task.isCancelled, self.loadGeneration == gen else { return }
                 self.error = error.localizedDescription
             }
@@ -347,6 +355,14 @@ final class DetailViewModel {
                     similarSeriesParts: self.similarSeries
                 )
             } catch {
+                #if DEBUG
+                if let arg = AuraTVApp.rawScreenshotTabArgument()?.lowercased(),
+                   arg == "seriesdetail",
+                   id == 1396 {
+                    applyOfflineSeriesPreviewFixture()
+                    return
+                }
+                #endif
                 guard !Self.isCancellationError(error), !Task.isCancelled, self.loadGeneration == gen else { return }
                 self.error = error.localizedDescription
             }
@@ -364,6 +380,15 @@ final class DetailViewModel {
 
     @MainActor
     func loadSeasonDetail(seriesId: Int, seasonNumber: Int) async {
+        #if DEBUG
+        if let arg = AuraTVApp.rawScreenshotTabArgument()?.lowercased(),
+           arg == "seriesdetail",
+           seriesId == 1396 {
+            self.seasonDetail = Self.offlinePreviewSeasonDetail(seasonNumber: seasonNumber)
+            self.selectedSeasonNumber = seasonNumber
+            return
+        }
+        #endif
         seasonLoadGeneration &+= 1
         let seasonGen = seasonLoadGeneration
         seasonLoadTask?.cancel()
@@ -794,3 +819,94 @@ final class DetailViewModel {
         return nil
     }
 }
+
+#if DEBUG
+extension DetailViewModel {
+    @MainActor
+    func applyOfflineMoviePreviewFixture() {
+        self.error = nil
+        self.movieDetail = TMDBMovieDetail(
+            id: 37724,
+            title: "Skyfall",
+            overview: "When Bond's latest assignment goes gravely wrong, agents around the world are exposed and MI6 headquarters is attacked. It is up to Bond to locate the mastermind behind the attack.",
+            posterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg",
+            backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
+            releaseDate: "2012-10-25",
+            voteAverage: 7.3,
+            runtime: 143,
+            genres: [TMDBGenre(id: 28, name: "Action"), TMDBGenre(id: 12, name: "Adventure")],
+            productionCountries: nil,
+            spokenLanguages: nil,
+            status: "Released",
+            tagline: nil,
+            budget: nil,
+            revenue: nil,
+            credits: nil,
+            releaseDates: nil,
+            belongsToCollection: nil
+        )
+        self.certification = "PG-13"
+    }
+
+    @MainActor
+    func applyOfflineSeriesPreviewFixture() {
+        self.error = nil
+        let seasons = [
+            TMDBSeason(id: 3572, name: "Season 1", seasonNumber: 1, episodeCount: 7, posterPath: nil, overview: nil, airDate: "2008-01-20"),
+            TMDBSeason(id: 3573, name: "Season 2", seasonNumber: 2, episodeCount: 13, posterPath: nil, overview: nil, airDate: "2009-03-08"),
+            TMDBSeason(id: 3575, name: "Season 3", seasonNumber: 3, episodeCount: 13, posterPath: nil, overview: nil, airDate: "2010-03-21")
+        ]
+        self.seriesDetail = TMDBSeriesDetail(
+            id: 1396,
+            name: "Breaking Bad",
+            overview: "A chemistry teacher diagnosed with inoperable lung cancer turns to manufacturing and selling methamphetamine to secure his family's future.",
+            posterPath: nil,
+            backdropPath: nil,
+            firstAirDate: "2008-01-20",
+            voteAverage: 8.9,
+            genres: [TMDBGenre(id: 18, name: "Drama"), TMDBGenre(id: 80, name: "Crime")],
+            numberOfSeasons: 3,
+            numberOfEpisodes: 33,
+            seasons: seasons,
+            lastEpisodeToAir: nil,
+            nextEpisodeToAir: nil,
+            status: "Ended",
+            tagline: nil,
+            episodeRunTime: [47],
+            credits: nil,
+            contentRatings: nil
+        )
+        self.certification = "TV-MA"
+        let targetSeason = self.watchProgress?.seasonNumber ?? 1
+        self.selectedSeasonNumber = targetSeason
+        self.seasonDetail = Self.offlinePreviewSeasonDetail(seasonNumber: targetSeason)
+    }
+
+    nonisolated static func offlinePreviewSeasonDetail(seasonNumber: Int) -> TMDBSeasonDetail {
+        TMDBSeasonDetail(episodes: [
+            TMDBEpisode(
+                id: seasonNumber * 100 + 1,
+                name: "S\(seasonNumber) Episode 1",
+                overview: "Preview episode 1 for season \(seasonNumber).",
+                episodeNumber: 1,
+                seasonNumber: seasonNumber,
+                stillPath: nil,
+                airDate: "2008-01-20",
+                voteAverage: 8.5,
+                runtime: 47
+            ),
+            TMDBEpisode(
+                id: seasonNumber * 100 + 2,
+                name: "S\(seasonNumber) Episode 2",
+                overview: "Preview episode 2 for season \(seasonNumber).",
+                episodeNumber: 2,
+                seasonNumber: seasonNumber,
+                stillPath: nil,
+                airDate: "2008-01-27",
+                voteAverage: 8.6,
+                runtime: 47
+            )
+        ])
+    }
+}
+#endif

@@ -1646,43 +1646,20 @@ struct AddonCustomMetaDetailView: View {
     }
 
     private var actionButtonsRow: some View {
-        HStack(spacing: 18) {
-            Button {
+        AuraNativeGlassActionGroup(spacing: 18) {
+            AuraNativeCapsuleButton(
+                title: isLoadingStreams ? "Loading Streams..." : "Play",
+                systemImage: AuraSymbols.play
+            ) {
                 fetchStreams(forcePicker: false)
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 20, weight: .bold))
-                    Text(isLoadingStreams ? "Loading Streams..." : "Play")
-                        .font(.system(size: 22, weight: .semibold))
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 32)
-                .frame(height: 64)
-                .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: playFocused)
-                .scaleEffect(playFocused ? 1.06 : 1.0)
-                .animation(AuraMotion.quickSpring, value: playFocused)
             }
-            .buttonStyle(AuraButtonStyle())
-            .focusEffectDisabled()
             .focused($playFocused)
             .accessibilityLabel(isLoadingStreams ? "Loading Streams" : "Play \(displayTitle)")
             .accessibilityHint("Starts playback")
 
-            Button {
+            AuraNativeCapsuleButton(title: "Streams") {
                 fetchStreams(forcePicker: true)
-            } label: {
-                Text("Streams")
-                    .font(.system(size: 20, weight: .semibold))
-                    .lineLimit(1)
-                    .padding(.horizontal, 26)
-                    .frame(height: 64)
-                    .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: streamsFocused)
-                    .scaleEffect(streamsFocused ? 1.06 : 1.0)
-                    .animation(AuraMotion.quickSpring, value: streamsFocused)
             }
-            .buttonStyle(AuraButtonStyle())
-            .focusEffectDisabled()
             .focused($streamsFocused)
             .accessibilityLabel("Choose Streams")
             .accessibilityHint("Opens available streams for \(displayTitle)")

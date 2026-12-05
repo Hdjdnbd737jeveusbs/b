@@ -1434,7 +1434,9 @@ final class Phase5Tests: XCTestCase {
     @MainActor
     func testPhase4GlobalDesignSystemMetricsAndMonochromeTokens() {
         XCTAssertEqual(AuraColorSystem.canvas, Color.black)
-        XCTAssertEqual(AuraDesignMetrics.detailActionHeight, 64)
+        XCTAssertEqual(AuraDesignMetrics.detailActionIntrinsicHeight, 52)
+        XCTAssertEqual(AuraDesignMetrics.detailActionFocusedHeight, 60)
+        XCTAssertEqual(AuraDesignMetrics.detailActionFocusClearancePadding, 10)
         XCTAssertEqual(AuraDesignMetrics.screenHorizontalInset, 80)
         XCTAssertEqual(AuraDesignMetrics.posterCardSize, CGSize(width: 268, height: 402))
         XCTAssertEqual(AuraDesignMetrics.landscapeCardSize, CGSize(width: 400, height: 225))
@@ -1450,6 +1452,25 @@ final class Phase5Tests: XCTestCase {
             AuraAccessibility.hairlineOpacity(increasedContrast: true),
             AuraAccessibility.hairlineOpacity(increasedContrast: false)
         )
+    }
+
+    @MainActor
+    func testPhase5NativeDetailFixturesAndOfflinePreviewSeed() {
+        #if DEBUG
+        XCTAssertTrue(AuraTVApp.isPreviewFixtureArgument("SeriesDetail"))
+        XCTAssertTrue(AuraTVApp.isPreviewFixtureArgument("StreamPicker"))
+
+        let vm = DetailViewModel()
+        vm.applyOfflineSeriesPreviewFixture()
+        XCTAssertEqual(vm.seriesDetail?.name, "Breaking Bad")
+        XCTAssertEqual(vm.seriesDetail?.seasons?.count, 3)
+        XCTAssertEqual(vm.selectedSeasonNumber, 1)
+        XCTAssertEqual(vm.seasonDetail?.episodes?.count, 2)
+
+        let season2 = DetailViewModel.offlinePreviewSeasonDetail(seasonNumber: 2)
+        XCTAssertEqual(season2.episodes?.first?.seasonNumber, 2)
+        XCTAssertEqual(season2.episodes?.first?.name, "S2 Episode 1")
+        #endif
     }
 
     @MainActor

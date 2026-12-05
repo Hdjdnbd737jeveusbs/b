@@ -11,6 +11,8 @@ struct ContentView: View {
         case standard(AppTab)
         #if DEBUG
         case movieDetail
+        case seriesDetail
+        case streamPicker
         case playerHUD
         case subtitlesMenu
         case subtitleSync
@@ -44,6 +46,10 @@ struct ContentView: View {
         switch value.lowercased() {
         case "moviedetail":
             return .movieDetail
+        case "seriesdetail":
+            return .seriesDetail
+        case "streampicker":
+            return .streamPicker
         case "playerhud":
             return .playerHUD
         case "subtitlesmenu":
@@ -136,6 +142,10 @@ struct ContentView: View {
                 #if DEBUG
                 case .movieDetail:
                     MovieDetailPreviewHostView()
+                case .seriesDetail:
+                    SeriesDetailPreviewHostView()
+                case .streamPicker:
+                    StreamPickerPreviewHostView()
                 case .playerHUD:
                     PlayerPreviewHostView(previewMode: .hud)
                 case .subtitlesMenu:
@@ -236,6 +246,8 @@ struct ContentView: View {
             switch launchMode {
             #if DEBUG
             case .movieDetail: activeMode = "MovieDetail"
+            case .seriesDetail: activeMode = "SeriesDetail"
+            case .streamPicker: activeMode = "StreamPicker"
             case .playerHUD: activeMode = "PlayerHUD"
             case .subtitlesMenu: activeMode = "SubtitlesMenu"
             case .subtitleSync: activeMode = "SubtitleSync"
@@ -459,7 +471,6 @@ private struct SidebarRefreshView: View {
 
     @FocusState private var isButtonFocused: Bool
     @ScaledMetric(relativeTo: .title3) private var statusFontSize: CGFloat = 24
-    @ScaledMetric(relativeTo: .headline) private var buttonFontSize: CGFloat = 20
 
     var body: some View {
         ZStack {
@@ -467,25 +478,13 @@ private struct SidebarRefreshView: View {
             VStack(spacing: 22) {
                 ProgressView()
                     .controlSize(.large)
-                    .tint(.white)
                 Text(isRefreshing ? "Refreshing Library…" : "Library Updated")
                     .font(.system(size: statusFontSize, weight: .semibold))
                     .foregroundStyle(.white)
-                Button(action: onReturn) {
-                    Text("Back to \(returnTabTitle)")
-                        .font(.system(size: buttonFontSize, weight: .semibold))
-                        .lineLimit(1)
-                        .padding(.horizontal, 28)
-                        .frame(height: 56)
-                        .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: isButtonFocused)
-                        .scaleEffect(isButtonFocused ? 1.05 : 1.0)
-                        .animation(AuraMotion.quickSpring, value: isButtonFocused)
-                }
-                .buttonStyle(AuraButtonStyle())
-                .focusEffectDisabled()
-                .focused($isButtonFocused)
-                .accessibilityLabel("Back to \(returnTabTitle)")
-                .accessibilityHint("Returns to the \(returnTabTitle) tab")
+                AuraNativeCapsuleButton(title: "Back to \(returnTabTitle)", action: onReturn)
+                    .controlSize(.small)
+                    .focused($isButtonFocused)
+                    .accessibilityHint("Returns to the \(returnTabTitle) tab")
             }
         }
         .preferredColorScheme(.dark)
@@ -521,6 +520,34 @@ enum ScreenshotPreviewStoreFactory {
         }
         return container
     }
+
+    @MainActor
+    static func makeSeriesDetailPreviewContainer() -> ModelContainer {
+        let container = AuraTVApp.makeResilientModelContainer(inMemory: true)
+        let context = container.mainContext
+        let descriptor = FetchDescriptor<WatchHistory>(
+            predicate: #Predicate<WatchHistory> { item in
+                item.tmdbId == 1396 && item.mediaType == "series"
+            }
+        )
+        if (try? context.fetch(descriptor).first) == nil {
+            let demoProgress = WatchHistory(
+                tmdbId: 1396,
+                mediaType: "series",
+                title: "Breaking Bad",
+                currentTime: 900,
+                totalDuration: 2820,
+                seasonNumber: 1,
+                episodeNumber: 1,
+                episodeTitle: "Pilot",
+                lastWatched: Date(),
+                isCompleted: false
+            )
+            context.insert(demoProgress)
+            try? context.save()
+        }
+        return container
+    }
 }
 
 private struct MovieDetailPreviewHostView: View {
@@ -528,9 +555,57 @@ private struct MovieDetailPreviewHostView: View {
 
     var body: some View {
         NavigationStack {
-            MovieDetailView(tmdbId: 37724)
+            MovieDetailView(tmdbId: 37724, initialTitle: "Skyfall")
         }
         .modelContainer(previewContainer)
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct SeriesDetailPreviewHostView: View {
+    @State private var previewContainer: ModelContainer = ScreenshotPreviewStoreFactory.makeSeriesDetailPreviewContainer()
+
+    var body: some View {
+        NavigationStack {
+            SeriesDetailView(tmdbId: 1396, initialTitle: "Breaking Bad")
+        }
+        .modelContainer(previewContainer)
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct StreamPickerPreviewHostView: View {
+    @State private var selectedStreamId: String? = "https://cdn.example/preview-4k.mkv"
+
+    private let previewStreams: [StremioStream] = [
+        StremioStream(
+            name: "[RD+] Torrentio\n4K DV",
+            title: "Skyfall.2012.2160p.UHD.BluRay.DoVi.TrueHD.7.1.HEVC\n💾 42.8 GB · ⚡ Cached",
+            url: "https://cdn.example/preview-4k.mkv"
+        ),
+        StremioStream(
+            name: "[PM+] MediaFusion\n1080p HDR",
+            title: "Skyfall.2012.1080p.BluRay.HDR10.DTS-HD.MA.5.1\n💾 16.4 GB · ⚡ Cached",
+            url: "https://cdn.example/preview-1080p.mkv"
+        ),
+        StremioStream(
+            name: "Comet\n720p WEB-DL",
+            title: "Skyfall.2012.720p.WEB-DL.AAC.2.0\n💾 3.1 GB",
+            url: "https://cdn.example/preview-720p.mkv"
+        )
+    ]
+
+    var body: some View {
+        StreamPickerSheet(
+            title: "Skyfall",
+            streams: previewStreams,
+            selectedStream: previewStreams.first(where: { $0.id == selectedStreamId }),
+            isLoadingMore: false,
+            onSelect: { stream in
+                selectedStreamId = stream.id
+            },
+            onDismiss: {}
+        )
         .preferredColorScheme(.dark)
     }
 }

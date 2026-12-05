@@ -84,7 +84,7 @@ struct SubtitleStyleSheet: View {
             }
             .padding(26)
             .frame(width: 600)
-            .auraDarkGlass(cornerRadius: 22, usesRegularMaterial: true)
+            .auraNativeGlassContainerSurface(cornerRadius: 22)
             .padding(.trailing, 70)
             .padding(.bottom, 64)
         }
@@ -142,7 +142,7 @@ private struct SubtitleStyleCycleRow: View {
             HStack(spacing: 12) {
                 Text(title)
                     .font(.system(size: 28, weight: .medium))
-                    .foregroundStyle(isFocused ? Color.black : Color.white)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
 
                 Spacer(minLength: 10)
@@ -153,30 +153,23 @@ private struct SubtitleStyleCycleRow: View {
                             .fill(swatchColor)
                             .frame(width: 22, height: 22)
                             .overlay(
-                                Circle().stroke(
-                                    isFocused ? Color.black.opacity(0.28) : Color.white.opacity(0.45),
-                                    lineWidth: 1.5
-                                )
+                                Circle().stroke(.secondary.opacity(0.45), lineWidth: 1.5)
                             )
                     }
                     Text(value)
                         .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(isFocused ? Color.black.opacity(0.78) : Color.white.opacity(0.74))
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(isFocused ? Color.black.opacity(0.6) : Color.white.opacity(0.45))
+                        .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 20)
-            .frame(minHeight: 72)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(isFocused ? Color.white : Color.clear)
-            )
+            .padding(.horizontal, 12)
+            .frame(minHeight: 54)
         }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.roundedRectangle)
         .focused($isFocused)
         .onAppear {
             if autoFocusOnAppear {
@@ -195,13 +188,12 @@ private struct SubtitleStyleDoneButton: View {
     var body: some View {
         Button(action: onDismiss) {
             Text("Done")
-                .font(.system(size: 28, weight: .semibold))
-                .foregroundStyle(isFocused ? .black : .white)
-                .frame(maxWidth: .infinity, minHeight: 70)
-                .background(isFocused ? Color.white : Color.white.opacity(0.14), in: Capsule())
+                .font(AuraTypography.actionLabel)
+                .frame(maxWidth: .infinity, minHeight: 36)
         }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.glass)
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
         .focused($isFocused)
     }
 }

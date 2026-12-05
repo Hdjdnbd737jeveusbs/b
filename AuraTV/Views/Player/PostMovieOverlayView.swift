@@ -39,24 +39,12 @@ struct PostMovieRecommendationsOverlay: View {
 
                     Spacer()
 
-                    HStack(spacing: 16) {
-                        PostMovieActionPill(
-                            title: "Replay",
-                            systemName: "arrow.counterclockwise",
-                            isPrimary: false,
-                            isFocused: focusedTarget == .replay,
-                            action: onReplay
-                        )
-                        .focused($focusedTarget, equals: .replay)
+                    AuraNativeGlassActionGroup(spacing: 16) {
+                        AuraNativeCapsuleButton(title: "Replay", systemImage: AuraSymbols.rewatch, action: onReplay)
+                            .focused($focusedTarget, equals: .replay)
 
-                        PostMovieActionPill(
-                            title: "Close",
-                            systemName: "xmark",
-                            isPrimary: true,
-                            isFocused: focusedTarget == .close,
-                            action: onClose
-                        )
-                        .focused($focusedTarget, equals: .close)
+                        AuraNativeCapsuleButton(title: "Close", systemImage: AuraSymbols.dismiss, prominent: true, action: onClose)
+                            .focused($focusedTarget, equals: .close)
                     }
                 }
                 .padding(.horizontal, 80)
@@ -117,45 +105,6 @@ struct PostMovieRecommendationsOverlay: View {
     }
 }
 
-private struct PostMovieActionPill: View {
-    let title: String
-    let systemName: String
-    let isPrimary: Bool
-    let isFocused: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: systemName)
-                    .font(.system(size: 20, weight: .bold))
-                Text(title)
-                    .font(.system(size: 22, weight: .semibold))
-            }
-            .foregroundStyle(isFocused ? AppPalette.focusedInk : AppPalette.textPrimary)
-            .padding(.horizontal, 28)
-            .frame(height: 60)
-            .background(
-                Capsule().fill(
-                    isFocused
-                    ? AppPalette.focusedFill
-                    : (isPrimary ? AppPalette.charcoalElevated : AppPalette.charcoal)
-                )
-            )
-            .overlay(
-                Capsule().stroke(
-                    isFocused ? AppPalette.borderFocused : AppPalette.border,
-                    lineWidth: isFocused ? 2.5 : 1
-                )
-            )
-            .scaleEffect(isFocused ? 1.05 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
-        }
-        .buttonStyle(PlayerPlainButtonStyle())
-        .focusEffectDisabled()
-    }
-}
-
 private struct PostMovieRecommendationCard: View {
     let movie: TMDBMovie
     let isFocused: Bool
@@ -205,7 +154,7 @@ private struct PostMovieRecommendationCard: View {
                 .frame(width: 360, alignment: .leading)
             }
         }
-        .buttonStyle(PlayerPlainButtonStyle())
+        .buttonStyle(AuraButtonStyle())
         .accessibilityLabel("\(movie.title), \(subtitleLine)")
         .focusEffectDisabled()
     }

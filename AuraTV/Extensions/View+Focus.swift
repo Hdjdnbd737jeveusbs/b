@@ -88,10 +88,10 @@ final class AuraNavigationMemory {
     }
 }
 
-// MARK: - Custom Platter-Free tvOS Button Style
+// MARK: - Media Card Platter Opt-Out (Deferred to Phase 06 Card Focus Migration)
 
-/// Opts out of UIKit's default tvOS white focus platter so custom cards,
-/// hero banners, and pills render strictly with their own focus borders/scales.
+/// Opts media/poster/spotlight cards out of UIKit's default tvOS white focus platter while Phase 06 card
+/// focus migration remains pending. Interactive buttons/controls no longer use this style.
 struct AuraButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -99,39 +99,9 @@ struct AuraButtonStyle: ButtonStyle {
     }
 }
 
-/// Lightweight platter-free player button style (.plain equivalent: zero card parallax, drop shadows, or blur).
-struct PlayerPlainButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.85 : 1.0)
-    }
-}
-
-// MARK: - tvOS Focus Helpers
+// MARK: - tvOS Card Focus Polish (Deferred to Phase 06)
 
 extension View {
-    /// Applies native dark tvOS translucent material over obsidian tint with crisp hairline rim.
-    func auraDarkGlass(cornerRadius: CGFloat = 16, usesRegularMaterial: Bool = false) -> some View {
-        self.modifier(GlassMaterialModifier(cornerRadius: cornerRadius, usesRegularMaterial: usesRegularMaterial))
-    }
-
-    /// Applies pure deep glossy translucent black Liquid Glass (.clear.tint(Color.black.opacity(0.92)))
-    /// for non-player pills, buttons, and menus. Transitions cleanly to pure white when focused without
-    /// stacking `.stroke` or `.hoverEffect`.
-    func auraDeepGlossyBlackGlass<GlassShape: Shape>(
-        in shape: GlassShape,
-        isFocused: Bool = false,
-        isActive: Bool = false
-    ) -> some View {
-        self.modifier(
-            AuraDeepGlossyBlackGlassModifier(
-                shape: shape,
-                isFocused: isFocused,
-                isActive: isActive
-            )
-        )
-    }
-
     /// Applies native tvOS 3D parallax tilt, specular sheen, soft drop shadow, and subtle color-matched glow ONLY while focused.
     func auraCardFocusPolish(
         isFocused: Bool,
@@ -143,41 +113,6 @@ extension View {
             cornerRadius: cornerRadius,
             glowColor: glowColor
         ))
-    }
-}
-
-// MARK: - Deep Glossy Black Liquid Glass (Non-Player Controls Only)
-
-private struct AuraDeepGlossyBlackGlassModifier<GlassShape: Shape>: ViewModifier {
-    let shape: GlassShape
-    let isFocused: Bool
-    let isActive: Bool
-
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if isFocused {
-            content
-                .foregroundStyle(Color.black)
-                .background(shape.fill(Color.white))
-                .clipShape(shape)
-        } else if reduceTransparency || contrast == .increased {
-            content
-                .foregroundStyle(Color.white)
-                .background(shape.fill(isActive ? Color(white: 0.16) : Color(white: 0.08)))
-                .clipShape(shape)
-        } else {
-            content
-                .foregroundStyle(Color.white)
-                .background {
-                    if isActive {
-                        shape.fill(Color.white.opacity(0.14))
-                    }
-                }
-                .glassEffect(.clear.tint(Color.black.opacity(0.92)), in: shape)
-        }
     }
 }
 
@@ -226,29 +161,5 @@ private struct AuraCardFocusPolishModifier: ViewModifier {
             )
             .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
             .animation(AuraMotion.quickSpring, value: isFocused)
-    }
-}
-
-// MARK: - GlassMaterialModifier
-
-private struct GlassMaterialModifier: ViewModifier {
-    let cornerRadius: CGFloat
-    var usesRegularMaterial: Bool = false
-
-    func body(content: Content) -> some View {
-        content
-            .background {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(usesRegularMaterial ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(.ultraThinMaterial))
-                    .environment(\.colorScheme, .dark)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(Color.auraDarkGlassTint)
-                    )
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(Color.auraGlassBorder, lineWidth: 1)
-            )
     }
 }

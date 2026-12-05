@@ -134,22 +134,13 @@ struct PersonDetailView: View {
                     Spacer()
 
                     if isPresentedOverPlayer, let onClose {
-                        Button(action: onClose) {
-                            Label("Resume", systemImage: "xmark")
-                                .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(isCloseFocused ? Color.black : Color.white)
-                                .padding(.horizontal, 24)
-                                .padding(.vertical, 12)
-                                .background(
-                                    isCloseFocused ? Color.white : Color.white.opacity(0.14),
-                                    in: Capsule()
-                                )
-                        }
-                        .buttonStyle(AuraButtonStyle())
-                        .focusEffectDisabled()
+                        AuraNativeCapsuleButton(
+                            title: "Resume",
+                            systemImage: AuraSymbols.dismiss,
+                            action: onClose
+                        )
+                        .controlSize(.small)
                         .focused($isCloseFocused)
-                        .scaleEffect(isCloseFocused ? 1.06 : 1.0)
-                        .animation(AuraFocusStyle.spring, value: isCloseFocused)
                     }
                 }
 
@@ -169,20 +160,13 @@ struct PersonDetailView: View {
                     } label: {
                         Text(bio)
                             .font(.system(size: 22))
-                            .foregroundStyle(.white.opacity(0.84))
+                            .foregroundStyle(.primary.opacity(0.86))
                             .lineSpacing(5)
                             .lineLimit(bioExpanded ? nil : 4)
                             .multilineTextAlignment(.leading)
                             .frame(maxWidth: 980, alignment: .leading)
-                            .padding(.horizontal, isBioFocused ? 14 : 0)
-                            .padding(.vertical, isBioFocused ? 10 : 0)
-                            .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(isBioFocused ? Color.white.opacity(0.08) : Color.clear)
-                            )
                     }
-                    .buttonStyle(AuraButtonStyle())
-                    .focusEffectDisabled()
+                    .buttonStyle(.borderless)
                     .focused($isBioFocused)
                 } else if isLoading {
                     ProgressView()

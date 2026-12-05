@@ -142,63 +142,21 @@ struct SeriesView: View {
 
     @ViewBuilder
     private var categoryBar: some View {
-        HStack(spacing: 20) {
+        Picker("Category", selection: Binding(
+            get: { viewModel.selectedCategory },
+            set: { newCategory in
+                withAnimation(AuraMotion.quickSpring) {
+                    viewModel.selectedCategory = newCategory
+                }
+            }
+        )) {
             ForEach(SeriesCategory.allCases) { category in
-                SeriesCategoryPillButton(
-                    title: category.rawValue,
-                    isSelected: viewModel.selectedCategory == category,
-                    isFirst: category == SeriesCategory.allCases.first,
-                    itemId: "series_cat_\(category.rawValue)"
-                ) {
-                    withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
-                        viewModel.selectedCategory = category
-                    }
-                }
+                Text(category.rawValue).tag(category)
             }
         }
-    }
-}
-
-private struct SeriesCategoryPillButton: View {
-    let title: String
-    let isSelected: Bool
-    let isFirst: Bool
-    let itemId: String
-    let action: () -> Void
-
-    @FocusState private var isFocused: Bool
-    @State private var navMemory = AuraNavigationMemory.shared
-    @ScaledMetric(relativeTo: .headline) private var labelFontSize: CGFloat = 20
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: labelFontSize, weight: .semibold))
-                .lineLimit(1)
-                .padding(.horizontal, 24)
-                .frame(height: 54)
-                .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: isFocused, isActive: isSelected)
-                .contentShape(Capsule())
-                .scaleEffect(isFocused ? 1.055 : 1.0)
-                .animation(AuraMotion.quickSpring, value: isFocused)
-        }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
-        .focused($isFocused)
-        .accessibilityLabel(title)
-        .accessibilityValue(isSelected ? "Selected" : "")
-        .accessibilityHint("Filters series by \(title)")
-        .onChange(of: isFocused) { _, focused in
-            if focused {
-                AuraNavigationMemory.shared.recordFocus(tab: "Series", itemId: itemId)
-            }
-        }
-        .onChange(of: navMemory.restoreTick(for: "Series")) { _, _ in
-            if AuraNavigationMemory.shared.lastFocusedId(for: "Series") == itemId {
-                DispatchQueue.main.async {
-                    isFocused = true
-                }
-            }
-        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .frame(maxWidth: 820)
+        .accessibilityIdentifier("series-category-picker")
     }
 }
