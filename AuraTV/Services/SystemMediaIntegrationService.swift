@@ -224,7 +224,7 @@ final class AuraSystemMediaCoordinator {
     private var cachedArtworkURLString: String?
     private var cachedArtwork: MPMediaItemArtwork?
     private var artworkLoadTask: Task<Void, Never>?
-    private var commandsRegistered: Bool = false
+    private(set) var commandsRegistered: Bool = false
     private var deactivationObserver: NSObjectProtocol?
     private var resumptionObserver: NSObjectProtocol?
     private var routeChangeObserver: NSObjectProtocol?
@@ -242,7 +242,6 @@ final class AuraSystemMediaCoordinator {
         lastPeriodicSyncTime = 0
         pausedByInterruption = false
 
-        UIApplication.shared.beginReceivingRemoteControlEvents()
         registerRemoteCommandsIfNeeded()
         registerInterruptionObserverIfNeeded()
         registerRouteChangeObserverIfNeeded()
@@ -302,7 +301,6 @@ final class AuraSystemMediaCoordinator {
         center.nowPlayingInfo = nil
         center.playbackState = .stopped
         setRemoteCommandsEnabled(false)
-        UIApplication.shared.endReceivingRemoteControlEvents()
     }
 
     private func loadArtworkIfNeeded(for viewModel: PlayerViewModel) {
