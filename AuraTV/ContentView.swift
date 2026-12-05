@@ -353,8 +353,8 @@ struct ContentView: View {
     @MainActor
     static func performSidebarRefresh(
         home: @MainActor () async -> Void,
-        series: @MainActor @Sendable () async -> Void,
-        movies: @MainActor @Sendable () async -> Void
+        series: @escaping @MainActor @Sendable () async -> Void,
+        movies: @escaping @MainActor @Sendable () async -> Void
     ) async {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { @MainActor in
