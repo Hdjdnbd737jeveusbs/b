@@ -13,7 +13,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Select Xcode 27.2
         run: |
@@ -37,6 +37,7 @@ jobs:
       - name: Check Xcode environment & schemes
         run: |
           set -e
+          xcode-select -p
           xcodebuild -version
           xcodebuild -showsdks
           TVOS_SDK_VER=$(xcrun --sdk appletvos --show-sdk-version)
@@ -56,6 +57,23 @@ jobs:
             -project AuraTV.xcodeproj \
             -scheme AuraTV \
             -destination 'generic/platform=tvOS'
+          mkdir -p build
+          RESOLVED_PATH=$(find AuraTV.xcodeproj -name 'Package.resolved' | head -n 1 || true)
+          if [ -n "$RESOLVED_PATH" ] && [ -f "$RESOLVED_PATH" ]; then
+            cp "$RESOLVED_PATH" build/Package.resolved
+            echo "=== Resolved Swift Package Versions ($RESOLVED_PATH) ==="
+            cat build/Package.resolved
+          else
+            echo "::warning::Package.resolved was not emitted inside AuraTV.xcodeproj"
+          fi
+
+      - name: Upload Package.resolved as artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: AuraTV-Package-Resolved
+          path: build/Package.resolved
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Build AuraTV for tvOS (Release, unsigned)
         run: |
@@ -114,6 +132,26 @@ jobs:
             exit 1
           fi
 
+          echo "=== Compiled Binary SDK & Arch Verification ==="
+          vtool -show-build "$APP_PATH/AuraTV"
+          otool -hv "$APP_PATH/AuraTV"
+          if [ -f "$APP_PATH/PlugIns/AuraTVTopShelf.appex/AuraTVTopShelf" ]; then
+            vtool -show-build "$APP_PATH/PlugIns/AuraTVTopShelf.appex/AuraTVTopShelf"
+          fi
+          echo "=== Built Info.plist Metadata ==="
+          /usr/libexec/PlistBuddy \
+            -c "Print :CFBundleIdentifier" \
+            -c "Print :CFBundleShortVersionString" \
+            -c "Print :DTPlatformName" \
+            -c "Print :DTSDKName" \
+            -c "Print :MinimumOSVersion" \
+            -c "Print :UIDeviceFamily" \
+            "$APP_PATH/Info.plist" || true
+          if /usr/libexec/PlistBuddy -c "Print :LSRequiresIPhoneOS" "$APP_PATH/Info.plist" 2>/dev/null; then
+            echo "::error::Obsolete LSRequiresIPhoneOS key unexpectedly present in built Info.plist"
+            exit 1
+          fi
+
           rm -rf ipa_staging AuraTV.ipa
           mkdir -p ipa_staging/Payload
           ditto "$APP_PATH" ipa_staging/Payload/AuraTV.app
@@ -129,7 +167,7 @@ jobs:
           unzip -l AuraTV.ipa | head -n 45
 
       - name: Upload AuraTV.ipa as artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: AuraTV-tvOS-IPA
           path: AuraTV.ipa
@@ -143,7 +181,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Select Xcode 27.2
         run: |
@@ -167,6 +205,7 @@ jobs:
       - name: Check Xcode & tvOS Simulator SDK environment
         run: |
           set -e
+          xcode-select -p
           xcodebuild -version
           xcodebuild -showsdks
           TVOS_SDK_VER=$(xcrun --sdk appletvos --show-sdk-version)
@@ -174,6 +213,7 @@ jobs:
           echo "appletvos SDK: $TVOS_SDK_VER"
           echo "appletvsimulator SDK: $TVOSSIM_SDK_VER"
           xcrun swift --version
+          xcrun simctl list runtimes
           if [[ "$TVOSSIM_SDK_VER" != 27.2* ]]; then
             echo "::error::tvOS Simulator 27.2 SDK is required (found ${TVOSSIM_SDK_VER:-none})."
             exit 1
@@ -207,11 +247,14 @@ jobs:
       - name: Run Subtitle Sync Unit Tests
         run: |
           set -o pipefail
+          rm -rf "$PWD/build/AuraTVTests.xcresult"
+          mkdir -p "$PWD/build"
           if ! xcodebuild test \
             -project AuraTV.xcodeproj \
             -scheme AuraTV \
             -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
             -only-testing:AuraTVTests \
+            -resultBundlePath "$PWD/build/AuraTVTests.xcresult" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             AD_HOC_CODE_SIGNING_ALLOWED=YES 2>&1 | tee "$PWD/test_tvos.log"; then
@@ -227,6 +270,17 @@ jobs:
             fi
             exit 1
           fi
+          echo "=== Test Summary ==="
+          grep -E "Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/test_tvos.log" | tail -n 30 || true
+
+      - name: Upload AuraTVTests xcresult
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: AuraTVTests-xcresult
+          path: build/AuraTVTests.xcresult
+          if-no-files-found: warn
+          retention-days: 30
 
   screenshots:
     if: github.event_name == 'pull_request'
@@ -237,7 +291,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Select Xcode 27.2
         run: |
@@ -257,6 +311,7 @@ jobs:
           fi
           echo "Selecting Xcode: $XCODE_APP"
           sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcode-select -p
           xcodebuild -version
           xcodebuild -showsdks
           TVOS_SDK_VER=$(xcrun --sdk appletvos --show-sdk-version)
@@ -457,7 +512,7 @@ jobs:
           ls -lh screenshots/
 
       - name: Upload screenshots as artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: AuraTV-Screenshots
           path: screenshots/

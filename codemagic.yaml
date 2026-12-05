@@ -8,6 +8,7 @@ workflows:
       - name: Check Xcode & tvOS SDK environment
         script: |
           set -e
+          xcode-select -p
           xcodebuild -version
           xcodebuild -showsdks
           TVOS_SDK_VER=$(xcrun --sdk appletvos --show-sdk-version)
@@ -26,6 +27,11 @@ workflows:
             -project AuraTV.xcodeproj \
             -scheme AuraTV \
             -destination 'generic/platform=tvOS'
+          RESOLVED_PATH=$(find AuraTV.xcodeproj -name 'Package.resolved' | head -n 1 || true)
+          if [ -n "$RESOLVED_PATH" ] && [ -f "$RESOLVED_PATH" ]; then
+            echo "=== Resolved Swift Package Versions ($RESOLVED_PATH) ==="
+            cat "$RESOLVED_PATH"
+          fi
       - name: Build AuraTV for tvOS (Release, unsigned)
         script: |
           set -o pipefail
@@ -68,6 +74,9 @@ workflows:
             echo "Embedded AuraTVTopShelf.appex missing from $APP_PATH/PlugIns" >&2
             exit 1
           fi
+
+          vtool -show-build "$APP_PATH/AuraTV"
+          otool -hv "$APP_PATH/AuraTV"
 
           STAGING_DIR="$ROOT_DIR/build/ipa_staging"
           IPA_PATH="$ROOT_DIR/build/AuraTV.ipa"
