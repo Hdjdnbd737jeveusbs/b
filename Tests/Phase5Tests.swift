@@ -1430,4 +1430,99 @@ final class Phase5Tests: XCTestCase {
         XCTAssertEqual(coordinator.lastPublishedSnapshot?.title, "Phase 3 Media")
         coordinator.detach(viewModel: vm)
     }
+
+    @MainActor
+    func testPhase4GlobalDesignSystemMetricsAndMonochromeTokens() {
+        XCTAssertEqual(AuraColorSystem.canvas, Color.black)
+        XCTAssertEqual(AuraDesignMetrics.detailActionHeight, 64)
+        XCTAssertEqual(AuraDesignMetrics.screenHorizontalInset, 80)
+        XCTAssertEqual(AuraDesignMetrics.posterCardSize, CGSize(width: 268, height: 402))
+        XCTAssertEqual(AuraDesignMetrics.landscapeCardSize, CGSize(width: 400, height: 225))
+        XCTAssertEqual(AuraDesignMetrics.continueWatchingCardSize, CGSize(width: 415, height: 233))
+        XCTAssertEqual(AuraDesignMetrics.legacyFloatingHeaderTopOffset, 114)
+        XCTAssertFalse(AuraSymbols.play.isEmpty)
+        XCTAssertFalse(AuraSymbols.rewatch.isEmpty)
+        XCTAssertFalse(AuraSymbols.artwork.isEmpty)
+
+        XCTAssertNil(AuraAccessibility.effectiveAnimation(AuraMotion.fluidSpring, reduceMotion: true))
+        XCTAssertNotNil(AuraAccessibility.effectiveAnimation(AuraMotion.fluidSpring, reduceMotion: false))
+        XCTAssertGreaterThan(
+            AuraAccessibility.hairlineOpacity(increasedContrast: true),
+            AuraAccessibility.hairlineOpacity(increasedContrast: false)
+        )
+    }
+
+    @MainActor
+    func testPhase4BundleAccentColorAssetIsMonochrome() {
+        guard let accent = UIColor(
+            named: "AccentColor",
+            in: .main,
+            compatibleWith: UITraitCollection(userInterfaceStyle: .dark)
+        ) else {
+            XCTFail("Expected monochrome AccentColor in main bundle")
+            return
+        }
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        XCTAssertTrue(accent.getRed(&red, green: &green, blue: &blue, alpha: &alpha))
+        XCTAssertLessThan(abs(red - blue), 0.02, "AccentColor must stay monochrome without indigo/blue tint")
+        XCTAssertLessThan(abs(green - blue), 0.02, "AccentColor must stay monochrome without color tint")
+        XCTAssertGreaterThan(red, 0.9)
+    }
+
+    @MainActor
+    func testPhase4DebugGalleryFixtureIsolation() {
+        #if DEBUG
+        XCTAssertTrue(AuraTVApp.isPreviewFixtureArgument("NativeControlGallery"))
+        XCTAssertTrue(AuraTVApp.isPreviewFixtureArgument(" nativecontrolgallery "))
+        XCTAssertFalse(AuraTVApp.isPreviewFixtureArgument("Home"))
+        #endif
+    }
+
+    @MainActor
+    func testPhase4EquatableCardSnapshotDiffing() {
+        let history = WatchHistory(
+            tmdbId: 37724,
+            mediaType: "series",
+            title: "Test Show",
+            posterPath: "/poster1.jpg",
+            backdropPath: "/backdrop1.jpg",
+            currentTime: 600,
+            totalDuration: 3600,
+            seasonNumber: 1,
+            episodeNumber: 1,
+            episodeTitle: "Pilot",
+            episodeStillPath: "/still1.jpg",
+            lastWatched: Date(),
+            isCompleted: false
+        )
+        let before = ContinueWatchingCardSnapshot(item: history)
+
+        // Mutate the underlying SwiftData @Model object in place; value snapshots must catch all visual changes.
+        history.currentTime = 1800
+        history.episodeTitle = "Second Act"
+        history.episodeStillPath = "/still2.jpg"
+        history.isCompleted = true
+        let after = ContinueWatchingCardSnapshot(item: history)
+
+        XCTAssertNotEqual(before, after)
+        XCTAssertEqual(after.progress, 0.5, accuracy: 0.001)
+        XCTAssertEqual(after.episodeTitle, "Second Act")
+        XCTAssertEqual(after.episodeStillPath, "/still2.jpg")
+        XCTAssertTrue(after.isCompleted)
+
+        let watchlistItem = WatchlistItem(
+            tmdbId: 37724,
+            mediaType: "movie",
+            title: "Skyfall",
+            posterPath: "/p1.jpg",
+            backdropPath: "/b1.jpg"
+        )
+        let wlBefore = WatchlistCardSnapshot(item: watchlistItem)
+        watchlistItem.posterPath = "/p2.jpg"
+        let wlAfter = WatchlistCardSnapshot(item: watchlistItem)
+        XCTAssertNotEqual(wlBefore, wlAfter)
+    }
 }

@@ -350,8 +350,7 @@ private struct SearchResultCard: View, Equatable {
     private var focusId: String { "search_\(result.mediaType ?? "m")_\(result.id)" }
 
     static func == (lhs: SearchResultCard, rhs: SearchResultCard) -> Bool {
-        lhs.result.id == rhs.result.id &&
-        lhs.result.mediaType == rhs.result.mediaType &&
+        lhs.result == rhs.result &&
         lhs.cardWidth == rhs.cardWidth &&
         lhs.isFirstInRow == rhs.isFirstInRow &&
         lhs.isFirstOverall == rhs.isFirstOverall &&

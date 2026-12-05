@@ -16,6 +16,7 @@ struct ContentView: View {
         case subtitleSync
         case playbackLoading
         case changeArtwork
+        case nativeControlGallery
         #endif
 
         var isStandard: Bool {
@@ -53,6 +54,8 @@ struct ContentView: View {
             return .playbackLoading
         case "changeartwork":
             return .changeArtwork
+        case "nativecontrolgallery":
+            return .nativeControlGallery
         default:
             if let tab = AppTab.allCases.first(where: { $0.rawValue.lowercased() == value.lowercased() }) {
                 return .standard(tab)
@@ -143,6 +146,8 @@ struct ContentView: View {
                     PlayerPreviewHostView(previewMode: .loading)
                 case .changeArtwork:
                     ChangeArtworkPreviewHostView()
+                case .nativeControlGallery:
+                    NativeControlGalleryView()
                 #endif
                 case .standard:
                     TabView(selection: $selectedTab) {
@@ -200,14 +205,10 @@ struct ContentView: View {
                         }
                     }
                     .tabViewStyle(.sidebarAdaptable)
-                    .tint(.white)
                     .background(Color.black.ignoresSafeArea())
-                    .preferredColorScheme(.dark)
                 }
             }
         }
-        .preferredColorScheme(.dark)
-        .dynamicTypeSize(.small ... .large)
         .onAppear {
             launchMode = Self.screenshotLaunchModeFromArguments()
             if case .standard(let requested) = launchMode {
@@ -240,6 +241,7 @@ struct ContentView: View {
             case .subtitleSync: activeMode = "SubtitleSync"
             case .playbackLoading: activeMode = "PlaybackLoading"
             case .changeArtwork: activeMode = "ChangeArtwork"
+            case .nativeControlGallery: activeMode = "NativeControlGallery"
             #endif
             case .standard(let tab): activeMode = tab.rawValue
             }

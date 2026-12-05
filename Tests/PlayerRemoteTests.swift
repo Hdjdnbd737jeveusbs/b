@@ -24,6 +24,50 @@ final class PlayerRemoteTests: XCTestCase {
         waitForFocus(subtitles)
     }
 
+    func testNativeControlGalleryFocusAndDimensions() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-screenshotTab", "NativeControlGallery"]
+        app.launch()
+
+        let resumeButton = app.buttons["gallery-detail-resume"]
+        let rewatchButton = app.buttons["gallery-detail-rewatch"]
+        let trailerButton = app.buttons["gallery-detail-trailer"]
+        let watchlistButton = app.buttons["gallery-detail-watchlist"]
+        let watchedButton = app.buttons["gallery-detail-watched"]
+
+        waitForFocus(resumeButton)
+
+        let resumeFocusedFrame = resumeButton.frame
+        let rewatchUnfocusedFrame = rewatchButton.frame
+        let watchedUnfocusedFrame = watchedButton.frame
+
+        let remote = XCUIRemote.shared
+        remote.press(.right)
+        waitForFocus(rewatchButton)
+        let rewatchFocusedFrame = rewatchButton.frame
+
+        remote.press(.right)
+        waitForFocus(trailerButton)
+        remote.press(.right)
+        waitForFocus(watchlistButton)
+        remote.press(.select)
+
+        remote.press(.right)
+        waitForFocus(watchedButton)
+        let watchedFocusedFrame = watchedButton.frame
+
+        print("Gallery Frames — Resume(focused): \(resumeFocusedFrame), Rewatch(unfocused/focused): \(rewatchUnfocusedFrame)/\(rewatchFocusedFrame), Watched(unfocused/focused): \(watchedUnfocusedFrame)/\(watchedFocusedFrame)")
+
+        XCTAssertGreaterThan(resumeFocusedFrame.width, 100)
+        XCTAssertGreaterThanOrEqual(resumeFocusedFrame.height, 44)
+        XCTAssertEqual(resumeFocusedFrame.height, rewatchFocusedFrame.height, accuracy: 6)
+        XCTAssertEqual(watchedUnfocusedFrame.width, watchedUnfocusedFrame.height, accuracy: 6)
+        XCTAssertEqual(watchedFocusedFrame.width, watchedFocusedFrame.height, accuracy: 6)
+
+        let statusReadout = app.staticTexts["gallery-status-readout"]
+        XCTAssertTrue(statusReadout.waitForExistence(timeout: 5))
+    }
+
     private func waitForFocus(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         let focused = NSPredicate { _, _ in element.exists && element.hasFocus }
         let condition = XCTNSPredicateExpectation(predicate: focused, object: nil)

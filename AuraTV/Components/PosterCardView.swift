@@ -18,7 +18,7 @@ struct PosterCardView: View, Equatable {
     @State private var navMemory = AuraNavigationMemory.shared
 
     static func == (lhs: PosterCardView, rhs: PosterCardView) -> Bool {
-        lhs.movie.id == rhs.movie.id &&
+        lhs.movie == rhs.movie &&
         lhs.overridePosterPath == rhs.overridePosterPath &&
         lhs.isWatched == rhs.isWatched &&
         lhs.showWatchedBadge == rhs.showWatchedBadge &&

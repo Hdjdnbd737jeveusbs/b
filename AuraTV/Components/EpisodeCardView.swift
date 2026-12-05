@@ -20,8 +20,7 @@ struct EpisodeCardView: View, Equatable {
     @ScaledMetric(relativeTo: .caption) private var descFontSize: CGFloat = 16
 
     static func == (lhs: EpisodeCardView, rhs: EpisodeCardView) -> Bool {
-        lhs.episode.id == rhs.episode.id &&
-        lhs.episode.stillPath == rhs.episode.stillPath &&
+        lhs.episode == rhs.episode &&
         lhs.isWatched == rhs.isWatched &&
         lhs.blurThumbnail == rhs.blurThumbnail &&
         lhs.hideDescription == rhs.hideDescription &&

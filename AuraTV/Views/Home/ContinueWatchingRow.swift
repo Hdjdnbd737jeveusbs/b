@@ -36,16 +36,22 @@ struct ContinueWatchingRow: View {
                             let logoKey = "\(item.mediaType == "series" ? "series" : "movie")_\(item.tmdbId)"
                             let hasNewEp = item.mediaType == "series" && newEpisodeSeriesIds.contains(item.tmdbId)
                             ContinueWatchingCard(
-                                item: item,
+                                item: ContinueWatchingCardSnapshot(item: item),
                                 overrideBackdropPath: backdropOverrides[key],
                                 overrideLogoPath: logoOverrides[logoKey],
                                 includeLogo: includeLogos,
                                 hasNewEpisode: hasNewEp,
                                 autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
                                 isFirstInRow: item.id == firstItemId,
-                                onPlayItem: onPlayItem,
-                                onRemoveItem: onRemoveItem,
-                                onMarkWatched: onMarkWatched
+                                onPlayItem: onPlayItem.map { handler in
+                                    { chooseStream in handler(item, chooseStream) }
+                                },
+                                onRemoveItem: onRemoveItem.map { handler in
+                                    { handler(item) }
+                                },
+                                onMarkWatched: onMarkWatched.map { handler in
+                                    { handler(item) }
+                                }
                             )
                             .equatable()
                             .id("cw_\(item.mediaType)_\(item.tmdbId)")
@@ -69,19 +75,87 @@ struct ContinueWatchingRow: View {
     }
 }
 
-// MARK: - Continue Watching Card
+// MARK: - Continue Watching Card Snapshot & View
+
+struct ContinueWatchingCardSnapshot: Equatable, Sendable {
+    let tmdbId: Int
+    let mediaType: String
+    let title: String
+    let posterPath: String?
+    let backdropPath: String?
+    let currentTime: Double
+    let totalDuration: Double
+    let progress: Double
+    let remainingTimeFormatted: String
+    let seasonNumber: Int?
+    let episodeNumber: Int?
+    let episodeTitle: String?
+    let episodeStillPath: String?
+    let isCompleted: Bool
+
+    init(
+        tmdbId: Int,
+        mediaType: String,
+        title: String,
+        posterPath: String? = nil,
+        backdropPath: String? = nil,
+        currentTime: Double = 0,
+        totalDuration: Double = 0,
+        progress: Double = 0,
+        remainingTimeFormatted: String = "",
+        seasonNumber: Int? = nil,
+        episodeNumber: Int? = nil,
+        episodeTitle: String? = nil,
+        episodeStillPath: String? = nil,
+        isCompleted: Bool = false
+    ) {
+        self.tmdbId = tmdbId
+        self.mediaType = mediaType
+        self.title = title
+        self.posterPath = posterPath
+        self.backdropPath = backdropPath
+        self.currentTime = currentTime
+        self.totalDuration = totalDuration
+        self.progress = progress
+        self.remainingTimeFormatted = remainingTimeFormatted
+        self.seasonNumber = seasonNumber
+        self.episodeNumber = episodeNumber
+        self.episodeTitle = episodeTitle
+        self.episodeStillPath = episodeStillPath
+        self.isCompleted = isCompleted
+    }
+
+    init(item: WatchHistory) {
+        self.init(
+            tmdbId: item.tmdbId,
+            mediaType: item.mediaType,
+            title: item.title,
+            posterPath: item.posterPath,
+            backdropPath: item.backdropPath,
+            currentTime: item.currentTime,
+            totalDuration: item.totalDuration,
+            progress: item.progress,
+            remainingTimeFormatted: item.remainingTimeFormatted,
+            seasonNumber: item.seasonNumber,
+            episodeNumber: item.episodeNumber,
+            episodeTitle: item.episodeTitle,
+            episodeStillPath: item.episodeStillPath,
+            isCompleted: item.isCompleted
+        )
+    }
+}
 
 private struct ContinueWatchingCard: View, Equatable {
-    let item: WatchHistory
+    let item: ContinueWatchingCardSnapshot
     var overrideBackdropPath: String? = nil
     var overrideLogoPath: String? = nil
     var includeLogo: Bool = true
     var hasNewEpisode: Bool = false
     var autoPlayTrailersOnFocus: Bool = false
     var isFirstInRow: Bool = false
-    var onPlayItem: ((WatchHistory, Bool) -> Void)? = nil
-    var onRemoveItem: ((WatchHistory) -> Void)? = nil
-    var onMarkWatched: ((WatchHistory) -> Void)? = nil
+    var onPlayItem: ((Bool) -> Void)? = nil
+    var onRemoveItem: (() -> Void)? = nil
+    var onMarkWatched: (() -> Void)? = nil
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
@@ -91,12 +165,7 @@ private struct ContinueWatchingCard: View, Equatable {
     private var focusId: String { "cw_\(item.mediaType)_\(item.tmdbId)" }
 
     static func == (lhs: ContinueWatchingCard, rhs: ContinueWatchingCard) -> Bool {
-        lhs.item.tmdbId == rhs.item.tmdbId &&
-        lhs.item.mediaType == rhs.item.mediaType &&
-        lhs.item.progress == rhs.item.progress &&
-        lhs.item.title == rhs.item.title &&
-        lhs.item.seasonNumber == rhs.item.seasonNumber &&
-        lhs.item.episodeNumber == rhs.item.episodeNumber &&
+        lhs.item == rhs.item &&
         lhs.overrideBackdropPath == rhs.overrideBackdropPath &&
         lhs.overrideLogoPath == rhs.overrideLogoPath &&
         lhs.includeLogo == rhs.includeLogo &&
@@ -195,11 +264,11 @@ private struct ContinueWatchingCard: View, Equatable {
         .accessibilityLabel("\(item.title), \(subtitleText)")
         .accessibilityHint("Opens details or resumes playback")
         .onPlayPauseCommand {
-            onPlayItem?(item, false)
+            onPlayItem?(false)
         }
         .background {
             TvOSPlayLongPressBridge(isEnabled: isFocused && onPlayItem != nil) {
-                onPlayItem?(item, true)
+                onPlayItem?(true)
             }
         }
         .onChange(of: isFocused) { _, focused in
@@ -230,7 +299,7 @@ private struct ContinueWatchingCard: View, Equatable {
         .contextMenu {
             if let onPlayItem {
                 Button {
-                    onPlayItem(item, true)
+                    onPlayItem(true)
                 } label: {
                     Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
                 }
@@ -238,7 +307,7 @@ private struct ContinueWatchingCard: View, Equatable {
 
             if let onMarkWatched {
                 Button {
-                    onMarkWatched(item)
+                    onMarkWatched()
                 } label: {
                     Label("Mark as Watched", systemImage: "checkmark.circle")
                 }
@@ -246,7 +315,7 @@ private struct ContinueWatchingCard: View, Equatable {
 
             if let onRemoveItem {
                 Button(role: .destructive) {
-                    onRemoveItem(item)
+                    onRemoveItem()
                 } label: {
                     Label("Remove from Continue Watching", systemImage: "trash")
                 }

@@ -268,7 +268,7 @@ private struct MovieListRowView: View, Equatable {
     private var focusId: String { "movie_\(movie.id)" }
 
     static func == (lhs: MovieListRowView, rhs: MovieListRowView) -> Bool {
-        lhs.movie.id == rhs.movie.id &&
+        lhs.movie == rhs.movie &&
         lhs.overridePosterPath == rhs.overridePosterPath &&
         lhs.overrideBackdropPath == rhs.overrideBackdropPath &&
         lhs.isWatched == rhs.isWatched &&

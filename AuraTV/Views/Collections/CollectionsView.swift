@@ -59,7 +59,7 @@ struct CollectionsView: View {
                                     ForEach(Array(watchlist.enumerated()), id: \.element.persistentModelID) { index, item in
                                         let key = CustomArtwork.makeKey(tmdbId: item.tmdbId, mediaType: item.mediaType)
                                         WatchlistCard(
-                                            item: item,
+                                            item: WatchlistCardSnapshot(item: item),
                                             overridePosterPath: posterOverrideMap[key],
                                             isFirstInRow: index % columnCount == 0
                                         )
@@ -105,10 +105,42 @@ struct CollectionsView: View {
     }
 }
 
-// MARK: - Watchlist Card
+// MARK: - Watchlist Card Snapshot & View
+
+struct WatchlistCardSnapshot: Equatable, Sendable {
+    let tmdbId: Int
+    let mediaType: String
+    let title: String
+    let posterPath: String?
+    let backdropPath: String?
+
+    init(
+        tmdbId: Int,
+        mediaType: String,
+        title: String,
+        posterPath: String? = nil,
+        backdropPath: String? = nil
+    ) {
+        self.tmdbId = tmdbId
+        self.mediaType = mediaType
+        self.title = title
+        self.posterPath = posterPath
+        self.backdropPath = backdropPath
+    }
+
+    init(item: WatchlistItem) {
+        self.init(
+            tmdbId: item.tmdbId,
+            mediaType: item.mediaType,
+            title: item.title,
+            posterPath: item.posterPath,
+            backdropPath: item.backdropPath
+        )
+    }
+}
 
 private struct WatchlistCard: View, Equatable {
-    let item: WatchlistItem
+    let item: WatchlistCardSnapshot
     var overridePosterPath: String? = nil
     var isFirstInRow: Bool = false
 
@@ -121,9 +153,7 @@ private struct WatchlistCard: View, Equatable {
     }
 
     static func == (lhs: WatchlistCard, rhs: WatchlistCard) -> Bool {
-        lhs.item.tmdbId == rhs.item.tmdbId &&
-        lhs.item.mediaType == rhs.item.mediaType &&
-        lhs.item.title == rhs.item.title &&
+        lhs.item == rhs.item &&
         lhs.overridePosterPath == rhs.overridePosterPath &&
         lhs.isFirstInRow == rhs.isFirstInRow
     }

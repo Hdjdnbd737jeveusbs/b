@@ -16,7 +16,8 @@ struct AuraTVApp: App {
         "subtitlesmenu",
         "subtitlesync",
         "playbackloading",
-        "changeartwork"
+        "changeartwork",
+        "nativecontrolgallery"
     ]
 
     nonisolated static func rawScreenshotTabArgument(

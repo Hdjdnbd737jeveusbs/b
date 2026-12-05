@@ -18,7 +18,7 @@ struct SeriesCardView: View, Equatable {
     private var focusId: String { "series_\(series.id)" }
 
     static func == (lhs: SeriesCardView, rhs: SeriesCardView) -> Bool {
-        lhs.series.id == rhs.series.id &&
+        lhs.series == rhs.series &&
         lhs.overrideBackdropPath == rhs.overrideBackdropPath &&
         lhs.cardWidth == rhs.cardWidth &&
         lhs.isFirstInRow == rhs.isFirstInRow &&

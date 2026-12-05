@@ -157,7 +157,7 @@ private struct StreamRowView: View, Equatable {
     @FocusState private var isFocused: Bool
 
     static func == (lhs: StreamRowView, rhs: StreamRowView) -> Bool {
-        lhs.stream.id == rhs.stream.id &&
+        lhs.stream == rhs.stream &&
         lhs.parsed == rhs.parsed &&
         lhs.isActive == rhs.isActive
     }

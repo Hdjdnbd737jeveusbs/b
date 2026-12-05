@@ -323,7 +323,7 @@ jobs:
           retention-days: 30
 
   screenshots:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system'
     name: Simulator Screenshots (tvOS)
     runs-on: xcode-27
     timeout-minutes: 45
@@ -468,12 +468,21 @@ jobs:
           xcrun simctl install "$DEVICE_UDID" "$APP_PATH"
           sleep 3
 
-      - name: Verify subtitle controls with the Apple TV remote
+      - name: Verify subtitle & design-system controls with the Apple TV remote
         run: |
-          xcodebuild test -project AuraTV.xcodeproj -scheme AuraTV \
+          set -o pipefail
+          if ! xcodebuild test -project AuraTV.xcodeproj -scheme AuraTV \
             -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
             -derivedDataPath build/DerivedData -parallel-testing-enabled NO \
-            -only-testing:PlayerRemoteTests CODE_SIGNING_ALLOWED=NO
+            -only-testing:PlayerRemoteTests CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$PWD/ui_test.log"; then
+            grep -nE "([0-9]+:[0-9]+: (error|fatal error):|Test Case .* failed|XCTAssert|\*\* TEST FAILED \*\*)" "$PWD/ui_test.log" | tail -n 30 | while IFS= read -r line; do
+              echo "::error::$line"
+            done || true
+            exit 1
+          fi
+          grep -E "Gallery Frames|Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/ui_test.log" | tail -n 20 | while IFS= read -r line; do
+            echo "::notice title=PlayerRemoteTests::$line"
+          done || true
 
       - name: Launch AuraTV and capture screenshots
         run: |
@@ -498,6 +507,7 @@ jobs:
             local tab_name="$1"     # matches AppTab.rawValue (e.g. "Home")
             local out_file="$2"
             local wait_secs="${3:-10}"
+            local backdrop_arg="${4:-}"
 
             echo ""
             echo "=== Capturing tab: $tab_name ==="
@@ -508,8 +518,14 @@ jobs:
 
             # Plain simctl launch returns immediately with PID (retry briefly if FrontBoard is still indexing)
             for attempt in 1 2 3; do
-              if xcrun simctl launch booted "$BUNDLE_ID" -screenshotTab "$tab_name"; then
-                break
+              if [ -n "$backdrop_arg" ]; then
+                if xcrun simctl launch booted "$BUNDLE_ID" -screenshotTab "$tab_name" -galleryBackdrop "$backdrop_arg"; then
+                  break
+                fi
+              else
+                if xcrun simctl launch booted "$BUNDLE_ID" -screenshotTab "$tab_name"; then
+                  break
+                fi
               fi
               echo "Launch attempt $attempt failed, retrying in 3s..."
               sleep 3
@@ -546,10 +562,26 @@ jobs:
           capture_tab "SubtitleSync"    screenshots/10_SubtitleSync.png    6
           capture_tab "PlaybackLoading" screenshots/11_PlaybackLoading.png 6
           capture_tab "ChangeArtwork"   screenshots/12_ChangeArtwork.png   10
+          capture_tab "NativeControlGallery" screenshots/13_NativeControlGallery_DarkMonochrome.png 6 darkMonochrome
+          capture_tab "NativeControlGallery" screenshots/14_NativeControlGallery_DarkArtwork.png    6 darkArtwork
+          capture_tab "NativeControlGallery" screenshots/15_NativeControlGallery_BrightArtwork.png  6 brightArtwork
 
           echo ""
           echo "=== All screenshots ==="
           ls -lh screenshots/
+          SHOT_COUNT=$(ls -1 screenshots/*.png 2>/dev/null | wc -l | tr -d ' ')
+          SHOT_SUMMARY=$(python3 -c '
+          import glob, os, subprocess
+          parts = []
+          for p in sorted(glob.glob("screenshots/*.png")):
+              sz = os.path.getsize(p)
+              sips = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", p], capture_output=True, text=True)
+              w = next((l.split(":")[-1].strip() for l in sips.stdout.splitlines() if "pixelWidth" in l), "?")
+              h = next((l.split(":")[-1].strip() for l in sips.stdout.splitlines() if "pixelHeight" in l), "?")
+              parts.append(f"{os.path.basename(p)}={w}x{h}({sz}B)")
+          print(", ".join(parts))
+          ' || true)
+          echo "::notice title=Simulator Screenshots ($SHOT_COUNT files)::$SHOT_SUMMARY"
 
       - name: Upload screenshots as artifact
         uses: actions/upload-artifact@v7

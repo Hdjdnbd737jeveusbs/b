@@ -1,0 +1,335 @@
+import SwiftUI
+
+// MARK: - Global Monochrome Color System
+
+/// Canonical monochrome color tokens for AuraTV on tvOS 27.2.
+///
+/// Legacy `AppPalette` and `Color.aura*` tokens in `Color+Theme.swift` remain intact during Phase 04
+/// so existing screens compile unchanged prior to Phases 05-08 migration.
+enum AuraColorSystem {
+    /// Primary 10-foot cinema canvas (`#000000`).
+    static let canvas = Color.black
+
+    /// Elevated neutral charcoal container surface (`#141416`, zero chromatic tint).
+    static let elevatedSurface = Color(red: 20.0 / 255.0, green: 20.0 / 255.0, blue: 22.0 / 255.0)
+
+    /// Standard card backing surface (`#1A1A1D`).
+    static let cardSurface = Color(red: 26.0 / 255.0, green: 26.0 / 255.0, blue: 29.0 / 255.0)
+
+    /// Sheet and menu backing surface (`#1C1C1F`).
+    static let popoverSurface = Color(red: 28.0 / 255.0, green: 28.0 / 255.0, blue: 31.0 / 255.0)
+
+    /// Minimal playback chrome surface (`#0E0E10`).
+    static let playerSurface = Color(red: 14.0 / 255.0, green: 14.0 / 255.0, blue: 16.0 / 255.0)
+
+    /// Subtle hairline border for dark glass containers and cards.
+    static let hairlineStroke = Color.white.opacity(0.18)
+
+    /// Hairline stroke for technical metadata badges (`5.1`, `CC`, `SDH`, `AR`).
+    static let badgeStroke = Color.white.opacity(0.56)
+
+    /// High-contrast platinum monochrome accent backed by `Assets.xcassets/AccentColor.colorset`.
+    static let monochromeAccent = Color.accentColor
+
+    /// Adaptive primary label color that flips automatically inside native focused/prominent glass controls.
+    static let adaptivePrimaryInk = Color.primary
+
+    /// Adaptive secondary label color inside native controls and headers.
+    static let adaptiveSecondaryInk = Color.secondary
+
+    /// Fixed muted secondary text for dark canvas metadata captions.
+    static let metadataGray = Color(white: 0.64)
+
+    /// High-contrast surface fill used only when `accessibilityReduceTransparency` is enabled.
+    static let reducedTransparencySurface = Color(white: 0.14)
+}
+
+/// Reusable cinematic gradient scrims for keeping left-aligned white typography legible over artwork.
+enum AuraCinematicScrim {
+    /// Left-to-right readability gradient over full-bleed detail backdrops.
+    static var detailLeftScrim: LinearGradient {
+        LinearGradient(
+            stops: [
+                .init(color: Color.black.opacity(0.92), location: 0.0),
+                .init(color: Color.black.opacity(0.76), location: 0.34),
+                .init(color: Color.black.opacity(0.28), location: 0.62),
+                .init(color: .clear, location: 1.0)
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+    }
+
+    /// Top-to-bottom readability scrim for bottom card wordmarks and progress bars.
+    static var bottomCardScrim: LinearGradient {
+        LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0.32),
+                .init(color: Color.black.opacity(0.62), location: 0.72),
+                .init(color: Color.black.opacity(0.88), location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+}
+
+// MARK: - Semantic Typography System
+
+/// Global semantic typography tokens for tvOS 27.2.
+///
+/// Artwork wordmarks (`TitleLogoView`), technical logos (`DolbyVisionBadgeView`), and user-configurable
+/// ASS/SRT Arabic subtitle fonts (`SubtitleStyleSheet`) intentionally preserve independent typography.
+enum AuraTypography {
+    /// Allowed Dynamic Type clamp applied once at the app root while legacy fixed-width shelves still use
+    /// fixed container frames prior to Phase 07-08 responsive shelf migration.
+    static let legacyRootDynamicTypeRange: ClosedRange<DynamicTypeSize> = .small ... .large
+
+    /// Section title (`Continue Watching`, `Trending`, `Cast`).
+    static let sectionTitle = Font.title3.weight(.bold)
+
+    /// Primary card and row title.
+    static let cardTitle = Font.callout.weight(.semibold)
+
+    /// Secondary card caption (year, rating, genre, remaining time).
+    static let cardSubtitle = Font.caption.weight(.medium)
+
+    /// Hero fallback title when no ClearLogo artwork exists.
+    static let heroFallbackTitle = Font.largeTitle.weight(.bold)
+
+    /// Detail metadata line (`2012 · PG-13 · 2h 23m · Action, Adventure`).
+    static let detailMetadata = Font.callout.weight(.medium)
+
+    /// Detail plot synopsis (left-aligned, compact multi-line block).
+    static let synopsis = Font.callout
+
+    /// Native capsule and pill control label inside action bars.
+    static let actionLabel = Font.headline.weight(.semibold)
+
+    /// Tabular numeric readout for ratings, remaining time, and frame diagnostics.
+    static let tabularMetric = Font.callout.weight(.semibold).monospacedDigit()
+
+    /// Compact technical badge label (`4K`, `5.1`, `CC`, `SDH`, `AR`).
+    static let badge = Font.caption2.weight(.bold)
+}
+
+// MARK: - Spacing, Layout & Control Geometry Tokens
+
+/// Canonical layout metrics anchored to Apple tvOS 27.2 10-foot viewing ergonomics and reference proportions.
+enum AuraDesignMetrics {
+    /// Horizontal outer safe-area margin shared across shelves and headers.
+    static let screenHorizontalInset: CGFloat = 80
+
+    /// Vertical separation between shelves on Home and Detail screens.
+    static let sectionVerticalSpacing: CGFloat = 44
+
+    /// Gap between a shelf header and its horizontally scrolling cards.
+    static let shelfHeaderSpacing: CGFloat = 14
+
+    /// Horizontal gap between adjacent shelf cards.
+    static let shelfCardSpacing: CGFloat = 32
+
+    /// Standard vertical height for both primary/secondary detail capsules and `1:1` circle buttons.
+    static let detailActionHeight: CGFloat = 64
+
+    /// Horizontal label padding inside primary prominent detail capsules.
+    static let detailPrimaryCapsulePadding: CGFloat = 32
+
+    /// Horizontal label padding inside secondary glass detail capsules.
+    static let detailSecondaryCapsulePadding: CGFloat = 26
+
+    /// Gap between adjacent buttons inside a `GlassEffectContainer` detail action bar.
+    static let detailActionSpacing: CGFloat = 16
+
+    /// Inline progress indicator dimensions inside the primary resume capsule (`1h 43m`).
+    static let detailProgressTrackWidth: CGFloat = 44
+    static let detailProgressTrackHeight: CGFloat = 5
+
+    /// Logo artwork bounds on Hero & Detail screens.
+    static let heroLogoMaxWidth: CGFloat = 500
+    static let heroLogoMaxHeight: CGFloat = 120
+
+    /// Standard 2:3 portrait poster card geometry.
+    static let posterCardSize = CGSize(width: 268, height: 402)
+
+    /// Standard 16:9 landscape card geometry.
+    static let landscapeCardSize = CGSize(width: 400, height: 225)
+
+    /// Featured 16:9 Continue Watching card geometry.
+    static let continueWatchingCardSize = CGSize(width: 415, height: 233)
+
+    /// Corner radii across cards and floating containers.
+    static let cardCornerRadius: CGFloat = 14
+    static let wideCardCornerRadius: CGFloat = 18
+    static let sidebarCornerRadius: CGFloat = 28
+
+    /// Legacy top offset inherited from the historical top navigation pill across 5 screens
+    /// (`HomeView`, `MoviesView`, `SeriesView`, `CollectionsView`, `PersonDetailView`).
+    /// Tracked explicitly for removal/re-layout during Phases 07 and 08.
+    static let legacyFloatingHeaderTopOffset: CGFloat = 114
+
+    /// Compact legacy offset used when `PersonDetailView` is presented over player chrome.
+    static let legacyCompactHeaderTopOffset: CGFloat = 64
+}
+
+// MARK: - Standardized SF Symbols Catalog
+
+/// Verified monochrome SF Symbol identifiers used by the global design system.
+enum AuraSymbols {
+    static let play = "play.fill"
+    static let pause = "pause.fill"
+    static let rewatch = "arrow.counterclockwise"
+    static let checkmark = "checkmark"
+    static let watchedFill = "checkmark.circle.fill"
+    static let add = "plus"
+    static let artwork = "paintpalette"
+    static let more = "ellipsis"
+    static let trailer = "film"
+    static let search = "magnifyingglass"
+    static let home = "house.fill"
+    static let series = "tv"
+    static let movies = "film.stack"
+    static let collections = "rectangle.stack.fill"
+    static let settings = "gearshape.fill"
+    static let subtitles = "captions.bubble"
+    static let audio = "speaker.wave.2.fill"
+    static let rating = "star.fill"
+    static let info = "info.circle"
+    static let skipBackward = "gobackward.15"
+    static let skipForward = "goforward.15"
+    static let chevronRight = "chevron.right"
+    static let dismiss = "xmark"
+}
+
+// MARK: - Accessibility Policy Helpers
+
+/// Runtime accessibility adaptations synchronized with tvOS Accessibility preferences.
+enum AuraAccessibility {
+    /// Returns `nil` when Reduce Motion is active so transitions degrade gracefully to cross-dissolves or immediate states.
+    static func effectiveAnimation(_ animation: Animation, reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : animation
+    }
+
+    /// Returns a crisp hairline opacity that increases legibility when Increase Contrast is active.
+    static func hairlineOpacity(increasedContrast: Bool) -> Double {
+        increasedContrast ? 0.42 : 0.18
+    }
+}
+
+// MARK: - Native tvOS 27.2 Control Primitives (Gallery & Phase 05 Ready)
+
+/// Groups horizontally adjacent native Liquid Glass controls so focused/unfocused materials morph cohesively.
+struct AuraNativeGlassActionGroup<Content: View>: View {
+    var spacing: CGFloat = AuraDesignMetrics.detailActionSpacing
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        GlassEffectContainer(spacing: spacing) {
+            HStack(spacing: spacing) {
+                content()
+            }
+        }
+    }
+}
+
+/// Genuine native capsule button delegating focus, lift, shape, and Liquid Glass material to tvOS 27.2 SwiftUI.
+struct AuraNativeCapsuleButton: View {
+    let title: String
+    var systemImage: String? = nil
+    var prominent: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        if prominent {
+            Button(action: action) {
+                labelView
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.capsule)
+        } else {
+            Button(action: action) {
+                labelView
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+        }
+    }
+
+    private var labelView: some View {
+        HStack(spacing: 10) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.headline.weight(.semibold))
+            }
+            Text(title)
+                .font(AuraTypography.actionLabel)
+        }
+        .padding(.horizontal, prominent ? AuraDesignMetrics.detailPrimaryCapsulePadding - 16 : AuraDesignMetrics.detailSecondaryCapsulePadding - 12)
+        .frame(minHeight: AuraDesignMetrics.detailActionHeight - 16)
+    }
+}
+
+/// Genuine native circular icon-only Liquid Glass button matching tvOS 27.2 action bar ergonomics.
+struct AuraNativeCircleButton: View {
+    let systemImage: String
+    let accessibilityTitle: String
+    var prominent: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        if prominent {
+            Button(action: action) {
+                iconLabel
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.circle)
+            .accessibilityLabel(accessibilityTitle)
+        } else {
+            Button(action: action) {
+                iconLabel
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .accessibilityLabel(accessibilityTitle)
+        }
+    }
+
+    private var iconLabel: some View {
+        let side = AuraDesignMetrics.detailActionHeight - 16
+        return Image(systemName: systemImage)
+            .font(.headline.weight(.semibold))
+            .frame(width: side, height: side)
+    }
+}
+
+/// Inline resume progress track + remaining duration (`[▶ ──●─ 1h 43m]`) without custom colors overriding focus ink.
+struct AuraNativePlayProgressLabel: View {
+    let remainingTimeText: String
+    let progress: Double
+
+    private var clampedProgress: Double {
+        min(max(progress, 0), 1)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: AuraSymbols.play)
+                .font(.headline.weight(.bold))
+
+            Capsule(style: .continuous)
+                .fill(.secondary.opacity(0.45))
+                .frame(width: AuraDesignMetrics.detailProgressTrackWidth, height: AuraDesignMetrics.detailProgressTrackHeight)
+                .overlay(alignment: .leading) {
+                    Capsule(style: .continuous)
+                        .fill(.primary)
+                        .frame(
+                            width: max(AuraDesignMetrics.detailProgressTrackWidth * clampedProgress, 6),
+                            height: AuraDesignMetrics.detailProgressTrackHeight
+                        )
+                }
+
+            Text(remainingTimeText)
+                .font(AuraTypography.tabularMetric)
+        }
+    }
+}

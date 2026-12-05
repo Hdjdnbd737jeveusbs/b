@@ -843,7 +843,7 @@ private struct HomeLandscapeMovieCard: View, Equatable {
     private var focusId: String { "home_movie_\(movie.id)" }
 
     static func == (lhs: HomeLandscapeMovieCard, rhs: HomeLandscapeMovieCard) -> Bool {
-        lhs.movie.id == rhs.movie.id &&
+        lhs.movie == rhs.movie &&
         lhs.overrideBackdropPath == rhs.overrideBackdropPath &&
         lhs.overrideLogoPath == rhs.overrideLogoPath &&
         lhs.isWatched == rhs.isWatched &&
@@ -950,7 +950,7 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
     private var focusId: String { "home_series_\(series.id)" }
 
     static func == (lhs: HomeLandscapeSeriesCard, rhs: HomeLandscapeSeriesCard) -> Bool {
-        lhs.series.id == rhs.series.id &&
+        lhs.series == rhs.series &&
         lhs.overrideBackdropPath == rhs.overrideBackdropPath &&
         lhs.overrideLogoPath == rhs.overrideLogoPath &&
         lhs.isWatched == rhs.isWatched &&

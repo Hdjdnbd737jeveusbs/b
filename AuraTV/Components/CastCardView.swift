@@ -12,8 +12,7 @@ struct CastCardView: View, Equatable {
     @ScaledMetric(relativeTo: .caption2) private var characterFontSize: CGFloat = 14
 
     static func == (lhs: CastCardView, rhs: CastCardView) -> Bool {
-        lhs.member.id == rhs.member.id &&
-        lhs.member.profilePath == rhs.member.profilePath &&
+        lhs.member == rhs.member &&
         lhs.imageSize == rhs.imageSize &&
         lhs.wrapInButton == rhs.wrapInButton
     }
