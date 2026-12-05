@@ -45,6 +45,7 @@ final class AuraNavigationMemory {
     private init() {}
 
     @ObservationIgnored private var pendingInitialTargetByTab: [String: String] = [:]
+    @ObservationIgnored private var pendingTargetExpiryTaskByTab: [String: Task<Void, Never>] = [:]
 
     func restoreTick(for tabKey: String) -> Int {
         restoreTickByTab[tabKey] ?? 0
@@ -52,9 +53,15 @@ final class AuraNavigationMemory {
 
     /// Sets a guarded focus target and triggers restore so transient default focus (such as Home Hero) yields cleanly.
     func requestProgrammaticFocus(tab tabKey: String, itemId: String, scrollId: String? = nil) {
+        pendingTargetExpiryTaskByTab[tabKey]?.cancel()
         pendingInitialTargetByTab[tabKey] = itemId
         recordFocus(tab: tabKey, itemId: itemId, scrollId: scrollId, force: true)
         requestRestoreFocus(for: tabKey)
+        pendingTargetExpiryTaskByTab[tabKey] = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else { return }
+            AuraNavigationMemory.shared.clearPendingFocusTarget(for: tabKey, expectedItemId: itemId)
+        }
     }
 
     func pendingFocusTarget(for tabKey: String) -> String? {
@@ -70,6 +77,8 @@ final class AuraNavigationMemory {
         guard let current = pendingInitialTargetByTab[tabKey] else { return }
         if expectedItemId == nil || expectedItemId == current {
             pendingInitialTargetByTab.removeValue(forKey: tabKey)
+            pendingTargetExpiryTaskByTab[tabKey]?.cancel()
+            pendingTargetExpiryTaskByTab.removeValue(forKey: tabKey)
         }
     }
 
@@ -78,8 +87,10 @@ final class AuraNavigationMemory {
         if !force, let pending = pendingInitialTargetByTab[tabKey], pending != itemId {
             return
         }
-        if pendingInitialTargetByTab[tabKey] == itemId {
+        if !force, pendingInitialTargetByTab[tabKey] == itemId {
             pendingInitialTargetByTab.removeValue(forKey: tabKey)
+            pendingTargetExpiryTaskByTab[tabKey]?.cancel()
+            pendingTargetExpiryTaskByTab.removeValue(forKey: tabKey)
         }
         lastFocusedItemByTab[tabKey] = itemId
         if let scrollId {

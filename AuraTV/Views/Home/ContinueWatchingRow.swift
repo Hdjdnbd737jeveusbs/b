@@ -287,20 +287,17 @@ private struct ContinueWatchingCard: View, Equatable {
                 AppThemeCoordinator.shared.onHomeCardBlurred(mediaType: item.mediaType, tmdbId: item.tmdbId)
             }
         }
-        .onAppear {
-            if AuraNavigationMemory.shared.pendingFocusTarget(for: "Home") == focusId {
-                Task { @MainActor in
-                    await Task.yield()
-                    isFocused = true
-                }
+        .task(id: navMemory.restoreTick(for: "Home")) {
+            let memory = AuraNavigationMemory.shared
+            guard !isFocused,
+                  memory.pendingFocusTarget(for: "Home") == focusId ||
+                  (navMemory.restoreTick(for: "Home") > 0 && memory.lastFocusedId(for: "Home") == focusId) else {
+                return
             }
-        }
-        .onChange(of: navMemory.restoreTick(for: "Home")) { _, _ in
-            if AuraNavigationMemory.shared.lastFocusedId(for: "Home") == focusId {
-                Task { @MainActor in
-                    await Task.yield()
-                    isFocused = true
-                }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            if memory.pendingFocusTarget(for: "Home") == focusId || memory.lastFocusedId(for: "Home") == focusId {
+                isFocused = true
             }
         }
         .contextMenu {
