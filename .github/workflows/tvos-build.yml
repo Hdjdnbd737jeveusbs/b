@@ -52,7 +52,6 @@ jobs:
             echo "::error::tvOS 27.2 SDK is required (found ${TVOS_SDK_VER:-none})."
             exit 1
           fi
-          xcodebuild -project AuraTV.xcodeproj -list
 
       - name: Resolve Swift Package Manager dependencies
         run: |
@@ -60,6 +59,7 @@ jobs:
             -project AuraTV.xcodeproj \
             -scheme AuraTV \
             -destination 'generic/platform=tvOS'
+          xcodebuild -project AuraTV.xcodeproj -list
           mkdir -p build
           RESOLVED_PATH=$(find AuraTV.xcodeproj -name 'Package.resolved' | head -n 1 || true)
           if [ -n "$RESOLVED_PATH" ] && [ -f "$RESOLVED_PATH" ]; then
