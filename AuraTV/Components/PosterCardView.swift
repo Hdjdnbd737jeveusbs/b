@@ -98,7 +98,6 @@ struct PosterCardView: View, Equatable {
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
-        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .accessibilityLabel(movie.title)
         .accessibilityHint("Opens movie details")
         .task(id: isFocused) {
@@ -365,35 +364,6 @@ struct MediaPosterContextMenuModifier: ViewModifier {
             modelContext.insert(item)
             isFavoriteLocal = true
         }
-        try? modelContext.save()
-    }
-
-    @MainActor
-    private func applyArtworkSet() async {
-        guard let response = try? await TMDBService.shared.fetchAllArtwork(mediaType: mediaType, id: tmdbId) else {
-            return
-        }
-        let key = CustomArtwork.makeKey(tmdbId: tmdbId, mediaType: mediaType)
-        let descriptor = FetchDescriptor<CustomArtwork>(
-            predicate: #Predicate<CustomArtwork> { item in
-                item.key == key
-            }
-        )
-        let record: CustomArtwork
-        if let existing = try? modelContext.fetch(descriptor).first {
-            record = existing
-        } else {
-            record = CustomArtwork(key: key, tmdbId: tmdbId, mediaType: mediaType)
-            modelContext.insert(record)
-        }
-        if let topPoster = response.posters?.first?.filePath {
-            record.customPosterPath = topPoster
-        }
-        if let topBackdrop = response.backdrops?.first?.filePath {
-            record.customBackdropPath = topBackdrop
-        }
-        record.customLogoPath = await TMDBService.shared.fetchBestLogoPath(mediaType: mediaType, id: tmdbId)
-        record.updatedAt = Date()
         try? modelContext.save()
     }
 

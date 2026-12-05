@@ -71,18 +71,6 @@ struct MoviesView: View {
 
                     ScrollViewReader { scrollProxy in
                         ScrollView(.vertical, showsIndicators: false) {
-                            Color.clear
-                                .frame(height: 1)
-                                .background(
-                                    GeometryReader { geo in
-                                        let y = geo.frame(in: .named("moviesScroll")).minY
-                                        Color.clear
-                                            .onChange(of: y) { _, newY in
-                                                AuraNavigationMemory.shared.setTopNavHidden(newY < -30)
-                                            }
-                                    }
-                                )
-
                             let currentURLs: [URL] = currentMovies.compactMap {
                                 let path = customPosters[$0.id] ?? $0.posterPath
                                 return TMDBService.shared.imageURL(path: path, size: "w500")
@@ -152,7 +140,6 @@ struct MoviesView: View {
                                 .padding(.bottom, 60)
                             }
                         }
-                        .coordinateSpace(name: "moviesScroll")
                         .focusSection()
                         .onChange(of: navMemory.restoreTick(for: "Movies")) { _, _ in
                             if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Movies") {
@@ -244,7 +231,6 @@ private struct MovieCategoryPillButton: View {
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
-        .auraLeftEdgeSidebarTrigger(isFirst)
         .accessibilityLabel(title)
         .accessibilityValue(isSelected ? "Selected" : "")
         .accessibilityHint("Filters movies by \(title)")
@@ -364,7 +350,6 @@ private struct MovieListRowView: View, Equatable {
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
-        .auraLeftEdgeSidebarTrigger()
         .accessibilityLabel(movie.title)
         .accessibilityHint("Opens movie details")
         .onChange(of: isFocused) { _, focused in

@@ -9,38 +9,34 @@ struct ContentView: View {
 
     private enum ScreenshotLaunchMode {
         case standard(AppTab)
+        #if DEBUG
         case movieDetail
         case playerHUD
         case subtitlesMenu
         case subtitleSync
         case playbackLoading
         case changeArtwork
+        #endif
+
+        var isStandard: Bool {
+            if case .standard = self { return true }
+            return false
+        }
     }
 
     private static var hasScreenshotLaunchArgument: Bool {
-        let args = ProcessInfo.processInfo.arguments
-        if let idx = args.firstIndex(of: "-screenshotTab"), args.indices.contains(idx + 1) {
-            return !args[idx + 1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        if let raw = UserDefaults.standard.string(forKey: "screenshotTab"),
-           !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return true
-        }
+        #if DEBUG
+        return AuraTVApp.rawScreenshotTabArgument() != nil
+        #else
         return false
+        #endif
     }
 
-    /// Reads `-screenshotTab <name>` from launch arguments (or NSArgumentDomain)
-    /// so CI screenshot automation can open directly onto any tab or preview screen.
+    /// Reads `-screenshotTab <name>` from launch arguments (or NSArgumentDomain) in DEBUG builds
+    /// so CI screenshot automation and PlayerRemoteTests can open onto a preview screen safely.
     private static func screenshotLaunchModeFromArguments() -> ScreenshotLaunchMode {
-        let args = ProcessInfo.processInfo.arguments
-        let rawArg: String?
-        if let idx = args.firstIndex(of: "-screenshotTab"), args.indices.contains(idx + 1) {
-            rawArg = args[idx + 1]
-        } else {
-            rawArg = UserDefaults.standard.string(forKey: "screenshotTab")
-        }
-
-        guard let value = rawArg?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
+        #if DEBUG
+        guard let value = AuraTVApp.rawScreenshotTabArgument() else {
             return .standard(.home)
         }
 
@@ -63,6 +59,9 @@ struct ContentView: View {
             }
             return .standard(.home)
         }
+        #else
+        return .standard(.home)
+        #endif
     }
 
     private static func initialTabFromArguments() -> AppTab {
@@ -130,6 +129,7 @@ struct ContentView: View {
 
             Group {
                 switch launchMode {
+                #if DEBUG
                 case .movieDetail:
                     MovieDetailPreviewHostView()
                 case .playerHUD:
@@ -141,16 +141,8 @@ struct ContentView: View {
                 case .playbackLoading:
                     PlayerPreviewHostView(previewMode: .loading)
                 case .changeArtwork:
-                    NavigationStack {
-                        ChangeArtworkView(
-                            tmdbId: 37724,
-                            mediaType: "movie",
-                            title: "Skyfall",
-                            defaultPosterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg",
-                            defaultBackdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
-                            defaultLogoPath: "/3FJMB018u5gvnDl7dv0IMVSWym9.png"
-                        )
-                    }
+                    ChangeArtworkPreviewHostView()
+                #endif
                 case .standard:
                     TabView(selection: $selectedTab) {
                         Tab(AppTab.search.rawValue, systemImage: AppTab.search.iconName, value: AppTab.search, role: .search) {
@@ -217,44 +209,44 @@ struct ContentView: View {
         .dynamicTypeSize(.small ... .large)
         .onAppear {
             launchMode = Self.screenshotLaunchModeFromArguments()
-            if !didRestoreSceneTab {
-                if !storedSearchQuery.isEmpty && searchViewModel.query.isEmpty {
-                    searchViewModel.query = storedSearchQuery
-                }
-                if let savedMoviesCat = MovieCategory(rawValue: storedMoviesCategoryRaw) {
-                    moviesViewModel.selectedCategory = savedMoviesCat
-                }
-                if let savedSeriesCat = SeriesCategory(rawValue: storedSeriesCategoryRaw) {
-                    seriesViewModel.selectedCategory = savedSeriesCat
-                }
-            }
             if case .standard(let requested) = launchMode {
+                if !didRestoreSceneTab {
+                    if !storedSearchQuery.isEmpty && searchViewModel.query.isEmpty {
+                        searchViewModel.query = storedSearchQuery
+                    }
+                    if let savedMoviesCat = MovieCategory(rawValue: storedMoviesCategoryRaw) {
+                        moviesViewModel.selectedCategory = savedMoviesCat
+                    }
+                    if let savedSeriesCat = SeriesCategory(rawValue: storedSeriesCategoryRaw) {
+                        seriesViewModel.selectedCategory = savedSeriesCat
+                    }
+                }
                 if !Self.hasScreenshotLaunchArgument && !didRestoreSceneTab,
                    let persistedTab = AppTab(rawValue: storedTabRaw) {
                     selectedTab = persistedTab
                 } else if selectedTab != requested {
                     selectedTab = requested
                 }
+                AuraNavigationMemory.shared.activeTabKey = selectedTab.rawValue
             }
             didRestoreSceneTab = true
-            AuraNavigationMemory.shared.activeTabKey = selectedTab.rawValue
             let activeMode: String
             switch launchMode {
+            #if DEBUG
             case .movieDetail: activeMode = "MovieDetail"
             case .playerHUD: activeMode = "PlayerHUD"
             case .subtitlesMenu: activeMode = "SubtitlesMenu"
             case .subtitleSync: activeMode = "SubtitleSync"
             case .playbackLoading: activeMode = "PlaybackLoading"
             case .changeArtwork: activeMode = "ChangeArtwork"
+            #endif
             case .standard(let tab): activeMode = tab.rawValue
             }
             Self.logger.notice("ContentView active tab: \(activeMode, privacy: .public)")
-            print("[AuraTV] ContentView active tab: \(activeMode)")
         }
         .onChange(of: selectedTab) { _, newTab in
             if newTab == .refresh {
                 AuraNavigationMemory.shared.activeTabKey = AppTab.refresh.rawValue
-                AuraNavigationMemory.shared.setTopNavHidden(false)
                 AppThemeCoordinator.shared.clearHomePreview()
                 triggerSidebarRefresh()
                 return
@@ -262,7 +254,6 @@ struct ContentView: View {
             lastContentTab = newTab
             storedTabRaw = newTab.rawValue
             AuraNavigationMemory.shared.activeTabKey = newTab.rawValue
-            AuraNavigationMemory.shared.setTopNavHidden(false)
             if newTab != .home {
                 AppThemeCoordinator.shared.clearHomePreview()
             }
@@ -281,6 +272,7 @@ struct ContentView: View {
             storedSeriesCategoryRaw = newCategory.rawValue
         }
         .onChange(of: scenePhase) { _, phase in
+            guard launchMode.isStandard else { return }
             switch phase {
             case .active:
                 let activeTab = selectedTab == .refresh ? lastContentTab : selectedTab
@@ -470,46 +462,71 @@ private struct SidebarRefreshView: View {
     }
 }
 
+#if DEBUG
+enum ScreenshotPreviewStoreFactory {
+    /// Builds an isolated in-memory SwiftData container for DEBUG screenshot & UI test fixtures
+    /// so preview launches never insert or mutate real persistent user watch history.
+    @MainActor
+    static func makeMovieDetailPreviewContainer() -> ModelContainer {
+        let container = AuraTVApp.makeResilientModelContainer(inMemory: true)
+        let context = container.mainContext
+        let descriptor = FetchDescriptor<WatchHistory>(
+            predicate: #Predicate<WatchHistory> { item in
+                item.tmdbId == 37724 && item.mediaType == "movie"
+            }
+        )
+        if (try? context.fetch(descriptor).first) == nil {
+            let demoProgress = WatchHistory(
+                tmdbId: 37724,
+                mediaType: "movie",
+                title: "Skyfall",
+                backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
+                currentTime: 2400,
+                totalDuration: 8580,
+                lastWatched: Date(),
+                isCompleted: false
+            )
+            context.insert(demoProgress)
+            try? context.save()
+        }
+        return container
+    }
+}
+
 private struct MovieDetailPreviewHostView: View {
-    @Environment(\.modelContext) private var modelContext
-    @State private var seeded = false
+    @State private var previewContainer: ModelContainer = ScreenshotPreviewStoreFactory.makeMovieDetailPreviewContainer()
 
     var body: some View {
         NavigationStack {
-            if seeded {
-                MovieDetailView(tmdbId: 37724)
-            }
+            MovieDetailView(tmdbId: 37724)
         }
+        .modelContainer(previewContainer)
         .preferredColorScheme(.dark)
-        .onAppear {
-            if !seeded {
-                let descriptor = FetchDescriptor<WatchHistory>(
-                    predicate: #Predicate<WatchHistory> { item in
-                        item.tmdbId == 37724 && item.mediaType == "movie"
-                    }
-                )
-                if (try? modelContext.fetch(descriptor).first) == nil {
-                    let demoProgress = WatchHistory(
-                        tmdbId: 37724,
-                        mediaType: "movie",
-                        title: "Skyfall",
-                        backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
-                        currentTime: 2400,
-                        totalDuration: 8580,
-                        lastWatched: Date(),
-                        isCompleted: false
-                    )
-                    modelContext.insert(demoProgress)
-                    try? modelContext.save()
-                }
-                seeded = true
-            }
+    }
+}
+
+private struct ChangeArtworkPreviewHostView: View {
+    @State private var previewContainer: ModelContainer = AuraTVApp.makeResilientModelContainer(inMemory: true)
+
+    var body: some View {
+        NavigationStack {
+            ChangeArtworkView(
+                tmdbId: 37724,
+                mediaType: "movie",
+                title: "Skyfall",
+                defaultPosterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg",
+                defaultBackdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
+                defaultLogoPath: "/3FJMB018u5gvnDl7dv0IMVSWym9.png"
+            )
         }
+        .modelContainer(previewContainer)
+        .preferredColorScheme(.dark)
     }
 }
 
 private struct PlayerPreviewHostView: View {
     let previewMode: PlayerViewModel.PreviewScreenMode
+    @State private var previewContainer: ModelContainer = AuraTVApp.makeResilientModelContainer(inMemory: true)
     @State private var playerViewModel = PlayerViewModel()
     @State private var isReady = false
 
@@ -520,6 +537,7 @@ private struct PlayerPreviewHostView: View {
                 PlayerView(viewModel: playerViewModel)
             }
         }
+        .modelContainer(previewContainer)
         .preferredColorScheme(.dark)
         .onAppear {
             if !isReady {
@@ -529,3 +547,4 @@ private struct PlayerPreviewHostView: View {
         }
     }
 }
+#endif

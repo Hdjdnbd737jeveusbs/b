@@ -528,12 +528,9 @@ private struct PlayerChromeHostView: View {
             if (viewModel.isResolvingStreams || (viewModel.isBuffering && !viewModel.hasStartedPlayback)) && viewModel.playbackError == nil {
                 LoadingOverlayView(
                     title: viewModel.title,
-                    backdropPath: viewModel.backdropPath,
                     tmdbId: viewModel.tmdbId,
                     mediaType: viewModel.mediaType,
-                    logoPath: viewModel.logoPath,
-                    episodeSubtitle: loadingEpisodeSubtitle,
-                    statusText: viewModel.resolvingStatusLabel
+                    logoPath: viewModel.logoPath
                 )
                 .transition(.opacity)
             }
@@ -575,9 +572,6 @@ private struct PlayerChromeHostView: View {
                     },
                     onShowHUD: {
                         viewModel.showHUD()
-                    },
-                    onMenuPressed: {
-                        handleExit()
                     }
                 )
                 .ignoresSafeArea()
@@ -651,8 +645,7 @@ private struct PlayerChromeHostView: View {
 
             PlaybackStatsHostView(
                 showLiveStatsHUD: viewModel.showLiveStatsHUD && !viewModel.isPreviewMode,
-                telemetry: telemetry,
-                onDismiss: { viewModel.showLiveStatsHUD = false }
+                telemetry: telemetry
             )
 
             SubtitleSyncToastView(toastState: viewModel.syncToastState)
@@ -695,7 +688,6 @@ private struct PlayerChromeHostView: View {
                 title: viewModel.title,
                 streams: viewModel.availableStreams,
                 selectedStream: viewModel.selectedStream,
-                preferredQuality: viewModel.preferredQuality,
                 isLoadingMore: viewModel.isResolvingStreams,
                 onSelect: { stream in
                     viewModel.switchStream(stream)
@@ -825,18 +817,6 @@ private struct PlayerChromeHostView: View {
         }
     }
 
-    private var loadingEpisodeSubtitle: String? {
-        guard viewModel.mediaType == "series",
-              let season = viewModel.seasonNumber,
-              let episode = viewModel.episodeNumber else {
-            return nil
-        }
-        if let epTitle = viewModel.episodeTitle, !epTitle.isEmpty {
-            return "S\(season) · E\(episode) — \(epTitle)"
-        }
-        return "Season \(season) · Episode \(episode)"
-    }
-
     private func fadeToBlackAndExit() {
         viewModel.cancelExitConfirmation()
         viewModel.isFadingToBlackForExit = true
@@ -884,14 +864,13 @@ private struct PlayerChromeHostView: View {
 private struct PlaybackStatsHostView: View {
     let showLiveStatsHUD: Bool
     @Bindable var telemetry: PlaybackTelemetryState
-    let onDismiss: () -> Void
 
     var body: some View {
         if showLiveStatsHUD {
             VStack {
                 HStack {
                     Spacer()
-                    PlaybackStatsOverlay(stats: telemetry.stats, onDismiss: onDismiss)
+                    PlaybackStatsOverlay(stats: telemetry.stats)
                 }
                 Spacer()
             }
@@ -2000,7 +1979,6 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
     let onApplyPanScrub: (_ deltaSeconds: Double) -> Void
     let onCommitScrub: () -> Void
     let onShowHUD: () -> Void
-    let onMenuPressed: () -> Void
 
     func makeUIView(context: Context) -> RemoteCatcherUIView {
         let view = RemoteCatcherUIView()
@@ -2064,7 +2042,6 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
         context.coordinator.onApplyPanScrub = onApplyPanScrub
         context.coordinator.onCommitScrub = onCommitScrub
         context.coordinator.onShowHUD = onShowHUD
-        context.coordinator.onMenuPressed = onMenuPressed
     }
 
     func makeCoordinator() -> Coordinator {
@@ -2076,8 +2053,7 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
             onStepScrub: onStepScrub,
             onApplyPanScrub: onApplyPanScrub,
             onCommitScrub: onCommitScrub,
-            onShowHUD: onShowHUD,
-            onMenuPressed: onMenuPressed
+            onShowHUD: onShowHUD
         )
     }
 
@@ -2112,7 +2088,6 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
         var onApplyPanScrub: (_ deltaSeconds: Double) -> Void
         var onCommitScrub: () -> Void
         var onShowHUD: () -> Void
-        var onMenuPressed: () -> Void
         private var lastDirectionTimestamp: CFAbsoluteTime = 0
         private var holdTask: Task<Void, Never>?
         private var lastPanTranslationX: CGFloat = 0
@@ -2125,8 +2100,7 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
             onStepScrub: @escaping (_ direction: Int, _ holdElapsed: TimeInterval, _ tickDelta: TimeInterval) -> Void,
             onApplyPanScrub: @escaping (_ deltaSeconds: Double) -> Void,
             onCommitScrub: @escaping () -> Void,
-            onShowHUD: @escaping () -> Void,
-            onMenuPressed: @escaping () -> Void
+            onShowHUD: @escaping () -> Void
         ) {
             self.totalDuration = totalDuration
             self.onSelectOrPlayPause = onSelectOrPlayPause
@@ -2136,7 +2110,6 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
             self.onApplyPanScrub = onApplyPanScrub
             self.onCommitScrub = onCommitScrub
             self.onShowHUD = onShowHUD
-            self.onMenuPressed = onMenuPressed
         }
 
         func cancelActiveHold() {
@@ -2164,7 +2137,6 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
         @objc func handleLeft() { guard consumeDirectionDebounce() else { return }; onSeekBackward() }
         @objc func handleRight() { guard consumeDirectionDebounce() else { return }; onSeekForward() }
         @objc func handleUpDown() { guard consumeDirectionDebounce() else { return }; onShowHUD() }
-        @objc func handleMenu() { onMenuPressed() }
 
         @objc func handleLeftHold(_ recognizer: UILongPressGestureRecognizer) {
             handleHold(direction: -1, state: recognizer.state)

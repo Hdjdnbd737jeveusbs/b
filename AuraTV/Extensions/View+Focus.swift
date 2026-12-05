@@ -27,15 +27,6 @@ final class AuraNavigationMemory {
     /// Incremented ONLY when a tab should restore focus/scroll (e.g., closing sidebar or returning from detail).
     var restoreTickByTab: [String: Int] = [:]
 
-    /// Incremented ONLY when Home should smoothly scroll back to top on Menu/Back press.
-    var homeScrollToTopTick: Int = 0
-
-    /// Reactive detail stack depth so overlays (like ContentView's top-left pill) hide cleanly inside Detail screens.
-    var detailStackDepth: Int = 0
-
-    /// Auto-hides the floating top navigation bar when scrolled down into catalog rows, reveals smoothly on return to top.
-    var isTopNavHidden: Bool = false
-
     /// Root-level destination pushed from Hold-OK quick action menus anywhere in the app.
     var pendingContextNavigation: AuraContextNavigationTarget?
     var pendingContextTabKey: String?
@@ -44,22 +35,10 @@ final class AuraNavigationMemory {
     var pendingAddonNavigation: StremioMetaPreview?
     var pendingAddonTabKey: String?
 
-    /// Triggers a context-menu navigation scoped cleanly to the specified or currently active tab.
-    func triggerContextNavigation(_ target: AuraContextNavigationTarget, tabKey: String? = nil) {
-        pendingContextTabKey = tabKey ?? activeTabKey
-        pendingContextNavigation = target
-    }
-
-    func triggerAddonNavigation(_ item: StremioMetaPreview, tabKey: String? = nil) {
-        pendingAddonTabKey = tabKey ?? activeTabKey
-        pendingAddonNavigation = item
-    }
-
     /// Incremented when returning inside a detail view or switching back cleanly.
     @ObservationIgnored var activeTabKey: String = "Home"
     @ObservationIgnored private var lastFocusedItemByTab: [String: String] = [:]
     @ObservationIgnored private var lastScrollItemByTab: [String: String] = [:]
-    @ObservationIgnored private var isHomeScrolledPastHero: Bool = false
     @ObservationIgnored private var detailDismissStack: [(id: UUID, dismiss: () -> Void)] = []
 
     private init() {}
@@ -90,37 +69,14 @@ final class AuraNavigationMemory {
         restoreTickByTab[tabKey, default: 0] += 1
     }
 
-    func setHomeScrolledPastHero(_ scrolled: Bool) {
-        isHomeScrolledPastHero = scrolled
-        if isTopNavHidden != scrolled {
-            isTopNavHidden = scrolled
-        }
-    }
-
-    func setTopNavHidden(_ hidden: Bool) {
-        if isTopNavHidden != hidden {
-            isTopNavHidden = hidden
-        }
-    }
-
-    func homeScrolledPastHero() -> Bool {
-        isHomeScrolledPastHero
-    }
-
-    func requestHomeScrollToTop() {
-        homeScrollToTopTick += 1
-    }
-
     func pushDetail(id: UUID, dismiss: @escaping () -> Void) {
         detailDismissStack.removeAll { $0.id == id }
         detailDismissStack.append((id: id, dismiss: dismiss))
-        detailStackDepth = detailDismissStack.count
     }
 
     func popDetail(id: UUID) {
         let wasActive = !detailDismissStack.isEmpty
         detailDismissStack.removeAll { $0.id == id }
-        detailStackDepth = detailDismissStack.count
         if wasActive && detailDismissStack.isEmpty {
             let tab = activeTabKey
             Task { @MainActor in
@@ -129,17 +85,6 @@ final class AuraNavigationMemory {
                 AuraNavigationMemory.shared.requestRestoreFocus(for: tab)
             }
         }
-    }
-
-    var hasActiveDetail: Bool {
-        !detailDismissStack.isEmpty
-    }
-
-    @discardableResult
-    func dismissTopDetail() -> Bool {
-        guard let top = detailDismissStack.last else { return false }
-        top.dismiss()
-        return true
     }
 }
 
@@ -165,16 +110,6 @@ struct PlayerPlainButtonStyle: ButtonStyle {
 // MARK: - tvOS Focus Helpers
 
 extension View {
-    /// Applies a crisp white tvOS focus border and responsive GPU spring scale lift.
-    func focusableCard(cornerRadius: CGFloat = 14) -> some View {
-        self.modifier(FocusableCardModifier(cornerRadius: cornerRadius))
-    }
-
-    /// Applies a dark native tvOS translucent glass card surface with hairline border.
-    func glassMaterial(cornerRadius: CGFloat = 16) -> some View {
-        self.modifier(GlassMaterialModifier(cornerRadius: cornerRadius))
-    }
-
     /// Applies native dark tvOS translucent material over obsidian tint with crisp hairline rim.
     func auraDarkGlass(cornerRadius: CGFloat = 16, usesRegularMaterial: Bool = false) -> some View {
         self.modifier(GlassMaterialModifier(cornerRadius: cornerRadius, usesRegularMaterial: usesRegularMaterial))
@@ -197,11 +132,6 @@ extension View {
         )
     }
 
-    /// Applies tvOS soft blurred scroll edge fade cleanly without clipping overlays.
-    func auraSoftScrollEdge(_ edges: Edge.Set = .all) -> some View {
-        self.scrollEdgeEffectStyle(.soft, for: edges)
-    }
-
     /// Applies native tvOS 3D parallax tilt, specular sheen, soft drop shadow, and subtle color-matched glow ONLY while focused.
     func auraCardFocusPolish(
         isFocused: Bool,
@@ -213,33 +143,6 @@ extension View {
             cornerRadius: cornerRadius,
             glowColor: glowColor
         ))
-    }
-
-    /// Preserved for call-site compatibility; native TabView(.sidebarAdaptable) handles edge sidebar focus natively.
-    func auraLeftEdgeSidebarTrigger(_ enabled: Bool = true) -> some View {
-        self
-    }
-}
-
-// MARK: - Sidebar Open & Detail Pop Environment Keys
-
-private struct AuraOpenSidebarKey: EnvironmentKey {
-    static let defaultValue: (() -> Void)? = nil
-}
-
-private struct AuraIsInsideDetailKey: EnvironmentKey {
-    static let defaultValue: Bool = false
-}
-
-extension EnvironmentValues {
-    var auraOpenSidebar: (() -> Void)? {
-        get { self[AuraOpenSidebarKey.self] }
-        set { self[AuraOpenSidebarKey.self] = newValue }
-    }
-
-    var auraIsInsideDetail: Bool {
-        get { self[AuraIsInsideDetailKey.self] }
-        set { self[AuraIsInsideDetailKey.self] = newValue }
     }
 }
 
@@ -275,20 +178,6 @@ private struct AuraDeepGlossyBlackGlassModifier<GlassShape: Shape>: ViewModifier
                 }
                 .glassEffect(.clear.tint(Color.black.opacity(0.92)), in: shape)
         }
-    }
-}
-
-// MARK: - FocusableCardModifier
-
-private struct FocusableCardModifier: ViewModifier {
-    let cornerRadius: CGFloat
-    @Environment(\.isFocused) private var isFocused
-
-    func body(content: Content) -> some View {
-        content
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
     }
 }
 

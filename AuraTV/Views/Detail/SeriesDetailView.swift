@@ -297,7 +297,6 @@ struct SeriesDetailView: View {
                 title: streamPickerTitle,
                 streams: StreamAutoSelector.rankedCandidates(from: availableStreams, includeIncompatibleDVFallback: true),
                 selectedStream: selectedStream,
-                preferredQuality: preferredQuality,
                 isLoadingMore: isLoadingMoreStreams || isLoadingStreams,
                 onSelect: { stream in
                     activeStreamFetchTask?.cancel()

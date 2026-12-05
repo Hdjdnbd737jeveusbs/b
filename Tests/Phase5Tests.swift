@@ -971,16 +971,17 @@ final class Phase5Tests: XCTestCase {
         XCTAssertEqual(AuraNavigationMemory.shared.pendingAddonNavigation?.id, "tt1234567")
         AuraNavigationMemory.shared.pendingAddonNavigation = nil
 
-        // Settings categories remain complete
+        // Settings categories exclude removed/abandoned stubs (Trakt, Quick Setup)
         XCTAssertTrue(SettingsCategory.allCases.contains(.playback))
         XCTAssertTrue(SettingsCategory.allCases.contains(.subtitles))
         XCTAssertTrue(SettingsCategory.allCases.contains(.skipIntroCredits))
         XCTAssertTrue(SettingsCategory.allCases.contains(.appearance))
         XCTAssertTrue(SettingsCategory.allCases.contains(.library))
         XCTAssertTrue(SettingsCategory.allCases.contains(.serversAccounts))
-        XCTAssertTrue(SettingsCategory.allCases.contains(.trakt))
         XCTAssertTrue(SettingsCategory.allCases.contains(.artworkMetadata))
         XCTAssertTrue(SettingsCategory.allCases.contains(.about))
+        XCTAssertFalse(SettingsCategory.allCases.map(\.rawValue).contains("Trakt"))
+        XCTAssertFalse(SettingsCategory.allCases.map(\.rawValue).contains("Quick Setup"))
     }
 
     @MainActor
@@ -1072,5 +1073,80 @@ final class Phase5Tests: XCTestCase {
             XCTAssertEqual(displayManager.resetCallCount, resetsBefore + 2)
             XCTAssertNil(testWindow.avDisplayManager.preferredDisplayCriteria)
         }
+    }
+
+    @MainActor
+    func testPhase2CleanupCompatibilityAndPreviewStoreIsolation() throws {
+        // 1. Modern backups omit dead Trakt keys while still decoding cleanly
+        let model = AppSettings()
+        let snapshot = AuraBackupSnapshot(
+            schemaVersion: AuraBackupSnapshot.currentSchemaVersion,
+            exportedAt: Date(timeIntervalSince1970: 1_760_000_500),
+            appVersion: "1.0.0",
+            settings: BackupAppSettingsDTO(from: model),
+            watchHistory: [],
+            watchlist: [],
+            customArtwork: [],
+            installedAddons: [],
+            hasManagedAddons: false,
+            homeCatalogLayout: [],
+            subtitleSyncOffsets: [:],
+            globalPreferredAudioLanguage: nil,
+            recentSearches: [],
+            watchedEpisodesBySeries: [:],
+            seriesPreferencesBySeries: [:]
+        )
+
+        let modernData = try AuraBackupService.encodeSnapshot(snapshot)
+        var modernJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: modernData) as? [String: Any])
+        let modernSettings = try XCTUnwrap(modernJSON["settings"] as? [String: Any])
+        XCTAssertNil(modernSettings["traktUsername"])
+        XCTAssertNil(modernSettings["traktScrobbleEnabled"])
+        XCTAssertNotNil(try AuraBackupService.decodeAndValidate(modernData).settings)
+
+        // 2. Legacy backups containing historical Trakt keys still decode cleanly and preserve unrelated preferences
+        var legacySettings = modernSettings
+        legacySettings["preferredQuality"] = "1080p"
+        legacySettings["homeHeroStyle"] = "Compact"
+        legacySettings["traktUsername"] = "legacy_user"
+        legacySettings["traktScrobbleEnabled"] = false
+        modernJSON["settings"] = legacySettings
+        let legacyData = try JSONSerialization.data(withJSONObject: modernJSON)
+        let decodedLegacy = try AuraBackupService.decodeAndValidate(legacyData)
+        XCTAssertEqual(decodedLegacy.settings?.traktUsername, "legacy_user")
+        XCTAssertEqual(decodedLegacy.settings?.traktScrobbleEnabled, false)
+        let restoredModel = AppSettings()
+        decodedLegacy.settings?.apply(to: restoredModel)
+        XCTAssertEqual(restoredModel.preferredQuality, "1080p")
+        XCTAssertEqual(restoredModel.homeHeroStyle, "Compact")
+        XCTAssertEqual(restoredModel.traktUsername, "legacy_user")
+        XCTAssertEqual(restoredModel.traktScrobbleEnabled, false)
+
+        // 3. Screenshot preview container & app-level preview detection stay isolated from persistent production stores
+        #if DEBUG
+        XCTAssertTrue(AuraTVApp.isPreviewFixtureArgument("PlayerHUD"))
+        XCTAssertTrue(AuraTVApp.isPreviewFixtureArgument("MovieDetail"))
+        XCTAssertTrue(AuraTVApp.isPreviewFixtureArgument("PlaybackLoading"))
+        XCTAssertTrue(AuraTVApp.isPreviewFixtureArgument("ChangeArtwork"))
+        XCTAssertFalse(AuraTVApp.isPreviewFixtureArgument("Home"))
+        XCTAssertFalse(AuraTVApp.isPreviewFixtureArgument("Settings"))
+        XCTAssertFalse(AuraTVApp.isPreviewFixtureArgument(nil))
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("auratv-preview-isolation-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let persistentStoreURL = tempDir.appendingPathComponent("prod.store")
+        let persistentContainer = AuraTVApp.makeResilientModelContainer(storeURL: persistentStoreURL)
+
+        let previewContainer = ScreenshotPreviewStoreFactory.makeMovieDetailPreviewContainer()
+        let previewHistory = try previewContainer.mainContext.fetch(FetchDescriptor<WatchHistory>())
+        XCTAssertEqual(previewHistory.count, 1)
+        XCTAssertEqual(previewHistory.first?.tmdbId, 37724)
+
+        let persistentHistory = try persistentContainer.mainContext.fetch(FetchDescriptor<WatchHistory>())
+        XCTAssertTrue(persistentHistory.isEmpty)
+        #endif
     }
 }

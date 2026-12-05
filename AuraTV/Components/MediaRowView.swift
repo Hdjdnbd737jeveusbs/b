@@ -1,10 +1,9 @@
 import SwiftUI
 
-// MARK: - Media Row View (Reusable Horizontal Shelf with Item Count)
+// MARK: - Media Row View (Reusable Horizontal Shelf)
 
 struct MediaRowView<Content: View>: View {
     let title: String
-    var count: Int? = nil
     @ViewBuilder let content: () -> Content
     @ScaledMetric(relativeTo: .title3) private var headerFontSize: CGFloat = 26
 

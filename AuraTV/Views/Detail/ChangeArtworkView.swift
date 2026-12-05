@@ -16,7 +16,6 @@ struct ChangeArtworkView: View {
     @Query private var allCustomArtwork: [CustomArtwork]
 
     @State private var selectedTab: ArtworkTab = .posters
-    @State private var selectedSource: ArtworkSource = .tmdb
     @State private var isMultipleArtworkEnabled: Bool = false
     @State private var selectedMultiPosters: Set<String> = []
     @State private var selectedMultiBackdrops: Set<String> = []
@@ -42,15 +41,8 @@ struct ChangeArtworkView: View {
         var id: String { rawValue }
     }
 
-    enum ArtworkSource: String, CaseIterable, Identifiable {
-        case tmdb = "TMDB"
-        case mediux = "MediUX"
-        var id: String { rawValue }
-    }
-
     enum ToolbarControl: Hashable {
         case tab(ArtworkTab)
-        case source(ArtworkSource)
         case fromLink
         case addLogo
         case restoreDefault
@@ -78,7 +70,6 @@ struct ChangeArtworkView: View {
     }
 
     private var currentAssets: [TMDBImageAsset] {
-        guard selectedSource == .tmdb else { return [] }
         switch selectedTab {
         case .posters: return posters
         case .seasonPosters: return seasonPosters
@@ -129,7 +120,6 @@ struct ChangeArtworkView: View {
 
                     VStack(alignment: .leading, spacing: 26) {
                         artworkTabs
-                        artworkSources
                         assetsGrid
                     }
                     .frame(maxWidth: .infinity)
@@ -209,7 +199,6 @@ struct ChangeArtworkView: View {
     private var toolbarRow: some View {
         HStack(spacing: 14) {
             artworkTabs
-            artworkSources
             Spacer()
             actionButtons
         }
@@ -223,15 +212,6 @@ struct ChangeArtworkView: View {
         }
         .padding(5)
         .background(Color.white.opacity(0.065), in: Capsule())
-    }
-
-    private var artworkSources: some View {
-        HStack(spacing: 4) {
-            sourcePill(source: .tmdb, icon: "square.3.layers.3d")
-            sourcePill(source: .mediux, icon: "pencil.and.outline")
-        }
-        .padding(4)
-        .background(Color.white.opacity(0.08), in: Capsule())
     }
 
     private var actionButtons: some View {
@@ -278,35 +258,6 @@ struct ChangeArtworkView: View {
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($focusedToolbarItem, equals: .tab(tab))
-    }
-
-    @ViewBuilder
-    private func sourcePill(source: ArtworkSource, icon: String) -> some View {
-        let isSelected = selectedSource == source
-        let isFocused = focusedToolbarItem == .source(source)
-
-        Button {
-            selectedSource = source
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .semibold))
-                Text(source.rawValue)
-                    .font(.system(size: 14, weight: .semibold))
-            }
-            .foregroundStyle(isFocused ? Color.black : (isSelected ? Color.white : Color.white.opacity(0.6)))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(
-                Capsule()
-                    .fill(isFocused ? Color.white : (isSelected ? Color.white.opacity(0.16) : Color.clear))
-            )
-            .scaleEffect(isFocused ? 1.04 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
-        }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
-        .focused($focusedToolbarItem, equals: .source(source))
     }
 
     @ViewBuilder
@@ -415,7 +366,7 @@ struct ChangeArtworkView: View {
                 Image(systemName: "photo.on.rectangle.angled")
                     .font(.system(size: 46))
                     .foregroundStyle(.white.opacity(0.28))
-                Text(selectedSource == .mediux ? "Connect MediUX set or switch to TMDB" : "No \(selectedTab.rawValue) Available")
+                Text("No \(selectedTab.rawValue) Available")
                     .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.68))
                 Spacer()
@@ -688,9 +639,9 @@ struct ChangeArtworkView: View {
         if let asset = focusedAsset ?? currentAssets.first,
            let w = asset.width, let h = asset.height {
             let ext = asset.filePath.lowercased().hasSuffix(".png") ? "PNG" : "JPG"
-            return "\(w) × \(h) · \(ext) · \(selectedSource.rawValue)"
+            return "\(w) × \(h) · \(ext) · TMDB"
         }
-        return "\(posters.count) posters · \(backdrops.count) backdrops · \(selectedSource.rawValue)"
+        return "\(posters.count) posters · \(backdrops.count) backdrops · TMDB"
     }
 
     // MARK: - Logic & Persistence

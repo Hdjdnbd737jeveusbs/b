@@ -74,8 +74,9 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
     var showHomeMoviesRow: Bool = true
     var homeRowOrder: [String] = []
 
-    var traktUsername: String
-    var traktScrobbleEnabled: Bool
+    // Legacy Trakt keys retained as optional for backward-compatible backup import only
+    var traktUsername: String? = nil
+    var traktScrobbleEnabled: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
         case tmdbApiKey, aioStreamsUrl, aioStreamsAdditionalUrls, mdblistApiKey, preferredQuality, preferredLanguage, subtitleLanguage
@@ -168,8 +169,8 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         self.showHomeMoviesRow = try c.decodeIfPresent(Bool.self, forKey: .showHomeMoviesRow) ?? true
         self.homeRowOrder = try c.decodeIfPresent([String].self, forKey: .homeRowOrder) ?? []
 
-        self.traktUsername = try c.decode(String.self, forKey: .traktUsername)
-        self.traktScrobbleEnabled = try c.decode(Bool.self, forKey: .traktScrobbleEnabled)
+        self.traktUsername = try c.decodeIfPresent(String.self, forKey: .traktUsername)
+        self.traktScrobbleEnabled = try c.decodeIfPresent(Bool.self, forKey: .traktScrobbleEnabled)
     }
 
     @MainActor
@@ -243,9 +244,6 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         self.showHomeTVShowsRow = model.showHomeTVShowsRow
         self.showHomeMoviesRow = model.showHomeMoviesRow
         self.homeRowOrder = model.homeRowOrder
-
-        self.traktUsername = model.traktUsername
-        self.traktScrobbleEnabled = model.traktScrobbleEnabled
     }
 
     @MainActor
@@ -320,8 +318,12 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         model.showHomeMoviesRow = showHomeMoviesRow
         model.homeRowOrder = homeRowOrder
 
-        model.traktUsername = traktUsername
-        model.traktScrobbleEnabled = traktScrobbleEnabled
+        if let traktUsername {
+            model.traktUsername = traktUsername
+        }
+        if let traktScrobbleEnabled {
+            model.traktScrobbleEnabled = traktScrobbleEnabled
+        }
     }
 }
 

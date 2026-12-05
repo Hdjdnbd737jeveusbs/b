@@ -6,12 +6,9 @@ import SwiftUI
 /// (falling back to crisp title text when no ClearLogo exists) until video playback starts.
 struct LoadingOverlayView: View {
     let title: String
-    let backdropPath: String?
     var tmdbId: Int = 0
     var mediaType: String = "movie"
     var logoPath: String? = nil
-    var episodeSubtitle: String? = nil
-    var statusText: String? = nil
 
     var body: some View {
         ZStack {

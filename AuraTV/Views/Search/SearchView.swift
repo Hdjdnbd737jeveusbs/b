@@ -1,10 +1,8 @@
 import SwiftUI
-import SwiftData
 
 // MARK: - Search View (300ms Off-MainActor Instant Search + Recent History + Quick Jump)
 
 struct SearchView: View {
-    @Query private var settingsList: [AppSettings]
     let viewModel: SearchViewModel
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var jumpToFirstResultTick: Int = 0
@@ -180,18 +178,6 @@ struct SearchView: View {
         ScrollViewReader { scrollProxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 36) {
-                    Color.clear
-                        .frame(height: 1)
-                        .background(
-                            GeometryReader { geo in
-                                let y = geo.frame(in: .named("searchScroll")).minY
-                                Color.clear
-                                    .onChange(of: y) { _, newY in
-                                        AuraNavigationMemory.shared.setTopNavHidden(newY < -30)
-                                    }
-                            }
-                        )
-
                     if !movieResults.isEmpty {
                         VStack(alignment: .leading, spacing: 18) {
                             HStack(spacing: 12) {
@@ -278,7 +264,6 @@ struct SearchView: View {
                 }
                 .padding(.bottom, 60)
             }
-            .coordinateSpace(name: "searchScroll")
             .onChange(of: navMemory.restoreTick(for: "Search")) { _, _ in
                 if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Search") {
                     scrollProxy.scrollTo(scrollTarget, anchor: .center)
@@ -337,7 +322,6 @@ private struct SearchHistoryActionButton: View {
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
-        .auraLeftEdgeSidebarTrigger(isFirst)
         .accessibilityLabel(title)
     }
 }
@@ -427,7 +411,6 @@ private struct SearchResultCard: View, Equatable {
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
-        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .accessibilityLabel("\(result.displayTitle), \(subtitleLine)")
         .accessibilityHint("Opens details for \(result.displayTitle)")
         .onChange(of: isFocused) { _, focused in

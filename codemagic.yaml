@@ -3,12 +3,22 @@ workflows:
     name: AuraTV tvOS Unsigned IPA
     max_build_duration: 60
     environment:
-      xcode: latest
+      xcode: 27.2
     scripts:
       - name: Check Xcode & tvOS SDK environment
         script: |
+          set -e
           xcodebuild -version
           xcodebuild -showsdks
+          TVOS_SDK_VER=$(xcrun --sdk appletvos --show-sdk-version)
+          TVOSSIM_SDK_VER=$(xcrun --sdk appletvsimulator --show-sdk-version || true)
+          echo "appletvos SDK: $TVOS_SDK_VER"
+          echo "appletvsimulator SDK: ${TVOSSIM_SDK_VER:-unavailable}"
+          xcrun swift --version
+          if [[ "$TVOS_SDK_VER" != 27.2* ]]; then
+            echo "Error: AuraTV requires tvOS 27.2 SDK (found ${TVOS_SDK_VER:-none})." >&2
+            exit 1
+          fi
           xcodebuild -project AuraTV.xcodeproj -list
       - name: Resolve Swift Package Dependencies
         script: |

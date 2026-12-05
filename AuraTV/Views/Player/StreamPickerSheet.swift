@@ -6,7 +6,6 @@ struct StreamPickerSheet: View {
     let title: String
     let streams: [StremioStream]
     var selectedStream: StremioStream? = nil
-    var preferredQuality: String = "4K"
     var isLoadingMore: Bool = false
     let onSelect: (StremioStream) -> Void
     let onDismiss: () -> Void

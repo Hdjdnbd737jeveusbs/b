@@ -192,7 +192,6 @@ private struct ContinueWatchingCard: View, Equatable {
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
-        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .accessibilityLabel("\(item.title), \(subtitleText)")
         .accessibilityHint("Opens details or resumes playback")
         .onPlayPauseCommand {
@@ -206,7 +205,6 @@ private struct ContinueWatchingCard: View, Equatable {
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: focusId)
-                AuraNavigationMemory.shared.setHomeScrolledPastHero(true)
                 AppThemeCoordinator.shared.onHomeCardFocused(
                     mediaType: item.mediaType,
                     tmdbId: item.tmdbId,

@@ -17,7 +17,6 @@ final class DetailViewModel {
     var selectedSeasonNumber: Int = 1
     var logoPath: String?
     var cast: [TMDBCastMember] = []
-    var crew: [TMDBCrewMember] = []
     var certification: String?
     var mdblistRatings: MDBListRatingsSummary?
     var addonMeta: StremioMeta?
@@ -62,7 +61,6 @@ final class DetailViewModel {
         similarSeries = []
         logoPath = nil
         cast = []
-        crew = []
         certification = nil
         mdblistRatings = nil
         addonMeta = nil
@@ -124,7 +122,6 @@ final class DetailViewModel {
                 self.logoPath = resolved.1
                 self.mdblistRatings = resolved.2
                 self.cast = resolved.0.credits?.cast ?? []
-                self.crew = Self.keyCrewMembers(from: resolved.0.credits?.crew ?? [])
                 self.certification = resolved.3
                 self.resolvedImdbId = resolved.4
                 self.addonMeta = resolved.5?.meta
@@ -169,7 +166,6 @@ final class DetailViewModel {
         similarSeries = []
         logoPath = nil
         cast = []
-        crew = []
         certification = nil
         mdblistRatings = nil
         addonMeta = nil
@@ -226,7 +222,6 @@ final class DetailViewModel {
                 self.logoPath = resolved.1
                 self.mdblistRatings = resolved.2
                 self.cast = resolved.0.credits?.cast ?? []
-                self.crew = Self.keyCrewMembers(from: resolved.0.credits?.crew ?? [])
                 self.certification = resolved.3
                 self.resolvedImdbId = resolved.4
                 self.addonMeta = resolved.5?.meta
@@ -302,18 +297,6 @@ final class DetailViewModel {
             service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
         }
         AuraImageCache.shared.prefetch(urls: similarSeriesURLs, targetSize: CGSize(width: 415, height: 233))
-    }
-
-    nonisolated static func keyCrewMembers(from crew: [TMDBCrewMember]) -> [TMDBCrewMember] {
-        let priorityJobs: Set<String> = ["Director", "Creator", "Executive Producer", "Writer", "Screenplay"]
-        var seenIds = Set<Int>()
-        return crew
-            .filter { member in
-                guard let job = member.job, priorityJobs.contains(job) else { return false }
-                return seenIds.insert(member.id).inserted
-            }
-            .prefix(8)
-            .map { $0 }
     }
 
     @MainActor

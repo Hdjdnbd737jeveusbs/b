@@ -83,7 +83,6 @@
 		1045 /* SubtitleSyncSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2046 /* SubtitleSyncSheet.swift */; };
 		1046 /* SubtitleStyleSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2047 /* SubtitleStyleSheet.swift */; };
 		1047 /* TitleLogoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2048 /* TitleLogoView.swift */; };
-		1048 /* SeriesPosterCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2049 /* SeriesPosterCardView.swift */; };
 		1049 /* CustomArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2050 /* CustomArtwork.swift */; };
 		1050 /* ChangeArtworkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2051 /* ChangeArtworkView.swift */; };
 		1051 /* ExternalPlayerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2052 /* ExternalPlayerService.swift */; };
@@ -101,7 +100,6 @@
 		1062 /* LocalConfigServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2063 /* LocalConfigServer.swift */; };
 		1063 /* MDBListService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2064 /* MDBListService.swift */; };
 		1064 /* PhoneQRSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2065 /* PhoneQRSetupView.swift */; };
-		1065 /* MDBListRatingsRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2066 /* MDBListRatingsRow.swift */; };
 		1066 /* ImageCacheService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2067 /* ImageCacheService.swift */; };
 		1067 /* TrailerPreviewService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2068 /* TrailerPreviewService.swift */; };
 		1068 /* AppThemeCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2069 /* AppThemeCoordinator.swift */; };
@@ -203,7 +201,6 @@
 		2046 /* SubtitleSyncSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleSyncSheet.swift; sourceTree = "<group>"; };
 		2047 /* SubtitleStyleSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleStyleSheet.swift; sourceTree = "<group>"; };
 		2048 /* TitleLogoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TitleLogoView.swift; sourceTree = "<group>"; };
-		2049 /* SeriesPosterCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeriesPosterCardView.swift; sourceTree = "<group>"; };
 		2050 /* CustomArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomArtwork.swift; sourceTree = "<group>"; };
 		2051 /* ChangeArtworkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangeArtworkView.swift; sourceTree = "<group>"; };
 		2052 /* ExternalPlayerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalPlayerService.swift; sourceTree = "<group>"; };
@@ -221,7 +218,6 @@
 		2063 /* LocalConfigServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalConfigServer.swift; sourceTree = "<group>"; };
 		2064 /* MDBListService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MDBListService.swift; sourceTree = "<group>"; };
 		2065 /* PhoneQRSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneQRSetupView.swift; sourceTree = "<group>"; };
-		2066 /* MDBListRatingsRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MDBListRatingsRow.swift; sourceTree = "<group>"; };
 		2067 /* ImageCacheService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageCacheService.swift; sourceTree = "<group>"; };
 		2068 /* TrailerPreviewService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrailerPreviewService.swift; sourceTree = "<group>"; };
 		2069 /* AppThemeCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppThemeCoordinator.swift; sourceTree = "<group>"; };
@@ -310,8 +306,6 @@
 				2021 /* PosterCardView.swift */,
 				2022 /* SeriesCardView.swift */,
 				2048 /* TitleLogoView.swift */,
-				2049 /* SeriesPosterCardView.swift */,
-				2066 /* MDBListRatingsRow.swift */,
 			);
 			path = Components;
 			sourceTree = "<group>";
@@ -693,7 +687,6 @@
 				1045 /* SubtitleSyncSheet.swift in Sources */,
 				1046 /* SubtitleStyleSheet.swift in Sources */,
 				1047 /* TitleLogoView.swift in Sources */,
-				1048 /* SeriesPosterCardView.swift in Sources */,
 				1049 /* CustomArtwork.swift in Sources */,
 				1050 /* ChangeArtworkView.swift in Sources */,
 				1051 /* ExternalPlayerService.swift in Sources */,
@@ -704,7 +697,6 @@
 				1062 /* LocalConfigServer.swift in Sources */,
 				1063 /* MDBListService.swift in Sources */,
 				1064 /* PhoneQRSetupView.swift in Sources */,
-				1065 /* MDBListRatingsRow.swift in Sources */,
 				1066 /* ImageCacheService.swift in Sources */,
 				1067 /* TrailerPreviewService.swift in Sources */,
 				1068 /* AppThemeCoordinator.swift in Sources */,

@@ -10,9 +10,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     case appearance = "Appearance"
     case library = "Library"
     case serversAccounts = "Servers & Accounts"
-    case trakt = "Trakt"
     case artworkMetadata = "Artwork & Metadata"
-    case quickSetup = "Quick Setup"
     case about = "About"
 
     var id: String { rawValue }
@@ -25,9 +23,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .appearance: return "circle.lefthalf.filled"
         case .library: return "books.vertical"
         case .serversAccounts: return "list.bullet.rectangle"
-        case .trakt: return "checkmark.circle"
         case .artworkMetadata: return "photo.on.rectangle"
-        case .quickSetup: return "qrcode"
         case .about: return "info.circle"
         }
     }
@@ -46,12 +42,8 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
             return "Preferred quality, JSON addons, backup & restore, and watch history."
         case .serversAccounts:
             return "TMDB, AIOStreams, Stremio, Nuvio addons, MDBList ratings, and subtitle keys."
-        case .trakt:
-            return "Scrobbling and watched history sync settings."
         case .artworkMetadata:
             return "Transparent title logos, artwork language preferences, and subtitle auto-sync."
-        case .quickSetup:
-            return "Paste any Stremio, AIOStreams, or Nuvio manifest URL directly or scan QR from phone."
         case .about:
             return "AuraTV build details, video engine, and design specifications."
         }
@@ -77,7 +69,6 @@ struct SettingsView: View {
     @State private var viewModel = SettingsViewModel()
 
     @SceneStorage("auratv.settingsCategoryRaw") private var storedCategoryRaw: String = SettingsCategory.playback.rawValue
-    @State private var didRestoreSceneCategory: Bool = false
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var showSavedAlert: Bool = false
     @State private var showPhoneQRSetup: Bool = false
@@ -95,11 +86,11 @@ struct SettingsView: View {
     @FocusState private var focusedRowID: String?
 
     private var visibleCategories: [SettingsCategory] {
-        SettingsCategory.allCases.filter { $0 != .quickSetup }
+        SettingsCategory.allCases
     }
 
     private var rememberedCategory: SettingsCategory {
-        if let saved = SettingsCategory(rawValue: storedCategoryRaw), saved != .quickSetup {
+        if let saved = SettingsCategory(rawValue: storedCategoryRaw) {
             return saved
         }
         return .playback
@@ -160,9 +151,6 @@ struct SettingsView: View {
             }
         }
         .onAppear {
-            if !didRestoreSceneCategory {
-                didRestoreSceneCategory = true
-            }
             if focusedCategory == nil && focusedRowID == nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
                     if focusedCategory == nil && focusedRowID == nil {
@@ -173,7 +161,6 @@ struct SettingsView: View {
         }
         .task {
             viewModel.loadSettings(context: modelContext)
-            await viewModel.loadAmbientBannerIfNeeded()
             await cacheService.refreshCacheSize()
         }
         .onChange(of: focusedCategory) { _, newCat in
@@ -573,12 +560,10 @@ struct SettingsView: View {
                         Text("\(seconds) s").tag(seconds)
                     }
                 }
-
-                Toggle("Use IntroDB", isOn: persistedBinding(\.useIntroDB))
             } header: {
                 Text("Intro, Recap & End Credits")
             } footer: {
-                Text("Queries IntroDB community markers for intros, recaps, and credits timestamps.")
+                Text("Configures skip prompts and chapter detection behavior during playback.")
             }
 
         case .appearance:
@@ -657,10 +642,6 @@ struct SettingsView: View {
                     LabeledContent("Backup & Restore", value: "QR Server / JSON URL")
                 }
                 .focused($focusedRowID, equals: "settings_row_backup_restore")
-
-                Button("Export Watch History (JSON)") {
-                    _ = viewModel.exportWatchHistory(context: modelContext)
-                }
 
                 if let status = viewModel.statusMessage, !status.isEmpty {
                     Text(status)
@@ -743,26 +724,6 @@ struct SettingsView: View {
                 }
             }
 
-        case .trakt:
-            Section {
-                TextField("Trakt Username", text: $viewModel.traktUsername)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-
-                Toggle("Scrobble to Trakt", isOn: persistedBinding(\.traktScrobbleEnabled))
-
-                LabeledContent("Auto-Sync Threshold", value: "80%")
-
-                Button("Save Trakt Settings") {
-                    viewModel.saveSettings(context: modelContext)
-                    showSavedAlert = true
-                }
-            } header: {
-                Text("Trakt Sync")
-            } footer: {
-                Text("Automatically updates Trakt progress and marks watched status once playback crosses 80%.")
-            }
-
         case .artworkMetadata:
             Section {
                 Toggle("Official TMDB Logos on Home", isOn: persistedBinding(\.includeLogosInHome))
@@ -782,15 +743,6 @@ struct SettingsView: View {
                 Text("Artwork & Subtitles")
             } footer: {
                 Text("Loads transparent TMDB ClearLogos on Home and auto-aligns external SRT/VTT subtitles on playback start.")
-            }
-
-        case .quickSetup:
-            Section("Quick Setup") {
-                Button {
-                    showPhoneQRSetup = true
-                } label: {
-                    Label("Setup via Phone (QR Code)", systemImage: "qrcode.viewfinder")
-                }
             }
 
         case .about:

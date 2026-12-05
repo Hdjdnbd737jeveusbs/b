@@ -292,7 +292,6 @@ struct MovieDetailView: View {
                 title: viewModel.movieDetail?.title ?? "Movie",
                 streams: StreamAutoSelector.rankedCandidates(from: availableStreams, includeIncompatibleDVFallback: true),
                 selectedStream: selectedStream,
-                preferredQuality: preferredQuality,
                 isLoadingMore: isLoadingMoreStreams || isLoadingStreams,
                 onSelect: { stream in
                     activeStreamFetchTask?.cancel()

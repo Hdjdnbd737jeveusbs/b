@@ -102,7 +102,6 @@ struct CollectionsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .focusable()
-        .auraLeftEdgeSidebarTrigger()
     }
 }
 
@@ -177,7 +176,6 @@ private struct WatchlistCard: View, Equatable {
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
-        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .accessibilityLabel(item.title)
         .accessibilityHint("Opens details")
         .onChange(of: isFocused) { _, focused in

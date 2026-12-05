@@ -100,13 +100,6 @@ final class SettingsViewModel {
     var showHomeMoviesRow: Bool = true
     var homeRowOrder: [String] = []
 
-    // Trakt
-    var traktUsername: String = ""
-    var traktScrobbleEnabled: Bool = true
-
-    // Visual Ambient Banner
-    var ambientBannerBackdropPath: String?
-
     var isSaving: Bool = false
     var isAddingJSONAddon: Bool = false
     var jsonAddonStatusMessage: String?
@@ -115,7 +108,6 @@ final class SettingsViewModel {
     var isRestoringBackup: Bool = false
     var backupRestoreStatusMessage: String?
     var backupRestoreErrorMessage: String?
-    var exportData: Data?
     var statusMessage: String?
     var error: String?
     var connectionTestStatus: String?
@@ -302,21 +294,9 @@ final class SettingsViewModel {
                         orderedIds: homeRowOrder
                     )
                 }
-
-                traktUsername = settings.traktUsername
-                traktScrobbleEnabled = settings.traktScrobbleEnabled
             }
         } catch {
             self.error = error.localizedDescription
-        }
-    }
-
-    @MainActor
-    func loadAmbientBannerIfNeeded() async {
-        guard ambientBannerBackdropPath == nil else { return }
-        if let trending = try? await TMDBService.shared.fetchTrendingMovies(page: 1),
-           let firstBackdrop = trending.results.first(where: { $0.backdropPath != nil })?.backdropPath {
-            ambientBannerBackdropPath = firstBackdrop
         }
     }
 
@@ -426,9 +406,6 @@ final class SettingsViewModel {
             settings.showHomeMoviesRow = showHomeMoviesRow
             settings.homeRowOrder = homeRowOrder
 
-            settings.traktUsername = traktUsername
-            settings.traktScrobbleEnabled = traktScrobbleEnabled
-
             try context.save()
 
             TMDBService.shared.apiKey = settings.tmdbApiKey
@@ -499,7 +476,6 @@ final class SettingsViewModel {
             encoder.dateEncodingStrategy = .iso8601
 
             let data = try encoder.encode(exportItems)
-            exportData = data
             statusMessage = "Exported \(items.count) items to JSON."
             return data
         } catch {

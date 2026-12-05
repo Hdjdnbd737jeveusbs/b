@@ -156,7 +156,6 @@ struct HomeView: View {
                     .tint(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .focusable()
-                    .auraLeftEdgeSidebarTrigger()
             } else {
                 ScrollViewReader { scrollProxy in
                     let resolvedLayoutRows = layoutStore.resolvedRows(loadedCatalogs: viewModel.addonCatalogs)
@@ -204,29 +203,11 @@ struct HomeView: View {
                                     }
                                 )
                                 .id("home_top_anchor")
-                                .background(
-                                    GeometryReader { geo in
-                                        let y = geo.frame(in: .named("homeScroll")).minY
-                                        Color.clear
-                                            .onChange(of: y) { _, newY in
-                                                AuraNavigationMemory.shared.setHomeScrolledPastHero(newY < -140)
-                                            }
-                                    }
-                                )
                                 .focusSection()
                             } else {
                                 Color.clear
                                     .frame(height: 1)
                                     .id("home_top_anchor")
-                                    .background(
-                                        GeometryReader { geo in
-                                            let y = geo.frame(in: .named("homeScroll")).minY
-                                            Color.clear
-                                                .onChange(of: y) { _, newY in
-                                                    AuraNavigationMemory.shared.setTopNavHidden(newY < -36)
-                                                }
-                                        }
-                                    )
                             }
 
                             // Continue Watching Row (16:9 415x233 cards with ClearLogo overlay & edge progress)
@@ -302,13 +283,7 @@ struct HomeView: View {
                         }
                         .padding(.top, isAmbientHeroAtTop ? 0 : 114)
                     }
-                    .coordinateSpace(name: "homeScroll")
                     .ignoresSafeArea(.container, edges: [.top, .horizontal])
-                    .onChange(of: navMemory.homeScrollToTopTick) { _, _ in
-                        withAnimation(.easeOut(duration: 0.35)) {
-                            scrollProxy.scrollTo("home_top_anchor", anchor: .top)
-                        }
-                    }
                     .onChange(of: navMemory.restoreTick(for: "Home")) { _, _ in
                         if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Home") {
                             scrollProxy.scrollTo(scrollTarget, anchor: .center)
@@ -398,7 +373,6 @@ struct HomeView: View {
                 title: pendingHomePlaybackRequest?.title ?? "Streams",
                 streams: StreamAutoSelector.rankedCandidates(from: homeAvailableStreams, includeIncompatibleDVFallback: true),
                 selectedStream: homeSelectedStream,
-                preferredQuality: preferredQuality,
                 isLoadingMore: isLoadingMoreHomeStreams || isLoadingHomeStreams,
                 onSelect: { stream in
                     homeStreamFetchTask?.cancel()
@@ -913,7 +887,6 @@ private struct HomeLandscapeMovieCard: View, Equatable {
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
-        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .accessibilityLabel("\(movie.title), \(subtitleLine)")
         .accessibilityHint("Opens movie details")
         .onPlayPauseCommand {
@@ -927,7 +900,6 @@ private struct HomeLandscapeMovieCard: View, Equatable {
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: focusId)
-                AuraNavigationMemory.shared.setHomeScrolledPastHero(true)
                 AppThemeCoordinator.shared.onHomeCardFocused(
                     mediaType: "movie",
                     tmdbId: movie.id,
@@ -1022,7 +994,6 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
-        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .accessibilityLabel("\(series.name), \(subtitleLine)")
         .accessibilityHint("Opens series details")
         .onPlayPauseCommand {
@@ -1036,7 +1007,6 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: focusId)
-                AuraNavigationMemory.shared.setHomeScrolledPastHero(true)
                 AppThemeCoordinator.shared.onHomeCardFocused(
                     mediaType: "series",
                     tmdbId: series.id,
@@ -1292,15 +1262,11 @@ struct AddonCatalogMediaCard: View, Equatable {
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
-        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .accessibilityLabel("\(item.displayName), \(subtitleLine)")
         .accessibilityHint("Opens details")
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: memoryTabKey, itemId: focusId)
-                if memoryTabKey == "Home" {
-                    AuraNavigationMemory.shared.setHomeScrolledPastHero(true)
-                }
             }
         }
         .onChange(of: navMemory.restoreTick(for: memoryTabKey)) { _, _ in
@@ -1610,7 +1576,6 @@ struct AddonCustomMetaDetailView: View {
             title: displayTitle,
             streams: availableStreams,
             selectedStream: selectedStream,
-            preferredQuality: settingsList.first?.preferredQuality ?? "4K",
             isLoadingMore: isLoadingMoreStreams,
             onSelect: { stream in
                 isLoadingMoreStreams = false

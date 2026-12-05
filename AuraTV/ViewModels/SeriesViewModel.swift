@@ -116,11 +116,9 @@ final class SeriesViewModel {
                 self.prefetchSeries(Array(self.series(for: self.selectedCategory).prefix(20)))
 
                 Self.logger.notice("Loaded \(popularRes.results.count) popular, \(topRatedRes.results.count) topRated, \(airingTodayRes.results.count) airingToday, \(onTheAirRes.results.count) onTheAir series")
-                print("[SeriesViewModel] Loaded \(popularRes.results.count) popular series")
             } catch {
                 self.error = error.localizedDescription
                 Self.logger.error("TMDB series fetch failed: \(error.localizedDescription, privacy: .public)")
-                print("[SeriesViewModel] TMDB fetch failed: \(error)")
             }
             await addonCatalogTask.value
         }

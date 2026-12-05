@@ -18,8 +18,6 @@ enum AuraDolbyVisionMode: String, Equatable, Sendable {
 struct AuraPlaybackLoadSpec: Equatable, Sendable {
     static let bytesPerGiB: Int = 1024 * 1024 * 1024
     static let defaultFreeReserveBytes: Int = 2 * 1024 * 1024 * 1024
-    /// Safe RAM cap (~384 MB) preventing tvOS Jetsam kills while forward disk cache handles multi-GB read-ahead.
-    static let safeRAMCacheCapBytes: Int = 384 * 1024 * 1024
     static let minDiskCacheGB: Int = 2
     static let maxDiskCacheGB: Int = 4
 

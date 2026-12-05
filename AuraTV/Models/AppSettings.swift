@@ -102,7 +102,7 @@ class AppSettings {
         return json
     }
 
-    // MARK: - Trakt
+    // MARK: - Legacy Stored Properties (Retained for SwiftData Schema Migration Compatibility)
     var traktUsername: String = ""
     var traktScrobbleEnabled: Bool = true
 

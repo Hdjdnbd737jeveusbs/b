@@ -4,7 +4,6 @@ import SwiftUI
 
 struct PlaybackStatsOverlay: View {
     let stats: PlaybackStats
-    let onDismiss: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

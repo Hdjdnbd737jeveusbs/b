@@ -216,7 +216,6 @@ struct SpotlightCarouselView: View {
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isHeroFocused)
-        .auraLeftEdgeSidebarTrigger()
         .onPlayPauseCommand {
             handlePlayAction(forcePicker: false)
         }
@@ -228,7 +227,6 @@ struct SpotlightCarouselView: View {
         .onChange(of: isHeroFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: "home_hero", scrollId: "home_top_anchor")
-                AuraNavigationMemory.shared.setHomeScrolledPastHero(false)
                 if !items.isEmpty {
                     updateHeroAmbientTheme(for: currentItem)
                 }
@@ -239,13 +237,6 @@ struct SpotlightCarouselView: View {
                 DispatchQueue.main.async {
                     isHeroFocused = true
                 }
-            }
-        }
-        .onChange(of: navMemory.homeScrollToTopTick) { _, _ in
-            AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: "home_hero", scrollId: "home_top_anchor")
-            AuraNavigationMemory.shared.setHomeScrolledPastHero(false)
-            DispatchQueue.main.async {
-                isHeroFocused = true
             }
         }
         .modifier(MediaPosterContextMenuModifier(
@@ -319,7 +310,6 @@ struct SpotlightCarouselView: View {
                     .buttonStyle(AuraButtonStyle())
                     .focusEffectDisabled()
                     .focused($isHeroFocused)
-                    .auraLeftEdgeSidebarTrigger()
                     .onPlayPauseCommand {
                         handlePlayAction(forcePicker: false)
                     }
@@ -331,7 +321,6 @@ struct SpotlightCarouselView: View {
                     .onChange(of: isHeroFocused) { _, focused in
                         if focused {
                             AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: "home_hero", scrollId: "home_top_anchor")
-                            AuraNavigationMemory.shared.setHomeScrolledPastHero(false)
                             if !items.isEmpty {
                                 updateHeroAmbientTheme(for: currentItem)
                             }
@@ -342,13 +331,6 @@ struct SpotlightCarouselView: View {
                             DispatchQueue.main.async {
                                 isHeroFocused = true
                             }
-                        }
-                    }
-                    .onChange(of: navMemory.homeScrollToTopTick) { _, _ in
-                        AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: "home_hero", scrollId: "home_top_anchor")
-                        AuraNavigationMemory.shared.setHomeScrolledPastHero(false)
-                        DispatchQueue.main.async {
-                            isHeroFocused = true
                         }
                     }
                     .modifier(MediaPosterContextMenuModifier(

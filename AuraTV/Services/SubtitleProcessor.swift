@@ -9,7 +9,6 @@ final class SubtitleProcessor {
 
     // MARK: Unicode Directional Constants
     static let RLM: Character = "\u{200F}" // Right-to-Left Mark
-    static let LRM: Character = "\u{200E}" // Left-to-Right Mark
     static let RLE: Character = "\u{202B}" // Right-to-Left Embedding
     static let PDF: Character = "\u{202C}" // Pop Directional Formatting
     static let ALM: Character = "\u{061C}" // Arabic Letter Mark

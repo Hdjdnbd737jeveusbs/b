@@ -9,9 +9,58 @@ import AetherEngine
 struct AuraTVApp: App {
     private nonisolated static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "App")
 
-    var sharedModelContainer: ModelContainer = AuraTVApp.makeResilientModelContainer()
+    #if DEBUG
+    private nonisolated static let previewFixtureArguments: Set<String> = [
+        "moviedetail",
+        "playerhud",
+        "subtitlesmenu",
+        "subtitlesync",
+        "playbackloading",
+        "changeartwork"
+    ]
 
-    nonisolated static func makeResilientModelContainer(storeURL: URL? = nil) -> ModelContainer {
+    nonisolated static func rawScreenshotTabArgument(
+        arguments: [String] = ProcessInfo.processInfo.arguments,
+        defaults: UserDefaults = .standard
+    ) -> String? {
+        let raw: String?
+        if let idx = arguments.firstIndex(of: "-screenshotTab"), arguments.indices.contains(idx + 1) {
+            raw = arguments[idx + 1]
+        } else {
+            raw = defaults.string(forKey: "screenshotTab")
+        }
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    nonisolated static func isPreviewFixtureArgument(_ rawValue: String?) -> Bool {
+        guard let normalized = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !normalized.isEmpty else {
+            return false
+        }
+        return previewFixtureArguments.contains(normalized)
+    }
+
+    nonisolated static var isIsolatedPreviewFixtureLaunch: Bool {
+        isPreviewFixtureArgument(rawScreenshotTabArgument())
+    }
+    #endif
+
+    var sharedModelContainer: ModelContainer = {
+        #if DEBUG
+        if AuraTVApp.isIsolatedPreviewFixtureLaunch {
+            return AuraTVApp.makeResilientModelContainer(inMemory: true)
+        }
+        #endif
+        return AuraTVApp.makeResilientModelContainer()
+    }()
+
+    nonisolated static func makeResilientModelContainer(
+        storeURL: URL? = nil,
+        inMemory: Bool = false
+    ) -> ModelContainer {
         let schema = Schema([
             WatchHistory.self,
             WatchlistItem.self,
@@ -20,7 +69,9 @@ struct AuraTVApp: App {
         ])
 
         let persistentConfig: ModelConfiguration
-        if let storeURL {
+        if inMemory {
+            persistentConfig = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        } else if let storeURL {
             persistentConfig = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true)
         } else {
             persistentConfig = ModelConfiguration(isStoredInMemoryOnly: false)
@@ -30,12 +81,15 @@ struct AuraTVApp: App {
             return try ModelContainer(for: schema, configurations: [persistentConfig])
         } catch {
             logger.error("Initial ModelContainer open failed: \(error.localizedDescription, privacy: .public). Attempting store recovery...")
-            print("[AuraTV] Initial ModelContainer open failed: \(error). Removing store and retrying.")
-            removeCorruptStoreArtifacts(at: persistentConfig.url)
+            if !inMemory {
+                removeCorruptStoreArtifacts(at: persistentConfig.url)
+            }
 
             do {
                 let recoveredConfig: ModelConfiguration
-                if let storeURL {
+                if inMemory {
+                    recoveredConfig = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+                } else if let storeURL {
                     recoveredConfig = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true)
                 } else {
                     recoveredConfig = ModelConfiguration(isStoredInMemoryOnly: false)
@@ -43,7 +97,6 @@ struct AuraTVApp: App {
                 return try ModelContainer(for: schema, configurations: [recoveredConfig])
             } catch {
                 logger.error("Recovered ModelContainer open failed: \(error.localizedDescription, privacy: .public). Falling back to in-memory store.")
-                print("[AuraTV] Recovered ModelContainer failed: \(error). Falling back to in-memory store.")
                 let memoryConfig = ModelConfiguration(isStoredInMemoryOnly: true)
                 if let memoryContainer = try? ModelContainer(for: schema, configurations: [memoryConfig]) {
                     return memoryContainer
@@ -73,15 +126,22 @@ struct AuraTVApp: App {
     }
 
     init() {
-        // Clean up any orphaned temporary streaming cache from interrupted sessions on startup.
-        #if canImport(AetherEngine)
-        AetherEngine.discardRetainedSessionCache()
+        #if DEBUG
+        let isIsolatedPreview = Self.isIsolatedPreviewFixtureLaunch
+        #else
+        let isIsolatedPreview = false
         #endif
-        Task.detached(priority: .utility) {
-            CacheMaintenanceService.cleanupOrphanStreamCaches()
+        if !isIsolatedPreview {
+            // Clean up any orphaned temporary streaming cache from interrupted sessions on startup.
+            #if canImport(AetherEngine)
+            AetherEngine.discardRetainedSessionCache()
+            #endif
+            Task.detached(priority: .utility) {
+                CacheMaintenanceService.cleanupOrphanStreamCaches()
+            }
+            // Load API key from persisted settings into the shared service.
+            loadAPIKeyFromSettings()
         }
-        // Load API key from persisted settings into the shared service.
-        loadAPIKeyFromSettings()
     }
 
     var body: some Scene {
@@ -136,11 +196,9 @@ struct AuraTVApp: App {
                 try? context.save()
                 // TMDBService.shared.apiKey already equals the default; nothing to override.
                 Self.logger.notice("First launch - inserted default AppSettings")
-                print("[AuraTV] First launch – inserted default AppSettings (TMDB key: \(TMDBService.shared.apiKey.prefix(8))...)")
             }
         } catch {
             Self.logger.error("Failed to load AppSettings: \(error.localizedDescription, privacy: .public)")
-            print("[AuraTV] Failed to load AppSettings: \(error)")
         }
     }
 }

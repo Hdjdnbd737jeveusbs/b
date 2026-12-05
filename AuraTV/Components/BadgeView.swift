@@ -5,8 +5,6 @@ import SwiftUI
 enum BadgeStyle {
     case outlined
     case filled
-    case translucent
-    case glass
     case darkPill
 }
 
@@ -36,7 +34,7 @@ struct BadgeView: View {
         switch style {
         case .filled:
             return .black
-        case .outlined, .translucent, .glass, .darkPill:
+        case .outlined, .darkPill:
             return .white.opacity(0.92)
         }
     }
@@ -48,8 +46,6 @@ struct BadgeView: View {
             Color.white.opacity(0.92)
         case .outlined:
             Color.black.opacity(0.32)
-        case .translucent, .glass:
-            Color.white.opacity(0.14)
         case .darkPill:
             Color.black.opacity(0.84)
         }
@@ -59,8 +55,6 @@ struct BadgeView: View {
         switch style {
         case .outlined:
             return Color.auraBadgeBorder
-        case .translucent, .glass:
-            return Color.auraGlassBorder
         case .filled, .darkPill:
             return .clear
         }
@@ -69,7 +63,6 @@ struct BadgeView: View {
     private var borderWidth: CGFloat {
         switch style {
         case .outlined: return 0.9
-        case .translucent, .glass: return 0.8
         case .filled, .darkPill: return 0
         }
     }

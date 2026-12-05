@@ -5,7 +5,6 @@ import CoreGraphics
 
 struct ScrubAccelerator: Sendable {
     static let minimumStepSeconds: Double = 1.0
-    static let baseTapStepSeconds: Double = 10.0
 
     /// Computes instantaneous scrub velocity (seconds of media per real-time second)
     /// while holding Left/Right or repeating move commands across any duration.

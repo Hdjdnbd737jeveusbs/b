@@ -276,7 +276,6 @@ final class PlayerViewModel {
     var isPreviewMode: Bool = false
     var isEnginePreferenceResolved: Bool = false
     var isResolvingStreams: Bool = false
-    var resolvingStatusLabel: String? = nil
     var isFadingToBlackForExit: Bool = false
     var playerEngineName: String = "AetherEngine"
     var audioOutputMode: String = "Dolby Digital Plus 5.1"
@@ -343,21 +342,10 @@ final class PlayerViewModel {
     var selectedStream: StremioStream?
     var showStreamPicker: Bool = false
     var preferredQuality: String = "4K"
-    var previewBadges: [String]?
     @ObservationIgnored var rankedFallbackStreams: [StremioStream] = []
     @ObservationIgnored private var failedStreamIdentifiers: Set<String> = []
     @ObservationIgnored private var autoFallbackAttemptsCount: Int = 0
     @ObservationIgnored var playAtOnceEnabled: Bool = false
-
-    var activeTechBadges: [String] {
-        if let previewBadges, !previewBadges.isEmpty {
-            return previewBadges
-        }
-        if let badges = selectedStream?.parsedInfo.techBadges, !badges.isEmpty {
-            return badges
-        }
-        return ["4K", "HDR10", "5.1"]
-    }
 
     // MARK: - Track Selection
 
@@ -683,7 +671,6 @@ final class PlayerViewModel {
         self.isPreviewMode = false
         self.isFadingToBlackForExit = false
         self.isResolvingStreams = false
-        self.resolvingStatusLabel = nil
         if !self.isPreferencesLoaded {
             self.isEnginePreferenceResolved = false
         }
@@ -883,7 +870,6 @@ final class PlayerViewModel {
         )
         self.streamURL = nil
         self.isResolvingStreams = true
-        self.resolvingStatusLabel = "Selecting best HDR10+ / Remux stream..."
         self.isBuffering = true
     }
 
@@ -954,12 +940,10 @@ final class PlayerViewModel {
                     self.activateResolvedStream(winner, url: resolvedURL, allStreams: fetched)
                 } else if !fetched.isEmpty {
                     self.isResolvingStreams = false
-                    self.resolvingStatusLabel = nil
                     self.isBuffering = false
                     self.showStreamPicker = true
                 } else {
                     self.isResolvingStreams = false
-                    self.resolvingStatusLabel = nil
                     self.isBuffering = false
                     self.playbackError = "No playable streams found for this title."
                 }
@@ -968,7 +952,6 @@ final class PlayerViewModel {
             } catch {
                 guard !Task.isCancelled else { return }
                 self.isResolvingStreams = false
-                self.resolvingStatusLabel = nil
                 self.isBuffering = false
                 self.playbackError = error.localizedDescription
             }
@@ -990,7 +973,6 @@ final class PlayerViewModel {
         self.selectedStream = stream
         self.streamResolutionLabel = stream.parsedInfo.resolution.displayName
         self.isResolvingStreams = false
-        self.resolvingStatusLabel = nil
         self.streamURL = url
         self.isBuffering = true
         if !didStartSubtitleFetchForCurrentLoad {
@@ -1002,6 +984,7 @@ final class PlayerViewModel {
         }
     }
 
+    #if DEBUG
     enum PreviewScreenMode {
         case hud
         case subtitlesMenu
@@ -1009,10 +992,10 @@ final class PlayerViewModel {
         case loading
     }
 
-    /// Configures realistic Skyfall demo playback state for CI previews.
+    /// Configures realistic Skyfall demo playback state for DEBUG CI previews & remote tests.
     @MainActor
     func configurePreviewHUD(mode: PreviewScreenMode = .hud) {
-        self.isPreviewMode = mode != .loading
+        self.isPreviewMode = true
         self.title = "Skyfall"
         self.overview = "When Bond's latest assignment goes gravely wrong and agents around the world are exposed, MI6 itself comes under attack."
         self.tmdbId = 37724
@@ -1024,7 +1007,6 @@ final class PlayerViewModel {
         self.isBuffering = mode == .loading
         self.isPlaying = mode != .loading
         self.isHUDVisible = mode != .loading
-        self.previewBadges = ["4K", "Dolby Vision", "5.1"]
         self.availableStreams = [
             StremioStream(
                 name: "Torrentio | RD+",
@@ -1093,6 +1075,7 @@ final class PlayerViewModel {
         self.showSubtitlePicker = (mode == .subtitlesMenu)
         self.showSubtitleSyncSheet = (mode == .subtitleSync)
     }
+    #endif
 
     // MARK: - Playback Controls
 
@@ -1613,7 +1596,6 @@ final class PlayerViewModel {
             failedStreamIdentifiers.removeAll()
             autoFallbackAttemptsCount = 0
             isResolvingStreams = false
-            resolvingStatusLabel = nil
             streamURL = prefetched.streamURL
             isBuffering = true
             subtitleFetchTask?.cancel()
@@ -1624,7 +1606,6 @@ final class PlayerViewModel {
         } else {
             streamURL = nil
             isResolvingStreams = true
-            resolvingStatusLabel = "Loading S\(nextEp.seasonNumber) · E\(nextEp.episodeNumber)..."
             isBuffering = true
             beginBackgroundStreamResolution()
         }

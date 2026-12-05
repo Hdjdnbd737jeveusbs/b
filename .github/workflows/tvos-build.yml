@@ -8,19 +8,27 @@ on:
 jobs:
   build:
     name: Build AuraTV (tvOS)
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select latest Xcode 26
+      - name: Select Xcode 27.2
         run: |
           ls -d /Applications/Xcode*.app || true
-          XCODE_APP=$(ls -d /Applications/Xcode*26*.app 2>/dev/null | sort | tail -n 1 || true)
+          XCODE_APP=""
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app" ] || continue
+            VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null || true)
+            if [[ "$VER" == 27.2* ]]; then
+              XCODE_APP="$app"
+              break
+            fi
+          done
           if [ -z "$XCODE_APP" ]; then
-            echo "::error::Xcode 26 is required by AetherEngine 7.47.0 (tvOS 26.0 SDK), but no Xcode 26 app was found in /Applications."
+            echo "::error::Xcode 27.2 is required by TVOS_DEPLOYMENT_TARGET = 27.2, but no Xcode 27.2 app was found in /Applications."
             exit 1
           fi
           echo "Selecting Xcode: $XCODE_APP"
@@ -28,8 +36,18 @@ jobs:
 
       - name: Check Xcode environment & schemes
         run: |
+          set -e
           xcodebuild -version
           xcodebuild -showsdks
+          TVOS_SDK_VER=$(xcrun --sdk appletvos --show-sdk-version)
+          TVOSSIM_SDK_VER=$(xcrun --sdk appletvsimulator --show-sdk-version || true)
+          echo "appletvos SDK: $TVOS_SDK_VER"
+          echo "appletvsimulator SDK: ${TVOSSIM_SDK_VER:-unavailable}"
+          xcrun swift --version
+          if [[ "$TVOS_SDK_VER" != 27.2* ]]; then
+            echo "::error::tvOS 27.2 SDK is required (found ${TVOS_SDK_VER:-none})."
+            exit 1
+          fi
           xcodebuild -project AuraTV.xcodeproj -list
 
       - name: Resolve Swift Package Manager dependencies
@@ -120,21 +138,46 @@ jobs:
 
   unit-tests:
     name: Unit Tests (tvOS)
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 25
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select latest Xcode 26
+      - name: Select Xcode 27.2
         run: |
-          XCODE_APP=$(ls -d /Applications/Xcode*26*.app 2>/dev/null | sort | tail -n 1 || true)
+          ls -d /Applications/Xcode*.app || true
+          XCODE_APP=""
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app" ] || continue
+            VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null || true)
+            if [[ "$VER" == 27.2* ]]; then
+              XCODE_APP="$app"
+              break
+            fi
+          done
           if [ -z "$XCODE_APP" ]; then
-            echo "::error::Xcode 26 is required by AetherEngine 7.47.0 (tvOS 26.0 SDK), but no Xcode 26 app was found in /Applications."
+            echo "::error::Xcode 27.2 is required by TVOS_DEPLOYMENT_TARGET = 27.2, but no Xcode 27.2 app was found in /Applications."
             exit 1
           fi
+          echo "Selecting Xcode: $XCODE_APP"
           sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+
+      - name: Check Xcode & tvOS Simulator SDK environment
+        run: |
+          set -e
+          xcodebuild -version
+          xcodebuild -showsdks
+          TVOS_SDK_VER=$(xcrun --sdk appletvos --show-sdk-version)
+          TVOSSIM_SDK_VER=$(xcrun --sdk appletvsimulator --show-sdk-version)
+          echo "appletvos SDK: $TVOS_SDK_VER"
+          echo "appletvsimulator SDK: $TVOSSIM_SDK_VER"
+          xcrun swift --version
+          if [[ "$TVOSSIM_SDK_VER" != 27.2* ]]; then
+            echo "::error::tvOS Simulator 27.2 SDK is required (found ${TVOSSIM_SDK_VER:-none})."
+            exit 1
+          fi
 
       - name: Select Apple TV simulator
         run: |
@@ -188,7 +231,7 @@ jobs:
   screenshots:
     if: github.event_name == 'pull_request'
     name: Simulator Screenshots (tvOS)
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 45
     needs: build
 
@@ -196,18 +239,35 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select latest Xcode 26
+      - name: Select Xcode 27.2
         run: |
           ls -d /Applications/Xcode*.app || true
-          XCODE_APP=$(ls -d /Applications/Xcode*26*.app 2>/dev/null | sort | tail -n 1 || true)
+          XCODE_APP=""
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app" ] || continue
+            VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null || true)
+            if [[ "$VER" == 27.2* ]]; then
+              XCODE_APP="$app"
+              break
+            fi
+          done
           if [ -z "$XCODE_APP" ]; then
-            echo "::error::Xcode 26 is required by AetherEngine 7.47.0 (tvOS 26.0 SDK), but no Xcode 26 app was found in /Applications."
+            echo "::error::Xcode 27.2 is required by TVOS_DEPLOYMENT_TARGET = 27.2, but no Xcode 27.2 app was found in /Applications."
             exit 1
           fi
           echo "Selecting Xcode: $XCODE_APP"
           sudo xcode-select -s "$XCODE_APP/Contents/Developer"
           xcodebuild -version
           xcodebuild -showsdks
+          TVOS_SDK_VER=$(xcrun --sdk appletvos --show-sdk-version)
+          TVOSSIM_SDK_VER=$(xcrun --sdk appletvsimulator --show-sdk-version)
+          echo "appletvos SDK: $TVOS_SDK_VER"
+          echo "appletvsimulator SDK: $TVOSSIM_SDK_VER"
+          xcrun swift --version
+          if [[ "$TVOSSIM_SDK_VER" != 27.2* ]]; then
+            echo "::error::tvOS Simulator 27.2 SDK is required (found ${TVOSSIM_SDK_VER:-none})."
+            exit 1
+          fi
 
       - name: Find simulator runtime & select Apple TV simulator
         run: |
@@ -261,7 +321,7 @@ jobs:
           fi
 
           if [ -z "$DEVICE_UDID" ]; then
-            echo "::error::No available tvOS Simulator runtime or device found under Xcode 26."
+            echo "::error::No available tvOS Simulator runtime or device found under Xcode 27.2."
             exit 1
           fi
 
@@ -280,6 +340,7 @@ jobs:
           xcodebuild build \
             -project AuraTV.xcodeproj \
             -scheme AuraTV \
+            -configuration Debug \
             -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
@@ -294,10 +355,13 @@ jobs:
 
       - name: Locate built .app bundle
         run: |
-          APP_PATH=$(find build/DerivedData -name 'AuraTV.app' \
-            -path '*iphonesimulator*' -o \
-            -name 'AuraTV.app' -path '*appletvsimulator*' \
-            | head -n 1)
+          APP_PATH=$(find build/DerivedData -name 'AuraTV.app' -path '*Debug-appletvsimulator*' | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            APP_PATH=$(find build/DerivedData -name 'AuraTV.app' \
+              -path '*iphonesimulator*' -o \
+              -name 'AuraTV.app' -path '*appletvsimulator*' \
+              | head -n 1)
+          fi
           if [ -z "$APP_PATH" ]; then
             APP_PATH=$(find build/DerivedData -name 'AuraTV.app' | head -n 1)
           fi

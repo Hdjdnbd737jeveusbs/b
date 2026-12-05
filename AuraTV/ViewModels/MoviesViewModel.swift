@@ -116,11 +116,9 @@ final class MoviesViewModel {
                 self.prefetchMovies(Array(self.movies(for: self.selectedCategory).prefix(20)))
 
                 Self.logger.notice("Loaded \(popularRes.results.count) popular, \(topRatedRes.results.count) topRated, \(nowPlayingRes.results.count) nowPlaying, \(upcomingRes.results.count) upcoming movies")
-                print("[MoviesViewModel] Loaded \(popularRes.results.count) popular movies")
             } catch {
                 self.error = error.localizedDescription
                 Self.logger.error("TMDB movies fetch failed: \(error.localizedDescription, privacy: .public)")
-                print("[MoviesViewModel] TMDB fetch failed: \(error)")
             }
             await addonCatalogTask.value
         }

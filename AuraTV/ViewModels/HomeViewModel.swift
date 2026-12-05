@@ -218,7 +218,6 @@ final class HomeViewModel {
                     self.syncTopShelfSnapshot()
 
                     Self.logger.notice("Loaded \(movies.results.count) trending movies and \(series.results.count) trending series")
-                    print("[HomeViewModel] Loaded \(movies.results.count) trending movies and \(series.results.count) trending series")
 
                     // Enrich top hero items & visible row logos off MainActor in parallel via Task handles
                     let spotlightTask = Task { @MainActor [weak self] in
@@ -247,7 +246,6 @@ final class HomeViewModel {
                     self.error = error.localizedDescription
                 }
                 Self.logger.error("TMDB fetch failed: \(error.localizedDescription, privacy: .public)")
-                print("[HomeViewModel] TMDB fetch failed: \(error)")
             }
             await addonCatalogsTask.value
             self.persistHomeSnapshot()
