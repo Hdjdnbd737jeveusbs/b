@@ -11,7 +11,7 @@ enum AspectRatioMode: String, CaseIterable {
     case stretch = "Stretch"
 }
 
-struct PlaybackStats: Equatable {
+struct PlaybackStats: Equatable, Sendable {
     var videoCodec: String = "—"
     var resolution: String = "—"
     var dynamicRange: String = "SDR"

@@ -2246,6 +2246,7 @@ final class AVPlayerCoordinator {
     private var trackSelectionTask: Task<Void, Never>?
     private var chapterLoadTask: Task<Void, Never>?
     private var dialogueBoostTask: Task<Void, Never>?
+    private var accessLogTask: Task<Void, Never>?
     private var chapterLoader: AVChapterLoader?
     private var loadedURL: URL?
     private weak var boundViewModel: PlayerViewModel?
@@ -2313,17 +2314,31 @@ final class AVPlayerCoordinator {
                 vm.onTimeUpdate(current: current, total: total, bufferedTime: current + max(0, bufferedAhead))
 
                 if vm.showLiveStatsHUD {
-                    let accessEvent = self.player.currentItem?.accessLog()?.events.last
                     var stats = vm.telemetry.stats
                     stats.activeEngine = "AVPlayer"
                     stats.forwardBuffer = bufferedAhead > 0 ? String(format: "%.1f s", bufferedAhead) : "—"
-                    if let droppedCount = accessEvent?.numberOfDroppedVideoFrames {
-                        stats.droppedFrames = droppedCount
-                    }
-                    if let observedBitrate = accessEvent?.observedBitrate, observedBitrate > 0 {
-                        stats.throughput = String(format: "%.1f Mbps", observedBitrate / 1_000_000.0)
-                    }
                     vm.telemetry.update(stats)
+
+                    if self.accessLogTask == nil, let currentItem = self.player.currentItem {
+                        self.accessLogTask = Task { @MainActor [weak self, weak vm, weak currentItem] in
+                            defer { self?.accessLogTask = nil }
+                            guard let currentItem else { return }
+                            let metrics = await Self.fetchAccessLogMetrics(for: currentItem)
+                            guard !Task.isCancelled,
+                                  let self,
+                                  let vm,
+                                  self.player.currentItem === currentItem,
+                                  vm.showLiveStatsHUD else {
+                                return
+                            }
+                            let updated = Self.applyingAccessLogMetrics(
+                                droppedFrames: metrics.droppedFrames,
+                                observedBitrate: metrics.observedBitrate,
+                                to: vm.telemetry.stats
+                            )
+                            vm.telemetry.update(updated)
+                        }
+                    }
                 }
             }
         }
@@ -2370,7 +2385,7 @@ final class AVPlayerCoordinator {
             }
             .store(in: &cancellables)
 
-        NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: playerItem)
+        NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: playerItem)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -2541,11 +2556,38 @@ final class AVPlayerCoordinator {
         trackSelectionTask = nil
         chapterLoadTask?.cancel()
         chapterLoadTask = nil
+        accessLogTask?.cancel()
+        accessLogTask = nil
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
             self.timeObserver = nil
         }
         cancellables.removeAll()
+    }
+
+    @MainActor
+    private static func fetchAccessLogMetrics(for item: AVPlayerItem) async -> (droppedFrames: Int?, observedBitrate: Double?) {
+        await withCheckedContinuation { continuation in
+            item.fetchAccessLog { accessLog in
+                let lastEvent = accessLog?.events.last
+                continuation.resume(returning: (lastEvent?.numberOfDroppedVideoFrames, lastEvent?.observedBitrate))
+            }
+        }
+    }
+
+    nonisolated static func applyingAccessLogMetrics(
+        droppedFrames: Int?,
+        observedBitrate: Double?,
+        to stats: PlaybackStats
+    ) -> PlaybackStats {
+        var updated = stats
+        if let droppedFrames {
+            updated.droppedFrames = droppedFrames
+        }
+        if let observedBitrate, observedBitrate > 0 {
+            updated.throughput = String(format: "%.1f Mbps", observedBitrate / 1_000_000.0)
+        }
+        return updated
     }
 
     private static func avVideoGravity(for mode: AspectRatioMode) -> AVLayerVideoGravity {
