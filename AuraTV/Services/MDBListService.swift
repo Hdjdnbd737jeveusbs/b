@@ -1,5 +1,5 @@
 import Foundation
-import Observation
+import os
 
 // MARK: - MDBList Ratings Model
 
@@ -14,23 +14,29 @@ struct MDBListRatingsSummary: Codable, Equatable, Sendable {
     }
 }
 
-private struct CachedMDBListRecord: Codable {
+private struct CachedMDBListRecord: Codable, Sendable {
     let timestamp: Date
     let summary: MDBListRatingsSummary
 }
 
 // MARK: - MDBList Service (With In-Memory & Disk Cache)
 
-@Observable
-final class MDBListService: @unchecked Sendable {
+final class MDBListService: Sendable {
     static let shared = MDBListService()
 
-    var apiKey: String = ""
+    private struct State: Sendable {
+        var apiKey: String = ""
+        var memoryCache: [String: CachedMDBListRecord] = [:]
+    }
+
+    var apiKey: String {
+        get { state.withLock { $0.apiKey } }
+        set { state.withLock { $0.apiKey = newValue } }
+    }
 
     private let session: URLSession
     private let cacheDirectory: URL
-    private var memoryCache: [String: CachedMDBListRecord] = [:]
-    private let lock = NSLock()
+    private let state = OSAllocatedUnfairLock(initialState: State())
     private let cacheTTL: TimeInterval = 24 * 60 * 60
 
     private init() {
@@ -52,33 +58,29 @@ final class MDBListService: @unchecked Sendable {
         let typeSlug = (mediaType == "series" || mediaType == "tv") ? "show" : "movie"
         let cacheKey = "\(typeSlug)_\(tmdbId)"
 
-        if let cached = await readCachedSummaryOffMain(for: cacheKey) {
+        if let cached = readCachedSummary(for: cacheKey) {
             return cached.isEmpty ? nil : cached
         }
 
-        guard let encodedKey = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+        guard !Task.isCancelled,
+              let encodedKey = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: "https://api.mdblist.com/tmdb/\(typeSlug)/\(tmdbId)?apikey=\(encodedKey)") else {
             return nil
         }
 
         do {
             let (data, response) = try await session.data(from: url)
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            guard !Task.isCancelled,
+                  let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 return nil
             }
 
-            let parsed: MDBListRatingsSummary? = await Task.detached(priority: .utility) {
-                Self.parseRatings(from: data)
-            }.value
-
-            if let summary = parsed {
-                Task.detached(priority: .background) { [weak self] in
-                    self?.writeCachedSummary(summary, for: cacheKey)
-                }
+            if let summary = Self.parseRatings(from: data) {
+                writeCachedSummary(summary, for: cacheKey)
                 return summary.isEmpty ? nil : summary
             }
         } catch {
-            // Gracefully omit ratings when offline or API fails
+            // Gracefully omit ratings when offline, cancelled, or API fails
         }
 
         return nil
@@ -151,14 +153,14 @@ final class MDBListService: @unchecked Sendable {
     // MARK: - Local Caching
 
     private func memoryCachedRecord(for key: String) -> CachedMDBListRecord? {
-        lock.withLock { memoryCache[key] }
+        state.withLock { $0.memoryCache[key] }
     }
 
     private func storeMemoryCachedRecord(_ record: CachedMDBListRecord, for key: String) {
-        lock.withLock { memoryCache[key] = record }
+        state.withLock { $0.memoryCache[key] = record }
     }
 
-    private func readCachedSummaryOffMain(for key: String) async -> MDBListRatingsSummary? {
+    private func readCachedSummary(for key: String) -> MDBListRatingsSummary? {
         let now = Date()
 
         if let inMem = memoryCachedRecord(for: key), now.timeIntervalSince(inMem.timestamp) < cacheTTL {
@@ -166,21 +168,14 @@ final class MDBListService: @unchecked Sendable {
         }
 
         let fileURL = cacheDirectory.appendingPathComponent("\(key).json")
-        let disk = await Task.detached(priority: .utility) { () -> CachedMDBListRecord? in
-            guard let data = try? Data(contentsOf: fileURL),
-                  let record = try? JSONDecoder().decode(CachedMDBListRecord.self, from: data),
-                  now.timeIntervalSince(record.timestamp) < 24 * 60 * 60 else {
-                return nil
-            }
-            return record
-        }.value
-
-        if let disk {
-            storeMemoryCachedRecord(disk, for: key)
-            return disk.summary
+        guard let data = try? Data(contentsOf: fileURL),
+              let record = try? JSONDecoder().decode(CachedMDBListRecord.self, from: data),
+              now.timeIntervalSince(record.timestamp) < cacheTTL else {
+            return nil
         }
 
-        return nil
+        storeMemoryCachedRecord(record, for: key)
+        return record.summary
     }
 
     private func writeCachedSummary(_ summary: MDBListRatingsSummary, for key: String) {
@@ -194,8 +189,6 @@ final class MDBListService: @unchecked Sendable {
     }
 
     func clearMemoryCache() {
-        lock.lock()
-        memoryCache.removeAll()
-        lock.unlock()
+        state.withLock { $0.memoryCache.removeAll() }
     }
 }

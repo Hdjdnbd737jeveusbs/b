@@ -1,5 +1,4 @@
 import Foundation
-import Observation
 import os
 #if canImport(UIKit)
 import UIKit
@@ -8,7 +7,7 @@ import CoreGraphics
 
 // MARK: - Errors
 
-enum TMDBError: LocalizedError {
+enum TMDBError: LocalizedError, Sendable {
     case missingAPIKey
     case invalidURL
     case httpError(statusCode: Int)
@@ -36,8 +35,7 @@ enum TMDBError: LocalizedError {
 
 // MARK: - TMDBService
 
-@Observable
-final class TMDBService {
+final class TMDBService: Sendable {
 
     // MARK: Singleton
 
@@ -48,27 +46,30 @@ final class TMDBService {
     private let baseURL = "https://api.themoviedb.org/3/"
     private let imageBaseURL = "https://image.tmdb.org/t/p/"
 
+    private struct State: Sendable {
+        var apiKey: String = "d767cb12181edaa01840442c704329be"
+        var logoCache: [String: String] = [:]
+        var noLogoKeys: Set<String> = []
+    }
+
     /// The API key used for all requests. Set from AppSettings via the UI layer.
     /// Falls back to the built-in default key so the app works out of the box.
-    var apiKey: String = "d767cb12181edaa01840442c704329be"
+    var apiKey: String {
+        get { state.withLock { $0.apiKey } }
+        set { state.withLock { $0.apiKey = newValue } }
+    }
 
     // MARK: Private
 
     private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "TMDB")
     private let session: URLSession
-    private let decoder: JSONDecoder
-    private let cacheLock = NSLock()
-    private var logoCache: [String: String] = [:]
-    private var noLogoKeys: Set<String> = []
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     private init() {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 60
         self.session = URLSession(configuration: configuration)
-
-        self.decoder = JSONDecoder()
-        self.decoder.keyDecodingStrategy = .convertFromSnakeCase
     }
 
     // MARK: - Image Helper
@@ -280,24 +281,32 @@ final class TMDBService {
     }
 
     private func readCachedLogo(for key: String) -> (found: Bool, path: String?) {
-        cacheLock.lock()
-        defer { cacheLock.unlock() }
-        if let cached = logoCache[key] {
-            return (true, cached)
+        state.withLock { state in
+            if let cached = state.logoCache[key] {
+                return (true, cached)
+            }
+            if state.noLogoKeys.contains(key) {
+                return (true, nil)
+            }
+            return (false, nil)
         }
-        if noLogoKeys.contains(key) {
-            return (true, nil)
-        }
-        return (false, nil)
     }
 
     private func writeCachedLogo(_ path: String?, for key: String) {
-        cacheLock.lock()
-        defer { cacheLock.unlock() }
-        if let path {
-            logoCache[key] = path
-        } else {
-            noLogoKeys.insert(key)
+        state.withLock { state in
+            if let path {
+                state.logoCache[key] = path
+                state.noLogoKeys.remove(key)
+            } else {
+                state.noLogoKeys.insert(key)
+            }
+        }
+    }
+
+    func clearLogoCache() {
+        state.withLock { state in
+            state.logoCache.removeAll()
+            state.noLogoKeys.removeAll()
         }
     }
 
@@ -429,7 +438,8 @@ final class TMDBService {
         endpoint: String,
         queryItems: [URLQueryItem] = []
     ) async throws -> T {
-        guard !apiKey.isEmpty else {
+        let snapshotKey = apiKey
+        guard !snapshotKey.isEmpty else {
             throw TMDBError.missingAPIKey
         }
 
@@ -438,7 +448,7 @@ final class TMDBService {
         }
 
         var items = queryItems
-        items.append(URLQueryItem(name: "api_key", value: apiKey))
+        items.append(URLQueryItem(name: "api_key", value: snapshotKey))
         components.queryItems = items
 
         guard let url = components.url else {
@@ -450,10 +460,16 @@ final class TMDBService {
 
         do {
             (data, response) = try await session.data(from: url)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw CancellationError()
         } catch {
             Self.logger.error("Network error for \(endpoint, privacy: .public): \(error.localizedDescription, privacy: .public)")
             throw TMDBError.networkError(error)
         }
+
+        try Task.checkCancellation()
 
         if let httpResponse = response as? HTTPURLResponse,
            !(200...299).contains(httpResponse.statusCode) {
@@ -462,11 +478,11 @@ final class TMDBService {
         }
 
         do {
-            return try await Task.detached(priority: .userInitiated) {
-                let bgDecoder = JSONDecoder()
-                bgDecoder.keyDecodingStrategy = .convertFromSnakeCase
-                return try bgDecoder.decode(T.self, from: data)
-            }.value
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try decoder.decode(T.self, from: data)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             Self.logger.error("Decoding error for \(endpoint, privacy: .public): \(error.localizedDescription, privacy: .public)")
             throw TMDBError.decodingError(error)

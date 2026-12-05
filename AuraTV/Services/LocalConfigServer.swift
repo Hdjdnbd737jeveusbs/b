@@ -3,6 +3,7 @@ import Network
 import SwiftData
 import Observation
 import Darwin
+import os
 
 // MARK: - Form Snapshot for Mobile Setup Page
 
@@ -510,13 +511,17 @@ final class LocalConfigServer {
 // MARK: - Buffered HTTP Connection Helper
 
 private final class HTTPClientConnection: @unchecked Sendable {
+    private struct ConnectionState: Sendable {
+        var buffer = Data()
+        var didHandleRequest = false
+        var isClosed = false
+    }
+
     private let connection: NWConnection
     private let queue: DispatchQueue
     private let onRequest: @Sendable (String, String, Data) async -> (Int, String, Data, [String: String])
     private let onClose: @Sendable () -> Void
-
-    private var buffer = Data()
-    private var didHandleRequest = false
+    private let stateLock = OSAllocatedUnfairLock(initialState: ConnectionState())
 
     init(
         connection: NWConnection,
@@ -535,7 +540,7 @@ private final class HTTPClientConnection: @unchecked Sendable {
             if case .failed = state {
                 self?.close()
             } else if case .cancelled = state {
-                self?.onClose()
+                self?.close()
             }
         }
         connection.start(queue: queue)
@@ -543,45 +548,84 @@ private final class HTTPClientConnection: @unchecked Sendable {
     }
 
     func cancel() {
-        connection.cancel()
+        close()
     }
 
     private func close() {
+        let shouldClose = stateLock.withLock { state -> Bool in
+            guard !state.isClosed else { return false }
+            state.isClosed = true
+            return true
+        }
+        guard shouldClose else { return }
         connection.cancel()
         onClose()
+    }
+
+    private enum ReceiveAction: Sendable {
+        case payloadTooLarge
+        case handleRequest(method: String, path: String, body: Data)
+        case closeConnection
+        case continueReceiving
+        case ignore
     }
 
     private func receiveNextChunk() {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] content, _, isComplete, error in
             guard let self else { return }
-            if let content, !content.isEmpty {
-                guard self.buffer.count + content.count <= ImportedSubtitleFonts.maximumBytes + 16384 else {
-                    self.sendResponse(status: 413, contentType: "text/plain", body: Data("File too large".utf8))
-                    return
+
+            let action: ReceiveAction = self.stateLock.withLock { state in
+                guard !state.isClosed else { return .ignore }
+
+                if let content, !content.isEmpty {
+                    guard state.buffer.count + content.count <= ImportedSubtitleFonts.maximumBytes + 16384 else {
+                        return .payloadTooLarge
+                    }
+                    state.buffer.append(content)
                 }
-                self.buffer.append(content)
+
+                if error != nil {
+                    return .closeConnection
+                }
+
+                if !state.didHandleRequest,
+                   let parsed = Self.tryParseCompleteRequest(in: state.buffer, isEOF: isComplete) {
+                    state.didHandleRequest = true
+                    return .handleRequest(method: parsed.method, path: parsed.path, body: parsed.body)
+                }
+
+                return isComplete ? .closeConnection : .continueReceiving
             }
-            if error != nil {
-                self.close()
-                return
-            }
-            if !self.didHandleRequest, let parsed = self.tryParseCompleteRequest(isEOF: isComplete) {
-                self.didHandleRequest = true
+
+            switch action {
+            case .payloadTooLarge:
+                self.sendResponse(status: 413, contentType: "text/plain", body: Data("File too large".utf8))
+            case .handleRequest(let method, let path, let body):
                 Task {
-                    let (status, contentType, responseBody, extraHeaders) = await self.onRequest(parsed.method, parsed.path, parsed.body)
-                    self.sendResponse(status: status, contentType: contentType, extraHeaders: extraHeaders, body: responseBody)
+                    let (status, contentType, responseBody, extraHeaders) = await self.onRequest(method, path, body)
+                    self.queue.async {
+                        self.sendResponse(
+                            status: status,
+                            contentType: contentType,
+                            extraHeaders: extraHeaders,
+                            body: responseBody
+                        )
+                    }
                 }
-                return
-            }
-            if isComplete {
+            case .closeConnection:
                 self.close()
-            } else {
+            case .continueReceiving:
                 self.receiveNextChunk()
+            case .ignore:
+                break
             }
         }
     }
 
-    private func tryParseCompleteRequest(isEOF: Bool) -> (method: String, path: String, body: Data)? {
+    private static func tryParseCompleteRequest(
+        in buffer: Data,
+        isEOF: Bool
+    ) -> (method: String, path: String, body: Data)? {
         let separator = Data("\r\n\r\n".utf8)
         guard let headerEndRange = buffer.range(of: separator) else { return nil }
         let headerData = buffer.subdata(in: buffer.startIndex..<headerEndRange.lowerBound)
@@ -621,6 +665,7 @@ private final class HTTPClientConnection: @unchecked Sendable {
         extraHeaders: [String: String] = [:],
         body: Data
     ) {
+        guard stateLock.withLock({ !$0.isClosed }) else { return }
         let statusText = status == 200 ? "OK" : "Error"
         var headerLines = [
             "HTTP/1.1 \(status) \(statusText)",

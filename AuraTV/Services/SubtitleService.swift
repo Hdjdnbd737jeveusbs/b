@@ -1,36 +1,40 @@
 import Foundation
-import Observation
+import os
 #if canImport(zlib)
 import zlib
 #endif
 
 // MARK: - Subtitle Service
 
-@Observable
-final class SubtitleService: @unchecked Sendable {
+final class SubtitleService: Sendable {
 
     // MARK: Singleton
     static let shared = SubtitleService()
 
     // MARK: Configuration
-    var subdlApiKey: String = ""
-    var openSubtitlesApiKey: String = ""
+    private struct Credentials: Sendable {
+        var subdlApiKey: String = ""
+        var openSubtitlesApiKey: String = ""
+    }
 
-    // MARK: State
-    var isLoading: Bool = false
-    var availableTracks: [SubtitleTrackItem] = []
-    var error: String?
+    var subdlApiKey: String {
+        get { credentialsLock.withLock { $0.subdlApiKey } }
+        set { credentialsLock.withLock { $0.subdlApiKey = newValue } }
+    }
+
+    var openSubtitlesApiKey: String {
+        get { credentialsLock.withLock { $0.openSubtitlesApiKey } }
+        set { credentialsLock.withLock { $0.openSubtitlesApiKey = newValue } }
+    }
 
     // MARK: Private
     private let session: URLSession
     private let cacheDirectory: URL
+    private let credentialsLock = OSAllocatedUnfairLock(initialState: Credentials())
 
-    private nonisolated static let srtTimeRegex = try? NSRegularExpression(
-        pattern: #"(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})"#,
-        options: []
+    private static let srtTimeRegex: Regex<AnyRegexOutput>? = try? Regex(
+        #"(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})"#
     )
-    private nonisolated static let htmlTagRegex = try? NSRegularExpression(pattern: "<[^>]+>", options: [])
-    private nonisolated static let assTagRegex = try? NSRegularExpression(pattern: #"\{[^}]+\}"#, options: [])
 
     private init() {
         let config = URLSessionConfiguration.default
@@ -44,6 +48,58 @@ final class SubtitleService: @unchecked Sendable {
         try? fm.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
     }
 
+    private func credentialSnapshot() -> (subdlApiKey: String, openSubtitlesApiKey: String) {
+        credentialsLock.withLock { ($0.subdlApiKey, $0.openSubtitlesApiKey) }
+    }
+
+    private static func normalizedQueryIDs(for imdbId: String) -> (addonStremioId: String, cleanImdb: String?) {
+        let trimmedId = imdbId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isTMDBPrefixed = trimmedId.lowercased().hasPrefix("tmdb:")
+        let hasImdbPrefix = trimmedId.lowercased().hasPrefix("tt")
+        let cleanImdb: String? = {
+            if hasImdbPrefix { return trimmedId }
+            if !isTMDBPrefixed, trimmedId.allSatisfy(\.isNumber), !trimmedId.isEmpty {
+                return "tt\(trimmedId)"
+            }
+            return nil
+        }()
+        return (trimmedId, cleanImdb)
+    }
+
+    private func fetchAllProviderTracks(
+        imdbId: String,
+        season: Int?,
+        episode: Int?
+    ) async -> [SubtitleTrackItem] {
+        let (addonStremioId, cleanImdb) = Self.normalizedQueryIDs(for: imdbId)
+        guard !addonStremioId.isEmpty else { return [] }
+
+        let addonMediaType = (season != nil && episode != nil) ? "series" : "movie"
+        let (subdlKey, openSubKey) = credentialSnapshot()
+
+        // Structured child tasks ensure parent cancellation propagates to every subtitle provider.
+        async let addonTracks: [SubtitleTrackItem] = AIOStreamsService.shared.fetchAddonSubtitles(
+            type: addonMediaType,
+            stremioId: addonStremioId,
+            season: season,
+            episode: episode
+        )
+        async let wyzieTracks: [SubtitleTrackItem] = {
+            guard let cleanImdb else { return [] }
+            return await fetchFromWyzie(imdbId: cleanImdb, season: season, episode: episode)
+        }()
+        async let subdlTracks: [SubtitleTrackItem] = {
+            guard let cleanImdb, !subdlKey.isEmpty else { return [] }
+            return await fetchFromSubDL(imdbId: cleanImdb, apiKey: subdlKey, season: season, episode: episode)
+        }()
+        async let openSubTracks: [SubtitleTrackItem] = {
+            guard let cleanImdb, !openSubKey.isEmpty else { return [] }
+            return await fetchFromOpenSubtitles(imdbId: cleanImdb, apiKey: openSubKey, season: season, episode: episode)
+        }()
+
+        return await addonTracks + wyzieTracks + subdlTracks + openSubTracks
+    }
+
     // MARK: - Search All Subtitles
 
     /// Fetch external subtitles across SubDL, OpenSubtitles, and Wyzie
@@ -53,139 +109,50 @@ final class SubtitleService: @unchecked Sendable {
         episode: Int? = nil,
         preferredLanguage: String = "ar"
     ) async -> [SubtitleTrackItem] {
-        isLoading = true
-        error = nil
-        availableTracks = []
+        let combined = await fetchAllProviderTracks(imdbId: imdbId, season: season, episode: episode)
+        guard !Task.isCancelled else { return [] }
 
-        defer { isLoading = false }
+        return combined.sorted { a, b in
+            let aPref = a.languageCode.lowercased() == preferredLanguage.lowercased()
+            let bPref = b.languageCode.lowercased() == preferredLanguage.lowercased()
+            if aPref != bPref { return aPref }
 
-        // Normalize query IDs: avoid corrupting numeric/tmdb IDs into fake "tt" IMDb IDs.
-        let trimmedId = imdbId.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isTMDBPrefixed = trimmedId.lowercased().hasPrefix("tmdb:")
-        let hasImdbPrefix = trimmedId.lowercased().hasPrefix("tt")
-        let cleanImdb: String? = {
-            if hasImdbPrefix { return trimmedId }
-            if !isTMDBPrefixed, trimmedId.allSatisfy(\.isNumber), !trimmedId.isEmpty {
-                return "tt\(trimmedId)"
-            }
-            return nil
-        }()
-        let addonStremioId = trimmedId
-        let addonMediaType = (season != nil && episode != nil) ? "series" : "movie"
+            let aEng = a.languageCode.lowercased() == "en"
+            let bEng = b.languageCode.lowercased() == "en"
+            if aEng != bEng { return aEng }
 
-        // Fetch configured subtitle providers & installed JSON subtitle addons concurrently using explicit Task handles.
-        let subdlKey = subdlApiKey
-        let openSubKey = openSubtitlesApiKey
-        let addonTask = Task {
-            addonStremioId.isEmpty
-                ? []
-                : await AIOStreamsService.shared.fetchAddonSubtitles(
-                    type: addonMediaType,
-                    stremioId: addonStremioId,
-                    season: season,
-                    episode: episode
-                )
+            return a.name < b.name
         }
-        let wyzieTask = Task { () -> [SubtitleTrackItem] in
-            guard let cleanImdb else { return [] }
-            return await self.fetchFromWyzie(imdbId: cleanImdb, season: season, episode: episode)
-        }
-        let subdlTask = Task { () -> [SubtitleTrackItem] in
-            guard let cleanImdb, !subdlKey.isEmpty else { return [] }
-            return await self.fetchFromSubDL(imdbId: cleanImdb, season: season, episode: episode)
-        }
-        let openSubTask = Task { () -> [SubtitleTrackItem] in
-            guard let cleanImdb, !openSubKey.isEmpty else { return [] }
-            return await self.fetchFromOpenSubtitles(imdbId: cleanImdb, season: season, episode: episode)
-        }
-
-        let combined = await addonTask.value + wyzieTask.value + subdlTask.value + openSubTask.value
-
-        // Sort off MainActor: Preferred language first (e.g. Arabic), then English, then others
-        let sorted = await Task.detached(priority: .userInitiated) {
-            combined.sorted { a, b in
-                let aPref = a.languageCode.lowercased() == preferredLanguage.lowercased()
-                let bPref = b.languageCode.lowercased() == preferredLanguage.lowercased()
-                if aPref != bPref { return aPref }
-
-                let aEng = a.languageCode.lowercased() == "en"
-                let bEng = b.languageCode.lowercased() == "en"
-                if aEng != bEng { return aEng }
-
-                return a.name < b.name
-            }
-        }.value
-
-        availableTracks = sorted
-        return sorted
     }
 
     /// Background-only English `.srt`/`.vtt` reference discovery for subtitle sync alignment.
-    /// Does not mutate `availableTracks` or `isLoading` so the active subtitle menu never flickers.
     func fetchEnglishReferenceTracks(
         imdbId: String,
         season: Int? = nil,
         episode: Int? = nil
     ) async -> [SubtitleTrackItem] {
-        let trimmedId = imdbId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedId.isEmpty else { return [] }
+        let combined = await fetchAllProviderTracks(imdbId: imdbId, season: season, episode: episode)
+        guard !Task.isCancelled else { return [] }
 
-        let isTMDBPrefixed = trimmedId.lowercased().hasPrefix("tmdb:")
-        let hasImdbPrefix = trimmedId.lowercased().hasPrefix("tt")
-        let cleanImdb: String? = {
-            if hasImdbPrefix { return trimmedId }
-            if !isTMDBPrefixed, trimmedId.allSatisfy(\.isNumber), !trimmedId.isEmpty {
-                return "tt\(trimmedId)"
+        return combined
+            .filter {
+                SubtitleLanguageMatcher.isEnglish(code: $0.languageCode, name: $0.language)
+                    && !SubtitleLanguageMatcher.isBitmapExternalURL($0.downloadURL)
             }
-            return nil
-        }()
-        let addonMediaType = (season != nil && episode != nil) ? "series" : "movie"
-
-        let subdlKey = subdlApiKey
-        let openSubKey = openSubtitlesApiKey
-        let addonTask = Task {
-            await AIOStreamsService.shared.fetchAddonSubtitles(
-                type: addonMediaType,
-                stremioId: trimmedId,
-                season: season,
-                episode: episode
-            )
-        }
-        let subdlTask = Task { () -> [SubtitleTrackItem] in
-            guard let cleanImdb, !subdlKey.isEmpty else { return [] }
-            return await self.fetchFromSubDL(imdbId: cleanImdb, season: season, episode: episode)
-        }
-        let openSubTask = Task { () -> [SubtitleTrackItem] in
-            guard let cleanImdb, !openSubKey.isEmpty else { return [] }
-            return await self.fetchFromOpenSubtitles(imdbId: cleanImdb, season: season, episode: episode)
-        }
-        let wyzieTask = Task { () -> [SubtitleTrackItem] in
-            guard let cleanImdb else { return [] }
-            return await self.fetchFromWyzie(imdbId: cleanImdb, season: season, episode: episode)
-        }
-
-        let combined = await addonTask.value + subdlTask.value + openSubTask.value + wyzieTask.value
-        return await Task.detached(priority: .userInitiated) {
-            combined
-                .filter {
-                    SubtitleLanguageMatcher.isEnglish(code: $0.languageCode, name: $0.language)
-                        && !SubtitleLanguageMatcher.isBitmapExternalURL($0.downloadURL)
-                }
-                .sorted { a, b in
-                    let scoreA = SubtitleLanguageMatcher.textSubtitlePriorityScore(
-                        url: a.downloadURL,
-                        hearingImpaired: a.hearingImpaired,
-                        source: a.source
-                    )
-                    let scoreB = SubtitleLanguageMatcher.textSubtitlePriorityScore(
-                        url: b.downloadURL,
-                        hearingImpaired: b.hearingImpaired,
-                        source: b.source
-                    )
-                    if scoreA != scoreB { return scoreA > scoreB }
-                    return a.name < b.name
-                }
-        }.value
+            .sorted { a, b in
+                let scoreA = SubtitleLanguageMatcher.textSubtitlePriorityScore(
+                    url: a.downloadURL,
+                    hearingImpaired: a.hearingImpaired,
+                    source: a.source
+                )
+                let scoreB = SubtitleLanguageMatcher.textSubtitlePriorityScore(
+                    url: b.downloadURL,
+                    hearingImpaired: b.hearingImpaired,
+                    source: b.source
+                )
+                if scoreA != scoreB { return scoreA > scoreB }
+                return a.name < b.name
+            }
     }
 
     private static func deterministicTrackID(prefix: String, uniqueSeed: String) -> String {
@@ -215,31 +182,30 @@ final class SubtitleService: @unchecked Sendable {
 
         do {
             let (data, response) = try await session.data(from: url)
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            guard !Task.isCancelled,
+                  let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 return []
             }
 
-            return try await Task.detached(priority: .userInitiated) {
-                let items = try JSONDecoder().decode([WyzieSubtitleItem].self, from: data)
-                return items.compactMap { item -> SubtitleTrackItem? in
-                    guard let dlUrlString = item.url, let dlUrl = URL(string: dlUrlString) else { return nil }
-                    let langCode = item.language?.lowercased() ?? "en"
-                    let langName = langCode == "ar" ? "Arabic" : "English"
-                    let stableKey = item.id ?? Self.deterministicTrackID(prefix: "wyzie", uniqueSeed: dlUrlString)
-                    return SubtitleTrackItem(
-                        id: stableKey.hasPrefix("wyzie_") ? stableKey : "wyzie_\(stableKey)",
-                        name: item.title ?? "\(langName) Subtitle",
-                        language: langName,
-                        languageCode: langCode,
-                        source: .wyzie,
-                        downloadURL: dlUrl,
-                        releaseInfo: item.title,
-                        hearingImpaired: false,
-                        isEmbedded: false,
-                        embeddedTrackId: nil
-                    )
-                }
-            }.value
+            let items = try JSONDecoder().decode([WyzieSubtitleItem].self, from: data)
+            return items.compactMap { item -> SubtitleTrackItem? in
+                guard let dlUrlString = item.url, let dlUrl = URL(string: dlUrlString) else { return nil }
+                let langCode = item.language?.lowercased() ?? "en"
+                let langName = langCode == "ar" ? "Arabic" : "English"
+                let stableKey = item.id ?? Self.deterministicTrackID(prefix: "wyzie", uniqueSeed: dlUrlString)
+                return SubtitleTrackItem(
+                    id: stableKey.hasPrefix("wyzie_") ? stableKey : "wyzie_\(stableKey)",
+                    name: item.title ?? "\(langName) Subtitle",
+                    language: langName,
+                    languageCode: langCode,
+                    source: .wyzie,
+                    downloadURL: dlUrl,
+                    releaseInfo: item.title,
+                    hearingImpaired: false,
+                    isEmbedded: false,
+                    embeddedTrackId: nil
+                )
+            }
         } catch {
             return []
         }
@@ -247,12 +213,12 @@ final class SubtitleService: @unchecked Sendable {
 
     // MARK: - SubDL Provider
 
-    private func fetchFromSubDL(imdbId: String, season: Int?, episode: Int?) async -> [SubtitleTrackItem] {
-        guard !subdlApiKey.isEmpty else { return [] }
+    private func fetchFromSubDL(imdbId: String, apiKey: String, season: Int?, episode: Int?) async -> [SubtitleTrackItem] {
+        guard !apiKey.isEmpty else { return [] }
 
         var urlComponents = URLComponents(string: "https://api.subdl.com/api/v1/subtitles")
         var queryItems = [
-            URLQueryItem(name: "api_key", value: subdlApiKey),
+            URLQueryItem(name: "api_key", value: apiKey),
             URLQueryItem(name: "imdb_id", value: imdbId),
             URLQueryItem(name: "languages", value: "ar,en")
         ]
@@ -269,36 +235,35 @@ final class SubtitleService: @unchecked Sendable {
 
         do {
             let (data, response) = try await session.data(from: url)
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            guard !Task.isCancelled,
+                  let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 return []
             }
 
-            return try await Task.detached(priority: .userInitiated) {
-                let responseObj = try JSONDecoder().decode(SubDLResponse.self, from: data)
-                let subList = responseObj.subtitles ?? responseObj.results?.first?.subtitles ?? []
+            let responseObj = try JSONDecoder().decode(SubDLResponse.self, from: data)
+            let subList = responseObj.subtitles ?? responseObj.results?.first?.subtitles ?? []
 
-                return subList.compactMap { item -> SubtitleTrackItem? in
-                    guard let subUrlStr = item.url else { return nil }
-                    let fullUrlStr = subUrlStr.hasPrefix("http") ? subUrlStr : "https://dl.subdl.com\(subUrlStr)"
-                    guard let dlUrl = URL(string: fullUrlStr) else { return nil }
+            return subList.compactMap { item -> SubtitleTrackItem? in
+                guard let subUrlStr = item.url else { return nil }
+                let fullUrlStr = subUrlStr.hasPrefix("http") ? subUrlStr : "https://dl.subdl.com\(subUrlStr)"
+                guard let dlUrl = URL(string: fullUrlStr) else { return nil }
 
-                    let lang = item.lang ?? "Arabic"
-                    let langCode = lang.lowercased().contains("arab") ? "ar" : "en"
+                let lang = item.lang ?? "Arabic"
+                let langCode = lang.lowercased().contains("arab") ? "ar" : "en"
 
-                    return SubtitleTrackItem(
-                        id: Self.deterministicTrackID(prefix: "subdl", uniqueSeed: fullUrlStr),
-                        name: item.name ?? item.releaseName ?? "SubDL Subtitle",
-                        language: lang,
-                        languageCode: langCode,
-                        source: .subdl,
-                        downloadURL: dlUrl,
-                        releaseInfo: item.releaseName,
-                        hearingImpaired: item.hi ?? false,
-                        isEmbedded: false,
-                        embeddedTrackId: nil
-                    )
-                }
-            }.value
+                return SubtitleTrackItem(
+                    id: Self.deterministicTrackID(prefix: "subdl", uniqueSeed: fullUrlStr),
+                    name: item.name ?? item.releaseName ?? "SubDL Subtitle",
+                    language: lang,
+                    languageCode: langCode,
+                    source: .subdl,
+                    downloadURL: dlUrl,
+                    releaseInfo: item.releaseName,
+                    hearingImpaired: item.hi ?? false,
+                    isEmbedded: false,
+                    embeddedTrackId: nil
+                )
+            }
         } catch {
             return []
         }
@@ -306,8 +271,8 @@ final class SubtitleService: @unchecked Sendable {
 
     // MARK: - OpenSubtitles Provider
 
-    private func fetchFromOpenSubtitles(imdbId: String, season: Int?, episode: Int?) async -> [SubtitleTrackItem] {
-        guard !openSubtitlesApiKey.isEmpty else { return [] }
+    private func fetchFromOpenSubtitles(imdbId: String, apiKey: String, season: Int?, episode: Int?) async -> [SubtitleTrackItem] {
+        guard !apiKey.isEmpty else { return [] }
 
         let cleanImdbNumeric = imdbId.replacingOccurrences(of: "tt", with: "")
         var urlComponents = URLComponents(string: "https://api.opensubtitles.com/api/v1/subtitles")
@@ -324,35 +289,35 @@ final class SubtitleService: @unchecked Sendable {
         guard let url = urlComponents?.url else { return [] }
 
         var request = URLRequest(url: url)
-        request.addValue(openSubtitlesApiKey, forHTTPHeaderField: "Api-Key")
+        request.addValue(apiKey, forHTTPHeaderField: "Api-Key")
         request.addValue("AuraTV v1.0", forHTTPHeaderField: "User-Agent")
 
         do {
             let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            guard !Task.isCancelled,
+                  let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 return []
             }
 
-            return try await Task.detached(priority: .userInitiated) {
-                let result = try JSONDecoder().decode(OpenSubtitlesResponse.self, from: data)
-                guard let items = result.data else { return [] }
+            let result = try JSONDecoder().decode(OpenSubtitlesResponse.self, from: data)
+            guard let items = result.data else { return [] }
 
-                return items.compactMap { item -> SubtitleTrackItem? in
-                    guard let file = item.attributes?.files?.first, let fileId = file.fileId else { return nil }
-                    let langCode = item.attributes?.language?.lowercased() ?? "en"
-                    let langName = langCode == "ar" ? "Arabic" : "English"
-                    let release = item.attributes?.release ?? file.fileName
-                    let downloadUrl = URL(string: "https://api.opensubtitles.com/api/v1/download?file_id=\(fileId)")
+            return items.compactMap { item -> SubtitleTrackItem? in
+                guard let file = item.attributes?.files?.first, let fileId = file.fileId else { return nil }
+                let langCode = item.attributes?.language?.lowercased() ?? "en"
+                let langName = langCode == "ar" ? "Arabic" : "English"
+                let release = item.attributes?.release ?? file.fileName
+                let downloadUrl = URL(string: "https://api.opensubtitles.com/api/v1/download?file_id=\(fileId)")
 
-                    return SubtitleTrackItem(
-                        id: "opensub_\(item.id ?? "\(fileId)")",
-                        name: release ?? "\(langName) Subtitle",
-                        language: langName,
-                        languageCode: langCode,
-                        source: .openSubtitles,
-                        downloadURL: downloadUrl,
-                        releaseInfo: release,
-                        hearingImpaired: item.attributes?.hearingImpaired ?? false,
+                return SubtitleTrackItem(
+                    id: "opensub_\(item.id ?? "\(fileId)")",
+                    name: release ?? "\(langName) Subtitle",
+                    language: langName,
+                    languageCode: langCode,
+                    source: .openSubtitles,
+                    downloadURL: downloadUrl,
+                    releaseInfo: release,
+                    hearingImpaired: item.attributes?.hearingImpaired ?? false,
                         isEmbedded: false,
                         embeddedTrackId: nil,
                         openSubtitlesFileId: fileId
@@ -377,6 +342,7 @@ final class SubtitleService: @unchecked Sendable {
     }
 
     func loadSubtitleTrack(for track: SubtitleTrackItem) async throws -> LoadedSubtitleTrack {
+        let openSubKey = openSubtitlesApiKey
         let safeId = track.id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
         let cacheFile = cacheDirectory.appendingPathComponent("\(safeId).v2.subcache")
         let isArabicHint = SubtitleLanguageMatcher.isArabic(code: track.languageCode, name: track.language)
@@ -384,19 +350,18 @@ final class SubtitleService: @unchecked Sendable {
         let isFromDisk = FileManager.default.fileExists(atPath: cacheFile.path)
         let rawContent: String
         if isFromDisk {
-            rawContent = try await Task.detached(priority: .userInitiated) {
-                let cachedData = try Data(contentsOf: cacheFile)
-                return ArabicSubtitleSanitizer.decodeText(from: cachedData)
-            }.value
+            try Task.checkCancellation()
+            let cachedData = try Data(contentsOf: cacheFile)
+            rawContent = ArabicSubtitleSanitizer.decodeText(from: cachedData)
         } else {
             var downloadData: Data
 
             // OpenSubtitles 2-step download flow
-            if track.source == .openSubtitles, let fileId = track.openSubtitlesFileId, !openSubtitlesApiKey.isEmpty,
+            if track.source == .openSubtitles, let fileId = track.openSubtitlesFileId, !openSubKey.isEmpty,
                let downloadEndpoint = URL(string: "https://api.opensubtitles.com/api/v1/download") {
                 var postReq = URLRequest(url: downloadEndpoint)
                 postReq.httpMethod = "POST"
-                postReq.addValue(openSubtitlesApiKey, forHTTPHeaderField: "Api-Key")
+                postReq.addValue(openSubKey, forHTTPHeaderField: "Api-Key")
                 postReq.addValue("AuraTV v1.0", forHTTPHeaderField: "User-Agent")
                 postReq.addValue("application/json", forHTTPHeaderField: "Content-Type")
                 postReq.addValue("application/json", forHTTPHeaderField: "Accept")
@@ -404,18 +369,18 @@ final class SubtitleService: @unchecked Sendable {
                 postReq.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
                 let (postData, postResp) = try await session.data(for: postReq)
+                try Task.checkCancellation()
                 guard let postHttp = postResp as? HTTPURLResponse, (200...299).contains(postHttp.statusCode) else {
                     throw URLError(.badServerResponse)
                 }
 
-                let dlResult = try await Task.detached(priority: .userInitiated) {
-                    try JSONDecoder().decode(OpenSubtitlesDownloadResponse.self, from: postData)
-                }.value
+                let dlResult = try JSONDecoder().decode(OpenSubtitlesDownloadResponse.self, from: postData)
                 guard let link = dlResult.link, let directUrl = URL(string: link) else {
                     throw URLError(.cannotParseResponse)
                 }
 
                 let (fileBytes, fileResp) = try await session.data(from: directUrl)
+                try Task.checkCancellation()
                 guard let fileHttp = fileResp as? HTTPURLResponse, (200...299).contains(fileHttp.statusCode) else {
                     throw URLError(.badServerResponse)
                 }
@@ -425,44 +390,38 @@ final class SubtitleService: @unchecked Sendable {
                     return LoadedSubtitleTrack(cues: [], rawASSContent: nil)
                 }
                 var request = URLRequest(url: url)
-                if track.source == .openSubtitles && !openSubtitlesApiKey.isEmpty {
-                    request.addValue(openSubtitlesApiKey, forHTTPHeaderField: "Api-Key")
+                if track.source == .openSubtitles && !openSubKey.isEmpty {
+                    request.addValue(openSubKey, forHTTPHeaderField: "Api-Key")
                     request.addValue("AuraTV v1.0", forHTTPHeaderField: "User-Agent")
                 }
 
                 let (data, response) = try await session.data(for: request)
+                try Task.checkCancellation()
                 guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                     throw URLError(.badServerResponse)
                 }
                 downloadData = data
             }
 
-            rawContent = await Task.detached(priority: .userInitiated) { [weak self] in
-                var payload = downloadData
-                if payload.count > 4 && payload.prefix(4) == Data([0x50, 0x4B, 0x03, 0x04]),
-                   let extractedData = self?.extractSrtFromZip(payload) {
-                    payload = extractedData
-                }
+            if downloadData.count > 4 && downloadData.prefix(4) == Data([0x50, 0x4B, 0x03, 0x04]),
+               let extractedData = extractSrtFromZip(downloadData) {
+                downloadData = extractedData
+            }
 
-                let decoded = ArabicSubtitleSanitizer.decodeText(from: payload)
-                try? decoded.write(to: cacheFile, atomically: true, encoding: .utf8)
-                return decoded
-            }.value
+            let decoded = ArabicSubtitleSanitizer.decodeText(from: downloadData)
+            try? decoded.write(to: cacheFile, atomically: true, encoding: .utf8)
+            rawContent = decoded
         }
 
-        return await Task.detached(priority: .userInitiated) { [weak self] in
-            guard let self else {
-                return LoadedSubtitleTrack(cues: [], rawASSContent: nil)
-            }
-            if self.isASSScript(rawContent) {
-                let sanitizedASS = ArabicSubtitleSanitizer.sanitizeExternalASSContent(rawContent)
-                let cues = self.parseASS(sanitizedASS, isArabicHint: isArabicHint)
-                return LoadedSubtitleTrack(cues: cues, rawASSContent: sanitizedASS)
-            } else {
-                let cues = self.parseSRTorVTT(rawContent, isArabicHint: isArabicHint)
-                return LoadedSubtitleTrack(cues: cues, rawASSContent: nil)
-            }
-        }.value
+        try Task.checkCancellation()
+        if isASSScript(rawContent) {
+            let sanitizedASS = ArabicSubtitleSanitizer.sanitizeExternalASSContent(rawContent)
+            let cues = parseASS(sanitizedASS, isArabicHint: isArabicHint)
+            return LoadedSubtitleTrack(cues: cues, rawASSContent: sanitizedASS)
+        } else {
+            let cues = parseSRTorVTT(rawContent, isArabicHint: isArabicHint)
+            return LoadedSubtitleTrack(cues: cues, rawASSContent: nil)
+        }
     }
 
     // MARK: - Zip Extraction Helper (SubDL ZIP Support)
@@ -566,19 +525,13 @@ final class SubtitleService: @unchecked Sendable {
             let lines = block.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
             guard !lines.isEmpty else { continue }
 
-            var timeLineIndex: Int?
-            var matchRange: NSTextCheckingResult?
-
             // Find line with timestamp
-            for (idx, line) in lines.enumerated() {
-                if let match = timeRegex?.firstMatch(in: line, options: [], range: NSRange(line.startIndex..., in: line)) {
-                    timeLineIndex = idx
-                    matchRange = match
-                    break
-                }
+            let timeLineIndex = lines.firstIndex { line in
+                guard let timeRegex else { return false }
+                return line.firstMatch(of: timeRegex) != nil
             }
 
-            guard let tIndex = timeLineIndex, matchRange != nil else { continue }
+            guard let tIndex = timeLineIndex else { continue }
 
             let timeLine = lines[tIndex]
 

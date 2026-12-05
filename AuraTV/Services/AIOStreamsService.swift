@@ -1,9 +1,10 @@
 import Foundation
 import Observation
+import os
 
 // MARK: - AIOStreams Service Errors
 
-enum AIOStreamsError: LocalizedError {
+enum AIOStreamsError: LocalizedError, Sendable {
     case missingManifestURL
     case invalidURL
     case invalidJSONURL
@@ -40,14 +41,15 @@ enum AIOStreamsError: LocalizedError {
 
 // MARK: - AIOStreams Service
 
+@MainActor
 @Observable
 final class AIOStreamsService {
 
     static let shared = AIOStreamsService()
-    static let invalidJSONURLErrorMessage = "Please enter a valid .json URL"
+    nonisolated static let invalidJSONURLErrorMessage = "Please enter a valid .json URL"
 
-    static let installedAddonsDefaultsKey = "AuraInstalledJSONAddons_v1"
-    static let managedAddonsFlagKey = "AuraHasManagedJSONAddons_v1"
+    nonisolated static let installedAddonsDefaultsKey = "AuraInstalledJSONAddons_v1"
+    nonisolated static let managedAddonsFlagKey = "AuraHasManagedJSONAddons_v1"
 
     var installedAddons: [InstalledJSONAddon] = []
     var addonsRevision: Int = 0
@@ -109,7 +111,7 @@ final class AIOStreamsService {
         Self.normalizedBaseURL(from: manifestURL)
     }
 
-    private static func normalizedBaseURL(from rawURL: String) -> String {
+    private nonisolated static func normalizedBaseURL(from rawURL: String) -> String {
         var url = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if url.lowercased().hasPrefix("stremio://") {
             url = "https://" + String(url.dropFirst("stremio://".count))
@@ -121,14 +123,14 @@ final class AIOStreamsService {
         return url
     }
 
-    static func normalizedManifestURL(from rawURL: String) -> String {
+    nonisolated static func normalizedManifestURL(from rawURL: String) -> String {
         let base = normalizedBaseURL(from: rawURL)
         guard !base.isEmpty else { return "" }
         return "\(base)/manifest.json"
     }
 
     /// Strict validator: trims whitespace/newlines and ONLY accepts valid http:// or https:// URLs whose path ends with .json.
-    static func validatedStrictJSONURL(from rawInput: String) -> URL? {
+    nonisolated static func validatedStrictJSONURL(from rawInput: String) -> URL? {
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               let url = URL(string: trimmed),
@@ -148,7 +150,7 @@ final class AIOStreamsService {
     }
 
     /// Builds a Stremio resource endpoint URL while preserving any query parameters on the addon URL.
-    static func endpointURL(forAddonURL rawAddonURL: String, endpointPath: String) -> URL? {
+    nonisolated static func endpointURL(forAddonURL rawAddonURL: String, endpointPath: String) -> URL? {
         let trimmed = rawAddonURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, var components = URLComponents(string: trimmed) else {
             return nil
@@ -169,20 +171,26 @@ final class AIOStreamsService {
     var streams: [StremioStream] = []
     var error: String?
 
+    private struct PrefetchedStreamsEntry: Sendable {
+        let streams: [StremioStream]
+        let timestamp: Date
+    }
+
+    private struct RuntimeCaches: Sendable {
+        var prefetchedStreamsCache: [String: PrefetchedStreamsEntry] = [:]
+        var cachedImdbByTmdbKey: [String: String] = [:]
+    }
+
     private let session: URLSession
-    private let decoder: JSONDecoder
-    private let cacheLock = NSLock()
-    private var prefetchedStreamsCache: [String: (streams: [StremioStream], timestamp: Date)] = [:]
-    private var cachedImdbByTmdbKey: [String: String] = [:]
-    private let streamCacheTTL: TimeInterval = 480
+    private nonisolated let runtimeCacheLock = OSAllocatedUnfairLock(initialState: RuntimeCaches())
+    private nonisolated let streamCacheTTL: TimeInterval = 480
+    private var activeStreamRequestID: UUID?
 
     private init() {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 12
         config.timeoutIntervalForResource = 20
         self.session = URLSession(configuration: config)
-        self.decoder = JSONDecoder()
-        self.decoder.keyDecodingStrategy = .convertFromSnakeCase
         self.installedAddons = Self.loadPersistedAddons()
         syncLegacyStringsFromInstalledAddons()
     }
@@ -310,44 +318,36 @@ final class AIOStreamsService {
         }
     }
 
-    private func cachedImdbId(for key: String) -> String? {
-        cacheLock.lock()
-        defer { cacheLock.unlock() }
-        return cachedImdbByTmdbKey[key]
+    private nonisolated func cachedImdbId(for key: String) -> String? {
+        runtimeCacheLock.withLock { $0.cachedImdbByTmdbKey[key] }
     }
 
-    private func storeImdbId(_ imdbId: String, for key: String) {
-        cacheLock.lock()
-        cachedImdbByTmdbKey[key] = imdbId
-        cacheLock.unlock()
+    private nonisolated func storeImdbId(_ imdbId: String, for key: String) {
+        runtimeCacheLock.withLock { $0.cachedImdbByTmdbKey[key] = imdbId }
     }
 
-    private func cachedStreams(for cacheKey: String) -> [StremioStream]? {
-        cacheLock.lock()
-        defer { cacheLock.unlock() }
-        guard let entry = prefetchedStreamsCache[cacheKey] else { return nil }
-        if Date().timeIntervalSince(entry.timestamp) > streamCacheTTL {
-            prefetchedStreamsCache.removeValue(forKey: cacheKey)
-            return nil
+    private nonisolated func cachedStreams(for cacheKey: String) -> [StremioStream]? {
+        runtimeCacheLock.withLock { state in
+            guard let entry = state.prefetchedStreamsCache[cacheKey] else { return nil }
+            if Date().timeIntervalSince(entry.timestamp) > streamCacheTTL {
+                state.prefetchedStreamsCache.removeValue(forKey: cacheKey)
+                return nil
+            }
+            return entry.streams
         }
-        return entry.streams
     }
 
-    private func storeStreams(_ streams: [StremioStream], for cacheKey: String) {
-        cacheLock.lock()
-        prefetchedStreamsCache[cacheKey] = (streams, Date())
-        cacheLock.unlock()
+    private nonisolated func storeStreams(_ streams: [StremioStream], for cacheKey: String) {
+        let entry = PrefetchedStreamsEntry(streams: streams, timestamp: Date())
+        runtimeCacheLock.withLock { $0.prefetchedStreamsCache[cacheKey] = entry }
     }
 
-    func invalidatePrefetchCache() {
-        cacheLock.lock()
-        prefetchedStreamsCache.removeAll()
-        cacheLock.unlock()
+    nonisolated func invalidatePrefetchCache() {
+        runtimeCacheLock.withLock { $0.prefetchedStreamsCache.removeAll() }
     }
 
     // MARK: - Strict JSON Addon Validation & Installation
 
-    @MainActor
     @discardableResult
     func installJSONAddon(
         from rawInput: String,
@@ -358,107 +358,110 @@ final class AIOStreamsService {
         }
 
         let (data, response) = try await fetchData(from: url)
+        try Task.checkCancellation()
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw AIOStreamsError.httpError(statusCode: http.statusCode)
         }
 
-        let parsed: InstalledJSONAddon = try await Task.detached(priority: .userInitiated) {
-            guard let rawJSON = try? JSONSerialization.jsonObject(with: data, options: []) else {
+        let parsed = try await Self.parseInstalledAddon(from: data, url: url)
+        upsertInstalledAddon(parsed, preserveEnablementIfExisting: preserveExistingOrderAndEnablement)
+        return parsed
+    }
+
+    private nonisolated static func parseInstalledAddon(from data: Data, url: URL) async throws -> InstalledJSONAddon {
+        try Task.checkCancellation()
+        guard let rawJSON = try? JSONSerialization.jsonObject(with: data, options: []) else {
+            throw AIOStreamsError.invalidJSONPayload
+        }
+
+        if let dict = rawJSON as? [String: Any] {
+            let bgDecoder = JSONDecoder()
+            let manifest = try? bgDecoder.decode(StremioManifest.self, from: data)
+            var capabilities = manifest?.resolvedCapabilities ?? []
+            var isDirectFeed = false
+
+            if capabilities.isEmpty {
+                if dict["metas"] != nil {
+                    capabilities.append(.catalog)
+                    isDirectFeed = true
+                }
+                if dict["subtitles"] != nil {
+                    capabilities.append(.subtitles)
+                    isDirectFeed = true
+                }
+                if dict["streams"] != nil {
+                    capabilities.append(.stream)
+                    isDirectFeed = true
+                }
+                if dict["meta"] != nil {
+                    capabilities.append(.meta)
+                    isDirectFeed = true
+                }
+            }
+
+            // Allow valid Stremio JSON manifests that advertise types/id even with minimal resources,
+            // while rejecting empty/unrelated JSON objects.
+            let hasKnownAddonKeys = !capabilities.isEmpty
+                || dict["id"] != nil
+                || dict["name"] != nil
+                || dict["resources"] != nil
+                || dict["catalogs"] != nil
+                || dict["types"] != nil
+            guard hasKnownAddonKeys else {
                 throw AIOStreamsError.invalidJSONPayload
             }
 
-            if let dict = rawJSON as? [String: Any] {
-                let bgDecoder = JSONDecoder()
-                let manifest = try? bgDecoder.decode(StremioManifest.self, from: data)
-                var capabilities = manifest?.resolvedCapabilities ?? []
-                var isDirectFeed = false
-
-                if capabilities.isEmpty {
-                    if dict["metas"] != nil {
-                        capabilities.append(.catalog)
-                        isDirectFeed = true
-                    }
-                    if dict["subtitles"] != nil {
-                        capabilities.append(.subtitles)
-                        isDirectFeed = true
-                    }
-                    if dict["streams"] != nil {
-                        capabilities.append(.stream)
-                        isDirectFeed = true
-                    }
-                    if dict["meta"] != nil {
-                        capabilities.append(.meta)
-                        isDirectFeed = true
-                    }
+            let resolvedName: String = {
+                if let name = manifest?.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                    return name
                 }
-
-                // Allow valid Stremio JSON manifests that advertise types/id even with minimal resources,
-                // while rejecting empty/unrelated JSON objects.
-                let hasKnownAddonKeys = !capabilities.isEmpty
-                    || dict["id"] != nil
-                    || dict["name"] != nil
-                    || dict["resources"] != nil
-                    || dict["catalogs"] != nil
-                    || dict["types"] != nil
-                guard hasKnownAddonKeys else {
-                    throw AIOStreamsError.invalidJSONPayload
-                }
-
-                let resolvedName: String = {
-                    if let name = manifest?.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-                        return name
+                if let host = url.host, !host.isEmpty {
+                    if isDirectFeed {
+                        let stem = url.deletingPathExtension().lastPathComponent
+                        return stem.isEmpty ? host : "\(host) · \(stem)"
                     }
-                    if let host = url.host, !host.isEmpty {
-                        if isDirectFeed {
-                            let stem = url.deletingPathExtension().lastPathComponent
-                            return stem.isEmpty ? host : "\(host) · \(stem)"
-                        }
-                        return host
-                    }
-                    return "JSON Addon"
-                }()
-
-                return InstalledJSONAddon(
-                    url: url.absoluteString,
-                    name: resolvedName,
-                    addonId: manifest?.id,
-                    version: manifest?.version,
-                    description: manifest?.description,
-                    capabilities: capabilities.sorted { $0.sortOrder < $1.sortOrder },
-                    catalogs: manifest?.catalogs ?? [],
-                    types: manifest?.types ?? [],
-                    idPrefixes: manifest?.resolvedIdPrefixes ?? [],
-                    isDirectFeed: isDirectFeed,
-                    isEnabled: true
-                )
-            } else if let array = rawJSON as? [Any], let first = array.first as? [String: Any] {
-                var caps: [JSONAddonCapability] = []
-                if first["url"] != nil && (first["lang"] != nil || first["language"] != nil) {
-                    caps = [.subtitles]
-                } else if first["id"] != nil && (first["name"] != nil || first["title"] != nil) {
-                    caps = [.catalog]
-                } else if first["url"] != nil || first["infoHash"] != nil {
-                    caps = [.stream]
-                } else {
-                    throw AIOStreamsError.invalidJSONPayload
+                    return host
                 }
+                return "JSON Addon"
+            }()
 
-                let stem = url.deletingPathExtension().lastPathComponent
-                let displayName = (url.host ?? "Feed") + (stem.isEmpty ? "" : " · \(stem)")
-                return InstalledJSONAddon(
-                    url: url.absoluteString,
-                    name: displayName,
-                    capabilities: caps,
-                    isDirectFeed: true,
-                    isEnabled: true
-                )
+            return InstalledJSONAddon(
+                url: url.absoluteString,
+                name: resolvedName,
+                addonId: manifest?.id,
+                version: manifest?.version,
+                description: manifest?.description,
+                capabilities: capabilities.sorted { $0.sortOrder < $1.sortOrder },
+                catalogs: manifest?.catalogs ?? [],
+                types: manifest?.types ?? [],
+                idPrefixes: manifest?.resolvedIdPrefixes ?? [],
+                isDirectFeed: isDirectFeed,
+                isEnabled: true
+            )
+        } else if let array = rawJSON as? [Any], let first = array.first as? [String: Any] {
+            var caps: [JSONAddonCapability] = []
+            if first["url"] != nil && (first["lang"] != nil || first["language"] != nil) {
+                caps = [.subtitles]
+            } else if first["id"] != nil && (first["name"] != nil || first["title"] != nil) {
+                caps = [.catalog]
+            } else if first["url"] != nil || first["infoHash"] != nil {
+                caps = [.stream]
             } else {
                 throw AIOStreamsError.invalidJSONPayload
             }
-        }.value
 
-        upsertInstalledAddon(parsed, preserveEnablementIfExisting: preserveExistingOrderAndEnablement)
-        return parsed
+            let stem = url.deletingPathExtension().lastPathComponent
+            let displayName = (url.host ?? "Feed") + (stem.isEmpty ? "" : " · \(stem)")
+            return InstalledJSONAddon(
+                url: url.absoluteString,
+                name: displayName,
+                capabilities: caps,
+                isDirectFeed: true,
+                isEnabled: true
+            )
+        } else {
+            throw AIOStreamsError.invalidJSONPayload
+        }
     }
 
     func validateManifest(at rawURL: String) async throws -> (normalizedURL: String, manifest: StremioManifest) {
@@ -468,24 +471,29 @@ final class AIOStreamsService {
         let endpoint = url.absoluteString
 
         let (data, response) = try await fetchData(from: url)
+        try Task.checkCancellation()
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw AIOStreamsError.httpError(statusCode: http.statusCode)
         }
 
         do {
-            let manifest = try await Task.detached(priority: .userInitiated) {
-                guard (try? JSONSerialization.jsonObject(with: data)) != nil else {
-                    throw AIOStreamsError.invalidJSONPayload
-                }
-                let bgDecoder = JSONDecoder()
-                return try bgDecoder.decode(StremioManifest.self, from: data)
-            }.value
+            let manifest = try await Self.decodeManifestOffMain(from: data)
             return (endpoint, manifest)
         } catch let err as AIOStreamsError {
             throw err
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw AIOStreamsError.decodingError(error)
         }
+    }
+
+    private nonisolated static func decodeManifestOffMain(from data: Data) async throws -> StremioManifest {
+        try Task.checkCancellation()
+        guard (try? JSONSerialization.jsonObject(with: data)) != nil else {
+            throw AIOStreamsError.invalidJSONPayload
+        }
+        return try JSONDecoder().decode(StremioManifest.self, from: data)
     }
 
     func fetchManifest() async throws -> StremioManifest {
@@ -494,82 +502,104 @@ final class AIOStreamsService {
 
     // MARK: - Fetch Streams (Parallel + Off-MainActor Progressive Streaming)
 
+    private struct StreamRequestTarget: Sendable {
+        let url: String
+        let isDirectFeed: Bool
+    }
+
     func fetchStreamsProgressive(
         type: String,
         stremioId: String,
-        onPartialResults: (@MainActor ([StremioStream], Bool) -> Void)? = nil
+        onPartialResults: (@MainActor @Sendable ([StremioStream], Bool) -> Void)? = nil
     ) async throws -> [StremioStream] {
-        let streamTargets: [(url: String, isDirectFeed: Bool)]
+        let streamTargets: [StreamRequestTarget]
         if UserDefaults.standard.bool(forKey: Self.managedAddonsFlagKey) || !installedAddons.isEmpty {
-            streamTargets = enabledStreamAddons.map { ($0.url, $0.isDirectFeed) }
+            streamTargets = enabledStreamAddons.map { StreamRequestTarget(url: $0.url, isDirectFeed: $0.isDirectFeed) }
         } else {
-            streamTargets = allManifestURLs.map { ($0, false) }
+            streamTargets = allManifestURLs.map { StreamRequestTarget(url: $0, isDirectFeed: false) }
         }
 
         guard !streamTargets.isEmpty else {
             throw AIOStreamsError.missingManifestURL
         }
 
-        let urlSession = self.session
+        let (finalStreams, firstError) = await Self.performFetchStreamsProgressive(
+            targets: streamTargets,
+            type: type,
+            stremioId: stremioId,
+            session: session,
+            onPartialResults: onPartialResults
+        )
 
-        // Decode & fetch concurrently off the MainActor so the tvOS UI stays locked at 60fps.
-        let (finalStreams, firstError): ([StremioStream], Error?) = await Task.detached(priority: .userInitiated) {
-            var resultsByIndex: [Int: [StremioStream]] = [:]
-            var earliestError: Error?
-            var completedCount = 0
-            let totalCount = streamTargets.count
-
-            await withTaskGroup(of: (Int, [StremioStream]?, Error?).self) { group in
-                for (index, target) in streamTargets.enumerated() {
-                    group.addTask {
-                        let resolvedURL: URL? = target.isDirectFeed
-                            ? URL(string: target.url)
-                            : Self.endpointURL(forAddonURL: target.url, endpointPath: "stream/\(type)/\(stremioId).json")
-                        guard let url = resolvedURL else {
-                            return (index, nil, AIOStreamsError.invalidURL)
-                        }
-
-                        do {
-                            let (data, response) = try await urlSession.data(from: url)
-                            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                                return (index, nil, AIOStreamsError.httpError(statusCode: http.statusCode))
-                            }
-                            let bgDecoder = JSONDecoder()
-                            bgDecoder.keyDecodingStrategy = .convertFromSnakeCase
-                            let decoded = try bgDecoder.decode(StremioStreamResponse.self, from: data)
-                            return (index, decoded.streams ?? [], nil)
-                        } catch let err as AIOStreamsError {
-                            return (index, nil, err)
-                        } catch {
-                            return (index, nil, AIOStreamsError.decodingError(error))
-                        }
-                    }
-                }
-
-                for await (index, items, err) in group {
-                    completedCount += 1
-                    if let items {
-                        resultsByIndex[index] = items
-                    } else if let err, earliestError == nil {
-                        earliestError = err
-                    }
-
-                    let orderedSoFar = (0..<totalCount).compactMap { resultsByIndex[$0] }.flatMap { $0 }
-                    let isStillLoading = completedCount < totalCount
-                    if let onPartialResults, !orderedSoFar.isEmpty {
-                        await onPartialResults(orderedSoFar, isStillLoading)
-                    }
-                }
-            }
-
-            let orderedFinal = (0..<totalCount).compactMap { resultsByIndex[$0] }.flatMap { $0 }
-            return (orderedFinal, earliestError)
-        }.value
-
+        try Task.checkCancellation()
         if finalStreams.isEmpty, let firstError {
             throw firstError
         }
         return finalStreams
+    }
+
+    private nonisolated static func performFetchStreamsProgressive(
+        targets: [StreamRequestTarget],
+        type: String,
+        stremioId: String,
+        session: URLSession,
+        onPartialResults: (@MainActor @Sendable ([StremioStream], Bool) -> Void)?
+    ) async -> ([StremioStream], Error?) {
+        var resultsByIndex: [Int: [StremioStream]] = [:]
+        var earliestError: Error?
+        var completedCount = 0
+        let totalCount = targets.count
+
+        await withTaskGroup(of: (Int, [StremioStream]?, Error?).self) { group in
+            for (index, target) in targets.enumerated() {
+                group.addTask {
+                    let resolvedURL: URL? = target.isDirectFeed
+                        ? URL(string: target.url)
+                        : Self.endpointURL(forAddonURL: target.url, endpointPath: "stream/\(type)/\(stremioId).json")
+                    guard let url = resolvedURL else {
+                        return (index, nil, AIOStreamsError.invalidURL)
+                    }
+
+                    do {
+                        let (data, response) = try await session.data(from: url)
+                        try Task.checkCancellation()
+                        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                            return (index, nil, AIOStreamsError.httpError(statusCode: http.statusCode))
+                        }
+                        let bgDecoder = JSONDecoder()
+                        bgDecoder.keyDecodingStrategy = .convertFromSnakeCase
+                        let decoded = try bgDecoder.decode(StremioStreamResponse.self, from: data)
+                        return (index, decoded.streams ?? [], nil)
+                    } catch is CancellationError {
+                        return (index, nil, CancellationError())
+                    } catch let urlError as URLError where urlError.code == .cancelled {
+                        return (index, nil, CancellationError())
+                    } catch let err as AIOStreamsError {
+                        return (index, nil, err)
+                    } catch {
+                        return (index, nil, AIOStreamsError.decodingError(error))
+                    }
+                }
+            }
+
+            for await (index, items, err) in group {
+                completedCount += 1
+                if let items {
+                    resultsByIndex[index] = items
+                } else if let err, !(err is CancellationError), earliestError == nil {
+                    earliestError = err
+                }
+
+                let orderedSoFar = (0..<totalCount).compactMap { resultsByIndex[$0] }.flatMap { $0 }
+                let isStillLoading = completedCount < totalCount
+                if let onPartialResults, !orderedSoFar.isEmpty, !Task.isCancelled {
+                    await onPartialResults(orderedSoFar, isStillLoading)
+                }
+            }
+        }
+
+        let orderedFinal = (0..<totalCount).compactMap { resultsByIndex[$0] }.flatMap { $0 }
+        return (orderedFinal, earliestError)
     }
 
     func fetchStreams(type: String, stremioId: String) async throws -> [StremioStream] {
@@ -582,6 +612,7 @@ final class AIOStreamsService {
         let key = "movie-\(tmdbId)"
         if let hit = cachedImdbId(for: key) { return hit }
         let externalIds = try await TMDBService.shared.fetchMovieExternalIds(id: tmdbId)
+        try Task.checkCancellation()
         guard let imdbId = externalIds.imdbId, !imdbId.isEmpty else {
             throw AIOStreamsError.missingIMDbId
         }
@@ -593,6 +624,7 @@ final class AIOStreamsService {
         let key = "series-\(tmdbId)"
         if let hit = cachedImdbId(for: key) { return hit }
         let externalIds = try await TMDBService.shared.fetchSeriesExternalIds(id: tmdbId)
+        try Task.checkCancellation()
         guard let imdbId = externalIds.imdbId, !imdbId.isEmpty else {
             throw AIOStreamsError.missingIMDbId
         }
@@ -600,11 +632,11 @@ final class AIOStreamsService {
         return imdbId
     }
 
-    func cachedPrefetchedMovieStreams(tmdbId: Int) -> [StremioStream]? {
+    nonisolated func cachedPrefetchedMovieStreams(tmdbId: Int) -> [StremioStream]? {
         cachedStreams(for: "movie-\(tmdbId)")
     }
 
-    func cachedPrefetchedEpisodeStreams(tmdbId: Int, season: Int, episode: Int) -> [StremioStream]? {
+    nonisolated func cachedPrefetchedEpisodeStreams(tmdbId: Int, season: Int, episode: Int) -> [StremioStream]? {
         cachedStreams(for: "series-\(tmdbId)-S\(season)E\(episode)")
     }
 
@@ -623,9 +655,12 @@ final class AIOStreamsService {
         do {
             let imdbId = try await resolveMovieImdbId(tmdbId: tmdbId)
             let raw = try await fetchStreamsProgressive(type: "movie", stremioId: imdbId)
-            let sorted = await Task.detached(priority: .utility) {
-                Self.sortStreams(raw, preferredQuality: preferredQuality, preferredProvider: preferredProvider)
-            }.value
+            try Task.checkCancellation()
+            let sorted = await Self.sortStreamsOffMain(
+                raw,
+                preferredQuality: preferredQuality,
+                preferredProvider: preferredProvider
+            )
             if !sorted.isEmpty {
                 storeStreams(sorted, for: cacheKey)
             }
@@ -652,9 +687,12 @@ final class AIOStreamsService {
         do {
             let imdbId = try await resolveSeriesImdbId(tmdbId: tmdbId)
             let raw = try await fetchStreamsProgressive(type: "series", stremioId: "\(imdbId):\(season):\(episode)")
-            let sorted = await Task.detached(priority: .utility) {
-                Self.sortStreams(raw, preferredQuality: preferredQuality, preferredProvider: preferredProvider)
-            }.value
+            try Task.checkCancellation()
+            let sorted = await Self.sortStreamsOffMain(
+                raw,
+                preferredQuality: preferredQuality,
+                preferredProvider: preferredProvider
+            )
             if !sorted.isEmpty {
                 storeStreams(sorted, for: cacheKey)
             }
@@ -664,46 +702,24 @@ final class AIOStreamsService {
         }
     }
 
-    @MainActor
     func fetchStreamsProgressiveForMovie(
         tmdbId: Int,
         preferredQuality: String = "4K",
         preferredProvider: String? = nil,
         bypassCache: Bool = false,
-        onUpdate: @escaping @MainActor ([StremioStream], Bool) -> Void
+        onUpdate: @escaping @MainActor @Sendable ([StremioStream], Bool) -> Void
     ) async throws -> [StremioStream] {
-        let cacheKey = "movie-\(tmdbId)"
-        if !bypassCache, let hit = cachedStreams(for: cacheKey), !hit.isEmpty {
-            streams = hit
-            onUpdate(hit, false)
-            return hit
-        }
-
-        isLoading = true
-        error = nil
-        streams = []
-        defer { isLoading = false }
-
-        let imdbId = try await resolveMovieImdbId(tmdbId: tmdbId)
-
-        let rawResult = try await fetchStreamsProgressive(type: "movie", stremioId: imdbId) { partial, stillLoading in
-            let sortedPartial = Self.sortStreams(partial, preferredQuality: preferredQuality, preferredProvider: preferredProvider)
-            self.streams = sortedPartial
-            onUpdate(sortedPartial, stillLoading)
-        }
-        let result = await Task.detached(priority: .userInitiated) {
-            Self.sortStreams(rawResult, preferredQuality: preferredQuality, preferredProvider: preferredProvider)
-        }.value
-        guard !result.isEmpty else {
-            throw AIOStreamsError.noStreamsFound
-        }
-
-        storeStreams(result, for: cacheKey)
-        streams = result
-        return result
+        try await runProgressiveStreamFetch(
+            cacheKey: "movie-\(tmdbId)",
+            streamType: "movie",
+            preferredQuality: preferredQuality,
+            preferredProvider: preferredProvider,
+            bypassCache: bypassCache,
+            resolveStremioId: { try await self.resolveMovieImdbId(tmdbId: tmdbId) },
+            onUpdate: onUpdate
+        )
     }
 
-    @MainActor
     func fetchStreamsProgressiveForEpisode(
         tmdbId: Int,
         season: Int,
@@ -711,31 +727,77 @@ final class AIOStreamsService {
         preferredQuality: String = "4K",
         preferredProvider: String? = nil,
         bypassCache: Bool = false,
-        onUpdate: @escaping @MainActor ([StremioStream], Bool) -> Void
+        onUpdate: @escaping @MainActor @Sendable ([StremioStream], Bool) -> Void
     ) async throws -> [StremioStream] {
-        let cacheKey = "series-\(tmdbId)-S\(season)E\(episode)"
+        try await runProgressiveStreamFetch(
+            cacheKey: "series-\(tmdbId)-S\(season)E\(episode)",
+            streamType: "series",
+            preferredQuality: preferredQuality,
+            preferredProvider: preferredProvider,
+            bypassCache: bypassCache,
+            resolveStremioId: {
+                let imdbId = try await self.resolveSeriesImdbId(tmdbId: tmdbId)
+                return "\(imdbId):\(season):\(episode)"
+            },
+            onUpdate: onUpdate
+        )
+    }
+
+    private func runProgressiveStreamFetch(
+        cacheKey: String,
+        streamType: String,
+        preferredQuality: String,
+        preferredProvider: String?,
+        bypassCache: Bool,
+        resolveStremioId: () async throws -> String,
+        onUpdate: @escaping @MainActor @Sendable ([StremioStream], Bool) -> Void
+    ) async throws -> [StremioStream] {
         if !bypassCache, let hit = cachedStreams(for: cacheKey), !hit.isEmpty {
+            activeStreamRequestID = nil
             streams = hit
+            isLoading = false
             onUpdate(hit, false)
             return hit
         }
 
+        let requestID = UUID()
+        activeStreamRequestID = requestID
         isLoading = true
         error = nil
         streams = []
-        defer { isLoading = false }
+        defer {
+            if activeStreamRequestID == requestID {
+                isLoading = false
+            }
+        }
 
-        let imdbId = try await resolveSeriesImdbId(tmdbId: tmdbId)
+        let stremioId = try await resolveStremioId()
+        try Task.checkCancellation()
+        guard activeStreamRequestID == requestID else {
+            throw CancellationError()
+        }
 
-        let stremioId = "\(imdbId):\(season):\(episode)"
-        let rawResult = try await fetchStreamsProgressive(type: "series", stremioId: stremioId) { partial, stillLoading in
+        let rawResult = try await fetchStreamsProgressive(type: streamType, stremioId: stremioId) { [weak self] partial, stillLoading in
             let sortedPartial = Self.sortStreams(partial, preferredQuality: preferredQuality, preferredProvider: preferredProvider)
+            guard let self, self.activeStreamRequestID == requestID, !Task.isCancelled else { return }
             self.streams = sortedPartial
             onUpdate(sortedPartial, stillLoading)
         }
-        let result = await Task.detached(priority: .userInitiated) {
-            Self.sortStreams(rawResult, preferredQuality: preferredQuality, preferredProvider: preferredProvider)
-        }.value
+
+        try Task.checkCancellation()
+        guard activeStreamRequestID == requestID else {
+            throw CancellationError()
+        }
+
+        let result = await Self.sortStreamsOffMain(
+            rawResult,
+            preferredQuality: preferredQuality,
+            preferredProvider: preferredProvider
+        )
+        try Task.checkCancellation()
+        guard activeStreamRequestID == requestID else {
+            throw CancellationError()
+        }
         guard !result.isEmpty else {
             throw AIOStreamsError.noStreamsFound
         }
@@ -745,7 +807,14 @@ final class AIOStreamsService {
         return result
     }
 
-    @MainActor
+    private nonisolated static func sortStreamsOffMain(
+        _ streams: [StremioStream],
+        preferredQuality: String,
+        preferredProvider: String?
+    ) async -> [StremioStream] {
+        sortStreams(streams, preferredQuality: preferredQuality, preferredProvider: preferredProvider)
+    }
+
     func fetchStreamsForMovie(tmdbId: Int, preferredQuality: String = "4K") async throws -> [StremioStream] {
         try await fetchStreamsProgressiveForMovie(tmdbId: tmdbId, preferredQuality: preferredQuality) { _, _ in }
     }
@@ -837,9 +906,22 @@ final class AIOStreamsService {
 
     // MARK: - Private Network Helper
 
+    @discardableResult
+    private nonisolated func clearCachedSnapshotHelper() -> CatalogsSnapshot? {
+        Self.catalogCacheLock.withLock { state in
+            let old = state
+            state = nil
+            return old
+        }
+    }
+
     private func fetchData(from url: URL) async throws -> (Data, URLResponse) {
         do {
             return try await session.data(from: url)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            throw CancellationError()
         } catch {
             throw AIOStreamsError.networkError(error)
         }
@@ -850,22 +932,23 @@ final class AIOStreamsService {
 // MARK: - Catalog, Subtitles & Meta JSON Addon Support
 
 extension AIOStreamsService {
-    private nonisolated static let catalogCacheLock = NSLock()
-    private nonisolated(unsafe) static var cachedCatalogsSnapshot: (key: String, catalogs: [LoadedAddonCatalog], timestamp: Date)?
-
-    private nonisolated static func readCachedCatalogs() -> (key: String, catalogs: [LoadedAddonCatalog], timestamp: Date)? {
-        catalogCacheLock.lock()
-        defer { catalogCacheLock.unlock() }
-        return cachedCatalogsSnapshot
+    private struct CatalogsSnapshot: Sendable {
+        let key: String
+        let catalogs: [LoadedAddonCatalog]
+        let timestamp: Date
     }
 
-    private nonisolated static func writeCachedCatalogs(_ snapshot: (key: String, catalogs: [LoadedAddonCatalog], timestamp: Date)?) {
-        catalogCacheLock.lock()
-        cachedCatalogsSnapshot = snapshot
-        catalogCacheLock.unlock()
+    private nonisolated static let catalogCacheLock = OSAllocatedUnfairLock<CatalogsSnapshot?>(initialState: nil)
+
+    private nonisolated static func readCachedCatalogs() -> CatalogsSnapshot? {
+        catalogCacheLock.withLock { $0 }
     }
 
-    func clearAddonRuntimeCaches() {
+    private nonisolated static func writeCachedCatalogs(_ snapshot: CatalogsSnapshot?) {
+        catalogCacheLock.withLock { $0 = snapshot }
+    }
+
+    nonisolated func clearAddonRuntimeCaches() {
         invalidatePrefetchCache()
         Self.writeCachedCatalogs(nil)
     }
@@ -989,62 +1072,67 @@ extension AIOStreamsService {
         let targets = buildCatalogTargets(limit: 16)
         guard !targets.isEmpty else { return [] }
 
-        let urlSession = self.session
-        let loaded = await Task.detached(priority: .userInitiated) {
-            var results: [(Int, LoadedAddonCatalog)] = []
+        let loaded = await Self.performFetchCatalogs(targets: targets, session: session)
+        if !Task.isCancelled {
+            Self.writeCachedCatalogs(CatalogsSnapshot(key: cacheKey, catalogs: loaded, timestamp: Date()))
+        }
+        return loaded
+    }
 
-            await withTaskGroup(of: (Int, LoadedAddonCatalog?).self) { group in
-                for target in targets {
-                    group.addTask {
-                        do {
-                            let (data, response) = try await urlSession.data(from: target.url)
-                            guard let http = response as? HTTPURLResponse,
-                                  (200...299).contains(http.statusCode) else {
-                                return (target.order, nil)
-                            }
-                            let bgDecoder = JSONDecoder()
-                            let metas: [StremioMetaPreview]
-                            if let wrapped = try? bgDecoder.decode(StremioCatalogResponse.self, from: data),
-                               let list = wrapped.metas {
-                                metas = list
-                            } else if let directArray = try? bgDecoder.decode([StremioMetaPreview].self, from: data) {
-                                metas = directArray
-                            } else {
-                                return (target.order, nil)
-                            }
+    private nonisolated static func performFetchCatalogs(
+        targets: [CatalogRequestTarget],
+        session: URLSession
+    ) async -> [LoadedAddonCatalog] {
+        var results: [(Int, LoadedAddonCatalog)] = []
 
-                            let filtered = Array(metas.prefix(24))
-                            guard !filtered.isEmpty else { return (target.order, nil) }
-
-                            let loadedCatalog = LoadedAddonCatalog(
-                                addonName: target.addonName,
-                                addonURL: target.addonURL,
-                                addonId: target.addonId,
-                                catalogId: target.catalogId,
-                                catalogName: target.catalogName,
-                                mediaType: target.mediaType,
-                                items: filtered
-                            )
-                            return (target.order, loadedCatalog)
-                        } catch {
+        await withTaskGroup(of: (Int, LoadedAddonCatalog?).self) { group in
+            for target in targets {
+                group.addTask {
+                    do {
+                        let (data, response) = try await session.data(from: target.url)
+                        guard !Task.isCancelled,
+                              let http = response as? HTTPURLResponse,
+                              (200...299).contains(http.statusCode) else {
                             return (target.order, nil)
                         }
-                    }
-                }
+                        let bgDecoder = JSONDecoder()
+                        let metas: [StremioMetaPreview]
+                        if let wrapped = try? bgDecoder.decode(StremioCatalogResponse.self, from: data),
+                           let list = wrapped.metas {
+                            metas = list
+                        } else if let directArray = try? bgDecoder.decode([StremioMetaPreview].self, from: data) {
+                            metas = directArray
+                        } else {
+                            return (target.order, nil)
+                        }
 
-                for await (order, catalog) in group {
-                    if let catalog {
-                        results.append((order, catalog))
+                        let filtered = Array(metas.prefix(24))
+                        guard !filtered.isEmpty else { return (target.order, nil) }
+
+                        let loadedCatalog = LoadedAddonCatalog(
+                            addonName: target.addonName,
+                            addonURL: target.addonURL,
+                            addonId: target.addonId,
+                            catalogId: target.catalogId,
+                            catalogName: target.catalogName,
+                            mediaType: target.mediaType,
+                            items: filtered
+                        )
+                        return (target.order, loadedCatalog)
+                    } catch {
+                        return (target.order, nil)
                     }
                 }
             }
 
-            return results.sorted { $0.0 < $1.0 }.map(\.1)
-        }.value
+            for await (order, catalog) in group {
+                if let catalog {
+                    results.append((order, catalog))
+                }
+            }
+        }
 
-        Self.writeCachedCatalogs((cacheKey, loaded, Date()))
-
-        return loaded
+        return results.sorted { $0.0 < $1.0 }.map(\.1)
     }
 
     func searchEnabledCatalogs(query: String) async -> [StremioMetaPreview] {
@@ -1078,36 +1166,45 @@ extension AIOStreamsService {
         }
 
         guard !searchURLs.isEmpty else { return [] }
-        let urlSession = self.session
+        return await Self.performSearchCatalogs(urls: searchURLs, session: session)
+    }
 
-        return await Task.detached(priority: .userInitiated) {
-            var seenIds = Set<String>()
-            var combined: [StremioMetaPreview] = []
+    private nonisolated static func performSearchCatalogs(
+        urls: [URL],
+        session: URLSession
+    ) async -> [StremioMetaPreview] {
+        var seenIds = Set<String>()
+        var combined: [StremioMetaPreview] = []
 
-            await withTaskGroup(of: [StremioMetaPreview].self) { group in
-                for url in searchURLs {
-                    group.addTask {
-                        guard let (data, response) = try? await urlSession.data(from: url),
-                              let http = response as? HTTPURLResponse,
-                              (200...299).contains(http.statusCode),
-                              let decoded = try? JSONDecoder().decode(StremioCatalogResponse.self, from: data) else {
-                            return []
-                        }
-                        return Array((decoded.metas ?? []).prefix(15))
+        await withTaskGroup(of: [StremioMetaPreview].self) { group in
+            for url in urls {
+                group.addTask {
+                    guard !Task.isCancelled,
+                          let (data, response) = try? await session.data(from: url),
+                          let http = response as? HTTPURLResponse,
+                          (200...299).contains(http.statusCode),
+                          let decoded = try? JSONDecoder().decode(StremioCatalogResponse.self, from: data) else {
+                        return []
                     }
-                }
-
-                for await items in group {
-                    for item in items where seenIds.insert("\(item.normalizedMediaType)::\(item.id)").inserted {
-                        combined.append(item)
-                    }
+                    return Array((decoded.metas ?? []).prefix(15))
                 }
             }
-            return combined
-        }.value
+
+            for await items in group {
+                for item in items where seenIds.insert("\(item.normalizedMediaType)::\(item.id)").inserted {
+                    combined.append(item)
+                }
+            }
+        }
+        return combined
     }
 
     // MARK: - Subtitles Addons
+
+    private struct AddonURLTarget: Sendable {
+        let addonName: String
+        let url: URL
+    }
 
     func fetchAddonSubtitles(
         type: String,
@@ -1126,7 +1223,7 @@ extension AIOStreamsService {
             fullId = stremioId
         }
 
-        var targets: [(addonName: String, url: URL)] = []
+        var targets: [AddonURLTarget] = []
         for addon in subtitleAddons {
             if !addon.types.isEmpty {
                 let normalizedTypes = Set(addon.types.map { $0.lowercased() })
@@ -1142,87 +1239,91 @@ extension AIOStreamsService {
             }
 
             if addon.isDirectFeed, let directURL = URL(string: addon.url) {
-                targets.append((addon.name, directURL))
+                targets.append(AddonURLTarget(addonName: addon.name, url: directURL))
             } else if let endpoint = Self.endpointURL(forAddonURL: addon.url, endpointPath: "subtitles/\(targetType)/\(fullId).json") {
-                targets.append((addon.name, endpoint))
+                targets.append(AddonURLTarget(addonName: addon.name, url: endpoint))
             }
         }
 
         guard !targets.isEmpty else { return [] }
-        let urlSession = self.session
+        return await Self.performFetchAddonSubtitles(targets: targets, session: session)
+    }
 
-        return await Task.detached(priority: .userInitiated) {
-            var tracks: [SubtitleTrackItem] = []
+    private nonisolated static func performFetchAddonSubtitles(
+        targets: [AddonURLTarget],
+        session: URLSession
+    ) async -> [SubtitleTrackItem] {
+        var tracks: [SubtitleTrackItem] = []
 
-            await withTaskGroup(of: [SubtitleTrackItem].self) { group in
-                for target in targets {
-                    group.addTask {
-                        do {
-                            let (data, response) = try await urlSession.data(from: target.url)
-                            guard let http = response as? HTTPURLResponse,
-                                  (200...299).contains(http.statusCode) else {
-                                return []
-                            }
-
-                            let bgDecoder = JSONDecoder()
-                            let items: [StremioSubtitleItem]
-                            if let wrapped = try? bgDecoder.decode(StremioSubtitleResponse.self, from: data),
-                               let list = wrapped.subtitles {
-                                items = list
-                            } else if let array = try? bgDecoder.decode([StremioSubtitleItem].self, from: data) {
-                                items = array
-                            } else {
-                                return []
-                            }
-
-                            return items.enumerated().compactMap { idx, item -> SubtitleTrackItem? in
-                                guard let urlStr = item.url?.trimmingCharacters(in: .whitespacesAndNewlines),
-                                      let dlURL = URL(string: urlStr),
-                                      let scheme = dlURL.scheme?.lowercased(),
-                                      scheme == "http" || scheme == "https" else {
-                                    return nil
-                                }
-
-                                let normalized = Self.normalizeAddonLanguage(item.lang)
-                                let titlePart = [item.subFileName, item.title, item.name, item.releaseInfo, item.author]
-                                    .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                                    .first(where: { !$0.isEmpty })
-                                let releaseText: String = {
-                                    if let titlePart {
-                                        return "\(target.addonName) · \(titlePart)"
-                                    }
-                                    return target.addonName
-                                }()
-
-                                let safeAddonSlug = String(target.addonName.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.prefix(24))
-                                let trackId = "addon_\(safeAddonSlug.isEmpty ? "ext" : safeAddonSlug)_\(idx)_\(abs(urlStr.hashValue))"
-                                return SubtitleTrackItem(
-                                    id: trackId,
-                                    name: titlePart ?? "\(normalized.name) (\(target.addonName))",
-                                    language: normalized.name,
-                                    languageCode: normalized.code,
-                                    source: .addon,
-                                    downloadURL: dlURL,
-                                    releaseInfo: releaseText,
-                                    hearingImpaired: (titlePart ?? "").localizedCaseInsensitiveContains("sdh")
-                                        || (titlePart ?? "").localizedCaseInsensitiveContains("hi"),
-                                    isEmbedded: false,
-                                    embeddedTrackId: nil
-                                )
-                            }
-                        } catch {
+        await withTaskGroup(of: [SubtitleTrackItem].self) { group in
+            for target in targets {
+                group.addTask {
+                    do {
+                        let (data, response) = try await session.data(from: target.url)
+                        guard !Task.isCancelled,
+                              let http = response as? HTTPURLResponse,
+                              (200...299).contains(http.statusCode) else {
                             return []
                         }
-                    }
-                }
 
-                for await groupTracks in group {
-                    tracks.append(contentsOf: groupTracks)
+                        let bgDecoder = JSONDecoder()
+                        let items: [StremioSubtitleItem]
+                        if let wrapped = try? bgDecoder.decode(StremioSubtitleResponse.self, from: data),
+                           let list = wrapped.subtitles {
+                            items = list
+                        } else if let array = try? bgDecoder.decode([StremioSubtitleItem].self, from: data) {
+                            items = array
+                        } else {
+                            return []
+                        }
+
+                        return items.enumerated().compactMap { idx, item -> SubtitleTrackItem? in
+                            guard let urlStr = item.url?.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  let dlURL = URL(string: urlStr),
+                                  let scheme = dlURL.scheme?.lowercased(),
+                                  scheme == "http" || scheme == "https" else {
+                                return nil
+                            }
+
+                            let normalized = Self.normalizeAddonLanguage(item.lang)
+                            let titlePart = [item.subFileName, item.title, item.name, item.releaseInfo, item.author]
+                                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                                .first(where: { !$0.isEmpty })
+                            let releaseText: String = {
+                                if let titlePart {
+                                    return "\(target.addonName) · \(titlePart)"
+                                }
+                                return target.addonName
+                            }()
+
+                            let safeAddonSlug = String(target.addonName.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.prefix(24))
+                            let trackId = "addon_\(safeAddonSlug.isEmpty ? "ext" : safeAddonSlug)_\(idx)_\(abs(urlStr.hashValue))"
+                            return SubtitleTrackItem(
+                                id: trackId,
+                                name: titlePart ?? "\(normalized.name) (\(target.addonName))",
+                                language: normalized.name,
+                                languageCode: normalized.code,
+                                source: .addon,
+                                downloadURL: dlURL,
+                                releaseInfo: releaseText,
+                                hearingImpaired: (titlePart ?? "").localizedCaseInsensitiveContains("sdh")
+                                    || (titlePart ?? "").localizedCaseInsensitiveContains("hi"),
+                                isEmbedded: false,
+                                embeddedTrackId: nil
+                            )
+                        }
+                    } catch {
+                        return []
+                    }
                 }
             }
 
-            return tracks
-        }.value
+            for await groupTracks in group {
+                tracks.append(contentsOf: groupTracks)
+            }
+        }
+
+        return tracks
     }
 
     private nonisolated static func normalizeAddonLanguage(_ raw: String?) -> (code: String, name: String) {
@@ -1273,7 +1374,7 @@ extension AIOStreamsService {
         let targetType = type.lowercased() == "tv" ? "series" : type.lowercased()
         let encodedId = stremioId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? stremioId
 
-        var targets: [(addonName: String, url: URL)] = []
+        var targets: [AddonURLTarget] = []
         for addon in metaAddons {
             if !addon.types.isEmpty {
                 let normalizedTypes = Set(addon.types.map { $0.lowercased() })
@@ -1289,39 +1390,40 @@ extension AIOStreamsService {
             }
 
             if addon.isDirectFeed, let directURL = URL(string: addon.url) {
-                targets.append((addon.name, directURL))
+                targets.append(AddonURLTarget(addonName: addon.name, url: directURL))
             } else if let url = Self.endpointURL(forAddonURL: addon.url, endpointPath: "meta/\(targetType)/\(encodedId).json") {
-                targets.append((addon.name, url))
+                targets.append(AddonURLTarget(addonName: addon.name, url: url))
             }
         }
 
         guard !targets.isEmpty else { return nil }
-        let urlSession = self.session
+        return await Self.performFetchMeta(targets: targets, session: session)
+    }
 
-        let result: (String, StremioMeta)? = await Task<(String, StremioMeta)?, Never>.detached(priority: .userInitiated) {
-            var candidates: [(addonName: String, meta: StremioMeta)] = []
+    private nonisolated static func performFetchMeta(
+        targets: [AddonURLTarget],
+        session: URLSession
+    ) async -> (String, StremioMeta)? {
+        var candidates: [(addonName: String, meta: StremioMeta)] = []
 
-            await withTaskGroup(of: (String, StremioMeta)?.self) { group in
-                for target in targets {
-                    group.addTask {
-                        await Self.fetchSingleMeta(targetName: target.addonName, url: target.url, session: urlSession)
-                    }
-                }
-
-                for await match in group {
-                    if let match {
-                        candidates.append((match.0, match.1))
-                    }
+        await withTaskGroup(of: (String, StremioMeta)?.self) { group in
+            for target in targets {
+                group.addTask {
+                    await Self.fetchSingleMeta(targetName: target.addonName, url: target.url, session: session)
                 }
             }
 
-            guard let best = candidates.max(by: { Self.metaRichnessScore($0.meta) < Self.metaRichnessScore($1.meta) }) else {
-                return nil
+            for await match in group {
+                if let match {
+                    candidates.append((match.0, match.1))
+                }
             }
-            return (best.addonName, best.meta)
-        }.value
+        }
 
-        return result
+        guard let best = candidates.max(by: { Self.metaRichnessScore($0.meta) < Self.metaRichnessScore($1.meta) }) else {
+            return nil
+        }
+        return (best.addonName, best.meta)
     }
 
     private nonisolated static func fetchSingleMeta(
