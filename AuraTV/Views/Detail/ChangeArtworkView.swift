@@ -516,19 +516,14 @@ struct ChangeArtworkView: View {
                     }
                 }
             }
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(
-                        isFocused ? AuraFocusStyle.cardStrokeColor : Color.white.opacity(0.08),
-                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 0.8
-                    )
-            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .scaleEffect(isFocused ? 1.04 : 1.0)
             .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($focusedAssetPath, equals: asset.filePath)
+        .accessibilityLabel("\(selectedTab.rawValue) artwork option")
     }
 
     // MARK: - Floating Bottom-Right Live Mini-Preview Card

@@ -115,6 +115,7 @@ private struct WatchlistCard: View, Equatable {
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
 
     private var focusId: String {
         "collection_\(CustomArtwork.makeKey(tmdbId: item.tmdbId, mediaType: item.mediaType))"
@@ -157,28 +158,28 @@ private struct WatchlistCard: View, Equatable {
                         .background(Color.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 5))
                         .padding(10)
                 }
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14)
-                        .stroke(
-                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                        )
+                .frame(width: 260, height: 390)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .auraCardFocusPolish(
+                    isFocused: isFocused,
+                    cornerRadius: 14,
+                    glowColor: Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
                 )
 
                 // Title
                 Text(item.title)
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.system(size: titleFontSize, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .frame(width: 260, alignment: .leading)
             }
-            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .accessibilityLabel(item.title)
+        .accessibilityHint("Opens details")
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Collections", itemId: focusId)

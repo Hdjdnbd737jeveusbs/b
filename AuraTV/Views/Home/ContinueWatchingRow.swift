@@ -12,12 +12,13 @@ struct ContinueWatchingRow: View {
     var onPlayItem: ((WatchHistory, Bool) -> Void)? = nil
     var onRemoveItem: ((WatchHistory) -> Void)? = nil
     var onMarkWatched: ((WatchHistory) -> Void)? = nil
+    @ScaledMetric(relativeTo: .title3) private var headerFontSize: CGFloat = 26
 
     var body: some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Continue Watching")
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.system(size: headerFontSize, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -84,6 +85,8 @@ private struct ContinueWatchingCard: View, Equatable {
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
 
     private var focusId: String { "cw_\(item.mediaType)_\(item.tmdbId)" }
 
@@ -147,7 +150,7 @@ private struct ContinueWatchingCard: View, Equatable {
                             .shadow(color: .black.opacity(0.65), radius: 8, y: 3)
                         } else {
                             Text(item.title)
-                                .font(.system(size: 22, weight: .bold))
+                                .font(.system(size: titleFontSize, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .lineLimit(2)
                                 .shadow(color: .black.opacity(0.70), radius: 6, y: 2)
@@ -170,13 +173,6 @@ private struct ContinueWatchingCard: View, Equatable {
                 }
                 .frame(width: 415, height: 233)
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(
-                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                        )
-                )
                 .auraCardFocusPolish(
                     isFocused: isFocused,
                     cornerRadius: 18,
@@ -187,7 +183,7 @@ private struct ContinueWatchingCard: View, Equatable {
 
                 // Compact S# • E# & remaining time subtitle underneath
                 Text(subtitleText)
-                    .font(.system(size: 20, weight: .medium))
+                    .font(.system(size: subtitleFontSize, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.66))
                     .lineLimit(1)
                     .frame(width: 415, alignment: .leading)
@@ -197,6 +193,8 @@ private struct ContinueWatchingCard: View, Equatable {
         .focusEffectDisabled()
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .accessibilityLabel("\(item.title), \(subtitleText)")
+        .accessibilityHint("Opens details or resumes playback")
         .onPlayPauseCommand {
             onPlayItem?(item, false)
         }

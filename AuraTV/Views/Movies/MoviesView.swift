@@ -227,29 +227,16 @@ private struct MovieCategoryPillButton: View {
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
+    @ScaledMetric(relativeTo: .headline) private var labelFontSize: CGFloat = 20
 
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(isSelected || isFocused ? Color.black : Color.white)
-                .padding(.horizontal, 28)
-                .frame(height: 56)
-                .background {
-                    Capsule()
-                        .fill((isSelected || isFocused) ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
-                        .environment(\.colorScheme, .dark)
-                        .overlay {
-                            if !(isSelected || isFocused) {
-                                Capsule().fill(Color.auraDarkGlassTint)
-                            }
-                        }
-                }
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(Color.white.opacity(isFocused ? 1.0 : 0.14), lineWidth: isFocused ? 1.8 : 1)
-                )
+                .font(.system(size: labelFontSize, weight: .semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 24)
+                .frame(height: 54)
+                .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: isFocused, isActive: isSelected)
                 .contentShape(Capsule())
                 .scaleEffect(isFocused ? 1.055 : 1.0)
                 .animation(AuraMotion.quickSpring, value: isFocused)
@@ -258,6 +245,9 @@ private struct MovieCategoryPillButton: View {
         .focusEffectDisabled()
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirst)
+        .accessibilityLabel(title)
+        .accessibilityValue(isSelected ? "Selected" : "")
+        .accessibilityHint("Filters movies by \(title)")
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Movies", itemId: itemId)
@@ -282,6 +272,7 @@ private struct MovieListRowView: View, Equatable {
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
 
     private var focusId: String { "movie_\(movie.id)" }
 
@@ -328,7 +319,7 @@ private struct MovieListRowView: View, Equatable {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 12) {
                         Text(movie.title)
-                            .font(.system(size: 24, weight: .bold))
+                            .font(.system(size: titleFontSize, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
 
@@ -366,11 +357,7 @@ private struct MovieListRowView: View, Equatable {
                     .foregroundStyle(.white.opacity(0.5))
             }
             .padding(18)
-            .background(Color.white.opacity(isFocused ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: 18))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18)
-                    .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2.5 : 1)
-            )
+            .background(Color.white.opacity(isFocused ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .scaleEffect(isFocused ? 1.02 : 1.0)
             .animation(AuraFocusStyle.spring, value: isFocused)
         }
@@ -378,6 +365,8 @@ private struct MovieListRowView: View, Equatable {
         .focusEffectDisabled()
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger()
+        .accessibilityLabel(movie.title)
+        .accessibilityHint("Opens movie details")
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Movies", itemId: focusId)

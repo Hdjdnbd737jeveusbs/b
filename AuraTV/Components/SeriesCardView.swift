@@ -11,6 +11,8 @@ struct SeriesCardView: View, Equatable {
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
 
     private var cardHeight: CGFloat { (cardWidth * 9.0 / 16.0).rounded() }
     private var focusId: String { "series_\(series.id)" }
@@ -67,39 +69,34 @@ struct SeriesCardView: View, Equatable {
                 }
                 .frame(width: cardWidth, height: cardHeight)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(
-                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                        )
+                .auraCardFocusPolish(
+                    isFocused: isFocused,
+                    cornerRadius: 14,
+                    glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
+                        ? AuraFocusStyle.cardStrokeColor
+                        : AppThemeCoordinator.shared.focusedGlowColor
                 )
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(series.name)
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.system(size: titleFontSize, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
                     Text(subtitleLine)
-                        .font(.system(size: 18, weight: .regular))
+                        .font(.system(size: subtitleFontSize, weight: .medium))
                         .foregroundStyle(Color.auraSecondaryText)
                         .lineLimit(1)
                 }
                 .frame(width: cardWidth, alignment: .leading)
             }
-            .auraCardFocusPolish(
-                isFocused: isFocused,
-                cornerRadius: 14,
-                glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
-                    ? AuraFocusStyle.cardStrokeColor
-                    : AppThemeCoordinator.shared.focusedGlowColor
-            )
         }
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .accessibilityLabel("\(series.name), \(subtitleLine)")
+        .accessibilityHint("Opens series details")
         .onChange(of: isFocused) { _, focused in
             if focused {
                 if let tabKey = memoryTabKey {

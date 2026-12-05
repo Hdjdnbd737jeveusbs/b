@@ -122,10 +122,6 @@ struct PersonDetailView: View {
             }
             .frame(width: 240, height: 320)
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(Color.white.opacity(0.16), lineWidth: 1.5)
-            )
             .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
 
             VStack(alignment: .leading, spacing: 14) {
@@ -299,6 +295,8 @@ struct PersonDetailView: View {
 private struct PersonCreditPosterTile: View {
     let credit: TMDBPersonCredit
     @FocusState private var isFocused: Bool
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -320,13 +318,6 @@ private struct PersonCreditPosterTile: View {
             }
             .frame(width: 248, height: 372)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(
-                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                    )
-            )
             .shadow(
                 color: isFocused ? Color.black.opacity(0.48) : .clear,
                 radius: isFocused ? 14 : 0,
@@ -336,20 +327,21 @@ private struct PersonCreditPosterTile: View {
             .animation(AuraFocusStyle.spring, value: isFocused)
 
             Text(credit.displayTitle)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: titleFontSize, weight: .semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .frame(width: 248, alignment: .leading)
 
             if let role = credit.character ?? credit.releaseYear, !role.isEmpty {
                 Text(role)
-                    .font(.system(size: 16))
+                    .font(.system(size: subtitleFontSize))
                     .foregroundStyle(Color.auraSecondaryText)
                     .lineLimit(1)
                     .frame(width: 248, alignment: .leading)
             }
         }
         .focused($isFocused)
+        .accessibilityLabel(credit.displayTitle)
     }
 }
 

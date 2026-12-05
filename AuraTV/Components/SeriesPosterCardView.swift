@@ -74,22 +74,11 @@ struct SeriesPosterCardView: View, Equatable {
                         .foregroundStyle(.white)
                         .frame(width: 26, height: 26)
                         .background(Color.black.opacity(0.65), in: Circle())
-                        .overlay(
-                            Circle()
-                                .stroke(Color.white.opacity(0.45), lineWidth: 1)
-                        )
                         .padding(10)
                 }
             }
             .frame(width: posterWidth, height: posterWidth * 1.5)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(
-                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                    )
-            )
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .auraCardFocusPolish(
                 isFocused: isFocused,
                 cornerRadius: 14,
@@ -104,6 +93,8 @@ struct SeriesPosterCardView: View, Equatable {
         .focusEffectDisabled()
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .accessibilityLabel(series.name)
+        .accessibilityHint("Opens series details")
         .task(id: isFocused) {
             guard isFocused else {
                 isTrailerExpanded = false

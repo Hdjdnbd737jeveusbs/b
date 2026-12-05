@@ -3,6 +3,7 @@ import SwiftData
 import AVKit
 import AVFoundation
 import Combine
+import Observation
 #if canImport(AetherEngine)
 import AetherEngine
 #endif
@@ -10,10 +11,11 @@ import AetherEngine
 import SwiftAssRenderer
 #endif
 
-// MARK: - Persistent Session Coordinator Holder (Zero @Published Properties -> Never Triggers PlayerView Re-render)
+// MARK: - Persistent Session Coordinator Holder (@Observable without View Tree Churn)
 
 @MainActor
-private final class PlayerSessionCoordinators: ObservableObject {
+@Observable
+private final class PlayerSessionCoordinators {
     #if canImport(AetherEngine)
     let aetherCoordinator = AetherPlayerCoordinator()
     #endif
@@ -29,7 +31,7 @@ struct PlayerView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @State var viewModel: PlayerViewModel
-    @StateObject private var session = PlayerSessionCoordinators()
+    @State private var session = PlayerSessionCoordinators()
     @State private var didPerformTeardown: Bool = false
     @State private var entryCurtainOpacity: Double = 1.0
 
@@ -167,10 +169,12 @@ struct PlayerView: View {
             }
             #endif
 
+            let avRef = session.avCoordinator
             #if canImport(AetherEngine)
             let aetherRef = session.aetherCoordinator
-            viewModel.onDialogueBoostChanged = { [weak aetherRef] enabled in
+            viewModel.onDialogueBoostChanged = { [weak aetherRef, weak avRef] enabled in
                 aetherRef?.setDialogueBoostEnabled(enabled)
+                avRef?.setDialogueBoostEnabled(enabled)
             }
             let vmSyncRef = viewModel
             #if canImport(SwiftAssRenderer)
@@ -212,6 +216,9 @@ struct PlayerView: View {
                 aetherRef?.removeSyncAudioTap()
             }
             #else
+            viewModel.onDialogueBoostChanged = { [weak avRef] enabled in
+                avRef?.setDialogueBoostEnabled(enabled)
+            }
             #if canImport(SwiftAssRenderer)
             let assSyncRef = session.assCoordinator
             let vmSyncRef = viewModel
@@ -310,7 +317,7 @@ private struct PlayerVideoHostView: View {
 private struct PersistentAetherOrAVHostView: View {
     let viewModel: PlayerViewModel
     let useAetherPreference: Bool
-    @ObservedObject var aetherCoordinator: AetherPlayerCoordinator
+    let aetherCoordinator: AetherPlayerCoordinator
     let avCoordinator: AVPlayerCoordinator
 
     var body: some View {
@@ -438,7 +445,7 @@ private struct SubtitleLayerHostView: View {
     let viewModel: PlayerViewModel
     @Bindable var subtitleState: SubtitleRenderState
     #if canImport(SwiftAssRenderer)
-    @ObservedObject var assCoordinator: ASSRenderCoordinator
+    let assCoordinator: ASSRenderCoordinator
     #endif
     let onRefreshEmbeddedSubtitles: () -> Void
 
@@ -937,9 +944,10 @@ private struct SubtitleSyncToastView: View {
 
 #if canImport(AetherEngine)
 @MainActor
-final class AetherPlayerCoordinator: ObservableObject {
-    @Published private(set) var engine: AetherEngine?
-    @Published private(set) var didFailInitialization: Bool = false
+@Observable
+final class AetherPlayerCoordinator {
+    private(set) var engine: AetherEngine?
+    private(set) var didFailInitialization: Bool = false
 
     private var cancellables = Set<AnyCancellable>()
     private weak var boundViewModel: PlayerViewModel?
@@ -1926,9 +1934,9 @@ private struct PersistentPlayerContainerView: View {
     let viewModel: PlayerViewModel
     let useAether: Bool
     #if canImport(AetherEngine)
-    @ObservedObject var aetherCoordinator: AetherPlayerCoordinator
+    let aetherCoordinator: AetherPlayerCoordinator
     #endif
-    @ObservedObject var avCoordinator: AVPlayerCoordinator
+    let avCoordinator: AVPlayerCoordinator
 
     var body: some View {
         #if DEBUG
@@ -2257,13 +2265,15 @@ private actor AVChapterLoader {
 // MARK: - Persistent AVPlayer Coordinator & Wrapper
 
 @MainActor
-final class AVPlayerCoordinator: ObservableObject {
+@Observable
+final class AVPlayerCoordinator {
     let controller: AVPlayerViewController
     private var player: AVPlayer
     private var timeObserver: Any?
     private var cancellables = Set<AnyCancellable>()
     private var trackSelectionTask: Task<Void, Never>?
     private var chapterLoadTask: Task<Void, Never>?
+    private var dialogueBoostTask: Task<Void, Never>?
     private var chapterLoader: AVChapterLoader?
     private var loadedURL: URL?
     private weak var boundViewModel: PlayerViewModel?
@@ -2363,6 +2373,7 @@ final class AVPlayerCoordinator: ObservableObject {
                     switch status {
                     case .readyToPlay:
                         self.applyPreferredAVTracks(to: playerItem, viewModel: vm)
+                        self.applyDialogueBoost(to: playerItem, enabled: vm.dialogueBoostEnabled)
                         let durationSeconds = CMTimeGetSeconds(playerItem.duration)
                         vm.onTransportPlaying(duration: durationSeconds, hasFirstFrame: true)
                         self.loadChaptersIfAvailable(durationSeconds: durationSeconds, viewModel: vm)
@@ -2442,6 +2453,25 @@ final class AVPlayerCoordinator: ObservableObject {
         controller.videoGravity = Self.avVideoGravity(for: mode)
     }
 
+    func setDialogueBoostEnabled(_ enabled: Bool) {
+        guard let item = player.currentItem else { return }
+        applyDialogueBoost(to: item, enabled: enabled)
+    }
+
+    private func applyDialogueBoost(to item: AVPlayerItem, enabled: Bool) {
+        dialogueBoostTask?.cancel()
+        guard enabled else {
+            item.audioMix = nil
+            return
+        }
+        let asset = item.asset
+        dialogueBoostTask = Task { @MainActor [weak self, weak item] in
+            let mix = await DialogueBoostConfiguration.makeAVPlayerAudioMix(for: asset, enabled: true)
+            guard !Task.isCancelled, let self, let item, self.player.currentItem === item else { return }
+            item.audioMix = mix
+        }
+    }
+
     private func applyPreferredAVTracks(to item: AVPlayerItem, viewModel: PlayerViewModel) {
         let seriesPref = viewModel.mediaType == "series" ? viewModel.activeSeriesPlaybackPreference : nil
         let targetAudio = viewModel.preferredAudioLanguage
@@ -2517,6 +2547,8 @@ final class AVPlayerCoordinator: ObservableObject {
 
     func stop() {
         chapterLoader = nil
+        dialogueBoostTask?.cancel()
+        dialogueBoostTask = nil
         trackSelectionTask?.cancel()
         trackSelectionTask = nil
         chapterLoadTask?.cancel()
@@ -2531,6 +2563,8 @@ final class AVPlayerCoordinator: ObservableObject {
     }
 
     private func clearObservers() {
+        dialogueBoostTask?.cancel()
+        dialogueBoostTask = nil
         trackSelectionTask?.cancel()
         trackSelectionTask = nil
         chapterLoadTask?.cancel()
@@ -2552,7 +2586,7 @@ final class AVPlayerCoordinator: ObservableObject {
 }
 
 struct AVPlayerViewWrapper: UIViewControllerRepresentable {
-    @ObservedObject var avCoordinator: AVPlayerCoordinator
+    let avCoordinator: AVPlayerCoordinator
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         avCoordinator.controller.showsPlaybackControls = false

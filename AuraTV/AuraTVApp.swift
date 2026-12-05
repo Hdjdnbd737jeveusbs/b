@@ -88,6 +88,7 @@ struct AuraTVApp: App {
         WindowGroup {
             ContentView()
                 .preferredColorScheme(.dark)
+                .dynamicTypeSize(.small ... .large)
         }
         .modelContainer(sharedModelContainer)
     }

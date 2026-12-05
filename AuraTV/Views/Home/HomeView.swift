@@ -914,6 +914,8 @@ private struct HomeLandscapeMovieCard: View, Equatable {
         .focusEffectDisabled()
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .accessibilityLabel("\(movie.title), \(subtitleLine)")
+        .accessibilityHint("Opens movie details")
         .onPlayPauseCommand {
             onPlayItem?(movie, false)
         }
@@ -1021,6 +1023,8 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
         .focusEffectDisabled()
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .accessibilityLabel("\(series.name), \(subtitleLine)")
+        .accessibilityHint("Opens series details")
         .onPlayPauseCommand {
             onPlayItem?(series, false)
         }
@@ -1074,6 +1078,9 @@ private struct HomeLandscapeCardContent: View {
     let isWatched: Bool
     let isFocused: Bool
     let placeholderIcon: String
+
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1129,13 +1136,6 @@ private struct HomeLandscapeCardContent: View {
             }
             .frame(width: 415, height: 233)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(
-                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                    )
-            )
             .auraCardFocusPolish(
                 isFocused: isFocused,
                 cornerRadius: 18,
@@ -1146,12 +1146,12 @@ private struct HomeLandscapeCardContent: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.system(size: titleFontSize, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
 
                 Text(subtitle)
-                    .font(.system(size: 20, weight: .regular))
+                    .font(.system(size: subtitleFontSize, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.55))
                     .lineLimit(1)
             }
@@ -1207,6 +1207,8 @@ struct AddonCatalogMediaCard: View, Equatable {
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
 
     private var focusId: String { "addon_\(catalogKey)_\(item.id)" }
 
@@ -1265,13 +1267,6 @@ struct AddonCatalogMediaCard: View, Equatable {
                 }
                 .frame(width: 415, height: 233)
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(
-                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                        )
-                )
                 .auraCardFocusPolish(
                     isFocused: isFocused,
                     cornerRadius: 18,
@@ -1282,12 +1277,12 @@ struct AddonCatalogMediaCard: View, Equatable {
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.displayName)
-                        .font(.system(size: 24, weight: .semibold))
+                        .font(.system(size: titleFontSize, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
                     Text(subtitleLine)
-                        .font(.system(size: 20, weight: .regular))
+                        .font(.system(size: subtitleFontSize, weight: .medium))
                         .foregroundStyle(Color.auraSecondaryText)
                         .lineLimit(1)
                 }
@@ -1298,6 +1293,8 @@ struct AddonCatalogMediaCard: View, Equatable {
         .focusEffectDisabled()
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .accessibilityLabel("\(item.displayName), \(subtitleLine)")
+        .accessibilityHint("Opens details")
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: memoryTabKey, itemId: focusId)
@@ -1537,6 +1534,7 @@ struct AddonCustomMetaDetailView: View {
     @State private var streamError: String?
     @State private var playerViewModel = PlayerViewModel()
     @FocusState private var playFocused: Bool
+    @FocusState private var streamsFocused: Bool
 
     private var displayTitle: String {
         meta?.name ?? item.displayName
@@ -1687,40 +1685,42 @@ struct AddonCustomMetaDetailView: View {
             Button {
                 fetchStreams(forcePicker: false)
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     Image(systemName: "play.fill")
+                        .font(.system(size: 20, weight: .bold))
                     Text(isLoadingStreams ? "Loading Streams..." : "Play")
+                        .font(.system(size: 22, weight: .semibold))
+                        .lineLimit(1)
                 }
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(playFocused ? AppPalette.focusedInk : .white)
-                .padding(.horizontal, 36)
-                .frame(height: 70)
-                .background(playFocused ? AppPalette.focusedFill : AppPalette.charcoalElevated, in: Capsule())
+                .padding(.horizontal, 32)
+                .frame(height: 64)
+                .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: playFocused)
+                .scaleEffect(playFocused ? 1.06 : 1.0)
+                .animation(AuraMotion.quickSpring, value: playFocused)
             }
             .buttonStyle(AuraButtonStyle())
             .focusEffectDisabled()
             .focused($playFocused)
+            .accessibilityLabel(isLoadingStreams ? "Loading Streams" : "Play \(displayTitle)")
+            .accessibilityHint("Starts playback")
 
             Button {
                 fetchStreams(forcePicker: true)
             } label: {
                 Text("Streams")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 30)
-                    .frame(height: 66)
-                    .background {
-                        Capsule()
-                            .fill(.ultraThinMaterial)
-                            .environment(\.colorScheme, .dark)
-                            .overlay(Capsule().fill(Color.auraDarkGlassTint))
-                    }
-                    .overlay(
-                        Capsule().stroke(Color.auraGlassBorder, lineWidth: 1)
-                    )
+                    .font(.system(size: 20, weight: .semibold))
+                    .lineLimit(1)
+                    .padding(.horizontal, 26)
+                    .frame(height: 64)
+                    .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: streamsFocused)
+                    .scaleEffect(streamsFocused ? 1.06 : 1.0)
+                    .animation(AuraMotion.quickSpring, value: streamsFocused)
             }
             .buttonStyle(AuraButtonStyle())
             .focusEffectDisabled()
+            .focused($streamsFocused)
+            .accessibilityLabel("Choose Streams")
+            .accessibilityHint("Opens available streams for \(displayTitle)")
         }
     }
 

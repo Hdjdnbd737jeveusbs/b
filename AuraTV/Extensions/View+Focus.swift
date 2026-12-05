@@ -38,9 +38,22 @@ final class AuraNavigationMemory {
 
     /// Root-level destination pushed from Hold-OK quick action menus anywhere in the app.
     var pendingContextNavigation: AuraContextNavigationTarget?
+    var pendingContextTabKey: String?
 
     /// Root-level destination pushed from Addon catalog quick action menus when TMDB resolution falls back.
     var pendingAddonNavigation: StremioMetaPreview?
+    var pendingAddonTabKey: String?
+
+    /// Triggers a context-menu navigation scoped cleanly to the specified or currently active tab.
+    func triggerContextNavigation(_ target: AuraContextNavigationTarget, tabKey: String? = nil) {
+        pendingContextTabKey = tabKey ?? activeTabKey
+        pendingContextNavigation = target
+    }
+
+    func triggerAddonNavigation(_ item: StremioMetaPreview, tabKey: String? = nil) {
+        pendingAddonTabKey = tabKey ?? activeTabKey
+        pendingAddonNavigation = item
+    }
 
     /// Incremented when returning inside a detail view or switching back cleanly.
     @ObservationIgnored var activeTabKey: String = "Home"
@@ -167,6 +180,28 @@ extension View {
         self.modifier(GlassMaterialModifier(cornerRadius: cornerRadius, usesRegularMaterial: usesRegularMaterial))
     }
 
+    /// Applies pure deep glossy translucent black Liquid Glass (.clear.tint(Color.black.opacity(0.92)))
+    /// for non-player pills, buttons, and menus. Transitions cleanly to pure white when focused without
+    /// stacking `.stroke` or `.hoverEffect`.
+    func auraDeepGlossyBlackGlass<GlassShape: Shape>(
+        in shape: GlassShape,
+        isFocused: Bool = false,
+        isActive: Bool = false
+    ) -> some View {
+        self.modifier(
+            AuraDeepGlossyBlackGlassModifier(
+                shape: shape,
+                isFocused: isFocused,
+                isActive: isActive
+            )
+        )
+    }
+
+    /// Applies tvOS soft blurred scroll edge fade cleanly without clipping overlays.
+    func auraSoftScrollEdge(_ edges: Edge.Set = .all) -> some View {
+        self.scrollEdgeEffectStyle(.soft, for: edges)
+    }
+
     /// Applies native tvOS 3D parallax tilt, specular sheen, soft drop shadow, and subtle color-matched glow ONLY while focused.
     func auraCardFocusPolish(
         isFocused: Bool,
@@ -180,9 +215,9 @@ extension View {
         ))
     }
 
-    /// Triggers opening the left navigation sidebar when pressing Left on leftmost elements.
+    /// Preserved for call-site compatibility; native TabView(.sidebarAdaptable) handles edge sidebar focus natively.
     func auraLeftEdgeSidebarTrigger(_ enabled: Bool = true) -> some View {
-        self.modifier(AuraLeftEdgeSidebarModifier(enabled: enabled))
+        self
     }
 }
 
@@ -208,19 +243,37 @@ extension EnvironmentValues {
     }
 }
 
-private struct AuraLeftEdgeSidebarModifier: ViewModifier {
-    let enabled: Bool
-    @Environment(\.auraOpenSidebar) private var openSidebar
+// MARK: - Deep Glossy Black Liquid Glass (Non-Player Controls Only)
 
+private struct AuraDeepGlossyBlackGlassModifier<GlassShape: Shape>: ViewModifier {
+    let shape: GlassShape
+    let isFocused: Bool
+    let isActive: Bool
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    @ViewBuilder
     func body(content: Content) -> some View {
-        if enabled {
-            content.onMoveCommand { direction in
-                if direction == .left {
-                    openSidebar?()
-                }
-            }
+        if isFocused {
+            content
+                .foregroundStyle(Color.black)
+                .background(shape.fill(Color.white))
+                .clipShape(shape)
+        } else if reduceTransparency || contrast == .increased {
+            content
+                .foregroundStyle(Color.white)
+                .background(shape.fill(isActive ? Color(white: 0.16) : Color(white: 0.08)))
+                .clipShape(shape)
         } else {
             content
+                .foregroundStyle(Color.white)
+                .background {
+                    if isActive {
+                        shape.fill(Color.white.opacity(0.14))
+                    }
+                }
+                .glassEffect(.clear.tint(Color.black.opacity(0.92)), in: shape)
         }
     }
 }
@@ -233,13 +286,7 @@ private struct FocusableCardModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .stroke(
-                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                    )
-            )
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
             .animation(AuraFocusStyle.spring, value: isFocused)
     }

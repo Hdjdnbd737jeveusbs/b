@@ -36,6 +36,7 @@ struct SpotlightCarouselView: View {
     @State private var previewStore = HeroTrailerPreviewStore.shared
     @State private var navMemory = AuraNavigationMemory.shared
     @FocusState private var isHeroFocused: Bool
+    @ScaledMetric(relativeTo: .callout) private var metadataFontSize: CGFloat = 20
 
     private var trailerPreview: HomeFocusedTrailerPreview? {
         autoPlayTrailersOnFocus ? previewStore.heroTrailerPreview : nil
@@ -134,6 +135,7 @@ struct SpotlightCarouselView: View {
                 heroBackdropLayer(width: nil, height: 690)
                     .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
                     .clipped()
+                    .backgroundExtensionEffect()
                     .overlay(
                         LinearGradient(
                             stops: [
@@ -310,14 +312,7 @@ struct SpotlightCarouselView: View {
                             .padding(.bottom, 38)
                         }
                         .frame(width: cardWidth, height: cardHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: 22))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 22)
-                                .stroke(
-                                    isHeroFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                                    lineWidth: isHeroFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                                )
-                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                         .scaleEffect(isHeroFocused ? 1.015 : 1.0)
                         .animation(AuraFocusStyle.spring, value: isHeroFocused)
                     }
@@ -382,11 +377,7 @@ struct SpotlightCarouselView: View {
                             .padding(.bottom, 36)
                         }
                         .frame(width: cardWidth, height: cardHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: 22))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 22)
-                                .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                         .opacity(0.78)
                     }
                 }
@@ -549,12 +540,12 @@ struct SpotlightCarouselView: View {
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.76))
                     Text(String(format: "%.1f", vote))
-                        .font(.system(size: 20, weight: .semibold).monospacedDigit())
+                        .font(.system(size: metadataFontSize - 2, weight: .semibold).monospacedDigit())
                         .foregroundStyle(Color.white.opacity(0.92))
                 }
             }
         }
-        .font(.system(size: 22, weight: .medium))
+        .font(.system(size: metadataFontSize, weight: .medium))
         .foregroundStyle(Color.white.opacity(0.88))
     }
 

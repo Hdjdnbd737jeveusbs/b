@@ -26,6 +26,8 @@ struct MovieDetailView: View {
     @State private var headerBlurProgress: CGFloat = 0
     @State private var detailEntered = false
     @State private var ambientGlowColor: Color? = nil
+    @ScaledMetric(relativeTo: .body) private var overviewFontSize: CGFloat = 22
+    @ScaledMetric(relativeTo: .title3) private var sectionHeaderFontSize: CGFloat = 26
 
     // Streaming & Subtitles state
     @State private var showStreamPicker = false
@@ -408,6 +410,7 @@ struct MovieDetailView: View {
                         .scaledToFill()
                         .frame(width: width, height: heroHeight)
                         .clipped()
+                        .backgroundExtensionEffect()
                 } placeholder: {
                     backdropPlaceholder(width: width, height: heroHeight)
                 }
@@ -455,6 +458,7 @@ struct MovieDetailView: View {
                 endPoint: .bottom
             )
         )
+        .ignoresSafeArea()
     }
 
     @ViewBuilder
@@ -617,7 +621,7 @@ struct MovieDetailView: View {
             : ((viewModel.addonMeta?.description?.isEmpty == false) ? viewModel.addonMeta?.description : initialOverview)
         if let overview = effectiveOverview, !overview.isEmpty {
             Text(overview)
-                .font(.system(size: 24, weight: .regular))
+                .font(.system(size: overviewFontSize, weight: .regular))
                 .foregroundStyle(Color.white.opacity(0.84))
                 .lineLimit(3)
                 .lineSpacing(5)
@@ -697,7 +701,7 @@ struct MovieDetailView: View {
         if !viewModel.cast.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Cast")
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.system(size: sectionHeaderFontSize, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -753,7 +757,7 @@ struct MovieDetailView: View {
             }
             VStack(alignment: .leading, spacing: 18) {
                 Text("Part of \(collectionTitle)")
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.system(size: sectionHeaderFontSize, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -795,7 +799,7 @@ struct MovieDetailView: View {
             }
             VStack(alignment: .leading, spacing: 18) {
                 Text("More Like This")
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.system(size: sectionHeaderFontSize, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -1032,6 +1036,8 @@ private struct CollectionMovieCardView: View, Equatable {
     let isCurrentTitle: Bool
 
     @FocusState private var isFocused: Bool
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
 
     static func == (lhs: CollectionMovieCardView, rhs: CollectionMovieCardView) -> Bool {
         lhs.movie == rhs.movie && lhs.isCurrentTitle == rhs.isCurrentTitle
@@ -1070,6 +1076,8 @@ private struct CollectionMovieCardView: View, Equatable {
         .buttonStyle(AuraButtonStyle())
         .focusEffectDisabled()
         .focused($isFocused)
+        .accessibilityLabel("\(movie.title), \(subtitleLine)")
+        .accessibilityHint(isCurrentTitle ? "Current title" : "Opens movie details")
     }
 
     private var cardContent: some View {
@@ -1101,13 +1109,6 @@ private struct CollectionMovieCardView: View, Equatable {
             }
             .frame(width: 415, height: 233)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(
-                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                    )
-            )
             .auraCardFocusPolish(
                 isFocused: isFocused,
                 cornerRadius: 18,
@@ -1118,12 +1119,12 @@ private struct CollectionMovieCardView: View, Equatable {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(movie.title)
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.system(size: titleFontSize, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
 
                 Text(subtitleLine)
-                    .font(.system(size: 20, weight: .regular))
+                    .font(.system(size: subtitleFontSize, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.55))
                     .lineLimit(1)
             }

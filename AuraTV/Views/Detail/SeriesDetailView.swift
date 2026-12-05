@@ -26,6 +26,10 @@ struct SeriesDetailView: View {
     @State private var headerBlurProgress: CGFloat = 0
     @State private var detailEntered = false
     @State private var ambientGlowColor: Color? = nil
+    @ScaledMetric(relativeTo: .subheadline) private var seasonButtonFontSize: CGFloat = 19
+    @ScaledMetric(relativeTo: .body) private var overviewFontSize: CGFloat = 22
+    @ScaledMetric(relativeTo: .title3) private var sectionHeaderFontSize: CGFloat = 26
+    @ScaledMetric(relativeTo: .caption) private var episodeSubtitleFontSize: CGFloat = 16
 
     // Streaming state
     @State private var showStreamPicker = false
@@ -406,28 +410,29 @@ struct SeriesDetailView: View {
         let fullHeight = geometry.size.height
         let heroHeight = fullHeight * 0.84
         let backgroundStyle = settingsList.first?.backgroundStyle ?? "Soft Glow"
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .top) {
             if let path = effectiveBackdropPath,
                let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
                 AuraCachedImage(
                     url: url,
-                    targetSize: CGSize(width: 1440, height: 840),
+                    targetSize: CGSize(width: 1920, height: 950),
                     keepPreviousWhileLoading: true,
                     crossfadeDuration: 0.28
                 ) { image in
                     image
                         .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: width * 0.80, height: heroHeight)
+                        .scaledToFill()
+                        .frame(width: width, height: heroHeight)
                         .clipped()
+                        .backgroundExtensionEffect()
                 } placeholder: {
-                    backdropPlaceholder(width: width * 0.80, height: heroHeight)
+                    backdropPlaceholder(width: width, height: heroHeight)
                 }
             } else {
-                backdropPlaceholder(width: width * 0.80, height: heroHeight)
+                backdropPlaceholder(width: width, height: heroHeight)
             }
         }
-        .frame(width: width, height: fullHeight, alignment: .topTrailing)
+        .frame(width: width, height: fullHeight, alignment: .top)
         .overlay {
             if let ambientGlowColor, backgroundStyle != "OLED Black" {
                 RadialGradient(
@@ -467,6 +472,7 @@ struct SeriesDetailView: View {
                 endPoint: .bottom
             )
         )
+        .ignoresSafeArea()
     }
 
     @ViewBuilder
@@ -633,7 +639,7 @@ struct SeriesDetailView: View {
             : ((viewModel.addonMeta?.description?.isEmpty == false) ? viewModel.addonMeta?.description : initialOverview)
         if let overview = effectiveOverview, !overview.isEmpty {
             Text(overview)
-                .font(.system(size: 24, weight: .regular))
+                .font(.system(size: overviewFontSize, weight: .regular))
                 .foregroundStyle(Color.white.opacity(0.84))
                 .lineLimit(3)
                 .lineSpacing(5)
@@ -648,7 +654,7 @@ struct SeriesDetailView: View {
     private var currentEpisodeSubtitle: some View {
         if let ep = activeEpisode {
             Text("S\(ep.seasonNumber) · E\(ep.episodeNumber) — \(ep.name)")
-                .font(.system(size: 22, weight: .semibold))
+                .font(.system(size: episodeSubtitleFontSize, weight: .regular))
                 .foregroundStyle(.white.opacity(0.92))
                 .lineLimit(1)
         }
@@ -755,7 +761,7 @@ struct SeriesDetailView: View {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Episodes")
-                        .font(.system(size: 32, weight: .bold))
+                        .font(.system(size: sectionHeaderFontSize, weight: .bold))
                         .foregroundStyle(.white)
 
                     if !seasons.isEmpty || blurUnwatchedThumbnails || hideUnwatchedDescriptions {
@@ -793,33 +799,21 @@ struct SeriesDetailView: View {
                                 } label: {
                                     HStack(spacing: 10) {
                                         Text(selectedSeasonLabel)
-                                            .font(.system(size: 21, weight: .semibold))
+                                            .font(.system(size: seasonButtonFontSize, weight: .semibold))
                                         Image(systemName: "chevron.up.chevron.down")
-                                            .font(.system(size: 15, weight: .bold))
+                                            .font(.system(size: 14, weight: .bold))
                                     }
-                                    .foregroundStyle(menuFocused ? .black : .white)
-                                    .padding(.horizontal, 22)
-                                    .frame(height: 52)
-                                    .background {
-                                        Capsule()
-                                            .fill(menuFocused ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
-                                            .environment(\.colorScheme, .dark)
-                                            .overlay {
-                                                if !menuFocused {
-                                                    Capsule().fill(Color.auraDarkGlassTint)
-                                                }
-                                            }
-                                    }
-                                    .overlay(
-                                        Capsule()
-                                            .stroke(Color.white.opacity(menuFocused ? 1.0 : 0.18), lineWidth: menuFocused ? 2 : 1)
-                                    )
+                                    .padding(.horizontal, 24)
+                                    .frame(height: 54)
+                                    .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: menuFocused)
                                     .scaleEffect(menuFocused ? 1.05 : 1.0)
                                     .animation(AuraMotion.quickSpring, value: menuFocused)
                                 }
                                 .buttonStyle(AuraButtonStyle())
                                 .focusEffectDisabled()
                                 .focused($focusedSeasonControl, equals: .seasonMenu)
+                                .accessibilityLabel("Season selector, \(selectedSeasonLabel)")
+                                .accessibilityHint("Choose a season to browse episodes")
                             }
 
                             Spacer(minLength: 0)
@@ -831,26 +825,16 @@ struct SeriesDetailView: View {
                                 } label: {
                                     HStack(spacing: 10) {
                                         Image(systemName: viewModel.showAllSpoilers ? "eye.fill" : "eye.slash.fill")
-                                            .font(.system(size: 18, weight: .semibold))
+                                            .font(.system(size: 17, weight: .semibold))
                                         Text(viewModel.showAllSpoilers ? "Hide Spoilers" : "Reveal Spoilers")
-                                            .font(.system(size: 24, weight: .semibold))
+                                            .font(.system(size: seasonButtonFontSize, weight: .semibold))
                                     }
-                                    .foregroundStyle(spoilerFocused ? .black : .white.opacity(0.92))
-                                    .padding(.horizontal, 22)
-                                    .frame(height: 52)
-                                    .background {
-                                        Capsule()
-                                            .fill(spoilerFocused ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
-                                            .environment(\.colorScheme, .dark)
-                                            .overlay {
-                                                if !spoilerFocused {
-                                                    Capsule().fill(Color.auraDarkGlassTint)
-                                                }
-                                            }
-                                    }
-                                    .overlay(
-                                        Capsule()
-                                            .stroke(Color.white.opacity(spoilerFocused ? 1.0 : 0.18), lineWidth: spoilerFocused ? 2 : 1)
+                                    .padding(.horizontal, 24)
+                                    .frame(height: 54)
+                                    .auraDeepGlossyBlackGlass(
+                                        in: Capsule(),
+                                        isFocused: spoilerFocused,
+                                        isActive: viewModel.showAllSpoilers
                                     )
                                     .scaleEffect(spoilerFocused ? 1.05 : 1.0)
                                     .animation(AuraMotion.quickSpring, value: spoilerFocused)
@@ -858,6 +842,8 @@ struct SeriesDetailView: View {
                                 .buttonStyle(AuraButtonStyle())
                                 .focusEffectDisabled()
                                 .focused($focusedSeasonControl, equals: .spoilerToggle)
+                                .accessibilityLabel(viewModel.showAllSpoilers ? "Hide Spoilers" : "Reveal Spoilers")
+                                .accessibilityHint("Toggles visibility of unwatched episode artwork and descriptions")
                             }
                         }
                         .focusSection()
@@ -935,7 +921,7 @@ struct SeriesDetailView: View {
         if !viewModel.cast.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Cast")
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.system(size: sectionHeaderFontSize, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -987,7 +973,7 @@ struct SeriesDetailView: View {
             }
             VStack(alignment: .leading, spacing: 18) {
                 Text("More Like This")
-                    .font(.system(size: 32, weight: .bold))
+                    .font(.system(size: sectionHeaderFontSize, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 

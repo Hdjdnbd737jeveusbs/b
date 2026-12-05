@@ -176,29 +176,16 @@ private struct SeriesCategoryPillButton: View {
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
+    @ScaledMetric(relativeTo: .headline) private var labelFontSize: CGFloat = 20
 
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(isSelected || isFocused ? Color.black : Color.white)
-                .padding(.horizontal, 28)
-                .frame(height: 56)
-                .background {
-                    Capsule()
-                        .fill((isSelected || isFocused) ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
-                        .environment(\.colorScheme, .dark)
-                        .overlay {
-                            if !(isSelected || isFocused) {
-                                Capsule().fill(Color.auraDarkGlassTint)
-                            }
-                        }
-                }
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(Color.white.opacity(isFocused ? 1.0 : 0.14), lineWidth: isFocused ? 1.8 : 1)
-                )
+                .font(.system(size: labelFontSize, weight: .semibold))
+                .lineLimit(1)
+                .padding(.horizontal, 24)
+                .frame(height: 54)
+                .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: isFocused, isActive: isSelected)
                 .contentShape(Capsule())
                 .scaleEffect(isFocused ? 1.055 : 1.0)
                 .animation(AuraMotion.quickSpring, value: isFocused)
@@ -207,6 +194,9 @@ private struct SeriesCategoryPillButton: View {
         .focusEffectDisabled()
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirst)
+        .accessibilityLabel(title)
+        .accessibilityValue(isSelected ? "Selected" : "")
+        .accessibilityHint("Filters series by \(title)")
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Series", itemId: itemId)

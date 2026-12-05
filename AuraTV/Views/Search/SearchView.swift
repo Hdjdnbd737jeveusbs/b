@@ -8,6 +8,12 @@ struct SearchView: View {
     let viewModel: SearchViewModel
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var jumpToFirstResultTick: Int = 0
+    @FocusState private var resultsButtonFocused: Bool
+    @FocusState private var clearButtonFocused: Bool
+    @ScaledMetric(relativeTo: .title3) private var sectionHeaderSize: CGFloat = 26
+    @ScaledMetric(relativeTo: .headline) private var pillFontSize: CGFloat = 19
+    @ScaledMetric(relativeTo: .title3) private var emptyTitleSize: CGFloat = 26
+    @ScaledMetric(relativeTo: .body) private var emptySubtitleSize: CGFloat = 18
 
     init(viewModel: SearchViewModel = SearchViewModel()) {
         self.viewModel = viewModel
@@ -23,11 +29,7 @@ struct SearchView: View {
             let gridColumns = Array(repeating: GridItem(.fixed(cardWidth), spacing: spacing), count: columnCount)
 
             ZStack {
-                AuraDynamicBackgroundView(styleSetting: settingsList.first?.backgroundStyle ?? "Soft Glow")
-
-                SearchDynamicBackdropLayer(
-                    fallbackBackdropPath: viewModel.searchResults.first?.backdropPath ?? viewModel.searchResults.first?.posterPath
-                )
+                Color.black.ignoresSafeArea()
 
                 VStack(alignment: .leading, spacing: 24) {
                     if !viewModel.searchResults.isEmpty {
@@ -38,26 +40,36 @@ struct SearchView: View {
                                 jumpToFirstResultTick += 1
                             } label: {
                                 Text("Results (\(viewModel.searchResults.count))")
-                                    .font(.system(size: 20, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 18)
-                                    .frame(height: 46)
-                                    .auraDarkGlass(cornerRadius: 999)
+                                    .font(.system(size: pillFontSize, weight: .semibold))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 22)
+                                    .frame(height: 50)
+                                    .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: resultsButtonFocused)
+                                    .scaleEffect(resultsButtonFocused ? 1.05 : 1.0)
+                                    .animation(AuraMotion.quickSpring, value: resultsButtonFocused)
                             }
                             .buttonStyle(AuraButtonStyle())
                             .focusEffectDisabled()
+                            .focused($resultsButtonFocused)
+                            .accessibilityLabel("Jump to \(viewModel.searchResults.count) search results")
+                            .accessibilityHint("Moves focus to the first search result")
 
                             if !viewModel.query.isEmpty {
                                 Button(action: { viewModel.clearSearch() }) {
                                     Label("Clear", systemImage: "xmark.circle.fill")
-                                        .font(.system(size: 19, weight: .medium))
-                                        .foregroundStyle(.white.opacity(0.88))
-                                        .padding(.horizontal, 16)
-                                        .frame(height: 46)
-                                        .auraDarkGlass(cornerRadius: 999)
+                                        .font(.system(size: pillFontSize, weight: .medium))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 20)
+                                        .frame(height: 50)
+                                        .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: clearButtonFocused)
+                                        .scaleEffect(clearButtonFocused ? 1.05 : 1.0)
+                                        .animation(AuraMotion.quickSpring, value: clearButtonFocused)
                                 }
                                 .buttonStyle(AuraButtonStyle())
                                 .focusEffectDisabled()
+                                .focused($clearButtonFocused)
+                                .accessibilityLabel("Clear search")
+                                .accessibilityHint("Clears the current search query")
                             }
                         }
                         .padding(.horizontal, horizontalInset)
@@ -126,7 +138,7 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Recent Searches")
-                    .font(.system(size: 28, weight: .bold))
+                    .font(.system(size: sectionHeaderSize, weight: .bold))
                     .foregroundStyle(.white)
                 Spacer()
                 SearchHistoryActionButton(title: "Clear", systemName: "trash") {
@@ -184,10 +196,10 @@ struct SearchView: View {
                         VStack(alignment: .leading, spacing: 18) {
                             HStack(spacing: 12) {
                                 Text("Movies")
-                                    .font(.system(size: 30, weight: .bold))
+                                    .font(.system(size: sectionHeaderSize, weight: .bold))
                                     .foregroundStyle(.white)
                                 Text("\(movieResults.count)")
-                                    .font(.system(size: 18, weight: .semibold))
+                                    .font(.system(size: 16, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.62))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 4)
@@ -219,10 +231,10 @@ struct SearchView: View {
                         VStack(alignment: .leading, spacing: 18) {
                             HStack(spacing: 12) {
                                 Text("Series")
-                                    .font(.system(size: 30, weight: .bold))
+                                    .font(.system(size: sectionHeaderSize, weight: .bold))
                                     .foregroundStyle(.white)
                                 Text("\(seriesResults.count)")
-                                    .font(.system(size: 18, weight: .semibold))
+                                    .font(.system(size: 16, weight: .semibold))
                                     .foregroundStyle(.white.opacity(0.62))
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 4)
@@ -286,11 +298,11 @@ struct SearchView: View {
                 .foregroundStyle(Color.auraSecondaryText.opacity(0.6))
 
             Text(viewModel.query.isEmpty ? "Discover Movies & Series" : "No results for \"\(viewModel.query)\"")
-                .font(.system(size: 30, weight: .bold))
+                .font(.system(size: emptyTitleSize, weight: .bold))
                 .foregroundStyle(.white)
 
             Text(viewModel.query.isEmpty ? "Type a title to search instantly across TMDB." : "Try searching with a different spelling or keyword.")
-                .font(.system(size: 22))
+                .font(.system(size: emptySubtitleSize))
                 .foregroundStyle(Color.auraSecondaryText)
             Spacer()
         }
@@ -305,33 +317,20 @@ private struct SearchHistoryActionButton: View {
     let action: () -> Void
 
     @FocusState private var isFocused: Bool
+    @ScaledMetric(relativeTo: .headline) private var labelFontSize: CGFloat = 20
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: systemName)
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.system(size: labelFontSize, weight: .semibold))
                     .lineLimit(1)
             }
-            .foregroundStyle(isFocused ? Color.black : Color.white)
             .padding(.horizontal, 24)
-            .frame(height: 52)
-            .background {
-                Capsule()
-                    .fill(isFocused ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
-                    .environment(\.colorScheme, .dark)
-                    .overlay {
-                        if !isFocused {
-                            Capsule().fill(Color.auraDarkGlassTint)
-                        }
-                    }
-            }
-            .overlay(
-                Capsule()
-                    .stroke(isFocused ? Color.white : Color.auraGlassBorder, lineWidth: isFocused ? 1.8 : 1)
-            )
+            .frame(height: 54)
+            .auraDeepGlossyBlackGlass(in: Capsule(), isFocused: isFocused)
             .scaleEffect(isFocused ? 1.055 : 1.0)
             .animation(AuraMotion.quickSpring, value: isFocused)
         }
@@ -339,10 +338,11 @@ private struct SearchHistoryActionButton: View {
         .focusEffectDisabled()
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirst)
+        .accessibilityLabel(title)
     }
 }
 
-// MARK: - Search Result Card (16:9 Landscape Card + 22pt/18pt Typography)
+// MARK: - Search Result Card (16:9 Landscape Card + 20pt/16pt Typography)
 
 private struct SearchResultCard: View, Equatable {
     let result: TMDBSearchResult
@@ -354,6 +354,8 @@ private struct SearchResultCard: View, Equatable {
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
 
     private var cardHeight: CGFloat { (cardWidth * 9.0 / 16.0).rounded() }
     private var focusId: String { "search_\(result.mediaType ?? "m")_\(result.id)" }
@@ -399,13 +401,6 @@ private struct SearchResultCard: View, Equatable {
                 }
                 .frame(width: cardWidth, height: cardHeight)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(
-                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                        )
-                )
                 .auraCardFocusPolish(
                     isFocused: isFocused,
                     cornerRadius: 14,
@@ -414,15 +409,15 @@ private struct SearchResultCard: View, Equatable {
                         : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
                 )
 
-                // Title & Subtitle/Rating underneath (22pt Semibold / 18pt Regular)
+                // Title & Subtitle/Rating underneath (20pt Semibold / 16pt Medium)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(result.displayTitle)
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.system(size: titleFontSize, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
                     Text(subtitleLine)
-                        .font(.system(size: 18, weight: .regular))
+                        .font(.system(size: subtitleFontSize, weight: .medium))
                         .foregroundStyle(Color.auraSecondaryText)
                         .lineLimit(1)
                 }
@@ -433,6 +428,8 @@ private struct SearchResultCard: View, Equatable {
         .focusEffectDisabled()
         .focused($isFocused)
         .auraLeftEdgeSidebarTrigger(isFirstInRow)
+        .accessibilityLabel("\(result.displayTitle), \(subtitleLine)")
+        .accessibilityHint("Opens details for \(result.displayTitle)")
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Search", itemId: focusId)
@@ -496,33 +493,5 @@ private struct SearchResultCard: View, Equatable {
     private var placeholder: some View {
         AuraShimmerPlaceholderView(cornerRadius: 14, iconName: result.isMovie ? "film" : "tv")
             .frame(width: cardWidth, height: cardHeight)
-    }
-}
-
-private struct SearchDynamicBackdropLayer: View {
-    let fallbackBackdropPath: String?
-    @State private var themeCoordinator = AppThemeCoordinator.shared
-
-    var body: some View {
-        let fallbackURL = fallbackBackdropPath.flatMap { TMDBService.shared.imageURL(path: $0, size: "w780") }
-        if let url = themeCoordinator.focusedBackdropURL ?? fallbackURL {
-            AuraCachedImage(
-                url: url,
-                targetSize: CGSize(width: 960, height: 540),
-                keepPreviousWhileLoading: true,
-                crossfadeDuration: 0.34
-            ) { image in
-                image
-                    .resizable()
-                    .scaledToFill()
-                    .blur(radius: 30)
-                    .ignoresSafeArea()
-                    .opacity(0.16)
-                    .overlay(Color.black.opacity(0.66).ignoresSafeArea())
-            } placeholder: {
-                Color.clear
-            }
-            .allowsHitTesting(false)
-        }
     }
 }

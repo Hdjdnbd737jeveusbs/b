@@ -188,31 +188,25 @@ private struct PostMovieRecommendationCard: View {
                 }
                 .frame(width: 360, height: 202)
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(
-                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
-                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
-                        )
-                )
+                .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
+                .animation(AuraFocusStyle.spring, value: isFocused)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(movie.title)
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(AppPalette.textPrimary)
                         .lineLimit(1)
 
                     Text(subtitleLine)
-                        .font(.system(size: 19, weight: .regular))
+                        .font(.system(size: 16, weight: .regular))
                         .foregroundStyle(AppPalette.textSecondary)
                         .lineLimit(1)
                 }
                 .frame(width: 360, alignment: .leading)
             }
-            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
         }
         .buttonStyle(PlayerPlainButtonStyle())
+        .accessibilityLabel("\(movie.title), \(subtitleLine)")
         .focusEffectDisabled()
     }
 
