@@ -1095,7 +1095,7 @@ struct SeriesDetailView: View {
         )
     }
 
-    private func restoreFocusToButton(_ target: DetailButton) {
+    private func restoreFocusToButton(_ target: SeriesButton) {
         focusRestoreTask?.cancel()
         focusRestoreTask = Task { @MainActor in
             await Task.yield()
