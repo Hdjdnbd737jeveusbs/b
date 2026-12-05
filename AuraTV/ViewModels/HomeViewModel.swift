@@ -4,6 +4,7 @@ import Observation
 import os
 
 @Observable
+@MainActor
 final class HomeViewModel {
 
     // MARK: - Published State

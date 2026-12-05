@@ -84,6 +84,7 @@ struct ContentView: View {
         return initial == .refresh ? .home : initial
     }()
     @State private var isSidebarRefreshing: Bool = false
+    @State private var sidebarRefreshTask: Task<Void, Never>?
     @State private var launchMode: ScreenshotLaunchMode = ContentView.screenshotLaunchModeFromArguments()
     @State private var deepLinkDestination: DeepLinkDestination?
     @State private var didRestoreSceneTab: Bool = false
@@ -326,16 +327,43 @@ struct ContentView: View {
         }
 
         isSidebarRefreshing = true
-        Task { @MainActor in
-            async let homeTask: Void = homeViewModel.refresh(context: modelContext)
-            async let seriesTask: Void = seriesViewModel.loadSeries(force: true)
-            async let moviesTask: Void = moviesViewModel.loadMovies(force: true)
-            _ = await (homeTask, seriesTask, moviesTask)
+        sidebarRefreshTask?.cancel()
+        let homeVM = homeViewModel
+        let seriesVM = seriesViewModel
+        let moviesVM = moviesViewModel
+        let context = modelContext
+        sidebarRefreshTask = Task { @MainActor in
+            await Self.performSidebarRefresh(
+                home: { await homeVM.refresh(context: context) },
+                series: { await seriesVM.loadSeries(force: true) },
+                movies: { await moviesVM.loadMovies(force: true) }
+            )
+            guard !Task.isCancelled else {
+                isSidebarRefreshing = false
+                return
+            }
             try? await Task.sleep(nanoseconds: 450_000_000)
             isSidebarRefreshing = false
             if selectedTab == .refresh {
                 selectedTab = returnTab
             }
+        }
+    }
+
+    @MainActor
+    static func performSidebarRefresh(
+        home: @MainActor () async -> Void,
+        series: @MainActor @Sendable () async -> Void,
+        movies: @MainActor @Sendable () async -> Void
+    ) async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in
+                await series()
+            }
+            group.addTask { @MainActor in
+                await movies()
+            }
+            await home()
         }
     }
 

@@ -12,6 +12,7 @@ enum MovieCategory: String, CaseIterable, Identifiable {
 }
 
 @Observable
+@MainActor
 final class MoviesViewModel {
 
     // MARK: - Published State

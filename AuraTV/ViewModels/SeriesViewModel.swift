@@ -12,6 +12,7 @@ enum SeriesCategory: String, CaseIterable, Identifiable {
 }
 
 @Observable
+@MainActor
 final class SeriesViewModel {
 
     // MARK: - Published State
