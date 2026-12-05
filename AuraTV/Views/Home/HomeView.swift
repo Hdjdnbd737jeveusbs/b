@@ -1314,7 +1314,7 @@ struct AddonCatalogShelfView: View {
     let catalog: LoadedAddonCatalog
     var titleOverride: String? = nil
     var memoryTabKey: String = "Home"
-    var focusedItem: FocusState<String?>.Binding
+    var focusedItem: FocusState<String?>.Binding? = nil
 
     var body: some View {
         let firstItemId = catalog.items.first?.id
@@ -1348,7 +1348,7 @@ struct AddonCatalogMediaCard: View, Equatable {
     let catalogKey: String
     var memoryTabKey: String = "Home"
     var isFirstInRow: Bool = false
-    var focusedItem: FocusState<String?>.Binding
+    var focusedItem: FocusState<String?>.Binding? = nil
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
     @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
 
@@ -1425,7 +1425,7 @@ struct AddonCatalogMediaCard: View, Equatable {
             }
         }
         .buttonStyle(.borderless)
-        .focused(focusedItem, equals: focusId)
+        .modifier(OptionalAddonFocusModifier(focusedItem: focusedItem, focusId: focusId, memoryTabKey: memoryTabKey))
         .accessibilityLabel("\(item.displayName), \(subtitleLine)")
         .accessibilityHint("Opens details")
         .modifier(AddonCatalogContextMenuModifier(item: item))
@@ -1434,6 +1434,36 @@ struct AddonCatalogMediaCard: View, Equatable {
     private var cardPlaceholder: some View {
         AuraShimmerPlaceholderView(cornerRadius: 18, iconName: item.normalizedMediaType == "series" ? "tv" : "film")
             .frame(width: 415, height: 233)
+    }
+}
+
+private struct OptionalAddonFocusModifier: ViewModifier {
+    let focusedItem: FocusState<String?>.Binding?
+    let focusId: String
+    let memoryTabKey: String
+    @FocusState private var localFocused: Bool
+    @State private var navMemory = AuraNavigationMemory.shared
+
+    func body(content: Content) -> some View {
+        if let focusedItem {
+            content.focused(focusedItem, equals: focusId)
+        } else {
+            content
+                .focused($localFocused)
+                .onChange(of: localFocused) { _, focused in
+                    if focused {
+                        AuraNavigationMemory.shared.recordFocus(tab: memoryTabKey, itemId: focusId)
+                    }
+                }
+                .onChange(of: navMemory.restoreTick(for: memoryTabKey)) { _, _ in
+                    if AuraNavigationMemory.shared.lastFocusedId(for: memoryTabKey) == focusId {
+                        Task { @MainActor in
+                            await Task.yield()
+                            localFocused = true
+                        }
+                    }
+                }
+        }
     }
 }
 
