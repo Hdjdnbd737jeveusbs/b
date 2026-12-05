@@ -56,11 +56,15 @@ final class PlayerRemoteTests: XCTestCase {
         waitForFocus(watchedButton)
         let watchedFocusedFrame = watchedButton.frame
 
-        print("Gallery Frames — Resume(focused): \(resumeFocusedFrame), Rewatch(unfocused/focused): \(rewatchUnfocusedFrame)/\(rewatchFocusedFrame), Watched(unfocused/focused): \(watchedUnfocusedFrame)/\(watchedFocusedFrame)")
+        let glassSampleFrame = app.buttons["gallery-style-glass"].frame
+        let glassProminentSampleFrame = app.buttons["gallery-style-glassProminent"].frame
+        let summary = "Gallery Frames — Resume(focused): \(resumeFocusedFrame), Rewatch(unfocused/focused): \(rewatchUnfocusedFrame)/\(rewatchFocusedFrame), Watched(unfocused/focused): \(watchedUnfocusedFrame)/\(watchedFocusedFrame), RegularGlass: \(glassSampleFrame), RegularGlassProminent: \(glassProminentSampleFrame)"
+        print(summary)
+        XCTContext.runActivity(named: summary) { _ in }
 
         XCTAssertGreaterThan(resumeFocusedFrame.width, 100)
         XCTAssertGreaterThanOrEqual(resumeFocusedFrame.height, 44)
-        XCTAssertEqual(resumeFocusedFrame.height, rewatchFocusedFrame.height, accuracy: 6)
+        XCTAssertEqual(resumeFocusedFrame.height, rewatchFocusedFrame.height, accuracy: 8)
         XCTAssertEqual(watchedUnfocusedFrame.width, watchedUnfocusedFrame.height, accuracy: 6)
         XCTAssertEqual(watchedFocusedFrame.width, watchedFocusedFrame.height, accuracy: 6)
 

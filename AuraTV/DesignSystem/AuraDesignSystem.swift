@@ -103,11 +103,11 @@ enum AuraTypography {
     /// Detail plot synopsis (left-aligned, compact multi-line block).
     static let synopsis = Font.callout
 
-    /// Native capsule and pill control label inside action bars.
-    static let actionLabel = Font.headline.weight(.semibold)
+    /// Native capsule and pill control label inside action bars (`25pt` compact tvOS scale).
+    static let actionLabel = Font.caption.weight(.semibold)
 
     /// Tabular numeric readout for ratings, remaining time, and frame diagnostics.
-    static let tabularMetric = Font.callout.weight(.semibold).monospacedDigit()
+    static let tabularMetric = Font.caption.weight(.semibold).monospacedDigit()
 
     /// Compact technical badge label (`4K`, `5.1`, `CC`, `SDH`, `AR`).
     static let badge = Font.caption2.weight(.bold)
@@ -229,6 +229,7 @@ struct AuraNativeGlassActionGroup<Content: View>: View {
                 content()
             }
         }
+        .controlSize(.small)
     }
 }
 
@@ -259,13 +260,13 @@ struct AuraNativeCapsuleButton: View {
         HStack(spacing: 10) {
             if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.headline.weight(.semibold))
+                    .font(AuraTypography.actionLabel)
             }
             Text(title)
                 .font(AuraTypography.actionLabel)
         }
-        .padding(.horizontal, prominent ? AuraDesignMetrics.detailPrimaryCapsulePadding - 16 : AuraDesignMetrics.detailSecondaryCapsulePadding - 12)
-        .frame(minHeight: AuraDesignMetrics.detailActionHeight - 16)
+        .padding(.horizontal, prominent ? 14 : 10)
+        .frame(minHeight: 32)
     }
 }
 
@@ -295,10 +296,9 @@ struct AuraNativeCircleButton: View {
     }
 
     private var iconLabel: some View {
-        let side = AuraDesignMetrics.detailActionHeight - 16
-        return Image(systemName: systemImage)
-            .font(.headline.weight(.semibold))
-            .frame(width: side, height: side)
+        Image(systemName: systemImage)
+            .font(AuraTypography.actionLabel)
+            .frame(width: 32, height: 32)
     }
 }
 
@@ -314,7 +314,7 @@ struct AuraNativePlayProgressLabel: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: AuraSymbols.play)
-                .font(.headline.weight(.bold))
+                .font(AuraTypography.actionLabel)
 
             Capsule(style: .continuous)
                 .fill(.secondary.opacity(0.45))

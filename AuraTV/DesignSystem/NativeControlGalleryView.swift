@@ -234,8 +234,8 @@ struct NativeControlGalleryView: View {
                     lastActionMessage = "Resume 1h 43m"
                 } label: {
                     AuraNativePlayProgressLabel(remainingTimeText: "1h 43m", progress: 0.42)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: AuraDesignMetrics.detailActionHeight - 16)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 32)
                 }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.capsule)
@@ -302,10 +302,9 @@ struct NativeControlGalleryView: View {
                         Label("Open Confirmation Dialog...", systemImage: AuraSymbols.info)
                     }
                 } label: {
-                    let side = AuraDesignMetrics.detailActionHeight - 16
                     Image(systemName: AuraSymbols.more)
-                        .font(.headline.weight(.semibold))
-                        .frame(width: side, height: side)
+                        .font(AuraTypography.actionLabel)
+                        .frame(width: 32, height: 32)
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
