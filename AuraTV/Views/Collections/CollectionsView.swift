@@ -29,7 +29,7 @@ struct CollectionsView: View {
             let gridColumns = Array(repeating: GridItem(.fixed(cardWidth), spacing: spacing), count: columnCount)
 
             ZStack {
-                AuraDynamicBackgroundView(styleSetting: settingsList.first?.backgroundStyle ?? "OLED Black")
+                AuraDynamicBackgroundView(styleSetting: settingsList.first?.backgroundStyle ?? "Soft Glow")
 
                 VStack(alignment: .leading, spacing: 24) {
                     // Header
@@ -46,6 +46,7 @@ struct CollectionsView: View {
                         Spacer()
                     }
                     .padding(.horizontal, horizontalInset)
+                    .padding(.top, 114)
 
                     // Content
                     if watchlist.isEmpty {
@@ -70,7 +71,6 @@ struct CollectionsView: View {
                                 .padding(.bottom, 60)
                             }
                             .focusSection()
-                            .auraSoftScrollEdge(.vertical)
                             .onChange(of: navMemory.restoreTick(for: "Collections")) { _, _ in
                                 if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Collections") {
                                     scrollProxy.scrollTo(scrollTarget, anchor: .center)
@@ -84,17 +84,25 @@ struct CollectionsView: View {
     }
 
     private var emptyWatchlistView: some View {
-        ContentUnavailableView {
-            Label("Your Watchlist is Empty", systemImage: "square.stack.3d.up.slash")
-                .font(.system(size: 32, weight: .bold))
+        VStack(spacing: 16) {
+            Spacer()
+            Image(systemName: "square.stack.3d.up.slash")
+                .font(.system(size: 64))
+                .foregroundStyle(Color.auraSecondaryText.opacity(0.5))
+
+            Text("Your Watchlist is Empty")
+                .font(.system(size: 26, weight: .bold))
                 .foregroundStyle(.white)
-        } description: {
+
             Text("Browse movies and series, then click the + button to save them here.")
-                .font(.system(size: 20))
+                .font(.system(size: 17))
                 .foregroundStyle(Color.auraSecondaryText)
+                .multilineTextAlignment(.center)
+            Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .focusable()
+        .auraLeftEdgeSidebarTrigger()
     }
 }
 
@@ -106,8 +114,6 @@ private struct WatchlistCard: View, Equatable {
     var isFirstInRow: Bool = false
 
     @FocusState private var isFocused: Bool
-    @Namespace private var zoomNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var navMemory = AuraNavigationMemory.shared
 
     private var focusId: String {
@@ -123,10 +129,7 @@ private struct WatchlistCard: View, Equatable {
     }
 
     var body: some View {
-        NavigationLink(
-            destination: destinationView
-                .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
-        ) {
+        NavigationLink(destination: destinationView) {
             VStack(alignment: .leading, spacing: 10) {
                 // Poster
                 ZStack(alignment: .topTrailing) {
@@ -155,8 +158,11 @@ private struct WatchlistCard: View, Equatable {
                         .padding(10)
                 }
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 14)
+                        .stroke(
+                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                        )
                 )
 
                 // Title
@@ -166,29 +172,13 @@ private struct WatchlistCard: View, Equatable {
                     .lineLimit(1)
                     .frame(width: 260, alignment: .leading)
             }
+            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
-        .matchedTransitionSource(id: focusId, in: zoomNamespace)
-        .scrollTransition { content, phase in
-            content
-                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
-        }
-        .buttonStyle(.borderless)
-        .hoverEffect(.highlight)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
-        .onPlayPauseCommand {
-            AuraNavigationMemory.shared.triggerContextNavigation(
-                AuraContextNavigationTarget(
-                    tmdbId: item.tmdbId,
-                    mediaType: item.mediaType,
-                    autoPlay: true,
-                    forcePicker: false,
-                    title: item.title,
-                    posterPath: overridePosterPath ?? item.posterPath,
-                    backdropPath: item.backdropPath
-                ),
-                tabKey: "Collections"
-            )
-        }
+        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Collections", itemId: focusId)

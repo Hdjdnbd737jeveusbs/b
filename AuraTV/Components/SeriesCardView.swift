@@ -10,10 +10,7 @@ struct SeriesCardView: View, Equatable {
     var memoryTabKey: String? = "Series"
 
     @FocusState private var isFocused: Bool
-    @Namespace private var zoomNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var navMemory = AuraNavigationMemory.shared
-    @State private var focusRestoreTask: Task<Void, Never>?
 
     private var cardHeight: CGFloat { (cardWidth * 9.0 / 16.0).rounded() }
     private var focusId: String { "series_\(series.id)" }
@@ -41,7 +38,6 @@ struct SeriesCardView: View, Equatable {
     }
 
     var body: some View {
-        let isReduceMotion = reduceMotion
         NavigationLink(
             destination: SeriesDetailView(
                 tmdbId: series.id,
@@ -52,7 +48,6 @@ struct SeriesCardView: View, Equatable {
                 initialYear: series.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
                 initialVoteAverage: series.voteAverage
             )
-            .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 ZStack {
@@ -74,77 +69,41 @@ struct SeriesCardView: View, Equatable {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(isFocused ? Color.white : AuraFocusStyle.unfocusedStrokeColor, lineWidth: isFocused ? 2.5 : 1)
+                        .stroke(
+                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                        )
                 )
-                .scaleEffect(isFocused ? 1.04 : 1.0)
-                .shadow(color: isFocused ? Color.black.opacity(0.45) : .clear, radius: 16, y: 8)
-                .hoverEffect(.highlight)
-                .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: isReduceMotion), value: isFocused)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(series.name)
-                        .font(.system(size: 21, weight: .semibold))
+                        .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
                     Text(subtitleLine)
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.system(size: 18, weight: .regular))
                         .foregroundStyle(Color.auraSecondaryText)
                         .lineLimit(1)
                 }
                 .frame(width: cardWidth, alignment: .leading)
             }
-        }
-        .matchedTransitionSource(id: focusId, in: zoomNamespace)
-        .scrollTransition { content, phase in
-            content
-                .opacity(phase.isIdentity || isReduceMotion ? 1.0 : 0.86)
-        }
-        .visualEffect { content, proxy in
-            let scale: CGFloat
-            if isReduceMotion {
-                scale = 1.0
-            } else if let bounds = proxy.bounds(of: .scrollView(axis: .horizontal)) {
-                let frame = proxy.frame(in: .scrollView(axis: .horizontal))
-                let edgeFade = max(0, min(1, 1.0 - max(0, (frame.minX - bounds.maxX + 60) / 220)))
-                scale = 0.96 + (0.04 * edgeFade)
-            } else {
-                scale = 1.0
-            }
-            return content.scaleEffect(scale)
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel("\(series.name), \(subtitleLine)")
-        .focused($isFocused)
-        .onPlayPauseCommand {
-            AuraNavigationMemory.shared.triggerContextNavigation(
-                AuraContextNavigationTarget(
-                    tmdbId: series.id,
-                    mediaType: "series",
-                    autoPlay: true,
-                    forcePicker: false,
-                    title: series.name,
-                    posterPath: series.posterPath,
-                    backdropPath: overrideBackdropPath ?? series.backdropPath
-                ),
-                tabKey: memoryTabKey
+            .auraCardFocusPolish(
+                isFocused: isFocused,
+                cornerRadius: 14,
+                glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
+                    ? AuraFocusStyle.cardStrokeColor
+                    : AppThemeCoordinator.shared.focusedGlowColor
             )
         }
-        .onAppear {
-            if let tabKey = memoryTabKey,
-               AuraNavigationMemory.shared.shouldClaimPendingRestoreFocus(tab: tabKey, itemId: focusId) {
-                claimRestoredFocusIfNeeded()
-            }
-        }
-        .onDisappear {
-            focusRestoreTask?.cancel()
-            focusRestoreTask = nil
-        }
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
+        .focused($isFocused)
+        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onChange(of: isFocused) { _, focused in
             if focused {
                 if let tabKey = memoryTabKey {
                     AuraNavigationMemory.shared.recordFocus(tab: tabKey, itemId: focusId)
-                    AuraNavigationMemory.shared.markRestoreFocusClaimed(tab: tabKey, itemId: focusId)
                 }
                 AppThemeCoordinator.shared.updateFocusedArtwork(
                     posterPath: series.posterPath,
@@ -153,7 +112,12 @@ struct SeriesCardView: View, Equatable {
             }
         }
         .onChange(of: navMemory.restoreTick(for: memoryTabKey ?? "")) { _, _ in
-            claimRestoredFocusIfNeeded()
+            if let tabKey = memoryTabKey,
+               AuraNavigationMemory.shared.lastFocusedId(for: tabKey) == focusId {
+                DispatchQueue.main.async {
+                    isFocused = true
+                }
+            }
         }
         .modifier(MediaPosterContextMenuModifier(
             tmdbId: series.id,
@@ -163,28 +127,6 @@ struct SeriesCardView: View, Equatable {
             backdropPath: overrideBackdropPath ?? series.backdropPath,
             initialWatched: false
         ))
-    }
-
-    @MainActor
-    private func claimRestoredFocusIfNeeded() {
-        guard let tabKey = memoryTabKey,
-              AuraNavigationMemory.shared.lastFocusedId(for: tabKey) == focusId else {
-            return
-        }
-        focusRestoreTask?.cancel()
-        focusRestoreTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 55_000_000)
-            guard !Task.isCancelled else { return }
-            isFocused = true
-            try? await Task.sleep(nanoseconds: 75_000_000)
-            guard !Task.isCancelled else { return }
-            if !isFocused {
-                isFocused = true
-            }
-            if isFocused {
-                AuraNavigationMemory.shared.markRestoreFocusClaimed(tab: tabKey, itemId: focusId)
-            }
-        }
     }
 
     private var backdropPlaceholder: some View {

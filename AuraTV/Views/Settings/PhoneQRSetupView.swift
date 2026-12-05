@@ -19,6 +19,8 @@ struct PhoneQRSetupView: View {
 
     var body: some View {
         ZStack {
+            Color.auraBackground.ignoresSafeArea()
+
             HStack(spacing: 56) {
                 // LEFT: QR Code Card + URL
                 VStack(spacing: 22) {
@@ -46,7 +48,7 @@ struct PhoneQRSetupView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 20)
                             .padding(.vertical, 10)
-                            .auraLiquidGlass(in: Capsule())
+                            .background(Color.white.opacity(0.08), in: Capsule())
 
                         HStack(spacing: 8) {
                             Circle()
@@ -110,13 +112,17 @@ struct PhoneQRSetupView: View {
                     } label: {
                         Text("Done")
                             .font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(Color.white)
+                            .foregroundStyle(isDoneFocused ? Color.black : Color.white)
                             .padding(.horizontal, 40)
                             .padding(.vertical, 15)
+                            .background(
+                                Capsule().fill(isDoneFocused ? Color.white : Color.white.opacity(0.16))
+                            )
+                            .scaleEffect(isDoneFocused ? 1.05 : 1.0)
+                            .animation(.easeOut(duration: 0.16), value: isDoneFocused)
                     }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
-                    .tint(Color.auraDarkGlassTint)
+                    .buttonStyle(AuraButtonStyle())
+                    .focusEffectDisabled()
                     .focused($isDoneFocused)
                 }
                 .frame(maxWidth: 680, alignment: .leading)
@@ -154,7 +160,11 @@ struct PhoneQRSetupView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
-        .auraLiquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
     }
 
     private func generateQRCode(from text: String) -> CGImage? {

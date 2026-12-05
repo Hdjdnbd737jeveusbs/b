@@ -12,8 +12,6 @@ struct PersonDetailView: View {
     var onSelectCreditFromPlayer: ((_ tmdbId: Int, _ mediaType: String) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var zoomNamespace
     @State private var detailToken = UUID()
     @State private var detail: TMDBPersonDetail?
     @State private var works: [TMDBPersonCredit] = []
@@ -70,11 +68,11 @@ struct PersonDetailView: View {
                     headerSection
                     filmographySection
                 }
-                .padding(.top, isPresentedOverPlayer ? 32 : 0)
+                .padding(.top, isPresentedOverPlayer ? 64 : 114)
                 .padding(.bottom, 90)
             }
-            .auraSoftScrollEdge(.vertical)
         }
+        .ignoresSafeArea()
         .onAppear {
             if !isPresentedOverPlayer {
                 AuraNavigationMemory.shared.pushDetail(id: detailToken) {
@@ -143,14 +141,19 @@ struct PersonDetailView: View {
                         Button(action: onClose) {
                             Label("Resume", systemImage: "xmark")
                                 .font(.system(size: 20, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(isCloseFocused ? Color.black : Color.white)
                                 .padding(.horizontal, 24)
                                 .padding(.vertical, 12)
+                                .background(
+                                    isCloseFocused ? Color.white : Color.white.opacity(0.14),
+                                    in: Capsule()
+                                )
                         }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
-                        .tint(Color.auraDarkGlassTint)
+                        .buttonStyle(AuraButtonStyle())
+                        .focusEffectDisabled()
                         .focused($isCloseFocused)
+                        .scaleEffect(isCloseFocused ? 1.06 : 1.0)
+                        .animation(AuraFocusStyle.spring, value: isCloseFocused)
                     }
                 }
 
@@ -164,23 +167,26 @@ struct PersonDetailView: View {
                 if let bio = detail?.biography?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !bio.isEmpty {
                     Button {
-                        withAnimation(AuraMotion.adaptive(AuraFocusStyle.spring, reduceMotion: reduceMotion)) {
+                        withAnimation(AuraFocusStyle.spring) {
                             bioExpanded.toggle()
                         }
                     } label: {
                         Text(bio)
                             .font(.system(size: 22))
-                            .foregroundStyle(.white.opacity(0.92))
+                            .foregroundStyle(.white.opacity(0.84))
                             .lineSpacing(5)
                             .lineLimit(bioExpanded ? nil : 4)
                             .multilineTextAlignment(.leading)
                             .frame(maxWidth: 980, alignment: .leading)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
+                            .padding(.horizontal, isBioFocused ? 14 : 0)
+                            .padding(.vertical, isBioFocused ? 10 : 0)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(isBioFocused ? Color.white.opacity(0.08) : Color.clear)
+                            )
                     }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.roundedRectangle(radius: 16))
-                    .tint(Color.clear)
+                    .buttonStyle(AuraButtonStyle())
+                    .focusEffectDisabled()
                     .focused($isBioFocused)
                 } else if isLoading {
                     ProgressView()
@@ -236,12 +242,10 @@ struct PersonDetailView: View {
                                     initialYear: credit.releaseYear,
                                     initialVoteAverage: credit.voteAverage
                                 )
-                                .navigationTransition(.zoom(sourceID: credit.uniqueCreditKey, in: zoomNamespace))
                             ) {
                                 PersonCreditPosterTile(credit: credit)
                             }
-                            .matchedTransitionSource(id: credit.uniqueCreditKey, in: zoomNamespace)
-                            .buttonStyle(.borderless)
+                            .buttonStyle(AuraButtonStyle())
                         } else {
                             PosterCardView(
                                 movie: credit.toTMDBMovie(),
@@ -294,6 +298,7 @@ struct PersonDetailView: View {
 
 private struct PersonCreditPosterTile: View {
     let credit: TMDBPersonCredit
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -317,8 +322,18 @@ private struct PersonCreditPosterTile: View {
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
+                    .stroke(
+                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                    )
             )
+            .shadow(
+                color: isFocused ? Color.black.opacity(0.48) : .clear,
+                radius: isFocused ? 14 : 0,
+                y: isFocused ? 10 : 0
+            )
+            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
 
             Text(credit.displayTitle)
                 .font(.system(size: 20, weight: .semibold))
@@ -334,6 +349,7 @@ private struct PersonCreditPosterTile: View {
                     .frame(width: 248, alignment: .leading)
             }
         }
+        .focused($isFocused)
     }
 }
 
@@ -345,6 +361,7 @@ private struct PersonPlayerCreditCard: View {
         Button(action: onTap) {
             PersonCreditPosterTile(credit: credit)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
     }
 }

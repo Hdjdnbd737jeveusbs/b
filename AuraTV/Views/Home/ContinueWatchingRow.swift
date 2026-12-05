@@ -17,7 +17,7 @@ struct ContinueWatchingRow: View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Continue Watching")
-                    .font(.system(size: 28, weight: .bold))
+                    .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -62,7 +62,6 @@ struct ContinueWatchingRow: View {
                     .padding(.vertical, 14)
                 }
                 .scrollClipDisabled()
-                .auraSoftScrollEdge(.horizontal)
                 .focusSection()
             }
         }
@@ -84,8 +83,6 @@ private struct ContinueWatchingCard: View, Equatable {
     var onMarkWatched: ((WatchHistory) -> Void)? = nil
 
     @FocusState private var isFocused: Bool
-    @Namespace private var zoomNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var navMemory = AuraNavigationMemory.shared
 
     private var focusId: String { "cw_\(item.mediaType)_\(item.tmdbId)" }
@@ -106,10 +103,7 @@ private struct ContinueWatchingCard: View, Equatable {
     }
 
     var body: some View {
-        NavigationLink(
-            destination: destinationView
-                .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
-        ) {
+        NavigationLink(destination: destinationView) {
             VStack(alignment: .leading, spacing: 10) {
                 // Wide 16:9 Card (415x233pt, cornerRadius 18pt) with ClearLogo overlay + edge-to-edge bottom progress bar
                 ZStack(alignment: .bottomLeading) {
@@ -178,28 +172,31 @@ private struct ContinueWatchingCard: View, Equatable {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(isFocused ? Color.white : AuraFocusStyle.unfocusedStrokeColor, lineWidth: isFocused ? 2.5 : 1)
+                        .stroke(
+                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                        )
                 )
-                .scaleEffect(isFocused ? 1.04 : 1.0)
-                .shadow(color: isFocused ? Color.black.opacity(0.45) : .clear, radius: 16, y: 8)
-                .hoverEffect(.highlight)
-                .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: reduceMotion), value: isFocused)
+                .auraCardFocusPolish(
+                    isFocused: isFocused,
+                    cornerRadius: 18,
+                    glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
+                        ? AppThemeCoordinator.shared.focusedGlowColor
+                        : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
+                )
 
                 // Compact S# • E# & remaining time subtitle underneath
                 Text(subtitleText)
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.66))
                     .lineLimit(1)
                     .frame(width: 415, alignment: .leading)
             }
         }
-        .matchedTransitionSource(id: focusId, in: zoomNamespace)
-        .scrollTransition { content, phase in
-            content
-                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
-        }
-        .buttonStyle(.borderless)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
+        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onPlayPauseCommand {
             onPlayItem?(item, false)
         }

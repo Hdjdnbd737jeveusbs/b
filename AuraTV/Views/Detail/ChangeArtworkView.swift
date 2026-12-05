@@ -119,8 +119,8 @@ struct ChangeArtworkView: View {
             if mediaType == "movie" {
                 HStack(alignment: .top, spacing: 50) {
                     VStack(alignment: .leading, spacing: 18) {
-                        Text("CHANGE ARTWORK").font(.subheadline.weight(.medium)).tracking(2)
-                        Text(title).font(.title2.weight(.semibold))
+                        Text("CHANGE ARTWORK").font(.system(size: 19, weight: .medium)).tracking(2)
+                        Text(title).font(.system(size: 36, weight: .semibold))
                         floatingMiniPreviewCard
                         actionButtons
                         Spacer()
@@ -189,14 +189,14 @@ struct ChangeArtworkView: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: "paintpalette")
-                    .font(.footnote.weight(.semibold))
+                    .font(.system(size: 16, weight: .semibold))
                 Text("Change Artwork")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 18, weight: .semibold))
             }
             .foregroundStyle(.white.opacity(0.62))
 
             Text(title)
-                .font(.title3.bold())
+                .font(.system(size: 26, weight: .bold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
 
@@ -258,42 +258,54 @@ struct ChangeArtworkView: View {
     @ViewBuilder
     private func toolbarTabButton(tab: ArtworkTab) -> some View {
         let isSelected = selectedTab == tab
+        let isFocused = focusedToolbarItem == .tab(tab)
 
         Button {
             selectedTab = tab
         } label: {
             Text(tab.rawValue)
-                .font(.footnote.weight(isSelected ? .bold : .medium))
-                .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.75))
+                .font(.system(size: 15, weight: isSelected || isFocused ? .bold : .medium))
+                .foregroundStyle(isFocused ? Color.black : (isSelected ? Color.white : Color.white.opacity(0.7)))
                 .padding(.horizontal, 18)
                 .padding(.vertical, 9)
+                .background(
+                    Capsule()
+                        .fill(isFocused ? Color.white : (isSelected ? Color.white.opacity(0.22) : Color.clear))
+                )
+                .scaleEffect(isFocused ? 1.04 : 1.0)
+                .animation(AuraFocusStyle.spring, value: isFocused)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .tint(isSelected ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
         .focused($focusedToolbarItem, equals: .tab(tab))
     }
 
     @ViewBuilder
     private func sourcePill(source: ArtworkSource, icon: String) -> some View {
         let isSelected = selectedSource == source
+        let isFocused = focusedToolbarItem == .source(source)
 
         Button {
             selectedSource = source
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: 13, weight: .semibold))
                 Text(source.rawValue)
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: 14, weight: .semibold))
             }
-            .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.68))
+            .foregroundStyle(isFocused ? Color.black : (isSelected ? Color.white : Color.white.opacity(0.6)))
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
+            .background(
+                Capsule()
+                    .fill(isFocused ? Color.white : (isSelected ? Color.white.opacity(0.16) : Color.clear))
+            )
+            .scaleEffect(isFocused ? 1.04 : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .tint(isSelected ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
         .focused($focusedToolbarItem, equals: .source(source))
     }
 
@@ -304,28 +316,37 @@ struct ChangeArtworkView: View {
         control: ToolbarControl,
         action: @escaping () -> Void
     ) -> some View {
+        let isFocused = focusedToolbarItem == control
+
         Button(action: action) {
             HStack(spacing: 6) {
                 if let icon {
                     Image(systemName: icon)
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 13, weight: .semibold))
                 }
                 Text(title)
-                    .font(.caption.weight(.medium))
+                    .font(.system(size: 14, weight: .medium))
             }
-            .foregroundStyle(Color.white.opacity(0.88))
+            .foregroundStyle(isFocused ? Color.black : Color.white.opacity(0.8))
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
+            .background(
+                Capsule()
+                    .fill(isFocused ? Color.white : Color.clear)
+            )
+            .scaleEffect(isFocused ? 1.04 : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .tint(Color.auraDarkGlassTint)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
         .focused($focusedToolbarItem, equals: control)
     }
 
     // MARK: - Sub-Row (Multiple Artwork)
 
     private var multipleArtworkRow: some View {
+        let isFocused = focusedToolbarItem == .multipleArtwork
+
         return HStack(spacing: 14) {
             Button {
                 isMultipleArtworkEnabled.toggle()
@@ -333,26 +354,31 @@ struct ChangeArtworkView: View {
             } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "square.stack")
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 13, weight: .semibold))
                     Text("Multiple Artwork")
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 14, weight: .semibold))
                 }
-                .foregroundStyle(isMultipleArtworkEnabled ? Color.white : Color.white.opacity(0.78))
+                .foregroundStyle(isFocused ? Color.black : (isMultipleArtworkEnabled ? Color.white : Color.white.opacity(0.75)))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
+                .background(
+                    Capsule()
+                        .fill(isFocused ? Color.white : (isMultipleArtworkEnabled ? Color.white.opacity(0.24) : Color.clear))
+                )
+                .scaleEffect(isFocused ? 1.03 : 1.0)
+                .animation(AuraFocusStyle.spring, value: isFocused)
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.capsule)
-            .tint(isMultipleArtworkEnabled ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
+            .buttonStyle(AuraButtonStyle())
+            .focusEffectDisabled()
             .focused($focusedToolbarItem, equals: .multipleArtwork)
 
             if isMultipleArtworkEnabled {
                 Text("Posters: \(selectedMultiPosters.count) · Backdrops: \(selectedMultiBackdrops.count) · Every 5 Minutes")
-                    .font(.caption)
+                    .font(.system(size: 13))
                     .foregroundStyle(.white.opacity(0.55))
             } else {
                 Text("Show several posters and backdrops in turn")
-                    .font(.caption)
+                    .font(.system(size: 13))
                     .foregroundStyle(.white.opacity(0.45))
             }
 
@@ -375,10 +401,10 @@ struct ChangeArtworkView: View {
             VStack(spacing: 12) {
                 Spacer()
                 Text("Could not load artwork")
-                    .font(.headline.bold())
+                    .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(.white)
                 Text(errorMessage)
-                    .font(.footnote)
+                    .font(.system(size: 15))
                     .foregroundStyle(Color.auraSecondaryText)
                 Spacer()
             }
@@ -387,10 +413,10 @@ struct ChangeArtworkView: View {
             VStack(spacing: 12) {
                 Spacer()
                 Image(systemName: "photo.on.rectangle.angled")
-                    .font(.largeTitle)
+                    .font(.system(size: 46))
                     .foregroundStyle(.white.opacity(0.28))
                 Text(selectedSource == .mediux ? "Connect MediUX set or switch to TMDB" : "No \(selectedTab.rawValue) Available")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.68))
                 Spacer()
             }
@@ -416,6 +442,7 @@ struct ChangeArtworkView: View {
 
     @ViewBuilder
     private func artworkCard(for asset: TMDBImageAsset, isPortrait: Bool) -> some View {
+        let isFocused = focusedAssetPath == asset.filePath
         let isCurrent = isAssetActive(asset.filePath)
         let isMultiSelected = isAssetMultiSelected(asset.filePath)
         let ratio: CGFloat = isPortrait ? (2.0 / 3.0) : (16.0 / 9.0)
@@ -460,9 +487,9 @@ struct ChangeArtworkView: View {
                         HStack {
                             HStack(spacing: 4) {
                                 Image(systemName: "checkmark")
-                                    .font(.caption2.bold())
+                                    .font(.system(size: 10, weight: .bold))
                                 Text("Current")
-                                    .font(.caption2.bold())
+                                    .font(.system(size: 11, weight: .bold))
                             }
                             .foregroundStyle(.black)
                             .padding(.horizontal, 9)
@@ -481,8 +508,7 @@ struct ChangeArtworkView: View {
                         HStack {
                             Spacer()
                             Image(systemName: isMultiSelected ? "checkmark.circle.fill" : "circle")
-                                .font(.callout)
-                                .contentTransition(.symbolEffect(.replace))
+                                .font(.system(size: 20))
                                 .foregroundStyle(.white)
                                 .padding(8)
                         }
@@ -490,9 +516,18 @@ struct ChangeArtworkView: View {
                     }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(
+                        isFocused ? AuraFocusStyle.cardStrokeColor : Color.white.opacity(0.08),
+                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 0.8
+                    )
+            )
+            .scaleEffect(isFocused ? 1.04 : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
-        .buttonStyle(.card)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
         .focused($focusedAssetPath, equals: asset.filePath)
     }
 
@@ -549,15 +584,15 @@ struct ChangeArtworkView: View {
                         )
 
                         Text("4K • Dolby Vision • \(mediaType == "series" ? "Series" : "Movie")")
-                            .font(.caption2.weight(.medium))
+                            .font(.system(size: 7.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.65))
 
                         HStack(spacing: 4) {
                             HStack(spacing: 3) {
                                 Image(systemName: "play.fill")
-                                    .font(.caption2)
+                                    .font(.system(size: 6))
                                 Text("Play")
-                                    .font(.caption2.bold())
+                                    .font(.system(size: 7.5, weight: .bold))
                             }
                             .foregroundStyle(.black)
                             .padding(.horizontal, 9)
@@ -566,7 +601,7 @@ struct ChangeArtworkView: View {
 
                             ForEach(["checkmark", "bookmark", "ellipsis"], id: \.self) { icon in
                                 Image(systemName: icon)
-                                    .font(.caption2.bold())
+                                    .font(.system(size: 6, weight: .bold))
                                     .foregroundStyle(.white)
                                     .frame(width: 14, height: 14)
                                     .background(Color.white.opacity(0.18), in: Circle())
@@ -575,7 +610,7 @@ struct ChangeArtworkView: View {
 
                         if mediaType == "series" {
                             Text("Episodes")
-                                .font(.caption2.weight(.semibold))
+                                .font(.system(size: 7, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.7))
                                 .padding(.top, 4)
 
@@ -609,7 +644,7 @@ struct ChangeArtworkView: View {
                             }
                         }
                         Text(title)
-                            .font(.caption2.weight(.medium))
+                            .font(.system(size: 7, weight: .medium))
                             .foregroundStyle(.white.opacity(0.7))
                             .lineLimit(1)
                             .frame(width: 72)
@@ -628,14 +663,14 @@ struct ChangeArtworkView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Image(systemName: "hand.point.up.left")
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 13, weight: .semibold))
                     Text(previewActionLabel)
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 14, weight: .semibold))
                 }
                 .foregroundStyle(.white)
 
                 Text(previewDimensionCaption)
-                    .font(.caption2)
+                    .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.45))
             }
             .padding(.horizontal, 4)

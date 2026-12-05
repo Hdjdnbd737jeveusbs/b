@@ -8,7 +8,6 @@ struct CastCardView: View, Equatable {
     var wrapInButton: Bool = true
 
     @FocusState private var isFocused: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static func == (lhs: CastCardView, rhs: CastCardView) -> Bool {
         lhs.member.id == rhs.member.id &&
@@ -17,25 +16,16 @@ struct CastCardView: View, Equatable {
         lhs.wrapInButton == rhs.wrapInButton
     }
 
-    private var accessibilityMemberLabel: String {
-        if let character = member.character, !character.isEmpty {
-            return "\(member.name) as \(character)"
-        }
-        return member.name
-    }
-
     var body: some View {
         if wrapInButton {
             Button(action: {}) {
                 cardContent
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(accessibilityMemberLabel)
+            .buttonStyle(AuraButtonStyle())
+            .focusEffectDisabled()
             .focused($isFocused)
         } else {
             cardContent
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(accessibilityMemberLabel)
                 .focused($isFocused)
         }
     }
@@ -61,30 +51,36 @@ struct CastCardView: View, Equatable {
             }
             .overlay(
                 Circle()
-                    .stroke(isFocused ? Color.white : AuraFocusStyle.unfocusedStrokeColor, lineWidth: isFocused ? 2.5 : 1)
+                    .stroke(
+                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                    )
             )
-            .scaleEffect(isFocused ? 1.06 : 1.0)
-            .shadow(color: isFocused ? Color.black.opacity(0.45) : .clear, radius: 14, y: 6)
-            .hoverEffect(.highlight)
-            .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: reduceMotion), value: isFocused)
 
             // Actor Name
             Text(member.name)
-                .font(.system(size: 21, weight: .semibold))
+                .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
-                .frame(width: max(imageSize, 160))
+                .frame(width: max(imageSize, 148))
 
             // Character Name
             if let character = member.character, !character.isEmpty {
                 Text(character)
-                    .font(.system(size: 17, weight: .regular))
+                    .font(.system(size: 18))
                     .foregroundStyle(Color.auraSecondaryText)
                     .lineLimit(1)
-                    .frame(width: max(imageSize, 160))
+                    .frame(width: max(imageSize, 148))
             }
         }
         .padding(6)
+        .shadow(
+            color: isFocused ? Color.black.opacity(0.45) : .clear,
+            radius: isFocused ? 14 : 0,
+            y: isFocused ? 8 : 0
+        )
+        .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
+        .animation(AuraFocusStyle.spring, value: isFocused)
     }
 
     private var castPlaceholder: some View {

@@ -8,15 +8,13 @@ struct SeriesView: View {
     @Query private var artworkOverrides: [CustomArtwork]
     let viewModel: SeriesViewModel
     @State private var navMemory = AuraNavigationMemory.shared
-    @SceneStorage("auratv.seriesCategoryRaw") private var storedCategoryRaw: String = SeriesCategory.popular.rawValue
-    @State private var didRestoreSceneCategory: Bool = false
 
     init(viewModel: SeriesViewModel = SeriesViewModel()) {
         self.viewModel = viewModel
     }
 
     private var backgroundStyle: String {
-        settingsList.first?.backgroundStyle ?? "OLED Black"
+        settingsList.first?.backgroundStyle ?? "Soft Glow"
     }
 
     private var customBackdrops: [Int: String] {
@@ -41,9 +39,11 @@ struct SeriesView: View {
             ZStack {
                 ambientBackdropView
 
+                // Content pushed clearly below the floating tvOS sidebar pill (< Series)
                 VStack(alignment: .leading, spacing: 28) {
                     categoryBar
                         .padding(.horizontal, horizontalInset)
+                        .padding(.top, 114)
                         .focusSection()
 
                     ScrollViewReader { scrollProxy in
@@ -103,28 +103,12 @@ struct SeriesView: View {
                         }
                         .coordinateSpace(name: "seriesScroll")
                         .focusSection()
-                        .auraSoftScrollEdge(.vertical)
                         .onChange(of: navMemory.restoreTick(for: "Series")) { _, _ in
                             if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Series") {
-                                var noAnim = Transaction()
-                                noAnim.disablesAnimations = true
-                                withTransaction(noAnim) {
-                                    scrollProxy.scrollTo(scrollTarget, anchor: .center)
-                                }
+                                scrollProxy.scrollTo(scrollTarget, anchor: .center)
                             }
                         }
                     }
-                }
-            }
-        }
-        .onAppear {
-            if !didRestoreSceneCategory {
-                didRestoreSceneCategory = true
-                if let saved = SeriesCategory(rawValue: storedCategoryRaw),
-                   viewModel.selectedCategory != saved {
-                    viewModel.selectedCategory = saved
-                } else {
-                    storedCategoryRaw = viewModel.selectedCategory.rawValue
                 }
             }
         }
@@ -143,8 +127,6 @@ struct SeriesView: View {
             }
         }
         .onChange(of: viewModel.selectedCategory) { _, newCategory in
-            storedCategoryRaw = newCategory.rawValue
-            AuraNavigationMemory.shared.clearPendingRestoreFocus(tab: "Series")
             viewModel.prefetchSeries(Array(viewModel.series(for: newCategory).prefix(20)))
         }
         .onDisappear {
@@ -199,14 +181,32 @@ private struct SeriesCategoryPillButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(isFocused ? Color.black : Color.white)
+                .foregroundStyle(isSelected || isFocused ? Color.black : Color.white)
                 .padding(.horizontal, 28)
                 .frame(height: 56)
+                .background {
+                    Capsule()
+                        .fill((isSelected || isFocused) ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
+                        .environment(\.colorScheme, .dark)
+                        .overlay {
+                            if !(isSelected || isFocused) {
+                                Capsule().fill(Color.auraDarkGlassTint)
+                            }
+                        }
+                }
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(Color.white.opacity(isFocused ? 1.0 : 0.14), lineWidth: isFocused ? 1.8 : 1)
+                )
+                .contentShape(Capsule())
+                .scaleEffect(isFocused ? 1.055 : 1.0)
+                .animation(AuraMotion.quickSpring, value: isFocused)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .tint(isSelected ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
+        .auraLeftEdgeSidebarTrigger(isFirst)
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Series", itemId: itemId)

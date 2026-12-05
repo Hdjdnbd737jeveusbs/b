@@ -17,8 +17,6 @@ struct SeriesDetailView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var detailZoomNamespace
     @Query private var settingsList: [AppSettings]
     @Query private var artworkOverrides: [CustomArtwork]
     @State private var viewModel = DetailViewModel()
@@ -129,7 +127,7 @@ struct SeriesDetailView: View {
 
                 // Scrollable foreground content
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 20) {
+                    LazyVStack(alignment: .leading, spacing: 34) {
                         Color.clear
                             .frame(height: 1)
                             .background(
@@ -146,8 +144,8 @@ struct SeriesDetailView: View {
                             )
 
                         // Left hero metadata column
-                        VStack(alignment: .leading, spacing: 12) {
-                            Spacer().frame(height: max(44, geometry.size.height * 0.05))
+                        VStack(alignment: .leading, spacing: 18) {
+                            Spacer().frame(height: geometry.size.height * 0.13)
 
                             titleSection
 
@@ -160,9 +158,9 @@ struct SeriesDetailView: View {
                             currentEpisodeSubtitle
 
                             actionButtons
-                                .padding(.top, 2)
+                                .padding(.top, 4)
                         }
-                        .frame(maxWidth: geometry.size.width * 0.60, minHeight: geometry.size.height * 0.46, alignment: .topLeading)
+                        .frame(maxWidth: geometry.size.width * 0.60, minHeight: geometry.size.height * 0.66, alignment: .topLeading)
                         .padding(.leading, 80)
                         .focusSection()
 
@@ -182,7 +180,6 @@ struct SeriesDetailView: View {
                     }
                 }
                 .coordinateSpace(name: "detailScroll")
-                .auraSoftScrollEdge(.vertical)
 
                 if headerBlurProgress > 0.02 {
                     detailStickyHeaderBar
@@ -191,12 +188,16 @@ struct SeriesDetailView: View {
                         .transition(.opacity)
                 }
             }
+            .scaleEffect(detailEntered ? 1.0 : 0.97)
+            .opacity(detailEntered ? 1.0 : 0.0)
         }
         .ignoresSafeArea()
         .defaultFocus($focusedButton, .play)
         .onAppear {
             AuraNavigationMemory.shared.pushDetail(id: detailToken) { dismiss() }
-            detailEntered = true
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                detailEntered = true
+            }
             if focusedButton == nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                     if focusedButton == nil {
@@ -227,10 +228,6 @@ struct SeriesDetailView: View {
             } else if !showPlayer && !showStreamPicker && !showChangeArtwork && !showMoreOptions {
                 dismiss()
             }
-        }
-        .onPlayPauseCommand {
-            guard !showPlayer && !showStreamPicker && !showChangeArtwork && !showMoreOptions && !isLoadingStreams else { return }
-            playSeries()
         }
         .task {
             await viewModel.loadSeriesDetail(id: tmdbId, context: modelContext)
@@ -330,8 +327,6 @@ struct SeriesDetailView: View {
                     showStreamPicker = false
                 }
             )
-            .presentationBackground(.ultraThinMaterial)
-            .preferredColorScheme(.dark)
         }
         .fullScreenCover(isPresented: $showChangeArtwork) {
             ChangeArtworkView(
@@ -387,7 +382,7 @@ struct SeriesDetailView: View {
                             .scaleEffect(1.5)
                             .tint(.white)
                         Text("Finding streams...")
-                            .font(.callout.weight(.medium))
+                            .font(.system(size: 20, weight: .medium))
                             .foregroundStyle(.white)
                     }
                 }
@@ -409,31 +404,30 @@ struct SeriesDetailView: View {
     private func backdropLayer(geometry: GeometryProxy) -> some View {
         let width = geometry.size.width
         let fullHeight = geometry.size.height
-        let backgroundStyle = settingsList.first?.backgroundStyle ?? "OLED Black"
-        ZStack {
+        let heroHeight = fullHeight * 0.84
+        let backgroundStyle = settingsList.first?.backgroundStyle ?? "Soft Glow"
+        ZStack(alignment: .topTrailing) {
             if let path = effectiveBackdropPath,
                let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
                 AuraCachedImage(
                     url: url,
-                    targetSize: CGSize(width: 1920, height: 1080),
+                    targetSize: CGSize(width: 1440, height: 840),
                     keepPreviousWhileLoading: true,
                     crossfadeDuration: 0.28
                 ) { image in
                     image
                         .resizable()
-                        .scaledToFill()
-                        .frame(width: width, height: fullHeight)
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: width * 0.80, height: heroHeight)
                         .clipped()
                 } placeholder: {
-                    backdropPlaceholder(width: width, height: fullHeight)
+                    backdropPlaceholder(width: width * 0.80, height: heroHeight)
                 }
             } else {
-                backdropPlaceholder(width: width, height: fullHeight)
+                backdropPlaceholder(width: width * 0.80, height: heroHeight)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .backgroundExtensionEffect()
-        .ignoresSafeArea()
+        .frame(width: width, height: fullHeight, alignment: .topTrailing)
         .overlay {
             if let ambientGlowColor, backgroundStyle != "OLED Black" {
                 RadialGradient(
@@ -446,7 +440,6 @@ struct SeriesDetailView: View {
                     startRadius: 20,
                     endRadius: 680
                 )
-                .ignoresSafeArea()
                 .allowsHitTesting(false)
                 .animation(AuraMotion.atmosphericTransition, value: ambientGlowColor)
             }
@@ -461,20 +454,18 @@ struct SeriesDetailView: View {
                 startPoint: .leading,
                 endPoint: .trailing
             )
-            .ignoresSafeArea()
         )
         .overlay(
             LinearGradient(
                 stops: [
-                    .init(color: .clear, location: 0.28),
-                    .init(color: Color.black.opacity(0.62), location: 0.56),
+                    .init(color: .clear, location: 0.34),
+                    .init(color: Color.black.opacity(0.62), location: 0.60),
                     .init(color: Color.black, location: 0.78),
                     .init(color: Color.black, location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .ignoresSafeArea()
         )
     }
 
@@ -548,7 +539,7 @@ struct SeriesDetailView: View {
                 }
                 if let metaSource = viewModel.addonMetaSourceName, !metaSource.isEmpty {
                     Text(metaSource)
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.84))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
@@ -556,11 +547,11 @@ struct SeriesDetailView: View {
                         .overlay(Capsule().stroke(AppPalette.badgeBorder, lineWidth: 1))
                 }
             }
-            .font(.system(size: 20, weight: .medium))
+            .font(.system(size: 24, weight: .medium))
             .foregroundStyle(Color.white.opacity(0.84))
         } else if let initialYear, !initialYear.isEmpty {
             Text(initialYear)
-                .font(.system(size: 20, weight: .medium))
+                .font(.system(size: 24, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.84))
         }
     }
@@ -584,17 +575,16 @@ struct SeriesDetailView: View {
             HStack(spacing: 12) {
                 if let year = viewModel.seriesDetail?.firstAirDate.flatMap({ $0.count >= 4 ? String($0.prefix(4)) : nil }) ?? initialYear, !year.isEmpty {
                     Text(year)
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.84))
                 }
                 if let rating = preferredSeriesRating, rating > 0 {
                     HStack(spacing: 5) {
                         Image(systemName: "star.fill")
-                            .font(.caption)
+                            .font(.system(size: 15))
                             .foregroundStyle(Color.white.opacity(0.72))
                         Text(String(format: "%.1f", rating))
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .contentTransition(.numericText())
+                            .font(.system(size: 18, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Color.white.opacity(0.88))
                     }
                 }
@@ -603,7 +593,13 @@ struct SeriesDetailView: View {
         .padding(.horizontal, 80)
         .frame(maxWidth: .infinity)
         .frame(height: 102)
-        .auraLiquidGlass(in: Rectangle())
+        .background(.ultraThinMaterial)
+        .background(Color.black.opacity(0.45))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.white.opacity(0.10))
+                .frame(height: 1)
+        }
     }
 
     // MARK: - Technical Badges + Star Rating (16pt Semibold, ~25% Larger)
@@ -637,7 +633,7 @@ struct SeriesDetailView: View {
             : ((viewModel.addonMeta?.description?.isEmpty == false) ? viewModel.addonMeta?.description : initialOverview)
         if let overview = effectiveOverview, !overview.isEmpty {
             Text(overview)
-                .font(.system(size: 23, weight: .regular))
+                .font(.system(size: 24, weight: .regular))
                 .foregroundStyle(Color.white.opacity(0.84))
                 .lineLimit(3)
                 .lineSpacing(5)
@@ -652,7 +648,7 @@ struct SeriesDetailView: View {
     private var currentEpisodeSubtitle: some View {
         if let ep = activeEpisode {
             Text("S\(ep.seasonNumber) · E\(ep.episodeNumber) — \(ep.name)")
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.92))
                 .lineLimit(1)
         }
@@ -689,73 +685,61 @@ struct SeriesDetailView: View {
             return "S\(currentEp.seasonNumber) · E\(currentEp.episodeNumber)"
         }()
 
-        GlassEffectContainer(spacing: 16) {
-            HStack(spacing: 16) {
-                DetailPlayPillButton(
-                    title: playButtonLabel,
-                    progress: isResumingSameEpisode ? viewModel.watchProgress?.progress : nil,
-                    onLongPress: {
-                        lastActionButton = .play
-                        lastLaunchFromEpisode = false
-                        playSeries(forcePicker: true)
-                    }
-                ) {
+        HStack(spacing: 16) {
+            DetailPlayPillButton(
+                title: playButtonLabel,
+                progress: isResumingSameEpisode ? viewModel.watchProgress?.progress : nil,
+                onLongPress: {
                     lastActionButton = .play
                     lastLaunchFromEpisode = false
-                    playSeries()
+                    playSeries(forcePicker: true)
                 }
-                .glassEffectID("series_action_play", in: detailZoomNamespace)
-                .focused($focusedButton, equals: .play)
-
-                if viewModel.watchProgress != nil && (isResumingSameEpisode || (viewModel.watchProgress?.currentTime ?? 0) > 0) {
-                    DetailSecondaryPillButton(title: "Rewatch", systemName: "arrow.counterclockwise") {
-                        lastActionButton = .rewatch
-                        lastLaunchFromEpisode = false
-                        rewatchSeries()
-                    }
-                    .glassEffectID("series_action_rewatch", in: detailZoomNamespace)
-                    .focused($focusedButton, equals: .rewatch)
-                }
-
-                DetailCircleGlassButton(
-                    systemName: viewModel.isWatched ? "checkmark.circle.fill" : "checkmark",
-                    accessibilityLabel: viewModel.isWatched ? "Mark Series as Unwatched" : "Mark Series as Watched",
-                    isActive: viewModel.isWatched
-                ) {
-                    lastActionButton = .watched
-                    viewModel.toggleWatched(
-                        tmdbId: tmdbId,
-                        mediaType: "series",
-                        title: viewModel.seriesDetail?.name ?? "",
-                        posterPath: effectivePosterPath,
-                        backdropPath: effectiveBackdropPath,
-                        context: modelContext
-                    )
-                }
-                .glassEffectID("series_action_watched", in: detailZoomNamespace)
-                .focused($focusedButton, equals: .watched)
-
-                DetailCircleGlassButton(
-                    systemName: "paintpalette",
-                    accessibilityLabel: "Change Artwork",
-                    isActive: customArtwork != nil
-                ) {
-                    lastActionButton = .artwork
-                    showChangeArtwork = true
-                }
-                .glassEffectID("series_action_artwork", in: detailZoomNamespace)
-                .focused($focusedButton, equals: .artwork)
-
-                DetailCircleGlassButton(
-                    systemName: "ellipsis",
-                    accessibilityLabel: "More Options"
-                ) {
-                    lastActionButton = .more
-                    showMoreOptions = true
-                }
-                .glassEffectID("series_action_more", in: detailZoomNamespace)
-                .focused($focusedButton, equals: .more)
+            ) {
+                lastActionButton = .play
+                lastLaunchFromEpisode = false
+                playSeries()
             }
+            .focused($focusedButton, equals: .play)
+
+            if viewModel.watchProgress != nil && (isResumingSameEpisode || (viewModel.watchProgress?.currentTime ?? 0) > 0) {
+                DetailSecondaryPillButton(title: "Rewatch", systemName: "arrow.counterclockwise") {
+                    lastActionButton = .rewatch
+                    lastLaunchFromEpisode = false
+                    rewatchSeries()
+                }
+                .focused($focusedButton, equals: .rewatch)
+            }
+
+            DetailCircleGlassButton(
+                systemName: viewModel.isWatched ? "checkmark.circle.fill" : "checkmark",
+                isActive: viewModel.isWatched
+            ) {
+                lastActionButton = .watched
+                viewModel.toggleWatched(
+                    tmdbId: tmdbId,
+                    mediaType: "series",
+                    title: viewModel.seriesDetail?.name ?? "",
+                    posterPath: effectivePosterPath,
+                    backdropPath: effectiveBackdropPath,
+                    context: modelContext
+                )
+            }
+            .focused($focusedButton, equals: .watched)
+
+            DetailCircleGlassButton(
+                systemName: "paintpalette",
+                isActive: customArtwork != nil
+            ) {
+                lastActionButton = .artwork
+                showChangeArtwork = true
+            }
+            .focused($focusedButton, equals: .artwork)
+
+            DetailCircleGlassButton(systemName: "ellipsis") {
+                lastActionButton = .more
+                showMoreOptions = true
+            }
+            .focused($focusedButton, equals: .more)
         }
     }
 
@@ -768,25 +752,25 @@ struct SeriesDetailView: View {
             ?? []
 
         if !seasons.isEmpty || !(viewModel.seasonDetail?.episodes?.isEmpty ?? true) {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
                     Text("Episodes")
-                        .font(.system(size: 28, weight: .bold))
+                        .font(.system(size: 32, weight: .bold))
                         .foregroundStyle(.white)
 
                     if !seasons.isEmpty || blurUnwatchedThumbnails || hideUnwatchedDescriptions {
-                        GlassEffectContainer(spacing: 16) {
-                            HStack(spacing: 14) {
-                                if !seasons.isEmpty {
-                                    let selectedSeason = seasons.first(where: { $0.seasonNumber == viewModel.selectedSeasonNumber }) ?? seasons.first
-                                    let selectedSeasonLabel = {
-                                        if let selectedSeason {
-                                            return selectedSeason.name.isEmpty ? "Season \(selectedSeason.seasonNumber)" : selectedSeason.name
-                                        }
-                                        return "Season \(viewModel.selectedSeasonNumber)"
-                                    }()
+                        HStack(spacing: 14) {
+                            if !seasons.isEmpty {
+                                let selectedSeason = seasons.first(where: { $0.seasonNumber == viewModel.selectedSeasonNumber }) ?? seasons.first
+                                let selectedSeasonLabel = {
+                                    if let selectedSeason {
+                                        return selectedSeason.name.isEmpty ? "Season \(selectedSeason.seasonNumber)" : selectedSeason.name
+                                    }
+                                    return "Season \(viewModel.selectedSeasonNumber)"
+                                }()
+                                let menuFocused = focusedSeasonControl == .seasonMenu
 
-                                    Menu {
+                                Menu {
                                     ForEach(seasons) { season in
                                         let seasonTitle = season.name.isEmpty ? "Season \(season.seasonNumber)" : season.name
                                         let isSelected = season.seasonNumber == viewModel.selectedSeasonNumber
@@ -809,38 +793,74 @@ struct SeriesDetailView: View {
                                 } label: {
                                     HStack(spacing: 10) {
                                         Text(selectedSeasonLabel)
-                                            .font(.system(size: 19, weight: .semibold))
+                                            .font(.system(size: 21, weight: .semibold))
                                         Image(systemName: "chevron.up.chevron.down")
-                                            .font(.system(size: 13, weight: .bold))
+                                            .font(.system(size: 15, weight: .bold))
                                     }
-                                    .padding(.horizontal, 20)
-                                    .frame(height: 46)
+                                    .foregroundStyle(menuFocused ? .black : .white)
+                                    .padding(.horizontal, 22)
+                                    .frame(height: 52)
+                                    .background {
+                                        Capsule()
+                                            .fill(menuFocused ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
+                                            .environment(\.colorScheme, .dark)
+                                            .overlay {
+                                                if !menuFocused {
+                                                    Capsule().fill(Color.auraDarkGlassTint)
+                                                }
+                                            }
+                                    }
+                                    .overlay(
+                                        Capsule()
+                                            .stroke(Color.white.opacity(menuFocused ? 1.0 : 0.18), lineWidth: menuFocused ? 2 : 1)
+                                    )
+                                    .scaleEffect(menuFocused ? 1.05 : 1.0)
+                                    .animation(AuraMotion.quickSpring, value: menuFocused)
                                 }
-                                .buttonStyle(AuraDarkGlassButtonStyle(shape: Capsule()))
+                                .buttonStyle(AuraButtonStyle())
+                                .focusEffectDisabled()
                                 .focused($focusedSeasonControl, equals: .seasonMenu)
                             }
 
                             Spacer(minLength: 0)
 
                             if blurUnwatchedThumbnails || hideUnwatchedDescriptions {
+                                let spoilerFocused = focusedSeasonControl == .spoilerToggle
                                 Button {
                                     viewModel.showAllSpoilers.toggle()
                                 } label: {
                                     HStack(spacing: 10) {
                                         Image(systemName: viewModel.showAllSpoilers ? "eye.fill" : "eye.slash.fill")
-                                            .font(.system(size: 16, weight: .semibold))
-                                        Text(viewModel.showAllSpoilers ? "Hide Spoilers" : "Reveal Spoilers")
                                             .font(.system(size: 18, weight: .semibold))
+                                        Text(viewModel.showAllSpoilers ? "Hide Spoilers" : "Reveal Spoilers")
+                                            .font(.system(size: 24, weight: .semibold))
                                     }
-                                    .padding(.horizontal, 20)
-                                    .frame(height: 46)
+                                    .foregroundStyle(spoilerFocused ? .black : .white.opacity(0.92))
+                                    .padding(.horizontal, 22)
+                                    .frame(height: 52)
+                                    .background {
+                                        Capsule()
+                                            .fill(spoilerFocused ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
+                                            .environment(\.colorScheme, .dark)
+                                            .overlay {
+                                                if !spoilerFocused {
+                                                    Capsule().fill(Color.auraDarkGlassTint)
+                                                }
+                                            }
+                                    }
+                                    .overlay(
+                                        Capsule()
+                                            .stroke(Color.white.opacity(spoilerFocused ? 1.0 : 0.18), lineWidth: spoilerFocused ? 2 : 1)
+                                    )
+                                    .scaleEffect(spoilerFocused ? 1.05 : 1.0)
+                                    .animation(AuraMotion.quickSpring, value: spoilerFocused)
                                 }
-                                .buttonStyle(AuraDarkGlassButtonStyle(shape: Capsule(), isActive: viewModel.showAllSpoilers))
+                                .buttonStyle(AuraButtonStyle())
+                                .focusEffectDisabled()
                                 .focused($focusedSeasonControl, equals: .spoilerToggle)
                             }
-                            }
-                            .focusSection()
                         }
+                        .focusSection()
                     }
                 }
                 .padding(.horizontal, 80)
@@ -901,7 +921,6 @@ struct SeriesDetailView: View {
                         .padding(.vertical, 14)
                     }
                     .scrollClipDisabled()
-                    .auraSoftScrollEdge(.horizontal)
                     .focusSection()
                     .animation(.easeInOut(duration: 0.22), value: viewModel.selectedSeasonNumber)
                 }
@@ -916,7 +935,7 @@ struct SeriesDetailView: View {
         if !viewModel.cast.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Cast")
-                    .font(.system(size: 28, weight: .bold))
+                    .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -934,17 +953,11 @@ struct SeriesDetailView: View {
                                     initialName: member.name,
                                     initialProfilePath: member.profilePath
                                 )
-                                .navigationTransition(.zoom(sourceID: "cast_\(member.id)", in: detailZoomNamespace))
                             ) {
                                 CastCardView(member: member, imageSize: 150, wrapInButton: false)
                                     .equatable()
                             }
-                            .matchedTransitionSource(id: "cast_\(member.id)", in: detailZoomNamespace)
-                            .scrollTransition { content, phase in
-                                content
-                                    .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
-                            }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(AuraButtonStyle())
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: castURLs,
@@ -959,7 +972,6 @@ struct SeriesDetailView: View {
                     .padding(.vertical, 12)
                 }
                 .scrollClipDisabled()
-                .auraSoftScrollEdge(.horizontal)
             }
         }
     }
@@ -975,7 +987,7 @@ struct SeriesDetailView: View {
             }
             VStack(alignment: .leading, spacing: 18) {
                 Text("More Like This")
-                    .font(.system(size: 28, weight: .bold))
+                    .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -1001,7 +1013,6 @@ struct SeriesDetailView: View {
                     .padding(.vertical, 14)
                 }
                 .scrollClipDisabled()
-                .auraSoftScrollEdge(.horizontal)
             }
         }
     }

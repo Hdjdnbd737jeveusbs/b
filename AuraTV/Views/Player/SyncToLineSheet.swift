@@ -23,77 +23,82 @@ struct SyncToLineSheet: View {
     @State private var defaultCueId: Int? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("Sync to a Line")
-                    .font(.title3.bold())
-                    .foregroundStyle(.white)
+        VStack(alignment: .trailing) {
+            Spacer()
 
-                Spacer()
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("Sync to a Line")
+                        .font(.system(size: 32, weight: .bold))
+                        .foregroundStyle(.white)
 
-                Text(Self.formatTimestamp(currentTime))
-                    .font(.callout.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.9))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(Color.white.opacity(0.14), in: Capsule())
-            }
+                    Spacer()
 
-            Divider().background(Color.white.opacity(0.16))
+                    Text(Self.formatTimestamp(currentTime))
+                        .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.9))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                }
 
-            if preparedItems.isEmpty {
-                Text("No subtitle lines loaded for this track yet.")
-                    .font(.headline.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.68))
-                    .frame(maxWidth: .infinity, minHeight: 180, alignment: .center)
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(spacing: 6) {
-                            ForEach(preparedItems) { item in
-                                SyncToLineCueRow(
-                                    timestampLabel: item.timestampLabel,
-                                    displayLine: item.displayLine,
-                                    isArabic: item.cue.isArabic,
-                                    isCurrentlyActive: item.isCurrentlyActive,
-                                    autoFocusOnAppear: item.id == defaultCueId
-                                ) {
-                                    onSelectCue(item.cue)
+                Divider().background(Color.white.opacity(0.16))
+
+                if preparedItems.isEmpty {
+                    Text("No subtitle lines loaded for this track yet.")
+                        .font(.system(size: 26, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.68))
+                        .frame(maxWidth: .infinity, minHeight: 180, alignment: .center)
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical, showsIndicators: false) {
+                            LazyVStack(spacing: 6) {
+                                ForEach(preparedItems) { item in
+                                    SyncToLineCueRow(
+                                        timestampLabel: item.timestampLabel,
+                                        displayLine: item.displayLine,
+                                        isArabic: item.cue.isArabic,
+                                        isCurrentlyActive: item.isCurrentlyActive,
+                                        autoFocusOnAppear: item.id == defaultCueId
+                                    ) {
+                                        onSelectCue(item.cue)
+                                    }
+                                    .id(item.id)
                                 }
-                                .id(item.id)
                             }
+                            .padding(.vertical, 4)
                         }
-                        .padding(.vertical, 4)
-                    }
-                    .auraSoftScrollEdge(.vertical)
-                    .frame(maxHeight: 520)
-                    .onAppear {
-                        if let targetId = defaultCueId {
-                            proxy.scrollTo(targetId, anchor: .center)
+                        .frame(maxHeight: 480)
+                        .onAppear {
+                            if let targetId = defaultCueId {
+                                proxy.scrollTo(targetId, anchor: .center)
+                            }
                         }
                     }
                 }
+
+                Divider().background(Color.white.opacity(0.14))
+
+                HStack {
+                    SyncToLineCancelButton(
+                        autoFocusOnAppear: preparedItems.isEmpty,
+                        onDismiss: onDismiss
+                    )
+
+                    Spacer()
+
+                    Text("Offset \(SubtitleSyncEngine.formatOffset(currentOffset))")
+                        .font(.system(size: 22, weight: .medium, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.65))
+                }
             }
-
-            Divider().background(Color.white.opacity(0.14))
-
-            HStack {
-                SyncToLineCancelButton(
-                    autoFocusOnAppear: preparedItems.isEmpty,
-                    onDismiss: onDismiss
-                )
-
-                Spacer()
-
-                Text("Offset \(SubtitleSyncEngine.formatOffset(currentOffset))")
-                    .font(.callout.weight(.medium).monospacedDigit())
-                    .contentTransition(.numericText())
-                    .foregroundStyle(.white.opacity(0.72))
-            }
+            .padding(26)
+            .frame(width: 600)
+            .auraDarkGlass(cornerRadius: 22, usesRegularMaterial: true)
+            .padding(.trailing, 70)
+            .padding(.bottom, 64)
         }
-        .padding(36)
-        .frame(maxWidth: 740)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .focusSection()
         .onAppear {
             prepareSnapshotIfNeeded()
@@ -159,23 +164,26 @@ private struct SyncToLineCueRow: View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 14) {
                 Text(timestampLabel)
-                    .font(.callout.bold().monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(0.72))
+                    .font(.system(size: 20, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(isFocused ? Color.black.opacity(0.75) : Color.white.opacity(0.68))
                     .frame(width: 82, alignment: .leading)
 
                 Text(displayLine)
-                    .font(.headline.weight(.medium))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 28, weight: .medium))
+                    .foregroundStyle(isFocused ? Color.black : .white)
                     .lineLimit(1)
                     .multilineTextAlignment(isArabic ? .trailing : .leading)
                     .frame(maxWidth: .infinity, alignment: isArabic ? .trailing : .leading)
             }
             .padding(.horizontal, 18)
             .frame(minHeight: 74)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isFocused ? Color.white : (isCurrentlyActive ? Color.white.opacity(0.14) : Color.clear))
+            )
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle(radius: 14))
-        .tint(isCurrentlyActive ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
         .onAppear {
             if autoFocusOnAppear {
@@ -196,14 +204,16 @@ private struct SyncToLineCancelButton: View {
     var body: some View {
         Button(action: onDismiss) {
             Text("Cancel")
-                .font(.headline.weight(.semibold))
-                .foregroundStyle(.white)
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(isFocused ? Color.black : Color.white)
                 .padding(.horizontal, 28)
                 .frame(height: 68)
+                .background(
+                    Capsule().fill(isFocused ? Color.white : Color.white.opacity(0.14))
+                )
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .tint(Color.auraDarkGlassTint)
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
         .onAppear {
             if autoFocusOnAppear {

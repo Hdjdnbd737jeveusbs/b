@@ -233,25 +233,11 @@ enum HUDFocusTarget: Hashable {
     case subtitles
     case subtitleStyle
     case audio
-    case airplay
-    case pip
     case chapters
     case info
     case skipIntro
     case playNext
     case dismissUpNext
-}
-
-enum PlayerSheetDestination: String, Identifiable {
-    case streamPicker
-    case subtitlePicker
-    case subtitleSync
-    case subtitleStyle
-    case syncToLine
-    case infoPanel
-    case playbackStats
-
-    var id: String { rawValue }
 }
 
 // MARK: - Player ViewModel
@@ -451,78 +437,12 @@ final class PlayerViewModel {
     var showSubtitlePicker: Bool = false
     var showOptionsMenu: Bool = false
     var showInfoPanel: Bool = false
-    var isPictureInPicturePossible: Bool = false
-    var isPictureInPictureActive: Bool = false
-    @ObservationIgnored var isSuspendedForPiP: Bool = false
-    @ObservationIgnored var onRequestPictureInPicture: (@MainActor () -> Void)?
-    @ObservationIgnored var pendingModalSheet: PlayerSheetDestination?
     var requestedHUDFocusControl: HUDFocusTarget?
     var focusRestoreNonce: UInt = 0
     @ObservationIgnored var lastOpenedModalControl: HUDFocusTarget?
 
     var hasActiveModalOverlay: Bool {
-        showAudioPicker
-            || showSubtitlePicker
-            || showOptionsMenu
-            || showInfoPanel
-            || showSubtitleSyncSheet
-            || showSubtitleStyleSheet
-            || showSyncToLineSheet
-            || showStreamPicker
-            || (showLiveStatsHUD && !isPreviewMode)
-            || showPostMovieOverlay
-    }
-
-    var activeModalSheet: PlayerSheetDestination? {
-        if showStreamPicker { return .streamPicker }
-        if showSubtitleSyncSheet { return .subtitleSync }
-        if showSyncToLineSheet { return .syncToLine }
-        if showSubtitleStyleSheet { return .subtitleStyle }
-        if showSubtitlePicker { return .subtitlePicker }
-        if showInfoPanel { return .infoPanel }
-        if showLiveStatsHUD && !isPreviewMode { return .playbackStats }
-        return nil
-    }
-
-    @MainActor
-    func transitionModalSheet(to destination: PlayerSheetDestination) {
-        pauseHUDTimer()
-        if activeModalSheet == nil {
-            presentModalSheet(destination)
-        } else {
-            pendingModalSheet = destination
-            showSubtitlePicker = false
-            showInfoPanel = false
-            showSubtitleSyncSheet = false
-            showSubtitleStyleSheet = false
-            showSyncToLineSheet = false
-            showStreamPicker = false
-            if destination != .playbackStats && showLiveStatsHUD {
-                showLiveStatsHUD = false
-            }
-        }
-    }
-
-    @MainActor
-    func presentModalSheet(_ destination: PlayerSheetDestination) {
-        switch destination {
-        case .streamPicker: showStreamPicker = true
-        case .subtitlePicker: showSubtitlePicker = true
-        case .subtitleSync: showSubtitleSyncSheet = true
-        case .subtitleStyle: showSubtitleStyleSheet = true
-        case .syncToLine: showSyncToLineSheet = true
-        case .infoPanel: showInfoPanel = true
-        case .playbackStats: showLiveStatsHUD = true
-        }
-        refreshSubtitleHUDShift()
-    }
-
-    @MainActor
-    func consumePendingModalSheetIfNeeded() -> Bool {
-        guard let next = pendingModalSheet else { return false }
-        pendingModalSheet = nil
-        presentModalSheet(next)
-        return true
+        showAudioPicker || showSubtitlePicker || showOptionsMenu || showInfoPanel || showSubtitleSyncSheet || showSubtitleStyleSheet || showSyncToLineSheet || showStreamPicker || showPostMovieOverlay
     }
 
     @MainActor
@@ -2113,7 +2033,7 @@ final class PlayerViewModel {
         resetHUDTimer()
     }
 
-    func setSleepTimer(option: Int) {
+    private func setSleepTimer(option: Int) {
         sleepTimerCountdown?.invalidate()
         sleepTimerCountdown = nil
         sleepTimerOption = option
@@ -3325,11 +3245,6 @@ final class PlayerViewModel {
         seekCommitTask?.cancel()
         seekCommitTask = nil
         onDialogueBoostChanged = nil
-        onRequestPictureInPicture = nil
-        pendingModalSheet = nil
-        isPictureInPicturePossible = false
-        isPictureInPictureActive = false
-        isSuspendedForPiP = false
         preScrubTargetTime = nil
         syncTask?.cancel()
         syncTask = nil

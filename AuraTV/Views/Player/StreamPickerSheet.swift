@@ -21,7 +21,7 @@ struct StreamPickerSheet: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.28)
+            Color.auraBackground
                 .ignoresSafeArea()
 
             VStack(alignment: .leading, spacing: 26) {
@@ -30,7 +30,7 @@ struct StreamPickerSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 16) {
                             Text("Select Stream")
-                                .font(.largeTitle.bold())
+                                .font(.system(size: 48, weight: .bold))
                                 .foregroundStyle(.white)
 
                             if isLoadingMore {
@@ -38,17 +38,17 @@ struct StreamPickerSheet: View {
                                     ProgressView()
                                         .tint(.white)
                                     Text("Loading more addons...")
-                                        .font(.subheadline.weight(.medium))
+                                        .font(.system(size: 18, weight: .medium))
                                         .foregroundStyle(.white.opacity(0.72))
                                 }
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 8)
-                                .auraLiquidGlass(in: Capsule())
+                                .background(Color.auraCardSurface, in: Capsule())
                             }
                         }
 
                         Text(title)
-                            .font(.callout.weight(.medium))
+                            .font(.system(size: 22, weight: .medium))
                             .foregroundStyle(.white.opacity(0.68))
                     }
 
@@ -62,14 +62,16 @@ struct StreamPickerSheet: View {
                                 Image(systemName: "bolt.fill")
                                 Text("Play First Stream")
                             }
-                            .font(.callout.bold())
+                            .font(.system(size: 20, weight: .bold))
                             .foregroundStyle(.black)
                             .padding(.horizontal, 28)
                             .padding(.vertical, 16)
+                            .background(Color.white, in: Capsule())
+                            .scaleEffect(focusedControl == .autoBest ? 1.04 : 1.0)
+                            .animation(.easeOut(duration: 0.10), value: focusedControl)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .buttonBorderShape(.capsule)
-                        .tint(.white)
+                        .buttonStyle(PlayerPlainButtonStyle())
+                        .focusEffectDisabled()
                         .focused($focusedControl, equals: .autoBest)
                     }
                 }
@@ -81,14 +83,16 @@ struct StreamPickerSheet: View {
 
                 Button(action: onDismiss) {
                     Text("Close")
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(focusedControl == .cancel ? .black : .white)
                         .padding(.horizontal, 40)
                         .padding(.vertical, 15)
+                        .background(focusedControl == .cancel ? Color.white : Color.auraCardSurface, in: Capsule())
+                        .scaleEffect(focusedControl == .cancel ? 1.04 : 1.0)
+                        .animation(.easeOut(duration: 0.10), value: focusedControl)
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-                .tint(Color.auraDarkGlassTint)
+                .buttonStyle(PlayerPlainButtonStyle())
+                .focusEffectDisabled()
                 .focused($focusedControl, equals: .cancel)
             }
             .padding(65)
@@ -102,28 +106,28 @@ struct StreamPickerSheet: View {
     private var streamsList: some View {
         if streams.isEmpty {
             VStack(spacing: 14) {
+                Spacer()
                 if isLoadingMore {
-                    Spacer()
                     ProgressView()
                         .scaleEffect(1.5)
                         .tint(.white)
                     Text("Fetching Streams...")
-                        .font(.title3.bold())
+                        .font(.system(size: 26, weight: .bold))
                         .foregroundStyle(.white)
-                    Spacer()
                 } else {
-                    ContentUnavailableView {
-                        Label("No Streams Available", systemImage: "play.slash")
-                            .font(.title3.bold())
-                            .foregroundStyle(.white)
-                    } description: {
-                        Text("Configure a valid AIOStreams, Stremio, or Nuvio manifest URL in Settings → Servers & Accounts.")
-                            .font(.callout)
-                            .foregroundStyle(Color.auraSecondaryText)
-                    }
+                    Image(systemName: "play.slash")
+                        .font(.system(size: 54))
+                        .foregroundStyle(.white.opacity(0.3))
+                    Text("No Streams Available")
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text("Configure a valid AIOStreams, Stremio, or Nuvio manifest URL in Settings → Servers & Accounts.")
+                        .font(.system(size: 20))
+                        .foregroundStyle(Color.auraSecondaryText)
                 }
+                Spacer()
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity)
         } else {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 14) {
@@ -139,7 +143,6 @@ struct StreamPickerSheet: View {
                     }
                 }
             }
-            .auraSoftScrollEdge(.vertical)
         }
     }
 }
@@ -165,24 +168,23 @@ private struct StreamRowView: View, Equatable {
             HStack(spacing: 18) {
                 if isActive {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.headline)
-                        .contentTransition(.symbolEffect(.replace))
-                        .foregroundStyle(.green)
+                        .font(.system(size: 22))
+                        .foregroundStyle(isFocused ? .black : .green)
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     if let provider = parsed.providerName, !provider.isEmpty {
                         Text(provider)
-                            .font(.headline.weight(.semibold))
-                            .foregroundStyle(Color.white)
+                            .font(.system(size: 24, weight: .semibold))
+                            .foregroundStyle(isFocused ? Color.black : Color.white)
                             .lineLimit(1)
                     }
 
                     let details = stream.displayDetails
                     if !details.isEmpty {
                         Text(details)
-                            .font(.callout)
-                            .foregroundStyle(Color.white.opacity(0.68))
+                            .font(.system(size: 19))
+                            .foregroundStyle(isFocused ? Color.black.opacity(0.75) : Color.white.opacity(0.68))
                             .lineLimit(2)
                     }
                 }
@@ -191,33 +193,40 @@ private struct StreamRowView: View, Equatable {
 
                 HStack(spacing: 8) {
                     if parsed.resolution != .unknown {
-                        BadgeView(text: parsed.resolution.displayName, style: .filled, fontSize: 13)
+                        BadgeView(text: parsed.resolution.displayName, style: isFocused ? .darkPill : .filled, fontSize: 13)
                     }
                     if parsed.isCached {
-                        BadgeView(text: "⚡ Cached", style: .filled, fontSize: 13)
+                        BadgeView(text: "⚡ Cached", style: isFocused ? .darkPill : .filled, fontSize: 13)
                     }
                     if let release = parsed.releaseType {
-                        BadgeView(text: release, style: .outlined, fontSize: 13)
+                        BadgeView(text: release, style: isFocused ? .darkPill : .outlined, fontSize: 13)
                     }
                     if let hdr = parsed.hdrType {
-                        BadgeView(text: hdr.displayName, style: .outlined, fontSize: 13)
+                        BadgeView(text: hdr.displayName, style: isFocused ? .darkPill : .outlined, fontSize: 13)
                     }
                     if let audio = parsed.audioCodec {
-                        BadgeView(text: audio, style: .outlined, fontSize: 13)
+                        BadgeView(text: audio, style: isFocused ? .darkPill : .outlined, fontSize: 13)
                     }
                     if let size = parsed.fileSize {
                         Text(size)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.white.opacity(0.65))
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(isFocused ? Color.black.opacity(0.8) : Color.white.opacity(0.65))
                     }
                 }
             }
             .padding(.horizontal, 26)
             .padding(.vertical, 18)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(isFocused ? Color.white : Color.auraCardSurface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2.5 : 1)
+            )
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle(radius: 16))
-        .tint(isActive ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
     }
 }

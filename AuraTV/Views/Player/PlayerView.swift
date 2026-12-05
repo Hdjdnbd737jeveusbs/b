@@ -3,7 +3,6 @@ import SwiftData
 import AVKit
 import AVFoundation
 import Combine
-import Observation
 #if canImport(AetherEngine)
 import AetherEngine
 #endif
@@ -11,59 +10,33 @@ import AetherEngine
 import SwiftAssRenderer
 #endif
 
-// MARK: - Persistent Session Coordinator Holder (@Observable without View Tree Churn)
+// MARK: - Persistent Session Coordinator Holder (Zero @Published Properties -> Never Triggers PlayerView Re-render)
 
-#if canImport(AetherEngine)
 @MainActor
-@Observable
-private final class PlayerSessionCoordinators {
+private final class PlayerSessionCoordinators: ObservableObject {
+    #if canImport(AetherEngine)
     let aetherCoordinator = AetherPlayerCoordinator()
-    var avCoordinator: AVPlayerCoordinator
+    #endif
+    let avCoordinator = AVPlayerCoordinator()
+    #if canImport(SwiftAssRenderer)
     let assCoordinator = ASSRenderCoordinator()
-
-    init(restoring restoredAVCoordinator: AVPlayerCoordinator? = nil) {
-        self.avCoordinator = restoredAVCoordinator ?? AVPlayerCoordinator()
-    }
+    #endif
 }
-#else
-@MainActor
-@Observable
-private final class PlayerSessionCoordinators {
-    var avCoordinator: AVPlayerCoordinator
-    let assCoordinator = ASSRenderCoordinator()
-
-    init(restoring restoredAVCoordinator: AVPlayerCoordinator? = nil) {
-        self.avCoordinator = restoredAVCoordinator ?? AVPlayerCoordinator()
-    }
-}
-#endif
 
 // MARK: - Player View
 
 struct PlayerView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State var viewModel: PlayerViewModel
-    @State private var session: PlayerSessionCoordinators
+    @StateObject private var session = PlayerSessionCoordinators()
     @State private var didPerformTeardown: Bool = false
     @State private var entryCurtainOpacity: Double = 1.0
-    private let isRestoredFromPiP: Bool
 
     // MARK: - Init
 
     init(viewModel: PlayerViewModel) {
         self._viewModel = State(initialValue: viewModel)
-        self._session = State(initialValue: PlayerSessionCoordinators())
-        self.isRestoredFromPiP = false
-    }
-
-    init(restoring restoredSession: AuraRestoredPiPSession) {
-        self._viewModel = State(initialValue: restoredSession.viewModel)
-        self._session = State(
-            initialValue: PlayerSessionCoordinators(restoring: restoredSession.coordinator as? AVPlayerCoordinator)
-        )
-        self.isRestoredFromPiP = true
     }
 
     var body: some View {
@@ -114,7 +87,7 @@ struct PlayerView: View {
             )
             .padding(.top, viewModel.isCinematicUpNextActive ? 56 : 0)
             .padding(.leading, viewModel.isCinematicUpNextActive ? 72 : 0)
-            .animation(AuraMotion.adaptive(AuraFocusStyle.spring, reduceMotion: reduceMotion), value: viewModel.isCinematicUpNextActive)
+            .animation(AuraFocusStyle.spring, value: viewModel.isCinematicUpNextActive)
 
             PlayerVideoCommandBridgeView(
                 viewModel: viewModel,
@@ -159,26 +132,18 @@ struct PlayerView: View {
                 .ignoresSafeArea()
                 .opacity(viewModel.isFadingToBlackForExit ? 1.0 : entryCurtainOpacity)
                 .allowsHitTesting(false)
-                .animation(AuraMotion.adaptive(.easeInOut(duration: 0.24), reduceMotion: reduceMotion), value: entryCurtainOpacity)
-                .animation(AuraMotion.adaptive(.easeInOut(duration: 0.22), reduceMotion: reduceMotion), value: viewModel.isFadingToBlackForExit)
+                .animation(.easeInOut(duration: 0.24), value: entryCurtainOpacity)
+                .animation(.easeInOut(duration: 0.22), value: viewModel.isFadingToBlackForExit)
         }
         .ignoresSafeArea()
         .persistentSystemOverlays(.hidden)
         .onAppear {
             didPerformTeardown = false
-            entryCurtainOpacity = isRestoredFromPiP ? 0.0 : 1.0
-            if !isRestoredFromPiP {
-                withAnimation(AuraMotion.adaptive(.easeInOut(duration: 0.26), reduceMotion: reduceMotion)) {
-                    entryCurtainOpacity = 0.0
-                }
+            entryCurtainOpacity = 1.0
+            withAnimation(.easeInOut(duration: 0.26)) {
+                entryCurtainOpacity = 0.0
             }
             if !viewModel.isPreviewMode {
-                if isRestoredFromPiP {
-                    viewModel.isSuspendedForPiP = false
-                    AuraPiPSessionManager.shared.finishRestoredPresentation()
-                } else {
-                    AuraPiPSessionManager.shared.stopActivePiPIfNeeded(excluding: viewModel)
-                }
                 AuraAudioSessionCoordinator.configurePlaybackSession()
                 AuraSystemMediaCoordinator.shared.attach(viewModel: viewModel)
             }
@@ -187,24 +152,6 @@ struct PlayerView: View {
                 viewModel.beginBackgroundStreamResolution(context: modelContext)
             }
             viewModel.startPeriodicSave(context: modelContext)
-
-            let avRef = session.avCoordinator
-            let vmForPiP = viewModel
-            let dismissForPiP: @MainActor () -> Void = { dismiss() }
-            let teardownForPiP: @MainActor () -> Void = {
-                vmForPiP.isSuspendedForPiP = false
-                avRef.stop()
-            }
-            avRef.configurePiPHost(
-                viewModel: vmForPiP,
-                onTeardown: teardownForPiP,
-                onDismissPlayer: dismissForPiP
-            )
-            viewModel.onRequestPictureInPicture = { [weak avRef, weak vmForPiP] in
-                guard let avRef, let vmForPiP else { return }
-                avRef.startPictureInPicture(viewModel: vmForPiP)
-            }
-
             #if canImport(AetherEngine) && canImport(SwiftAssRenderer)
             session.aetherCoordinator.assCoordinator = session.assCoordinator
             #endif
@@ -222,9 +169,8 @@ struct PlayerView: View {
 
             #if canImport(AetherEngine)
             let aetherRef = session.aetherCoordinator
-            viewModel.onDialogueBoostChanged = { [weak aetherRef, weak avRef] enabled in
+            viewModel.onDialogueBoostChanged = { [weak aetherRef] enabled in
                 aetherRef?.setDialogueBoostEnabled(enabled)
-                avRef?.setDialogueBoostEnabled(enabled)
             }
             let vmSyncRef = viewModel
             #if canImport(SwiftAssRenderer)
@@ -266,9 +212,6 @@ struct PlayerView: View {
                 aetherRef?.removeSyncAudioTap()
             }
             #else
-            viewModel.onDialogueBoostChanged = { [weak avRef] enabled in
-                avRef?.setDialogueBoostEnabled(enabled)
-            }
             #if canImport(SwiftAssRenderer)
             let assSyncRef = session.assCoordinator
             let vmSyncRef = viewModel
@@ -289,9 +232,6 @@ struct PlayerView: View {
 
     private func performTeardown() {
         guard !didPerformTeardown else { return }
-        if viewModel.isSuspendedForPiP {
-            return
-        }
         didPerformTeardown = true
         #if canImport(AetherEngine)
         if !viewModel.isPreviewMode {
@@ -370,7 +310,7 @@ private struct PlayerVideoHostView: View {
 private struct PersistentAetherOrAVHostView: View {
     let viewModel: PlayerViewModel
     let useAetherPreference: Bool
-    let aetherCoordinator: AetherPlayerCoordinator
+    @ObservedObject var aetherCoordinator: AetherPlayerCoordinator
     let avCoordinator: AVPlayerCoordinator
 
     var body: some View {
@@ -458,12 +398,8 @@ private struct PlayerVideoCommandBridgeView: View {
             }
             .onChange(of: viewModel.selectedAudioTrackId) { _, trackId in
                 #if canImport(AetherEngine)
-                if useAether {
-                    session.aetherCoordinator.selectAudioTrack(trackId)
-                    return
-                }
+                if useAether { session.aetherCoordinator.selectAudioTrack(trackId) }
                 #endif
-                session.avCoordinator.selectAudioTrack(trackId)
             }
             .onChange(of: viewModel.selectedSubtitleTrackId) { _, trackId in
                 #if canImport(AetherEngine)
@@ -502,7 +438,7 @@ private struct SubtitleLayerHostView: View {
     let viewModel: PlayerViewModel
     @Bindable var subtitleState: SubtitleRenderState
     #if canImport(SwiftAssRenderer)
-    let assCoordinator: ASSRenderCoordinator
+    @ObservedObject var assCoordinator: ASSRenderCoordinator
     #endif
     let onRefreshEmbeddedSubtitles: () -> Void
 
@@ -579,8 +515,6 @@ private struct PlayerChromeHostView: View {
     let session: PlayerSessionCoordinators
     let performTeardown: () -> Void
     let dismiss: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var errorActionsNamespace
 
     var body: some View {
         ZStack {
@@ -663,6 +597,57 @@ private struct PlayerChromeHostView: View {
                 .focusSection()
             }
 
+            if viewModel.showSubtitleSyncSheet {
+                SubtitleSyncSheet(
+                    settings: $viewModel.subtitleSyncSettings,
+                    isSyncing: viewModel.isSyncingSubtitles,
+                    statusMessage: viewModel.syncStatusMessage,
+                    onSyncNow: {
+                        Task {
+                            await viewModel.performSyncNow()
+                        }
+                    },
+                    onDismiss: {
+                        dismissSubtitleSyncSheet()
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+            }
+
+            if viewModel.showSubtitleStyleSheet {
+                SubtitleStyleSheet(
+                    style: $viewModel.subtitleStyle,
+                    onDismiss: {
+                        dismissSubtitleStyleSheet()
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+            }
+
+            if viewModel.showSyncToLineSheet {
+                SyncToLineSheet(
+                    cues: viewModel.syncableCueCandidates,
+                    currentTime: viewModel.currentTime,
+                    currentOffset: viewModel.subtitleSyncSettings.manualOffset,
+                    fixRTL: viewModel.subtitleSyncSettings.fixRTL,
+                    fixReversedPunctuation: viewModel.subtitleSyncSettings.fixReversedPunctuation,
+                    onSelectCue: { cue in
+                        viewModel.applySyncToCue(cue)
+                        restoreFocusAfterModalDismiss(defaultControl: .subtitles)
+                    },
+                    onDismiss: {
+                        dismissSyncToLineSheet()
+                    }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+            }
+
+            PlaybackStatsHostView(
+                showLiveStatsHUD: viewModel.showLiveStatsHUD && !viewModel.isPreviewMode,
+                telemetry: telemetry,
+                onDismiss: { viewModel.showLiveStatsHUD = false }
+            )
+
             SubtitleSyncToastView(toastState: viewModel.syncToastState)
                 .allowsHitTesting(false)
 
@@ -697,87 +682,32 @@ private struct PlayerChromeHostView: View {
                 playbackErrorOverlay(message: errorMessage)
             }
         }
-        .animation(AuraMotion.adaptive(.easeInOut(duration: 0.22), reduceMotion: reduceMotion), value: viewModel.isHUDVisible)
-        .sheet(item: activeSheetBinding, onDismiss: handleActiveSheetDismiss) { destination in
-            Group {
-                switch destination {
-                case .streamPicker:
-                    StreamPickerSheet(
-                        title: viewModel.title,
-                        streams: viewModel.availableStreams,
-                        selectedStream: viewModel.selectedStream,
-                        preferredQuality: viewModel.preferredQuality,
-                        isLoadingMore: viewModel.isResolvingStreams,
-                        onSelect: { stream in
-                            viewModel.switchStream(stream)
-                            restoreFocusAfterModalDismiss(defaultControl: .chapters)
-                        },
-                        onDismiss: {
-                            viewModel.showStreamPicker = false
-                        }
-                    )
-                    .onAppear {
-                        if viewModel.availableStreams.isEmpty && !viewModel.isResolvingStreams {
-                            viewModel.refreshStreamsForManualPicker()
-                        }
+        .animation(.easeInOut(duration: 0.22), value: viewModel.isHUDVisible)
+        .sheet(isPresented: $viewModel.showStreamPicker) {
+            StreamPickerSheet(
+                title: viewModel.title,
+                streams: viewModel.availableStreams,
+                selectedStream: viewModel.selectedStream,
+                preferredQuality: viewModel.preferredQuality,
+                isLoadingMore: viewModel.isResolvingStreams,
+                onSelect: { stream in
+                    viewModel.switchStream(stream)
+                    restoreFocusAfterModalDismiss(defaultControl: .chapters)
+                },
+                onDismiss: {
+                    viewModel.showStreamPicker = false
+                    if viewModel.streamURL == nil && !viewModel.isResolvingStreams {
+                        fadeToBlackAndExit()
+                    } else {
+                        restoreFocusAfterModalDismiss(defaultControl: .chapters)
                     }
-
-                case .subtitlePicker:
-                    SubtitlePickerSheetView(viewModel: viewModel)
-
-                case .subtitleSync:
-                    SubtitleSyncSheet(
-                        settings: $viewModel.subtitleSyncSettings,
-                        isSyncing: viewModel.isSyncingSubtitles,
-                        statusMessage: viewModel.syncStatusMessage,
-                        onSyncNow: {
-                            Task {
-                                await viewModel.performSyncNow()
-                            }
-                        },
-                        onDismiss: {
-                            dismissSubtitleSyncSheet()
-                        }
-                    )
-
-                case .subtitleStyle:
-                    SubtitleStyleSheet(
-                        style: $viewModel.subtitleStyle,
-                        onDismiss: {
-                            dismissSubtitleStyleSheet()
-                        }
-                    )
-
-                case .syncToLine:
-                    SyncToLineSheet(
-                        cues: viewModel.syncableCueCandidates,
-                        currentTime: viewModel.currentTime,
-                        currentOffset: viewModel.subtitleSyncSettings.manualOffset,
-                        fixRTL: viewModel.subtitleSyncSettings.fixRTL,
-                        fixReversedPunctuation: viewModel.subtitleSyncSettings.fixReversedPunctuation,
-                        onSelectCue: { cue in
-                            viewModel.applySyncToCue(cue)
-                            viewModel.showSyncToLineSheet = false
-                        },
-                        onDismiss: {
-                            dismissSyncToLineSheet()
-                        }
-                    )
-
-                case .infoPanel:
-                    InfoPanelSheetView(viewModel: viewModel)
-
-                case .playbackStats:
-                    PlaybackStatsHostView(
-                        telemetry: telemetry,
-                        onDismiss: {
-                            viewModel.showLiveStatsHUD = false
-                        }
-                    )
+                }
+            )
+            .onAppear {
+                if viewModel.availableStreams.isEmpty && !viewModel.isResolvingStreams {
+                    viewModel.refreshStreamsForManualPicker()
                 }
             }
-            .presentationBackground(.ultraThinMaterial)
-            .preferredColorScheme(.dark)
         }
         .onPlayPauseCommand {
             viewModel.togglePlayPause()
@@ -796,80 +726,47 @@ private struct PlayerChromeHostView: View {
 
             VStack(spacing: 22) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.largeTitle)
+                    .font(.system(size: 42))
                     .foregroundStyle(.white.opacity(0.92))
 
                 Text("Unable to Play Stream")
-                    .font(.title3.bold())
+                    .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(Color.auraText)
 
                 Text(message)
-                    .font(.callout)
+                    .font(.system(size: 20))
                     .foregroundStyle(Color.auraSecondaryText)
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
                     .frame(maxWidth: 720)
 
-                GlassEffectContainer(spacing: 18) {
-                    HStack(spacing: 18) {
-                        if viewModel.playerEngineName != "AVPlayer" {
-                            PlayerErrorActionButton(title: "Try AVPlayer Fallback", isPrimary: true) {
-                                #if canImport(AetherEngine)
-                                session.aetherCoordinator.stop()
-                                #endif
-                                viewModel.playbackError = nil
-                                viewModel.isBuffering = true
-                                viewModel.playerEngineName = "AVPlayer"
-                            }
-                            .glassEffectID("error_fallback", in: errorActionsNamespace)
+                HStack(spacing: 18) {
+                    if viewModel.playerEngineName != "AVPlayer" {
+                        PlayerErrorActionButton(title: "Try AVPlayer Fallback", isPrimary: true) {
+                            #if canImport(AetherEngine)
+                            session.aetherCoordinator.stop()
+                            #endif
+                            viewModel.playbackError = nil
+                            viewModel.isBuffering = true
+                            viewModel.playerEngineName = "AVPlayer"
                         }
+                    }
 
-                        PlayerErrorActionButton(title: "Close", isPrimary: false) {
-                            performTeardown()
-                            dismiss()
-                        }
-                        .glassEffectID("error_close", in: errorActionsNamespace)
+                    PlayerErrorActionButton(title: "Close", isPrimary: false) {
+                        performTeardown()
+                        dismiss()
                     }
                 }
                 .padding(.top, 6)
             }
             .padding(.horizontal, 48)
             .padding(.vertical, 36)
-            .auraDarkGlass(cornerRadius: 24, usesRegularMaterial: true)
-        }
-    }
-
-    private var activeSheetBinding: Binding<PlayerSheetDestination?> {
-        Binding(
-            get: { viewModel.activeModalSheet },
-            set: { newValue in
-                if newValue == nil {
-                    switch viewModel.activeModalSheet {
-                    case .streamPicker: viewModel.showStreamPicker = false
-                    case .subtitleSync: viewModel.showSubtitleSyncSheet = false
-                    case .syncToLine: viewModel.showSyncToLineSheet = false
-                    case .subtitleStyle: viewModel.showSubtitleStyleSheet = false
-                    case .subtitlePicker: viewModel.showSubtitlePicker = false
-                    case .infoPanel: viewModel.showInfoPanel = false
-                    case .playbackStats: viewModel.showLiveStatsHUD = false
-                    case nil: break
-                    }
-                } else if let target = newValue {
-                    viewModel.presentModalSheet(target)
-                }
-            }
-        )
-    }
-
-    private func handleActiveSheetDismiss() {
-        if viewModel.consumePendingModalSheetIfNeeded() {
-            return
-        }
-        viewModel.saveSubtitlePreferences()
-        if !viewModel.isPreviewMode && viewModel.streamURL == nil && !viewModel.isResolvingStreams {
-            fadeToBlackAndExit()
-        } else {
-            restoreFocusAfterModalDismiss(defaultControl: viewModel.lastOpenedModalControl ?? .subtitles)
+            .background(Color.auraPlayerSurface)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(Color.auraGlassBorder, lineWidth: 1)
+            )
         }
     }
 
@@ -882,16 +779,25 @@ private struct PlayerChromeHostView: View {
 
     private func dismissSubtitleSyncSheet() {
         viewModel.saveSubtitlePreferences()
-        viewModel.showSubtitleSyncSheet = false
+        withAnimation(AuraFocusStyle.overlaySpring) {
+            viewModel.showSubtitleSyncSheet = false
+        }
+        restoreFocusAfterModalDismiss(defaultControl: .subtitles)
     }
 
     private func dismissSubtitleStyleSheet() {
         viewModel.saveSubtitlePreferences()
-        viewModel.showSubtitleStyleSheet = false
+        withAnimation(AuraFocusStyle.overlaySpring) {
+            viewModel.showSubtitleStyleSheet = false
+        }
+        restoreFocusAfterModalDismiss(defaultControl: .subtitleStyle)
     }
 
     private func dismissSyncToLineSheet() {
-        viewModel.showSyncToLineSheet = false
+        withAnimation(AuraFocusStyle.overlaySpring) {
+            viewModel.showSyncToLineSheet = false
+        }
+        restoreFocusAfterModalDismiss(defaultControl: .subtitles)
     }
 
     private func selectPostMovieRecommendation(_ movie: TMDBMovie) {
@@ -951,16 +857,13 @@ private struct PlayerChromeHostView: View {
             viewModel.showStreamPicker = false
             restoreFocusAfterModalDismiss(defaultControl: .chapters)
         } else if viewModel.showAudioPicker {
-            withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) { viewModel.dismissHUDPopover(defaultControl: .audio) }
+            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .audio) }
         } else if viewModel.showSubtitlePicker {
-            withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) { viewModel.dismissHUDPopover(defaultControl: .subtitles) }
+            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .subtitles) }
         } else if viewModel.showOptionsMenu {
-            withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) { viewModel.dismissHUDPopover(defaultControl: .chapters) }
+            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .chapters) }
         } else if viewModel.showInfoPanel {
-            withAnimation(AuraMotion.adaptive(AuraFocusStyle.overlaySpring, reduceMotion: reduceMotion)) { viewModel.dismissHUDPopover(defaultControl: .info) }
-        } else if viewModel.showLiveStatsHUD {
-            viewModel.showLiveStatsHUD = false
-            restoreFocusAfterModalDismiss(defaultControl: .chapters)
+            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .info) }
         } else if viewModel.showUpNextOverlay && !viewModel.isHUDVisible {
             viewModel.dismissUpNext()
         } else if viewModel.isHUDVisible && !viewModel.isPreviewMode {
@@ -972,31 +875,21 @@ private struct PlayerChromeHostView: View {
 }
 
 private struct PlaybackStatsHostView: View {
+    let showLiveStatsHUD: Bool
     @Bindable var telemetry: PlaybackTelemetryState
     let onDismiss: () -> Void
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 24) {
-                PlaybackStatsOverlay(stats: telemetry.stats, onDismiss: {
-                    onDismiss()
-                    dismiss()
-                })
-            }
-            .padding(32)
-            .navigationTitle("Live Stats")
-            .auraSoftScrollEdge(.vertical)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") {
-                        onDismiss()
-                        dismiss()
-                    }
-                    .buttonStyle(.glass)
-                    .tint(Color.auraDarkGlassTint)
+        if showLiveStatsHUD {
+            VStack {
+                HStack {
+                    Spacer()
+                    PlaybackStatsOverlay(stats: telemetry.stats, onDismiss: onDismiss)
                 }
+                Spacer()
             }
+            .padding(.top, 52)
+            .padding(.trailing, 70)
         }
     }
 }
@@ -1014,18 +907,22 @@ private struct SubtitleSyncToastView: View {
                             .scaleEffect(0.9)
                     } else {
                         Image(systemName: toastState.isError ? "exclamationmark.circle" : "checkmark.circle.fill")
-                            .font(.callout.weight(.semibold))
+                            .font(.system(size: 20, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.92))
                     }
 
                     Text(message)
-                        .font(.callout.weight(.medium))
+                        .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 22)
                 .padding(.vertical, 12)
-                .auraLiquidGlass(in: Capsule(), usesRegularMaterial: true)
+                .background(Color.auraPopoverSurface, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                )
 
                 Spacer()
             }
@@ -1040,14 +937,15 @@ private struct SubtitleSyncToastView: View {
 
 #if canImport(AetherEngine)
 @MainActor
-@Observable
-final class AetherPlayerCoordinator {
-    private(set) var engine: AetherEngine?
-    private(set) var didFailInitialization: Bool = false
+final class AetherPlayerCoordinator: ObservableObject {
+    @Published private(set) var engine: AetherEngine?
+    @Published private(set) var didFailInitialization: Bool = false
 
     private var cancellables = Set<AnyCancellable>()
     private weak var boundViewModel: PlayerViewModel?
+    #if canImport(SwiftAssRenderer)
     weak var assCoordinator: ASSRenderCoordinator?
+    #endif
     private var loadTask: Task<Void, Never>?
     private var seekTask: Task<Void, Never>?
     private var currentLoadedURL: URL?
@@ -2028,9 +1926,9 @@ private struct PersistentPlayerContainerView: View {
     let viewModel: PlayerViewModel
     let useAether: Bool
     #if canImport(AetherEngine)
-    let aetherCoordinator: AetherPlayerCoordinator
+    @ObservedObject var aetherCoordinator: AetherPlayerCoordinator
     #endif
-    let avCoordinator: AVPlayerCoordinator
+    @ObservedObject var avCoordinator: AVPlayerCoordinator
 
     var body: some View {
         #if DEBUG
@@ -2356,142 +2254,37 @@ private actor AVChapterLoader {
     }
 }
 
-// MARK: - Persistent AVPlayer Coordinator, Layer Host & Picture-in-Picture
-
-final class AuraPlayerSurfaceView: UIView {
-    override class var layerClass: AnyClass { AVPlayerLayer.self }
-    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-    override var canBecomeFocused: Bool { false }
-}
+// MARK: - Persistent AVPlayer Coordinator & Wrapper
 
 @MainActor
-@Observable
-final class AVPlayerCoordinator: NSObject, AVPictureInPictureControllerDelegate {
-    let surfaceView: AuraPlayerSurfaceView
+final class AVPlayerCoordinator: ObservableObject {
+    let controller: AVPlayerViewController
     private var player: AVPlayer
-    private var pipController: AVPictureInPictureController?
-    private var pipObservers: [NSKeyValueObservation] = []
-    private var cachedAudioGroup: AVMediaSelectionGroup?
-    private var audioSelectionOptions: [AVMediaSelectionOption] = []
     private var timeObserver: Any?
     private var cancellables = Set<AnyCancellable>()
     private var trackSelectionTask: Task<Void, Never>?
     private var chapterLoadTask: Task<Void, Never>?
-    private var dialogueBoostTask: Task<Void, Never>?
     private var chapterLoader: AVChapterLoader?
     private var loadedURL: URL?
     private weak var boundViewModel: PlayerViewModel?
-    @ObservationIgnored private var onPiPTeardown: (@MainActor () -> Void)?
-    @ObservationIgnored private var onPiPDismissPlayer: (@MainActor () -> Void)?
 
-    override init() {
-        let surface = AuraPlayerSurfaceView()
-        surface.backgroundColor = .black
-        surface.isOpaque = true
+    init() {
+        let vc = AVPlayerViewController()
+        vc.showsPlaybackControls = false
+        vc.view.backgroundColor = .black
+        vc.view.isOpaque = true
 
         let player = AVPlayer()
-        surface.playerLayer.player = player
+        vc.player = player
 
-        self.surfaceView = surface
+        self.controller = vc
         self.player = player
-        super.init()
-
-        if AVPictureInPictureController.isPictureInPictureSupported(),
-           let pip = AVPictureInPictureController(playerLayer: surface.playerLayer) {
-            pip.delegate = self
-            self.pipController = pip
-            observePiPState(pip)
-        }
-    }
-
-    func configurePiPHost(
-        viewModel: PlayerViewModel,
-        onTeardown: @escaping @MainActor () -> Void,
-        onDismissPlayer: @escaping @MainActor () -> Void
-    ) {
-        boundViewModel = viewModel
-        onPiPTeardown = onTeardown
-        onPiPDismissPlayer = onDismissPlayer
-        viewModel.isPictureInPicturePossible = pipController?.isPictureInPicturePossible ?? false
-        viewModel.isPictureInPictureActive = pipController?.isPictureInPictureActive ?? false
-    }
-
-    func startPictureInPicture(viewModel: PlayerViewModel) {
-        boundViewModel = viewModel
-        guard let pipController, pipController.isPictureInPicturePossible else { return }
-        if pipController.isPictureInPictureActive {
-            pipController.stopPictureInPicture()
-        } else {
-            pipController.startPictureInPicture()
-        }
-    }
-
-    private func observePiPState(_ pip: AVPictureInPictureController) {
-        let possibleObs = pip.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] _, change in
-            let isPossible = change.newValue ?? false
-            Task { @MainActor [weak self] in
-                self?.boundViewModel?.isPictureInPicturePossible = isPossible
-            }
-        }
-        let activeObs = pip.observe(\.isPictureInPictureActive, options: [.initial, .new]) { [weak self] _, change in
-            let isActive = change.newValue ?? false
-            Task { @MainActor [weak self] in
-                self?.boundViewModel?.isPictureInPictureActive = isActive
-            }
-        }
-        pipObservers = [possibleObs, activeObs]
-    }
-
-    private func handlePiPWillStart() {
-        guard let vm = boundViewModel,
-              let onPiPTeardown,
-              let onPiPDismissPlayer else {
-            return
-        }
-        AuraPiPSessionManager.shared.beginPiP(
-            viewModel: vm,
-            coordinator: self,
-            surfaceView: surfaceView,
-            onTeardown: onPiPTeardown,
-            onDismissPlayer: onPiPDismissPlayer
-        )
-    }
-
-    nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        MainActor.assumeIsolated {
-            self.handlePiPWillStart()
-        }
-    }
-
-    nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        MainActor.assumeIsolated {
-            AuraPiPSessionManager.shared.handlePiPDidStop()
-        }
-    }
-
-    nonisolated func pictureInPictureController(
-        _ pictureInPictureController: AVPictureInPictureController,
-        failedToStartPictureInPictureWithError error: Error
-    ) {
-        MainActor.assumeIsolated {
-            AuraPiPSessionManager.shared.handlePiPFailedToStart()
-        }
-    }
-
-    nonisolated func pictureInPictureController(
-        _ pictureInPictureController: AVPictureInPictureController,
-        restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
-    ) {
-        MainActor.assumeIsolated {
-            AuraPiPSessionManager.shared.requestRestoreFromPiP(completionHandler: completionHandler)
-        }
     }
 
     func load(url: URL, viewModel: PlayerViewModel) {
         boundViewModel = viewModel
-        surfaceView.backgroundColor = .black
-        surfaceView.playerLayer.videoGravity = Self.avVideoGravity(for: viewModel.aspectRatioMode)
-        viewModel.isPictureInPicturePossible = pipController?.isPictureInPicturePossible ?? false
+        controller.view.backgroundColor = .black
+        controller.videoGravity = Self.avVideoGravity(for: viewModel.aspectRatioMode)
 
         if loadedURL == url && player.currentItem != nil {
             return
@@ -2506,7 +2299,6 @@ final class AVPlayerCoordinator: NSObject, AVPictureInPictureControllerDelegate 
 
         AuraAudioSessionCoordinator.configurePlaybackSession()
         let playerItem = AVPlayerItem(url: url)
-        playerItem.audioTimePitchAlgorithm = .timeDomain
         AuraDisplayCriteriaManager.shared.applyForAVAsset(
             playerItem.asset,
             matchContentFrameRate: viewModel.matchContentFrameRate
@@ -2571,8 +2363,6 @@ final class AVPlayerCoordinator: NSObject, AVPictureInPictureControllerDelegate 
                     switch status {
                     case .readyToPlay:
                         self.applyPreferredAVTracks(to: playerItem, viewModel: vm)
-                        self.applyDialogueBoost(to: playerItem, enabled: vm.dialogueBoostEnabled)
-                        vm.isPictureInPicturePossible = self.pipController?.isPictureInPicturePossible ?? false
                         let durationSeconds = CMTimeGetSeconds(playerItem.duration)
                         vm.onTransportPlaying(duration: durationSeconds, hasFirstFrame: true)
                         self.loadChaptersIfAvailable(durationSeconds: durationSeconds, viewModel: vm)
@@ -2649,37 +2439,7 @@ final class AVPlayerCoordinator: NSObject, AVPictureInPictureControllerDelegate 
     }
 
     func setAspectRatio(_ mode: AspectRatioMode) {
-        surfaceView.playerLayer.videoGravity = Self.avVideoGravity(for: mode)
-    }
-
-    func setDialogueBoostEnabled(_ enabled: Bool) {
-        guard let item = player.currentItem else { return }
-        applyDialogueBoost(to: item, enabled: enabled)
-    }
-
-    func selectAudioTrack(_ trackId: Int) {
-        guard let item = player.currentItem,
-              let group = cachedAudioGroup,
-              audioSelectionOptions.indices.contains(trackId) else { return }
-        let option = audioSelectionOptions[trackId]
-        item.select(option, in: group)
-        if let vm = boundViewModel, vm.dialogueBoostEnabled {
-            applyDialogueBoost(to: item, enabled: true)
-        }
-    }
-
-    private func applyDialogueBoost(to item: AVPlayerItem, enabled: Bool) {
-        dialogueBoostTask?.cancel()
-        guard enabled else {
-            item.audioMix = nil
-            return
-        }
-        let asset = item.asset
-        dialogueBoostTask = Task { @MainActor [weak self, weak item] in
-            let mix = await DialogueBoostConfiguration.makeAVPlayerAudioMix(for: asset, enabled: true)
-            guard !Task.isCancelled, let self, let item, self.player.currentItem === item else { return }
-            item.audioMix = mix
-        }
+        controller.videoGravity = Self.avVideoGravity(for: mode)
     }
 
     private func applyPreferredAVTracks(to item: AVPlayerItem, viewModel: PlayerViewModel) {
@@ -2692,26 +2452,9 @@ final class AVPlayerCoordinator: NSObject, AVPictureInPictureControllerDelegate 
         let allowAutoSub = !explicitSubOff && viewModel.subtitleAutoMode != "Off" && viewModel.selectedExternalSubtitle == nil
 
         trackSelectionTask?.cancel()
-        trackSelectionTask = Task { @MainActor [weak self, weak viewModel] in
-            guard let self, let viewModel else { return }
+        trackSelectionTask = Task { @MainActor in
             if let audioGroup = try? await item.asset.loadMediaSelectionGroup(for: .audible) {
                 guard !Task.isCancelled else { return }
-                self.cachedAudioGroup = audioGroup
-                self.audioSelectionOptions = audioGroup.options
-                let mappedTracks: [MediaTrack] = audioGroup.options.enumerated().map { idx, opt in
-                    let code = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
-                    return MediaTrack(
-                        id: idx,
-                        name: opt.displayName,
-                        language: code,
-                        isDefault: idx == 0,
-                        rawName: opt.displayName
-                    )
-                }
-                if !mappedTracks.isEmpty {
-                    viewModel.availableAudioTracks = mappedTracks
-                }
-
                 let audioHint = seriesPref?.audioTrackNameHint?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let chosen = audioGroup.options.first(where: { opt in
                     guard let audioHint, !audioHint.isEmpty else { return false }
@@ -2724,14 +2467,6 @@ final class AVPlayerCoordinator: NSObject, AVPictureInPictureControllerDelegate 
                 })
                 if let chosen {
                     item.select(chosen, in: audioGroup)
-                    if let selectedIdx = audioGroup.options.firstIndex(of: chosen) {
-                        viewModel.selectedAudioTrackId = selectedIdx
-                    }
-                } else {
-                    await AuraAudioSessionCoordinator.configureAVPlayerMediaSelection(
-                        for: item,
-                        preferredLanguage: targetAudio
-                    )
                 }
             }
             if allowAutoSub, !Task.isCancelled, let legGroup = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
@@ -2782,33 +2517,20 @@ final class AVPlayerCoordinator: NSObject, AVPictureInPictureControllerDelegate 
 
     func stop() {
         chapterLoader = nil
-        dialogueBoostTask?.cancel()
-        dialogueBoostTask = nil
         trackSelectionTask?.cancel()
         trackSelectionTask = nil
         chapterLoadTask?.cancel()
         chapterLoadTask = nil
-        cachedAudioGroup = nil
-        audioSelectionOptions = []
-        if pipController?.isPictureInPictureActive == true {
-            pipController?.stopPictureInPicture()
-        }
         clearObservers()
         loadedURL = nil
         player.rate = 0
         player.pause()
         player.replaceCurrentItem(with: nil)
         AuraDisplayCriteriaManager.shared.resetDisplayCriteria()
-        boundViewModel?.isPictureInPicturePossible = false
-        boundViewModel?.isPictureInPictureActive = false
         boundViewModel = nil
-        onPiPTeardown = nil
-        onPiPDismissPlayer = nil
     }
 
     private func clearObservers() {
-        dialogueBoostTask?.cancel()
-        dialogueBoostTask = nil
         trackSelectionTask?.cancel()
         trackSelectionTask = nil
         chapterLoadTask?.cancel()
@@ -2829,50 +2551,27 @@ final class AVPlayerCoordinator: NSObject, AVPictureInPictureControllerDelegate 
     }
 }
 
-struct AVPlayerViewWrapper: UIViewRepresentable {
-    let avCoordinator: AVPlayerCoordinator
+struct AVPlayerViewWrapper: UIViewControllerRepresentable {
+    @ObservedObject var avCoordinator: AVPlayerCoordinator
 
-    final class ContainerView: UIView {
-        weak var hostedSurface: UIView?
-
-        override var canBecomeFocused: Bool { false }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            hostedSurface?.frame = bounds
-        }
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        avCoordinator.controller.showsPlaybackControls = false
+        avCoordinator.controller.view.backgroundColor = .black
+        avCoordinator.controller.view.isOpaque = true
+        avCoordinator.controller.view.isUserInteractionEnabled = false
+        return avCoordinator.controller
     }
 
-    func makeUIView(context: Context) -> ContainerView {
-        let container = ContainerView()
-        container.backgroundColor = .black
-        container.isOpaque = true
-        container.isUserInteractionEnabled = false
-        attachSurface(to: container)
-        return container
-    }
-
-    func updateUIView(_ container: ContainerView, context: Context) {
-        if container.backgroundColor != .black {
-            container.backgroundColor = .black
+    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        if controller.showsPlaybackControls {
+            controller.showsPlaybackControls = false
         }
-        if container.isUserInteractionEnabled {
-            container.isUserInteractionEnabled = false
+        if controller.view.backgroundColor != .black {
+            controller.view.backgroundColor = .black
         }
-        attachSurface(to: container)
-    }
-
-    private func attachSurface(to container: ContainerView) {
-        let surface = avCoordinator.surfaceView
-        surface.backgroundColor = .black
-        surface.isUserInteractionEnabled = false
-        if surface.superview !== container {
-            surface.removeFromSuperview()
-            surface.frame = container.bounds
-            surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            container.addSubview(surface)
+        if controller.view.isUserInteractionEnabled {
+            controller.view.isUserInteractionEnabled = false
         }
-        container.hostedSurface = surface
     }
 }
 
@@ -2880,90 +2579,82 @@ private struct PlayerErrorActionButton: View {
     let title: String
     let isPrimary: Bool
     let action: () -> Void
+    @Environment(\.isFocused) private var isFocused
 
     var body: some View {
-        if isPrimary {
-            Button(action: action) {
-                Text(title)
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(Color.black)
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 14)
-            }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .tint(.white)
-        } else {
-            Button(action: action) {
-                Text(title)
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 14)
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.capsule)
-            .tint(Color.auraDarkGlassTint)
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(isFocused || isPrimary ? Color.black : Color.auraText)
+                .padding(.horizontal, 28)
+                .padding(.vertical, 14)
+                .background(
+                    isFocused || isPrimary
+                        ? Color.white.opacity(isFocused ? 1.0 : 0.88)
+                        : Color.auraGlassFill
+                )
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(isFocused ? Color.white : Color.auraGlassBorder, lineWidth: isFocused ? 2 : 1)
+                )
+                .scaleEffect(isFocused ? 1.06 : 1.0)
+                .animation(.easeOut(duration: 0.10), value: isFocused)
         }
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
     }
 }
 
 private struct FloatingPlayerActionOverlayView: View {
     let viewModel: PlayerViewModel
     let bottomPadding: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var floatingActionsNamespace
 
     var body: some View {
         VStack {
             Spacer()
-            GlassEffectContainer(spacing: 20) {
-                HStack(alignment: .bottom, spacing: 20) {
-                    if viewModel.showSkipIntroPill {
-                        FloatingSkipPillButton(
-                            title: "Skip Intro",
-                            icon: "forward.fill",
-                            shouldAutoFocus: !viewModel.isHUDVisible
-                        ) {
-                            viewModel.skipIntro()
-                        }
-                        .glassEffectID("floating_skip_intro", in: floatingActionsNamespace)
-                        .focusSection()
+            HStack(alignment: .bottom, spacing: 20) {
+                if viewModel.showSkipIntroPill {
+                    FloatingSkipPillButton(
+                        title: "Skip Intro",
+                        icon: "forward.fill",
+                        shouldAutoFocus: !viewModel.isHUDVisible
+                    ) {
+                        viewModel.skipIntro()
                     }
+                    .focusSection()
+                }
 
-                    Spacer()
+                Spacer()
 
-                    if viewModel.mediaType == "series",
-                       viewModel.showUpNextOverlay,
-                       let nextEp = viewModel.nextEpisode {
-                        FloatingEndOfEpisodeCard(
-                            episode: nextEp,
-                            fallbackBackdropPath: viewModel.backdropPath,
-                            isSleepAtEndOfEpisode: viewModel.sleepTimerOption == -1,
-                            shouldAutoFocus: !viewModel.isHUDVisible && !viewModel.showSkipIntroPill,
-                            onPrimaryAction: {
-                                viewModel.playNextEpisodeNow()
-                            },
-                            onDismiss: { viewModel.dismissUpNext() }
-                        )
-                        .glassEffectID("floating_up_next", in: floatingActionsNamespace)
-                        .focusSection()
-                    } else if viewModel.showSkipCreditsPill {
-                        FloatingSkipPillButton(
-                            title: "Skip Credits",
-                            icon: "forward.end.fill",
-                            shouldAutoFocus: !viewModel.isHUDVisible && !viewModel.showSkipIntroPill
-                        ) {
-                            viewModel.skipCredits()
-                        }
-                        .glassEffectID("floating_skip_credits", in: floatingActionsNamespace)
-                        .focusSection()
+                if viewModel.mediaType == "series",
+                   viewModel.showUpNextOverlay,
+                   let nextEp = viewModel.nextEpisode {
+                    FloatingEndOfEpisodeCard(
+                        episode: nextEp,
+                        fallbackBackdropPath: viewModel.backdropPath,
+                        isSleepAtEndOfEpisode: viewModel.sleepTimerOption == -1,
+                        shouldAutoFocus: !viewModel.isHUDVisible && !viewModel.showSkipIntroPill,
+                        onPrimaryAction: {
+                            viewModel.playNextEpisodeNow()
+                        },
+                        onDismiss: { viewModel.dismissUpNext() }
+                    )
+                    .focusSection()
+                } else if viewModel.showSkipCreditsPill {
+                    FloatingSkipPillButton(
+                        title: "Skip Credits",
+                        icon: "forward.end.fill",
+                        shouldAutoFocus: !viewModel.isHUDVisible && !viewModel.showSkipIntroPill
+                    ) {
+                        viewModel.skipCredits()
                     }
+                    .focusSection()
                 }
             }
             .padding(.horizontal, 70)
             .padding(.bottom, bottomPadding)
-            .animation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: bottomPadding)
+            .animation(.easeOut(duration: 0.18), value: bottomPadding)
         }
     }
 }
@@ -2980,17 +2671,23 @@ private struct FloatingSkipPillButton: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
-                    .font(.callout.bold())
+                    .font(.system(size: 20, weight: .bold))
                 Text(title)
-                    .font(.headline.weight(.semibold))
+                    .font(.system(size: 24, weight: .semibold))
             }
             .foregroundStyle(isFocused ? Color.black : Color.white)
             .padding(.horizontal, 30)
             .frame(height: 62)
+            .background(isFocused ? Color.white : Color.auraPlayerSurface, in: Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(Color.white.opacity(isFocused ? 1.0 : 0.28), lineWidth: isFocused ? 2 : 1)
+            )
+            .scaleEffect(isFocused ? 1.06 : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .tint(Color.auraDarkGlassTint)
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
         .onAppear {
             guard shouldAutoFocus else { return }
@@ -3020,7 +2717,6 @@ private struct FloatingEndOfEpisodeCard: View {
     let onDismiss: () -> Void
 
     @FocusState private var focusedButton: EndCardFocus?
-    @Namespace private var cardNamespace
 
     private enum EndCardFocus: Hashable {
         case primary
@@ -3028,76 +2724,89 @@ private struct FloatingEndOfEpisodeCard: View {
     }
 
     var body: some View {
-        GlassEffectContainer(spacing: 16) {
-            HStack(spacing: 16) {
-                // Sleek Apple TV+ style Up Next card (tapping card launches pre-fetched episode immediately; NO countdown)
-                Button(action: onPrimaryAction) {
-                    HStack(spacing: 16) {
-                        ZStack(alignment: .center) {
-                            if let path = episode.stillPath ?? fallbackBackdropPath,
-                               let url = TMDBService.shared.imageURL(path: path, size: "w500") {
-                                AuraCachedImage(url: url, targetSize: CGSize(width: 176, height: 99), crossfadeDuration: 0.22) { image in
-                                    image
-                                        .resizable()
-                                        .aspectRatio(16/9, contentMode: .fill)
-                                        .frame(width: 176, height: 99)
-                                        .clipped()
-                                } placeholder: {
-                                    thumbnailPlaceholder
-                                }
-                            } else {
+        let isPrimaryFocused = focusedButton == .primary
+        let isDismissFocused = focusedButton == .dismiss
+
+        HStack(spacing: 16) {
+            // Sleek Apple TV+ style Up Next card (tapping card launches pre-fetched episode immediately; NO countdown)
+            Button(action: onPrimaryAction) {
+                HStack(spacing: 16) {
+                    ZStack(alignment: .center) {
+                        if let path = episode.stillPath ?? fallbackBackdropPath,
+                           let url = TMDBService.shared.imageURL(path: path, size: "w500") {
+                            AuraCachedImage(url: url, targetSize: CGSize(width: 176, height: 99), crossfadeDuration: 0.22) { image in
+                                image
+                                    .resizable()
+                                    .aspectRatio(16/9, contentMode: .fill)
+                                    .frame(width: 176, height: 99)
+                                    .clipped()
+                            } placeholder: {
                                 thumbnailPlaceholder
                             }
-
-                            Image(systemName: "play.fill")
-                                .font(.subheadline.bold())
-                                .foregroundStyle(.white)
-                                .frame(width: 40, height: 40)
-                                .background(Color.black.opacity(0.62), in: Circle())
+                        } else {
+                            thumbnailPlaceholder
                         }
-                        .frame(width: 176, height: 99)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("UP NEXT · S\(episode.seasonNumber) • E\(episode.episodeNumber)")
-                                .font(.caption.bold())
-                                .tracking(1.4)
-                                .foregroundStyle(.white.opacity(0.74))
-
-                            Text(episode.name)
-                                .font(.callout.bold())
-                                .foregroundStyle(.white)
-                                .lineLimit(2)
-
-                            if isSleepAtEndOfEpisode {
-                                Text("Sleep After Episode")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.78))
-                            }
-                        }
-                        .frame(width: 240, alignment: .leading)
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
+                            .background(Color.black.opacity(0.62), in: Circle())
                     }
-                    .padding(14)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.roundedRectangle(radius: 20))
-                .tint(Color.auraDarkGlassTint)
-                .glassEffectID("end_card_play", in: cardNamespace)
-                .focused($focusedButton, equals: .primary)
+                    .frame(width: 176, height: 99)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(.white)
-                        .frame(width: 50, height: 50)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("UP NEXT · S\(episode.seasonNumber) • E\(episode.episodeNumber)")
+                            .font(.system(size: 14, weight: .bold))
+                            .tracking(1.4)
+                            .foregroundStyle(isPrimaryFocused ? Color.black.opacity(0.65) : .white.opacity(0.70))
+
+                        Text(episode.name)
+                            .font(.system(size: 21, weight: .bold))
+                            .foregroundStyle(isPrimaryFocused ? Color.black : .white)
+                            .lineLimit(2)
+
+                        if isSleepAtEndOfEpisode {
+                            Text("Sleep After Episode")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(isPrimaryFocused ? Color.black.opacity(0.7) : .white.opacity(0.75))
+                        }
+                    }
+                    .frame(width: 240, alignment: .leading)
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .tint(Color.auraDarkGlassTint)
-                .glassEffectID("end_card_dismiss", in: cardNamespace)
-                .accessibilityLabel("Dismiss Up Next")
-                .focused($focusedButton, equals: .dismiss)
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(isPrimaryFocused ? Color.white : Color.auraPlayerSurface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(Color.white.opacity(isPrimaryFocused ? 1.0 : 0.22), lineWidth: isPrimaryFocused ? 2.5 : 1)
+                )
+                .scaleEffect(isPrimaryFocused ? 1.04 : 1.0)
+                .animation(AuraFocusStyle.spring, value: isPrimaryFocused)
             }
+            .buttonStyle(PlayerPlainButtonStyle())
+            .focusEffectDisabled()
+            .focused($focusedButton, equals: .primary)
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(isDismissFocused ? Color.black : Color.white)
+                    .frame(width: 50, height: 50)
+                    .background(isDismissFocused ? Color.white : Color.auraCardSurface, in: Circle())
+                    .overlay(
+                        Circle()
+                            .stroke(Color.white.opacity(isDismissFocused ? 1.0 : 0.22), lineWidth: isDismissFocused ? 2 : 1)
+                    )
+                    .scaleEffect(isDismissFocused ? 1.06 : 1.0)
+                    .animation(AuraFocusStyle.spring, value: isDismissFocused)
+            }
+            .buttonStyle(PlayerPlainButtonStyle())
+            .focusEffectDisabled()
+            .focused($focusedButton, equals: .dismiss)
         }
         .onAppear {
             guard shouldAutoFocus else { return }
@@ -3172,8 +2881,6 @@ private struct CinematicUpNextOverlayView: View {
 
     @State private var elapsedCountdown: Double = 0
     @FocusState private var focusedButton: UpNextFocusTarget?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var cinematicNamespace
 
     private enum UpNextFocusTarget: Hashable {
         case playNext
@@ -3195,94 +2902,118 @@ private struct CinematicUpNextOverlayView: View {
     }
 
     var body: some View {
+        let isPlayFocused = focusedButton == .playNext
+        let isCreditsFocused = focusedButton == .watchCredits
+
         VStack(alignment: .leading, spacing: 0) {
             // Leave clear space for top-left 480x270 live PiP tile (y: 56..326)
             Spacer().frame(height: 374)
 
             VStack(alignment: .leading, spacing: 14) {
                 Text("UP NEXT")
-                    .font(.footnote.bold())
+                    .font(.system(size: 16, weight: .bold))
                     .tracking(2.4)
                     .foregroundStyle(.white.opacity(0.72))
 
                 Text("S\(episode.seasonNumber) • E\(episode.episodeNumber) — \(episode.name)")
-                    .font(.largeTitle.bold())
+                    .font(.system(size: 42, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(2)
 
                 if let overview = episode.overview, !overview.isEmpty {
                     Text(overview)
-                        .font(.headline.weight(.regular))
+                        .font(.system(size: 22))
                         .foregroundStyle(.white.opacity(0.84))
                         .lineSpacing(4)
                         .lineLimit(3)
                         .frame(maxWidth: 880, alignment: .leading)
                 }
 
-                GlassEffectContainer(spacing: 20) {
-                    HStack(spacing: 20) {
-                        Button {
-                            viewModel.playNextEpisodeNow()
-                        } label: {
-                            HStack(spacing: 14) {
-                                ZStack {
+                HStack(spacing: 20) {
+                    Button {
+                        viewModel.playNextEpisodeNow()
+                    } label: {
+                        HStack(spacing: 14) {
+                            ZStack {
+                                Circle()
+                                    .stroke(
+                                        isPlayFocused ? Color.black.opacity(0.20) : Color.white.opacity(0.24),
+                                        lineWidth: 3
+                                    )
+                                    .frame(width: 34, height: 34)
+
+                                if totalCountdown > 0 {
                                     Circle()
-                                        .stroke(Color.white.opacity(0.24), lineWidth: 3)
+                                        .trim(from: 0, to: progressFraction)
+                                        .stroke(
+                                            isPlayFocused ? Color.black : Color.white,
+                                            style: StrokeStyle(lineWidth: 3, lineCap: .round)
+                                        )
                                         .frame(width: 34, height: 34)
-
-                                    if totalCountdown > 0 {
-                                        Circle()
-                                            .trim(from: 0, to: progressFraction)
-                                            .stroke(
-                                                Color.white,
-                                                style: StrokeStyle(lineWidth: 3, lineCap: .round)
-                                            )
-                                            .frame(width: 34, height: 34)
-                                            .rotationEffect(.degrees(-90))
-                                    }
-
-                                    Image(systemName: "play.fill")
-                                        .font(.caption.bold())
+                                        .rotationEffect(.degrees(-90))
                                 }
 
-                                Text(
-                                    totalCountdown > 0
-                                        ? "Play Next Episode · \(remainingSeconds)s"
-                                        : "Play Next Episode"
-                                )
-                                .font(.headline.weight(.semibold).monospacedDigit())
-                                .contentTransition(.numericText(countsDown: true))
-                                .animation(AuraMotion.adaptive(.snappy, reduceMotion: reduceMotion), value: remainingSeconds)
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 13, weight: .bold))
                             }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 28)
-                            .frame(height: 66)
-                        }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
-                        .tint(Color.auraDarkGlassTint)
-                        .glassEffectID("upnext_play", in: cinematicNamespace)
-                        .focused($focusedButton, equals: .playNext)
 
-                        Button {
-                            viewModel.dismissUpNext()
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "film")
-                                    .font(.subheadline.weight(.semibold))
-                                Text("Watch Credits")
-                                    .font(.headline.weight(.semibold))
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 26)
-                            .frame(height: 66)
+                            Text(
+                                totalCountdown > 0
+                                    ? "Play Next Episode · \(remainingSeconds)s"
+                                    : "Play Next Episode"
+                            )
+                            .font(.system(size: 23, weight: .semibold))
                         }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
-                        .tint(Color.auraDarkGlassTint)
-                        .glassEffectID("upnext_credits", in: cinematicNamespace)
-                        .focused($focusedButton, equals: .watchCredits)
+                        .foregroundStyle(isPlayFocused ? Color.black : Color.white)
+                        .padding(.horizontal, 28)
+                        .frame(height: 66)
+                        .background(
+                            isPlayFocused ? Color.white : Color.white.opacity(0.16),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(
+                                    isPlayFocused ? Color.white : Color.white.opacity(0.28),
+                                    lineWidth: isPlayFocused ? 2 : 1
+                                )
+                        )
+                        .scaleEffect(isPlayFocused ? 1.06 : 1.0)
+                        .animation(AuraFocusStyle.spring, value: isPlayFocused)
                     }
+                    .buttonStyle(PlayerPlainButtonStyle())
+                    .focusEffectDisabled()
+                    .focused($focusedButton, equals: .playNext)
+
+                    Button {
+                        viewModel.dismissUpNext()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "film")
+                                .font(.system(size: 18, weight: .semibold))
+                            Text("Watch Credits")
+                                .font(.system(size: 22, weight: .semibold))
+                        }
+                        .foregroundStyle(isCreditsFocused ? Color.black : Color.white.opacity(0.92))
+                        .padding(.horizontal, 26)
+                        .frame(height: 66)
+                        .background(
+                            isCreditsFocused ? Color.white : Color.white.opacity(0.12),
+                            in: Capsule()
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(
+                                    isCreditsFocused ? Color.white : Color.white.opacity(0.22),
+                                    lineWidth: isCreditsFocused ? 2 : 1
+                                )
+                        )
+                        .scaleEffect(isCreditsFocused ? 1.06 : 1.0)
+                        .animation(AuraFocusStyle.spring, value: isCreditsFocused)
+                    }
+                    .buttonStyle(PlayerPlainButtonStyle())
+                    .focusEffectDisabled()
+                    .focused($focusedButton, equals: .watchCredits)
                 }
                 .padding(.top, 10)
             }
@@ -3324,17 +3055,21 @@ private struct ExitConfirmationToastView: View {
             VStack {
                 HStack(spacing: 12) {
                     Image(systemName: "arrow.uturn.backward.circle.fill")
-                        .font(.callout.weight(.semibold))
+                        .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.92))
 
                     Text(message)
-                        .font(.callout.weight(.medium))
+                        .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
-                .auraLiquidGlass(in: Capsule(), usesRegularMaterial: true)
+                .background(Color.auraPopoverSurface, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                )
 
                 Spacer()
             }

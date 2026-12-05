@@ -9,8 +9,8 @@ enum HomeHeroStyle: String {
 
     init(settingValue: String) {
         switch settingValue.lowercased() {
-        case "ambient": self = .ambient
-        default: self = .spotlight
+        case "spotlight": self = .spotlight
+        default: self = .ambient
         }
     }
 }
@@ -19,7 +19,7 @@ enum HomeHeroStyle: String {
 
 struct SpotlightCarouselView: View {
     let items: [TMDBMovie]
-    var style: HomeHeroStyle = .spotlight
+    var style: HomeHeroStyle = .ambient
     var logos: [Int: String] = [:]
     var runtimes: [Int: Int] = [:]
     var certifications: [Int: String] = [:]
@@ -36,8 +36,6 @@ struct SpotlightCarouselView: View {
     @State private var previewStore = HeroTrailerPreviewStore.shared
     @State private var navMemory = AuraNavigationMemory.shared
     @FocusState private var isHeroFocused: Bool
-    @Namespace private var heroZoomNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var trailerPreview: HomeFocusedTrailerPreview? {
         autoPlayTrailersOnFocus ? previewStore.heroTrailerPreview : nil
@@ -60,7 +58,7 @@ struct SpotlightCarouselView: View {
             .onReceive(timer) { _ in
                 guard !isHeroFocused, trailerPreview == nil, items.count > 1 else { return }
                 let nextIdx = (currentIndex + 1) % items.count
-                withAnimation(AuraMotion.adaptive(.easeInOut(duration: 0.65), reduceMotion: reduceMotion)) {
+                withAnimation(.easeInOut(duration: 0.65)) {
                     currentIndex = nextIdx
                 }
                 prefetchUpcomingSlides(from: nextIdx)
@@ -77,7 +75,7 @@ struct SpotlightCarouselView: View {
                 metadataVisible = false
                 triggerKenBurnsCycle()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                    withAnimation(AuraMotion.adaptive(AuraMotion.quickSpring, reduceMotion: reduceMotion)) {
+                    withAnimation(.easeOut(duration: 0.30)) {
                         metadataVisible = true
                     }
                 }
@@ -87,23 +85,15 @@ struct SpotlightCarouselView: View {
 
     private func triggerKenBurnsCycle() {
         kenBurnsExpanded = false
-        guard !reduceMotion else { return }
         withAnimation(.linear(duration: 14.0)) {
             kenBurnsExpanded = true
         }
     }
 
     private func updateHeroAmbientTheme(for item: TMDBMovie) {
-        AppThemeCoordinator.shared.onHomeCardFocused(
-            mediaType: "movie",
-            tmdbId: item.id,
-            title: item.title,
-            overview: item.overview,
+        AppThemeCoordinator.shared.updateFocusedArtwork(
             posterPath: item.posterPath,
-            backdropPath: customBackdrops[item.id] ?? item.backdropPath,
-            releaseYear: item.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
-            voteAverage: item.voteAverage,
-            autoPlayTrailers: false
+            backdropPath: customBackdrops[item.id] ?? item.backdropPath
         )
     }
 
@@ -188,9 +178,9 @@ struct SpotlightCarouselView: View {
                         if let preview = trailerPreview {
                             HStack(spacing: 8) {
                                 Image(systemName: preview.trailerStreamURL != nil ? "speaker.slash.fill" : "play.tv.fill")
-                                    .font(.caption2.bold())
+                                    .font(.system(size: 12, weight: .bold))
                                 Text(preview.trailerName.map { "TRAILER PREVIEW · \($0.uppercased())" } ?? "TRAILER PREVIEW")
-                                    .font(.caption.bold())
+                                    .font(.system(size: 13, weight: .bold))
                                     .tracking(2.4)
                                     .lineLimit(1)
                             }
@@ -218,10 +208,13 @@ struct SpotlightCarouselView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
             .clipped()
+            .scaleEffect(isHeroFocused ? 1.006 : 1.0)
+            .animation(AuraFocusStyle.spring, value: isHeroFocused)
         }
-        .matchedTransitionSource(id: "hero_zoom", in: heroZoomNamespace)
-        .buttonStyle(.borderless)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
         .focused($isHeroFocused)
+        .auraLeftEdgeSidebarTrigger()
         .onPlayPauseCommand {
             handlePlayAction(forcePicker: false)
         }
@@ -265,10 +258,10 @@ struct SpotlightCarouselView: View {
     // MARK: - Style B: Spotlight Rounded Carousel (With Peeking Next Card)
 
     private var spotlightHero: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 18) {
             GeometryReader { geometry in
                 let cardWidth = max(geometry.size.width - 200, 960)
-                let cardHeight: CGFloat = 588
+                let cardHeight: CGFloat = 490
 
                 HStack(spacing: 28) {
                     // Main Active Hero Card
@@ -318,10 +311,20 @@ struct SpotlightCarouselView: View {
                         }
                         .frame(width: cardWidth, height: cardHeight)
                         .clipShape(RoundedRectangle(cornerRadius: 22))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 22)
+                                .stroke(
+                                    isHeroFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                                    lineWidth: isHeroFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                                )
+                        )
+                        .scaleEffect(isHeroFocused ? 1.015 : 1.0)
+                        .animation(AuraFocusStyle.spring, value: isHeroFocused)
                     }
-                    .matchedTransitionSource(id: "hero_zoom", in: heroZoomNamespace)
-                    .buttonStyle(.card)
+                    .buttonStyle(AuraButtonStyle())
+                    .focusEffectDisabled()
                     .focused($isHeroFocused)
+                    .auraLeftEdgeSidebarTrigger()
                     .onPlayPauseCommand {
                         handlePlayAction(forcePicker: false)
                     }
@@ -389,7 +392,7 @@ struct SpotlightCarouselView: View {
                 }
                 .padding(.leading, 80)
             }
-            .frame(height: 614)
+            .frame(height: 500)
 
             // Centered pagination dots underneath Spotlight card
             paginationDots(activeWidth: 22, dotWidth: 8, height: 5)
@@ -400,44 +403,41 @@ struct SpotlightCarouselView: View {
 
     @ViewBuilder
     private var activeHeroDestination: some View {
-        Group {
-            if let preview = trailerPreview {
-                if preview.mediaType == "series" {
-                    SeriesDetailView(
-                        tmdbId: preview.tmdbId,
-                        initialTitle: preview.title,
-                        initialOverview: preview.overview,
-                        initialPosterPath: preview.posterPath,
-                        initialBackdropPath: preview.backdropPath,
-                        initialYear: preview.releaseYear,
-                        initialVoteAverage: preview.voteAverage
-                    )
-                } else {
-                    MovieDetailView(
-                        tmdbId: preview.tmdbId,
-                        initialTitle: preview.title,
-                        initialOverview: preview.overview,
-                        initialPosterPath: preview.posterPath,
-                        initialBackdropPath: preview.backdropPath,
-                        initialLogoPath: showLogos ? logos[preview.tmdbId] : nil,
-                        initialYear: preview.releaseYear,
-                        initialVoteAverage: preview.voteAverage
-                    )
-                }
+        if let preview = trailerPreview {
+            if preview.mediaType == "series" {
+                SeriesDetailView(
+                    tmdbId: preview.tmdbId,
+                    initialTitle: preview.title,
+                    initialOverview: preview.overview,
+                    initialPosterPath: preview.posterPath,
+                    initialBackdropPath: preview.backdropPath,
+                    initialYear: preview.releaseYear,
+                    initialVoteAverage: preview.voteAverage
+                )
             } else {
                 MovieDetailView(
-                    tmdbId: currentItem.id,
-                    initialTitle: currentItem.title,
-                    initialOverview: currentItem.overview,
-                    initialPosterPath: currentItem.posterPath,
-                    initialBackdropPath: customBackdrops[currentItem.id] ?? currentItem.backdropPath,
-                    initialLogoPath: showLogos ? logos[currentItem.id] : nil,
-                    initialYear: currentItem.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
-                    initialVoteAverage: currentItem.voteAverage
+                    tmdbId: preview.tmdbId,
+                    initialTitle: preview.title,
+                    initialOverview: preview.overview,
+                    initialPosterPath: preview.posterPath,
+                    initialBackdropPath: preview.backdropPath,
+                    initialLogoPath: showLogos ? logos[preview.tmdbId] : nil,
+                    initialYear: preview.releaseYear,
+                    initialVoteAverage: preview.voteAverage
                 )
             }
+        } else {
+            MovieDetailView(
+                tmdbId: currentItem.id,
+                initialTitle: currentItem.title,
+                initialOverview: currentItem.overview,
+                initialPosterPath: currentItem.posterPath,
+                initialBackdropPath: customBackdrops[currentItem.id] ?? currentItem.backdropPath,
+                initialLogoPath: showLogos ? logos[currentItem.id] : nil,
+                initialYear: currentItem.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                initialVoteAverage: currentItem.voteAverage
+            )
         }
-        .navigationTransition(.zoom(sourceID: "hero_zoom", in: heroZoomNamespace))
     }
 
     @ViewBuilder
@@ -477,10 +477,9 @@ struct SpotlightCarouselView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "star.fill")
                             .foregroundStyle(Color.white.opacity(0.76))
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(size: 14, weight: .semibold))
                         Text(String(format: "%.1f", vote))
-                            .font(.system(size: 20, weight: .semibold).monospacedDigit())
-                            .contentTransition(.numericText())
+                            .font(.system(size: 16, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Color.white.opacity(0.92))
                     }
                 }
@@ -547,16 +546,15 @@ struct SpotlightCarouselView: View {
                 }
                 HStack(spacing: 5) {
                     Image(systemName: "star.fill")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.76))
                     Text(String(format: "%.1f", vote))
                         .font(.system(size: 20, weight: .semibold).monospacedDigit())
-                        .contentTransition(.numericText())
                         .foregroundStyle(Color.white.opacity(0.92))
                 }
             }
         }
-        .font(.system(size: 20, weight: .medium))
+        .font(.system(size: 22, weight: .medium))
         .foregroundStyle(Color.white.opacity(0.88))
     }
 

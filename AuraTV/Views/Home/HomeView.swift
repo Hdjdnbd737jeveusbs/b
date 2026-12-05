@@ -20,7 +20,6 @@ private struct HomePlaybackRequest: Sendable {
 
 struct HomeView: View {
     @Environment(\.modelContext) private var modelContext
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query private var settingsList: [AppSettings]
     @Query private var artworkOverrides: [CustomArtwork]
     let viewModel: HomeViewModel
@@ -52,7 +51,7 @@ struct HomeView: View {
     @State private var homeStreamFetchTask: Task<Void, Never>?
 
     private var heroStyle: HomeHeroStyle {
-        HomeHeroStyle(settingValue: settingsList.first?.homeHeroStyle ?? "Spotlight")
+        HomeHeroStyle(settingValue: settingsList.first?.homeHeroStyle ?? "Ambient")
     }
 
     private var shouldRenderHeroCarousel: Bool {
@@ -65,7 +64,7 @@ struct HomeView: View {
     }
 
     private var backgroundStyle: String {
-        settingsList.first?.backgroundStyle ?? "OLED Black"
+        settingsList.first?.backgroundStyle ?? "Soft Glow"
     }
 
     private var autoPlayTrailersOnFocus: Bool {
@@ -157,6 +156,7 @@ struct HomeView: View {
                     .tint(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .focusable()
+                    .auraLeftEdgeSidebarTrigger()
             } else {
                 ScrollViewReader { scrollProxy in
                     let resolvedLayoutRows = layoutStore.resolvedRows(loadedCatalogs: viewModel.addonCatalogs)
@@ -167,7 +167,7 @@ struct HomeView: View {
                     )
 
                     ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: isAmbientHeroAtTop ? 12 : 18) {
+                        LazyVStack(alignment: .leading, spacing: 12) {
                             if shouldRenderHeroCarousel {
                                 // Hero Spotlight / Ambient Banner (zero top spacing offset so Ambient stays full-bleed)
                                 SpotlightCarouselView(
@@ -300,12 +300,12 @@ struct HomeView: View {
 
                             Spacer().frame(height: 60)
                         }
+                        .padding(.top, isAmbientHeroAtTop ? 0 : 114)
                     }
                     .coordinateSpace(name: "homeScroll")
-                    .auraSoftScrollEdge(.vertical)
-                    .ignoresSafeArea(.container, edges: isAmbientHeroAtTop ? [.top, .horizontal] : .horizontal)
+                    .ignoresSafeArea(.container, edges: [.top, .horizontal])
                     .onChange(of: navMemory.homeScrollToTopTick) { _, _ in
-                        withAnimation(AuraMotion.adaptive(AuraMotion.fluidSpring, reduceMotion: reduceMotion)) {
+                        withAnimation(.easeOut(duration: 0.35)) {
                             scrollProxy.scrollTo("home_top_anchor", anchor: .top)
                         }
                     }
@@ -414,8 +414,6 @@ struct HomeView: View {
                     showHomeStreamPicker = false
                 }
             )
-            .presentationBackground(.ultraThinMaterial)
-            .preferredColorScheme(.dark)
         }
         .alert("Stream Unavailable", isPresented: .init(
             get: { homeStreamError != nil },
@@ -866,8 +864,6 @@ private struct HomeLandscapeMovieCard: View, Equatable {
     var onPlayItem: ((TMDBMovie, Bool) -> Void)? = nil
 
     @FocusState private var isFocused: Bool
-    @Namespace private var zoomNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var navMemory = AuraNavigationMemory.shared
 
     private var focusId: String { "home_movie_\(movie.id)" }
@@ -903,7 +899,6 @@ private struct HomeLandscapeMovieCard: View, Equatable {
                 initialYear: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
                 initialVoteAverage: movie.voteAverage
             )
-            .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
         ) {
             HomeLandscapeCardContent(
                 title: movie.title,
@@ -915,13 +910,10 @@ private struct HomeLandscapeMovieCard: View, Equatable {
                 placeholderIcon: "film"
             )
         }
-        .matchedTransitionSource(id: focusId, in: zoomNamespace)
-        .scrollTransition { content, phase in
-            content
-                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
-        }
-        .buttonStyle(.borderless)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
+        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onPlayPauseCommand {
             onPlayItem?(movie, false)
         }
@@ -979,8 +971,6 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
     var onPlayItem: ((TMDBSeries, Bool) -> Void)? = nil
 
     @FocusState private var isFocused: Bool
-    @Namespace private var zoomNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var navMemory = AuraNavigationMemory.shared
 
     private var focusId: String { "home_series_\(series.id)" }
@@ -1016,7 +1006,6 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
                 initialYear: series.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
                 initialVoteAverage: series.voteAverage
             )
-            .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
         ) {
             HomeLandscapeCardContent(
                 title: series.name,
@@ -1028,13 +1017,10 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
                 placeholderIcon: "tv"
             )
         }
-        .matchedTransitionSource(id: focusId, in: zoomNamespace)
-        .scrollTransition { content, phase in
-            content
-                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
-        }
-        .buttonStyle(.borderless)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
+        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onPlayPauseCommand {
             onPlayItem?(series, false)
         }
@@ -1086,10 +1072,8 @@ private struct HomeLandscapeCardContent: View {
     let backdropPath: String?
     let logoPath: String?
     let isWatched: Bool
-    var isFocused: Bool = false
+    let isFocused: Bool
     let placeholderIcon: String
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1147,22 +1131,28 @@ private struct HomeLandscapeCardContent: View {
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(isFocused ? Color.white : AuraFocusStyle.unfocusedStrokeColor, lineWidth: isFocused ? 2.5 : 1)
+                    .stroke(
+                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                    )
             )
-            .scaleEffect(isFocused ? 1.04 : 1.0)
-            .shadow(color: isFocused ? Color.black.opacity(0.45) : .clear, radius: 16, y: 8)
-            .hoverEffect(.highlight)
-            .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: reduceMotion), value: isFocused)
+            .auraCardFocusPolish(
+                isFocused: isFocused,
+                cornerRadius: 18,
+                glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
+                    ? AppThemeCoordinator.shared.focusedGlowColor
+                    : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
+            )
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.system(size: 21, weight: .semibold))
+                    .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
 
                 Text(subtitle)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.60))
+                    .font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(Color.white.opacity(0.55))
                     .lineLimit(1)
             }
             .frame(width: 415, alignment: .leading)
@@ -1216,8 +1206,6 @@ struct AddonCatalogMediaCard: View, Equatable {
     var isFirstInRow: Bool = false
 
     @FocusState private var isFocused: Bool
-    @Namespace private var zoomNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var navMemory = AuraNavigationMemory.shared
 
     private var focusId: String { "addon_\(catalogKey)_\(item.id)" }
@@ -1239,10 +1227,7 @@ struct AddonCatalogMediaCard: View, Equatable {
     }
 
     var body: some View {
-        NavigationLink(
-            destination: CatalogItemDestinationView(item: item)
-                .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
-        ) {
+        NavigationLink(destination: CatalogItemDestinationView(item: item)) {
             VStack(alignment: .leading, spacing: 12) {
                 ZStack(alignment: .bottomLeading) {
                     if let imageString = item.background ?? item.poster,
@@ -1282,44 +1267,37 @@ struct AddonCatalogMediaCard: View, Equatable {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(isFocused ? Color.white : AuraFocusStyle.unfocusedStrokeColor, lineWidth: isFocused ? 2.5 : 1)
+                        .stroke(
+                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                        )
                 )
-                .scaleEffect(isFocused ? 1.04 : 1.0)
-                .shadow(color: isFocused ? Color.black.opacity(0.45) : .clear, radius: 16, y: 8)
-                .hoverEffect(.highlight)
-                .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: reduceMotion), value: isFocused)
+                .auraCardFocusPolish(
+                    isFocused: isFocused,
+                    cornerRadius: 18,
+                    glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
+                        ? AppThemeCoordinator.shared.focusedGlowColor
+                        : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
+                )
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.displayName)
-                        .font(.system(size: 21, weight: .semibold))
+                        .font(.system(size: 24, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
                     Text(subtitleLine)
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.system(size: 20, weight: .regular))
                         .foregroundStyle(Color.auraSecondaryText)
                         .lineLimit(1)
                 }
                 .frame(width: 415, alignment: .leading)
             }
         }
-        .matchedTransitionSource(id: focusId, in: zoomNamespace)
-        .scrollTransition { content, phase in
-            content
-                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
-        }
-        .buttonStyle(.borderless)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
-        .onPlayPauseCommand {
-            Task {
-                await AddonCatalogContextMenuModifier.resolveAndNavigate(
-                    item: item,
-                    tabKey: memoryTabKey,
-                    autoPlay: true,
-                    forcePicker: false
-                )
-            }
-        }
+        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: memoryTabKey, itemId: focusId)
@@ -1335,7 +1313,7 @@ struct AddonCatalogMediaCard: View, Equatable {
                 }
             }
         }
-        .modifier(AddonCatalogContextMenuModifier(item: item, memoryTabKey: memoryTabKey))
+        .modifier(AddonCatalogContextMenuModifier(item: item))
     }
 
     private var cardPlaceholder: some View {
@@ -1346,7 +1324,6 @@ struct AddonCatalogMediaCard: View, Equatable {
 
 private struct AddonCatalogContextMenuModifier: ViewModifier {
     let item: StremioMetaPreview
-    var memoryTabKey: String = "Home"
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -1364,19 +1341,19 @@ private struct AddonCatalogContextMenuModifier: ViewModifier {
             content
                 .contextMenu {
                     Button {
-                        Task { await Self.resolveAndNavigate(item: item, tabKey: memoryTabKey, autoPlay: true, forcePicker: false) }
+                        Task { await resolveAndNavigate(autoPlay: true, forcePicker: false) }
                     } label: {
                         Label("Play Best Stream", systemImage: "play.fill")
                     }
 
                     Button {
-                        Task { await Self.resolveAndNavigate(item: item, tabKey: memoryTabKey, autoPlay: true, forcePicker: true) }
+                        Task { await resolveAndNavigate(autoPlay: true, forcePicker: true) }
                     } label: {
                         Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
                     }
 
                     Button {
-                        Task { await Self.resolveAndNavigate(item: item, tabKey: memoryTabKey, autoPlay: false, forcePicker: false) }
+                        Task { await resolveAndNavigate(autoPlay: false, forcePicker: false) }
                     } label: {
                         Label("Details", systemImage: "info.circle")
                     }
@@ -1385,12 +1362,7 @@ private struct AddonCatalogContextMenuModifier: ViewModifier {
     }
 
     @MainActor
-    static func resolveAndNavigate(
-        item: StremioMetaPreview,
-        tabKey: String,
-        autoPlay: Bool,
-        forcePicker: Bool
-    ) async {
+    private func resolveAndNavigate(autoPlay: Bool, forcePicker: Bool) async {
         let normalizedType = item.normalizedMediaType
         var resolvedId: Int? = item.tmdbIdIfAvailable
 
@@ -1413,18 +1385,15 @@ private struct AddonCatalogContextMenuModifier: ViewModifier {
         }
 
         if let resolvedId {
-            AuraNavigationMemory.shared.triggerContextNavigation(
-                AuraContextNavigationTarget(
-                    tmdbId: resolvedId,
-                    mediaType: normalizedType,
-                    autoPlay: autoPlay,
-                    forcePicker: forcePicker,
-                    title: item.displayName
-                ),
-                tabKey: tabKey
+            AuraNavigationMemory.shared.pendingContextNavigation = AuraContextNavigationTarget(
+                tmdbId: resolvedId,
+                mediaType: normalizedType,
+                autoPlay: autoPlay,
+                forcePicker: forcePicker,
+                title: item.displayName
             )
         } else {
-            AuraNavigationMemory.shared.triggerAddonNavigation(item, tabKey: tabKey)
+            AuraNavigationMemory.shared.pendingAddonNavigation = item
         }
     }
 }
@@ -1568,7 +1537,6 @@ struct AddonCustomMetaDetailView: View {
     @State private var streamError: String?
     @State private var playerViewModel = PlayerViewModel()
     @FocusState private var playFocused: Bool
-    @Namespace private var detailGlassNamespace
 
     private var displayTitle: String {
         meta?.name ?? item.displayName
@@ -1628,8 +1596,6 @@ struct AddonCustomMetaDetailView: View {
             }
         }) {
             streamPickerSheetContent
-                .presentationBackground(.ultraThinMaterial)
-                .preferredColorScheme(.dark)
         }
         .fullScreenCover(isPresented: $showPlayer) {
             PlayerView(viewModel: playerViewModel)
@@ -1674,7 +1640,7 @@ struct AddonCustomMetaDetailView: View {
                     .scaledToFill()
                     .ignoresSafeArea()
             } placeholder: {
-                Color.auraBackground.ignoresSafeArea()
+                AppPalette.charcoalDeep.ignoresSafeArea()
             }
             .overlay(
                 LinearGradient(
@@ -1717,41 +1683,44 @@ struct AddonCustomMetaDetailView: View {
     }
 
     private var actionButtonsRow: some View {
-        GlassEffectContainer(spacing: 18) {
-            HStack(spacing: 18) {
-                Button {
-                    fetchStreams(forcePicker: false)
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "play.fill")
-                        Text(isLoadingStreams ? "Loading Streams..." : "Play")
-                    }
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(playFocused ? Color.black : Color.white)
-                    .padding(.horizontal, 36)
-                    .frame(height: 70)
+        HStack(spacing: 18) {
+            Button {
+                fetchStreams(forcePicker: false)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "play.fill")
+                    Text(isLoadingStreams ? "Loading Streams..." : "Play")
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-                .tint(Color.auraDarkGlassTint)
-                .glassEffectID("addon_detail_play", in: detailGlassNamespace)
-                .focused($playFocused)
-
-                Button {
-                    fetchStreams(forcePicker: true)
-                } label: {
-                    AuraFocusAdaptiveForeground { _ in
-                        Text("Streams")
-                            .font(.headline)
-                            .padding(.horizontal, 30)
-                            .frame(height: 66)
-                    }
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-                .tint(Color.auraDarkGlassTint)
-                .glassEffectID("addon_detail_streams", in: detailGlassNamespace)
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(playFocused ? AppPalette.focusedInk : .white)
+                .padding(.horizontal, 36)
+                .frame(height: 70)
+                .background(playFocused ? AppPalette.focusedFill : AppPalette.charcoalElevated, in: Capsule())
             }
+            .buttonStyle(AuraButtonStyle())
+            .focusEffectDisabled()
+            .focused($playFocused)
+
+            Button {
+                fetchStreams(forcePicker: true)
+            } label: {
+                Text("Streams")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 30)
+                    .frame(height: 66)
+                    .background {
+                        Capsule()
+                            .fill(.ultraThinMaterial)
+                            .environment(\.colorScheme, .dark)
+                            .overlay(Capsule().fill(Color.auraDarkGlassTint))
+                    }
+                    .overlay(
+                        Capsule().stroke(Color.auraGlassBorder, lineWidth: 1)
+                    )
+            }
+            .buttonStyle(AuraButtonStyle())
+            .focusEffectDisabled()
         }
     }
 

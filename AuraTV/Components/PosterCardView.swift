@@ -14,11 +14,8 @@ struct PosterCardView: View, Equatable {
     var memoryTabKey: String? = "Movies"
 
     @FocusState private var isFocused: Bool
-    @Namespace private var zoomNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isTrailerExpanded: Bool = false
     @State private var navMemory = AuraNavigationMemory.shared
-    @State private var focusRestoreTask: Task<Void, Never>?
 
     static func == (lhs: PosterCardView, rhs: PosterCardView) -> Bool {
         lhs.movie.id == rhs.movie.id &&
@@ -32,19 +29,7 @@ struct PosterCardView: View, Equatable {
 
     private var focusId: String { "movie_\(movie.id)" }
 
-    private var accessibilityCardLabel: String {
-        var parts: [String] = [movie.title]
-        if let date = movie.releaseDate, date.count >= 4 {
-            parts.append(String(date.prefix(4)))
-        }
-        if isWatched && showWatchedBadge {
-            parts.append("Watched")
-        }
-        return parts.joined(separator: ", ")
-    }
-
     var body: some View {
-        let isReduceMotion = reduceMotion
         NavigationLink(
             destination: MovieDetailView(
                 tmdbId: movie.id,
@@ -55,7 +40,6 @@ struct PosterCardView: View, Equatable {
                 initialYear: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
                 initialVoteAverage: movie.voteAverage
             )
-            .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
         ) {
             ZStack(alignment: .topTrailing) {
                 if let path = overridePosterPath ?? movie.posterPath,
@@ -76,7 +60,7 @@ struct PosterCardView: View, Equatable {
                     VStack {
                         HStack {
                             Label("Trailer", systemImage: "play.fill")
-                                .font(.caption2.bold())
+                                .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 5)
@@ -92,8 +76,7 @@ struct PosterCardView: View, Equatable {
                 // Watched indicator badge (top-right circle checkmark)
                 if isWatched && showWatchedBadge {
                     Image(systemName: "checkmark")
-                        .font(.caption2.bold())
-                        .contentTransition(.symbolEffect(.replace))
+                        .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 26, height: 26)
                         .background(Color.black.opacity(0.65), in: Circle())
@@ -105,59 +88,28 @@ struct PosterCardView: View, Equatable {
                 }
             }
             .frame(width: posterWidth, height: posterWidth * 1.5)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(
+                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                    )
+            )
+            .auraCardFocusPolish(
+                isFocused: isFocused,
+                cornerRadius: 14,
+                glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
+                    ? AuraFocusStyle.cardStrokeColor
+                    : AppThemeCoordinator.shared.focusedGlowColor
             )
             .scaleEffect(isTrailerExpanded ? 1.02 : 1.0)
-            .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: isReduceMotion), value: isTrailerExpanded)
+            .animation(AuraFocusStyle.spring, value: isTrailerExpanded)
         }
-        .matchedTransitionSource(id: focusId, in: zoomNamespace)
-        .scrollTransition { content, phase in
-            content
-                .opacity(phase.isIdentity || isReduceMotion ? 1.0 : 0.86)
-        }
-        .visualEffect { content, proxy in
-            let scale: CGFloat
-            if isReduceMotion {
-                scale = 1.0
-            } else if let bounds = proxy.bounds(of: .scrollView(axis: .horizontal)) {
-                let frame = proxy.frame(in: .scrollView(axis: .horizontal))
-                let edgeFade = max(0, min(1, 1.0 - max(0, (frame.minX - bounds.maxX + 60) / 220)))
-                scale = 0.96 + (0.04 * edgeFade)
-            } else {
-                scale = 1.0
-            }
-            return content.scaleEffect(scale)
-        }
-        .buttonStyle(.card)
-        .accessibilityLabel(accessibilityCardLabel)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
-        .onPlayPauseCommand {
-            AuraNavigationMemory.shared.triggerContextNavigation(
-                AuraContextNavigationTarget(
-                    tmdbId: movie.id,
-                    mediaType: "movie",
-                    autoPlay: true,
-                    forcePicker: false,
-                    title: movie.title,
-                    posterPath: overridePosterPath ?? movie.posterPath,
-                    backdropPath: movie.backdropPath
-                ),
-                tabKey: memoryTabKey
-            )
-        }
-        .onAppear {
-            if let tabKey = memoryTabKey,
-               AuraNavigationMemory.shared.shouldClaimPendingRestoreFocus(tab: tabKey, itemId: focusId) {
-                claimRestoredFocusIfNeeded()
-            }
-        }
-        .onDisappear {
-            focusRestoreTask?.cancel()
-            focusRestoreTask = nil
-        }
+        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .task(id: isFocused) {
             guard isFocused else {
                 isTrailerExpanded = false
@@ -165,7 +117,6 @@ struct PosterCardView: View, Equatable {
             }
             if let tabKey = memoryTabKey {
                 AuraNavigationMemory.shared.recordFocus(tab: tabKey, itemId: focusId)
-                AuraNavigationMemory.shared.markRestoreFocusClaimed(tab: tabKey, itemId: focusId)
             }
             AppThemeCoordinator.shared.onHomeCardFocused(
                 mediaType: "movie",
@@ -186,7 +137,12 @@ struct PosterCardView: View, Equatable {
             }
         }
         .onChange(of: navMemory.restoreTick(for: memoryTabKey ?? "")) { _, _ in
-            claimRestoredFocusIfNeeded()
+            if let tabKey = memoryTabKey,
+               AuraNavigationMemory.shared.lastFocusedId(for: tabKey) == focusId {
+                DispatchQueue.main.async {
+                    isFocused = true
+                }
+            }
         }
         .onChange(of: isFocused) { _, focused in
             if !focused && autoPlayTrailersOnFocus {
@@ -204,35 +160,12 @@ struct PosterCardView: View, Equatable {
         ))
     }
 
-    @MainActor
-    private func claimRestoredFocusIfNeeded() {
-        guard let tabKey = memoryTabKey,
-              AuraNavigationMemory.shared.lastFocusedId(for: tabKey) == focusId else {
-            return
-        }
-        focusRestoreTask?.cancel()
-        focusRestoreTask = Task { @MainActor in
-            // Yield past ScrollViewReader.scrollTo layout so off-screen LazyVGrid cells accept focus cleanly.
-            try? await Task.sleep(nanoseconds: 55_000_000)
-            guard !Task.isCancelled else { return }
-            isFocused = true
-            try? await Task.sleep(nanoseconds: 75_000_000)
-            guard !Task.isCancelled else { return }
-            if !isFocused {
-                isFocused = true
-            }
-            if isFocused {
-                AuraNavigationMemory.shared.markRestoreFocusClaimed(tab: tabKey, itemId: focusId)
-            }
-        }
-    }
-
     private var posterPlaceholder: some View {
         AuraShimmerPlaceholderView(cornerRadius: 14, iconName: "film")
             .frame(width: posterWidth, height: posterWidth * 1.5)
             .overlay(alignment: .bottom) {
                 Text(movie.title)
-                    .font(.caption.weight(.medium))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.white.opacity(0.45))
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
@@ -274,42 +207,38 @@ struct MediaPosterContextMenuModifier: ViewModifier {
         content
             .contextMenu {
                 Button {
-                    AuraNavigationMemory.shared.triggerContextNavigation(
-                        AuraContextNavigationTarget(
-                            tmdbId: tmdbId,
-                            mediaType: mediaType,
-                            autoPlay: true,
-                            forcePicker: false,
-                            title: title,
-                            posterPath: posterPath,
-                            backdropPath: backdropPath,
-                            seasonNumber: seasonNumber,
-                            episodeNumber: episodeNumber,
-                            episodeTitle: episodeTitle,
-                            episodeStillPath: episodeStillPath,
-                            resumeTime: resumeTime
-                        )
+                    AuraNavigationMemory.shared.pendingContextNavigation = AuraContextNavigationTarget(
+                        tmdbId: tmdbId,
+                        mediaType: mediaType,
+                        autoPlay: true,
+                        forcePicker: false,
+                        title: title,
+                        posterPath: posterPath,
+                        backdropPath: backdropPath,
+                        seasonNumber: seasonNumber,
+                        episodeNumber: episodeNumber,
+                        episodeTitle: episodeTitle,
+                        episodeStillPath: episodeStillPath,
+                        resumeTime: resumeTime
                     )
                 } label: {
                     Label("Play Best Stream", systemImage: "play.fill")
                 }
 
                 Button {
-                    AuraNavigationMemory.shared.triggerContextNavigation(
-                        AuraContextNavigationTarget(
-                            tmdbId: tmdbId,
-                            mediaType: mediaType,
-                            autoPlay: true,
-                            forcePicker: true,
-                            title: title,
-                            posterPath: posterPath,
-                            backdropPath: backdropPath,
-                            seasonNumber: seasonNumber,
-                            episodeNumber: episodeNumber,
-                            episodeTitle: episodeTitle,
-                            episodeStillPath: episodeStillPath,
-                            resumeTime: resumeTime
-                        )
+                    AuraNavigationMemory.shared.pendingContextNavigation = AuraContextNavigationTarget(
+                        tmdbId: tmdbId,
+                        mediaType: mediaType,
+                        autoPlay: true,
+                        forcePicker: true,
+                        title: title,
+                        posterPath: posterPath,
+                        backdropPath: backdropPath,
+                        seasonNumber: seasonNumber,
+                        episodeNumber: episodeNumber,
+                        episodeTitle: episodeTitle,
+                        episodeStillPath: episodeStillPath,
+                        resumeTime: resumeTime
                     )
                 } label: {
                     Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
@@ -334,12 +263,10 @@ struct MediaPosterContextMenuModifier: ViewModifier {
                 }
 
                 Button {
-                    AuraNavigationMemory.shared.triggerContextNavigation(
-                        AuraContextNavigationTarget(
-                            tmdbId: tmdbId,
-                            mediaType: mediaType,
-                            autoPlay: false
-                        )
+                    AuraNavigationMemory.shared.pendingContextNavigation = AuraContextNavigationTarget(
+                        tmdbId: tmdbId,
+                        mediaType: mediaType,
+                        autoPlay: false
                     )
                 } label: {
                     Label("Details", systemImage: "info.circle")

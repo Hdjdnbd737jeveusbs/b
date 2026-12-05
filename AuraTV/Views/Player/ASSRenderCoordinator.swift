@@ -1,6 +1,6 @@
 import Foundation
 import SwiftUI
-import Observation
+import Combine
 #if canImport(SwiftAssRenderer)
 import SwiftAssRenderer
 #endif
@@ -10,12 +10,11 @@ import AetherEngine
 
 // MARK: - ASS / SSA Styled Subtitle Coordinator (SwiftAssRenderer + libass)
 
-#if canImport(SwiftAssRenderer)
 @MainActor
-@Observable
-final class ASSRenderCoordinator {
-    private(set) var isRenderingASS: Bool = false
+final class ASSRenderCoordinator: ObservableObject {
+    @Published private(set) var isRenderingASS: Bool = false
 
+    #if canImport(SwiftAssRenderer)
     private(set) var renderer: AssSubtitlesRenderer?
     private let fontsDirectory: URL
     private let fontsCacheDirectory: URL
@@ -23,9 +22,14 @@ final class ASSRenderCoordinator {
     private var loadedExternalKey: String?
     private var activeEmbeddedTrackKey: String?
     private var lastLoadedScriptHash: Int?
-    @ObservationIgnored private var _scriptBuilderStorage: Any?
+
+    #if canImport(AetherEngine)
+    private var scriptBuilder: ASSScriptBuilder?
+    #endif
+    #endif
 
     init() {
+        #if canImport(SwiftAssRenderer)
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         let fontsDir = caches.appendingPathComponent("AuraASSFonts", isDirectory: true)
@@ -36,6 +40,7 @@ final class ASSRenderCoordinator {
         self.fontsCacheDirectory = fontsCacheDir
         copyBundledFonts(to: fontsDir)
         self.renderer = makeRenderer()
+        #endif
     }
 
     // MARK: - External ASS / SSA Track Loading
@@ -46,8 +51,11 @@ final class ASSRenderCoordinator {
         currentTime: Double,
         manualOffset: Double
     ) {
+        #if canImport(SwiftAssRenderer)
         activeEmbeddedTrackKey = nil
-        _scriptBuilderStorage = nil
+        #if canImport(AetherEngine)
+        scriptBuilder = nil
+        #endif
 
         guard renderer != nil else { return }
         if loadedExternalKey != trackKey {
@@ -57,14 +65,18 @@ final class ASSRenderCoordinator {
         }
         isRenderingASS = true
         renderer?.setTimeOffset(max(0, currentTime - manualOffset))
+        #endif
     }
 
     func updateExternalTimeOffset(currentTime: Double, manualOffset: Double) {
+        #if canImport(SwiftAssRenderer)
         guard isRenderingASS, loadedExternalKey != nil else { return }
         renderer?.setTimeOffset(max(0, currentTime - manualOffset))
+        #endif
     }
 
     func clearExternalASS() {
+        #if canImport(SwiftAssRenderer)
         guard loadedExternalKey != nil else { return }
         loadedExternalKey = nil
         lastLoadedScriptHash = nil
@@ -72,75 +84,42 @@ final class ASSRenderCoordinator {
         if activeEmbeddedTrackKey == nil {
             isRenderingASS = false
         }
+        #endif
     }
 
     func clearEmbeddedASS() {
+        #if canImport(SwiftAssRenderer)
         guard activeEmbeddedTrackKey != nil else { return }
         activeEmbeddedTrackKey = nil
         lastLoadedScriptHash = nil
-        _scriptBuilderStorage = nil
+        #if canImport(AetherEngine)
+        scriptBuilder = nil
+        #endif
         if loadedExternalKey == nil {
             renderer?.freeTrack()
             isRenderingASS = false
         }
+        #endif
     }
 
     func clearAll() {
+        #if canImport(SwiftAssRenderer)
         loadedExternalKey = nil
         activeEmbeddedTrackKey = nil
         lastLoadedScriptHash = nil
-        _scriptBuilderStorage = nil
+        #if canImport(AetherEngine)
+        scriptBuilder = nil
+        #endif
         renderer?.freeTrack()
         isRenderingASS = false
+        #endif
     }
 
-    // MARK: - Helpers
+    // MARK: - AetherEngine Embedded ASS / Font Attachments
 
-    private func makeRenderer() -> AssSubtitlesRenderer {
-        let preferredDefault = fontsDirectory.appendingPathComponent("IBMPlexSansArabic-Regular.ttf")
-        let defaultFontPath = FileManager.default.fileExists(atPath: preferredDefault.path)
-            ? preferredDefault.path
-            : nil
-
-        let config = FontConfig(
-            fontsPath: fontsDirectory,
-            fontsCachePath: fontsCacheDirectory,
-            defaultFontName: defaultFontPath,
-            defaultFontFamily: "IBM Plex Sans Arabic",
-            fontProvider: .fontConfig
-        )
-        return AssSubtitlesRenderer(fontConfig: config)
-    }
-
-    private func copyBundledFonts(to destinationDir: URL) {
-        var fontURLs: [URL] = []
-        if let rootTTF = Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: nil) {
-            fontURLs.append(contentsOf: rootTTF)
-        }
-        if let nestedTTF = Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: "Fonts") {
-            fontURLs.append(contentsOf: nestedTTF)
-        }
-        if let rootOTF = Bundle.main.urls(forResourcesWithExtension: "otf", subdirectory: nil) {
-            fontURLs.append(contentsOf: rootOTF)
-        }
-
-        for srcURL in fontURLs {
-            let destURL = destinationDir.appendingPathComponent(srcURL.lastPathComponent)
-            if !FileManager.default.fileExists(atPath: destURL.path) {
-                try? FileManager.default.copyItem(at: srcURL, to: destURL)
-            }
-        }
-    }
-}
-
-#if canImport(AetherEngine)
-extension ASSRenderCoordinator {
-    private var scriptBuilder: ASSScriptBuilder? {
-        get { _scriptBuilderStorage as? ASSScriptBuilder }
-        set { _scriptBuilderStorage = newValue }
-    }
-
+    #if canImport(AetherEngine)
     func installFontAttachments(_ attachments: [FontAttachment]) {
+        #if canImport(SwiftAssRenderer)
         var didWriteNewFont = false
         for attachment in attachments {
             let safeName = (attachment.filename as NSString).lastPathComponent
@@ -158,6 +137,7 @@ extension ASSRenderCoordinator {
             lastLoadedScriptHash = nil
             loadedExternalKey = nil
         }
+        #endif
     }
 
     @discardableResult
@@ -167,6 +147,7 @@ extension ASSRenderCoordinator {
         sourceTime: Double,
         manualOffset: Double
     ) -> Bool {
+        #if canImport(SwiftAssRenderer)
         guard let track,
               (track.codec.lowercased() == "ass" || track.codec.lowercased() == "ssa"),
               let header = track.assHeader,
@@ -212,30 +193,49 @@ extension ASSRenderCoordinator {
         isRenderingASS = true
         renderer?.setTimeOffset(max(0, sourceTime - manualOffset))
         return true
+        #else
+        return false
+        #endif
     }
+    #endif
+
+    // MARK: - Helpers
+
+    #if canImport(SwiftAssRenderer)
+    private func makeRenderer() -> AssSubtitlesRenderer {
+        let preferredDefault = fontsDirectory.appendingPathComponent("IBMPlexSansArabic-Regular.ttf")
+        let defaultFontPath = FileManager.default.fileExists(atPath: preferredDefault.path)
+            ? preferredDefault.path
+            : nil
+
+        let config = FontConfig(
+            fontsPath: fontsDirectory,
+            fontsCachePath: fontsCacheDirectory,
+            defaultFontName: defaultFontPath,
+            defaultFontFamily: "IBM Plex Sans Arabic",
+            fontProvider: .fontConfig
+        )
+        return AssSubtitlesRenderer(fontConfig: config)
+    }
+
+    private func copyBundledFonts(to destinationDir: URL) {
+        var fontURLs: [URL] = []
+        if let rootTTF = Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: nil) {
+            fontURLs.append(contentsOf: rootTTF)
+        }
+        if let nestedTTF = Bundle.main.urls(forResourcesWithExtension: "ttf", subdirectory: "Fonts") {
+            fontURLs.append(contentsOf: nestedTTF)
+        }
+        if let rootOTF = Bundle.main.urls(forResourcesWithExtension: "otf", subdirectory: nil) {
+            fontURLs.append(contentsOf: rootOTF)
+        }
+
+        for srcURL in fontURLs {
+            let destURL = destinationDir.appendingPathComponent(srcURL.lastPathComponent)
+            if !FileManager.default.fileExists(atPath: destURL.path) {
+                try? FileManager.default.copyItem(at: srcURL, to: destURL)
+            }
+        }
+    }
+    #endif
 }
-#endif
-
-#else
-
-@MainActor
-@Observable
-final class ASSRenderCoordinator {
-    private(set) var isRenderingASS: Bool = false
-
-    func loadExternalASS(content: String, trackKey: String, currentTime: Double, manualOffset: Double) {}
-    func updateExternalTimeOffset(currentTime: Double, manualOffset: Double) {}
-    func clearExternalASS() {}
-    func clearEmbeddedASS() {}
-    func clearAll() {}
-}
-
-#if canImport(AetherEngine)
-extension ASSRenderCoordinator {
-    func installFontAttachments(_ attachments: [FontAttachment]) {}
-    @discardableResult
-    func syncEmbeddedASS(track: TrackInfo?, cues: [SubtitleCue], sourceTime: Double, manualOffset: Double) -> Bool { false }
-}
-#endif
-
-#endif

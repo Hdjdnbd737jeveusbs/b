@@ -44,6 +44,7 @@ struct PostMovieRecommendationsOverlay: View {
                             title: "Replay",
                             systemName: "arrow.counterclockwise",
                             isPrimary: false,
+                            isFocused: focusedTarget == .replay,
                             action: onReplay
                         )
                         .focused($focusedTarget, equals: .replay)
@@ -52,6 +53,7 @@ struct PostMovieRecommendationsOverlay: View {
                             title: "Close",
                             systemName: "xmark",
                             isPrimary: true,
+                            isFocused: focusedTarget == .close,
                             action: onClose
                         )
                         .focused($focusedTarget, equals: .close)
@@ -65,7 +67,8 @@ struct PostMovieRecommendationsOverlay: View {
                         LazyHStack(spacing: 28) {
                             ForEach(recommendations.prefix(5)) { movie in
                                 PostMovieRecommendationCard(
-                                    movie: movie
+                                    movie: movie,
+                                    isFocused: focusedTarget == .movie(movie.id)
                                 ) {
                                     onSelectMovie(movie)
                                 }
@@ -118,6 +121,7 @@ private struct PostMovieActionPill: View {
     let title: String
     let systemName: String
     let isPrimary: Bool
+    let isFocused: Bool
     let action: () -> Void
 
     var body: some View {
@@ -128,18 +132,33 @@ private struct PostMovieActionPill: View {
                 Text(title)
                     .font(.system(size: 22, weight: .semibold))
             }
-            .foregroundStyle(AppPalette.textPrimary)
+            .foregroundStyle(isFocused ? AppPalette.focusedInk : AppPalette.textPrimary)
             .padding(.horizontal, 28)
             .frame(height: 60)
+            .background(
+                Capsule().fill(
+                    isFocused
+                    ? AppPalette.focusedFill
+                    : (isPrimary ? AppPalette.charcoalElevated : AppPalette.charcoal)
+                )
+            )
+            .overlay(
+                Capsule().stroke(
+                    isFocused ? AppPalette.borderFocused : AppPalette.border,
+                    lineWidth: isFocused ? 2.5 : 1
+                )
+            )
+            .scaleEffect(isFocused ? 1.05 : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .tint(isPrimary ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
     }
 }
 
 private struct PostMovieRecommendationCard: View {
     let movie: TMDBMovie
+    let isFocused: Bool
     let action: () -> Void
 
     private var subtitleLine: String {
@@ -171,7 +190,10 @@ private struct PostMovieRecommendationCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
+                        .stroke(
+                            isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                            lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                        )
                 )
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -187,13 +209,16 @@ private struct PostMovieRecommendationCard: View {
                 }
                 .frame(width: 360, alignment: .leading)
             }
+            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
     }
 
     private var cardPlaceholder: some View {
         RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .fill(Color.auraSurface)
+            .fill(AppPalette.charcoal)
             .frame(width: 360, height: 202)
             .overlay {
                 Image(systemName: "film")

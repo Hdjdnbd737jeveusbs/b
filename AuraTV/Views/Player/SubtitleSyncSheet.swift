@@ -9,10 +9,7 @@ struct SubtitleSyncSheet: View {
     let onSyncNow: () -> Void
     let onDismiss: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var syncNamespace
-
-    private static let innerGroupFill = Color.white.opacity(0.06)
+    private static let innerGroupFill = Color(red: 36 / 255, green: 36 / 255, blue: 38 / 255) // #242426
 
     private var offsetDescriptionText: String {
         if abs(settings.manualOffset) < 0.005 {
@@ -42,30 +39,30 @@ struct SubtitleSyncSheet: View {
     }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 20) {
-                // Header block: Title + Offset + Stacked Description
+        VStack(alignment: .trailing) {
+            Spacer()
+
+            VStack(alignment: .leading, spacing: 18) {
+                // Header block: Title + 54pt Offset + 2-line Stacked Description
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Subtitle Sync")
-                        .font(.title3.bold())
+                        .font(.system(size: 30, weight: .bold))
                         .foregroundStyle(.white)
 
                     HStack(alignment: .center, spacing: 24) {
                         Text(SubtitleSyncEngine.formatOffset(settings.manualOffset))
-                            .font(.largeTitle.bold().monospacedDigit())
-                            .contentTransition(.numericText())
-                            .animation(AuraMotion.adaptive(.snappy, reduceMotion: reduceMotion), value: settings.manualOffset)
+                            .font(.system(size: 54, weight: .bold).monospacedDigit())
                             .foregroundStyle(.white)
                             .fixedSize()
 
                         VStack(alignment: .leading, spacing: 4) {
                             Text(offsetDescriptionText)
-                                .font(.callout)
+                                .font(.system(size: 20, weight: .regular))
                                 .foregroundStyle(Color.white.opacity(0.85))
                                 .lineLimit(1)
 
                             Text("Saved for this file and subtitle. Playback keeps going.")
-                                .font(.caption)
+                                .font(.system(size: 17, weight: .regular))
                                 .foregroundStyle(Color.white.opacity(0.45))
                                 .lineLimit(1)
                         }
@@ -73,32 +70,25 @@ struct SubtitleSyncSheet: View {
                 }
 
                 // Exact 5-capsule Quick-Adjust Row (48pt height, 12pt spacing)
-                GlassEffectContainer(spacing: 12) {
-                    HStack(spacing: 12) {
-                        SubtitleSyncPillButton(title: "− Earlier 0.1 s", autoFocusOnAppear: true) {
-                            settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: -0.1)
-                        }
-                        .glassEffectID("sync_earlier_01", in: syncNamespace)
-                        SubtitleSyncPillButton(title: "+ Later 0.1 s") {
-                            settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: 0.1)
-                        }
-                        .glassEffectID("sync_later_01", in: syncNamespace)
-                        SubtitleSyncPillButton(title: "−1 s") {
-                            settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: -1.0)
-                        }
-                        .glassEffectID("sync_earlier_10", in: syncNamespace)
-                        SubtitleSyncPillButton(title: "+1 s") {
-                            settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: 1.0)
-                        }
-                        .glassEffectID("sync_later_10", in: syncNamespace)
-                        SubtitleSyncPillButton(title: "↺ Reset", isDisabled: isResetDisabled) {
-                            settings.manualOffset = SubtitleSyncEngine.resetOffset()
-                        }
-                        .glassEffectID("sync_reset", in: syncNamespace)
+                HStack(spacing: 12) {
+                    SubtitleSyncPillButton(title: "− Earlier 0.1 s", autoFocusOnAppear: true) {
+                        settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: -0.1)
+                    }
+                    SubtitleSyncPillButton(title: "+ Later 0.1 s") {
+                        settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: 0.1)
+                    }
+                    SubtitleSyncPillButton(title: "−1 s") {
+                        settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: -1.0)
+                    }
+                    SubtitleSyncPillButton(title: "+1 s") {
+                        settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: 1.0)
+                    }
+                    SubtitleSyncPillButton(title: "↺ Reset", isDisabled: isResetDisabled) {
+                        settings.manualOffset = SubtitleSyncEngine.resetOffset()
                     }
                 }
 
-                // Group 1: Auto Sync & Sync Now
+                // Group 1 (#242426, cornerRadius 18): Auto Sync & Sync Now
                 VStack(spacing: 0) {
                     SubtitleSyncToggleRow(
                         title: "Auto Sync",
@@ -123,12 +113,12 @@ struct SubtitleSyncSheet: View {
 
                 // Muted helper caption between groups
                 Text(referenceCaptionText)
-                    .font(.caption)
+                    .font(.system(size: 17, weight: .regular))
                     .foregroundStyle(Color.white.opacity(0.48))
                     .lineLimit(1)
                     .padding(.horizontal, 4)
 
-                // Group 2: Fix RTL & Fix Reversed Punctuation
+                // Group 2 (#242426, cornerRadius 18): Fix RTL & Fix Reversed Punctuation
                 VStack(spacing: 0) {
                     SubtitleSyncToggleRow(
                         title: "Fix RTL",
@@ -157,11 +147,17 @@ struct SubtitleSyncSheet: View {
                 }
                 .padding(.top, 2)
             }
-            .padding(36)
-            .frame(maxWidth: 880)
-            .frame(maxWidth: .infinity)
+            .padding(28)
+            .frame(width: 820)
+            .background(Color.auraPopoverSurface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            )
+            .padding(.trailing, 80)
+            .padding(.bottom, 48)
         }
-        .auraSoftScrollEdge(.vertical)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .focusSection()
         .onExitCommand {
             onDismiss()
@@ -169,7 +165,16 @@ struct SubtitleSyncSheet: View {
     }
 }
 
-// MARK: - Sync Leaf Controls (Native tvOS Liquid Glass + Focus Engine)
+// MARK: - Sync Palette & Leaf Controls (Isolated @FocusState, Zero Implicit Row Animation)
+
+private let syncCapsuleFill = Color(red: 44 / 255, green: 44 / 255, blue: 46 / 255)         // #2C2C2E
+private let syncCapsuleInk = Color(red: 235 / 255, green: 235 / 255, blue: 237 / 255)         // #EBEBED
+private let syncDisabledCapsuleFill = Color(red: 34 / 255, green: 34 / 255, blue: 36 / 255) // #222224
+private let syncDisabledCapsuleInk = Color(red: 99 / 255, green: 99 / 255, blue: 102 / 255) // #636366
+private let syncFocusedPillFill = Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)  // #ECECEE
+private let syncFocusedRowFill = Color(red: 181 / 255, green: 181 / 255, blue: 184 / 255)   // #B5B5B8
+private let syncFocusedInk = Color(red: 17 / 255, green: 17 / 255, blue: 17 / 255)          // #111111
+private let syncFocusedSubInk = Color(red: 58 / 255, green: 58 / 255, blue: 60 / 255)       // #3A3A3C
 
 private struct SubtitleSyncPillButton: View {
     let title: String
@@ -180,18 +185,26 @@ private struct SubtitleSyncPillButton: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
+        let activeFocus = isFocused && !isDisabled
+        let fill: Color = isDisabled
+            ? syncDisabledCapsuleFill
+            : (activeFocus ? syncFocusedPillFill : syncCapsuleFill)
+        let ink: Color = isDisabled
+            ? syncDisabledCapsuleInk
+            : (activeFocus ? syncFocusedInk : syncCapsuleInk)
+
         Button(action: action) {
             Text(title)
-                .font(.callout.weight(.medium))
-                .foregroundStyle(isDisabled ? Color.white.opacity(0.35) : Color.white)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(ink)
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 20)
                 .frame(height: 48)
+                .background(fill, in: Capsule())
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .tint(isDisabled ? Color.white.opacity(0.05) : Color.auraDarkGlassTint)
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
         .disabled(isDisabled)
         .focused($isFocused)
         .onAppear {
@@ -216,19 +229,19 @@ private struct SubtitleSyncToggleRow: View {
         Button { isOn.toggle() } label: {
             HStack(spacing: 16) {
                 Image(systemName: icon)
-                    .font(.headline.weight(.medium))
-                    .foregroundStyle(Color.white.opacity(0.88))
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundStyle(isFocused ? syncFocusedInk : Color.white.opacity(0.88))
                     .frame(width: 32)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(Color.white)
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(isFocused ? syncFocusedInk : Color.white)
                         .lineLimit(1)
 
                     Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.white.opacity(0.62))
+                        .font(.system(size: 18, weight: .regular))
+                        .foregroundStyle(isFocused ? syncFocusedSubInk : Color.white.opacity(0.55))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -236,16 +249,19 @@ private struct SubtitleSyncToggleRow: View {
                 Spacer(minLength: 16)
 
                 Text(isOn ? "On" : "Off")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(Color.white.opacity(0.82))
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(isFocused ? syncFocusedInk : Color.white.opacity(0.75))
                     .fixedSize()
             }
             .padding(.horizontal, 18)
             .frame(minHeight: 82, maxHeight: 82)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isFocused ? syncFocusedRowFill : Color.clear)
+            )
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle(radius: 14))
-        .tint(Color.clear)
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
     }
 }
@@ -264,24 +280,24 @@ private struct SubtitleSyncActionRow: View {
             HStack(spacing: 16) {
                 if isBusy {
                     ProgressView()
-                        .tint(.white)
+                        .tint(isFocused ? syncFocusedInk : .white)
                         .frame(width: 32)
                 } else {
                     Image(systemName: icon)
-                        .font(.headline.weight(.medium))
-                        .foregroundStyle(Color.white.opacity(0.88))
+                        .font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(isFocused ? syncFocusedInk : Color.white.opacity(0.88))
                         .frame(width: 32)
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(Color.white)
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(isFocused ? syncFocusedInk : Color.white)
                         .lineLimit(1)
 
                     Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.white.opacity(0.62))
+                        .font(.system(size: 18, weight: .regular))
+                        .foregroundStyle(isFocused ? syncFocusedSubInk : Color.white.opacity(0.55))
                         .lineLimit(2)
                         .truncationMode(.tail)
                 }
@@ -289,16 +305,19 @@ private struct SubtitleSyncActionRow: View {
                 Spacer(minLength: 16)
 
                 Image(systemName: "arrow.right")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(Color.white.opacity(0.75))
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(isFocused ? syncFocusedInk : Color.white.opacity(0.75))
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
             .frame(minHeight: 82)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isFocused ? syncFocusedRowFill : Color.clear)
+            )
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle(radius: 14))
-        .tint(Color.clear)
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
     }
 }
@@ -310,14 +329,17 @@ private struct SubtitleSyncDoneButton: View {
     var body: some View {
         Button(action: onDismiss) {
             Text("Done")
-                .font(.headline.bold())
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, 24)
+                .font(.system(size: 25, weight: .bold))
+                .foregroundStyle(isFocused ? syncFocusedInk : Color.white)
+                .padding(.horizontal, isFocused ? 24 : 8)
                 .frame(height: 50)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(isFocused ? syncFocusedPillFill : Color.clear)
+                )
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .tint(Color.auraDarkGlassTint)
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
     }
 }

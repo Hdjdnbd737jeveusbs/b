@@ -15,19 +15,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select latest Xcode (27 or 26)
+      - name: Select latest Xcode 26
         run: |
           ls -d /Applications/Xcode*.app || true
-          XCODE_APP=$(python3 -c "import glob, os, re
-          apps = []
-          for p in glob.glob('/Applications/Xcode*.app'):
-              nums = [int(x) for x in re.findall(r'\d+', os.path.basename(p))]
-              if nums and nums[0] in (26, 27):
-                  apps.append((nums[0], nums, os.path.realpath(p) == p, p))
-          apps.sort()
-          print(apps[-1][3] if apps else '')")
+          XCODE_APP=$(ls -d /Applications/Xcode*26*.app 2>/dev/null | sort | tail -n 1 || true)
           if [ -z "$XCODE_APP" ]; then
-            echo "::error::Xcode 27 or Xcode 26 is required, but neither was found in /Applications."
+            echo "::error::Xcode 26 is required by AetherEngine 7.47.0 (tvOS 26.0 SDK), but no Xcode 26 app was found in /Applications."
             exit 1
           fi
           echo "Selecting Xcode: $XCODE_APP"
@@ -134,24 +127,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select latest Xcode (27 or 26)
+      - name: Select latest Xcode 26
         run: |
-          ls -d /Applications/Xcode*.app || true
-          XCODE_APP=$(python3 -c "import glob, os, re
-          apps = []
-          for p in glob.glob('/Applications/Xcode*.app'):
-              nums = [int(x) for x in re.findall(r'\d+', os.path.basename(p))]
-              if nums and nums[0] in (26, 27):
-                  apps.append((nums[0], nums, os.path.realpath(p) == p, p))
-          apps.sort()
-          print(apps[-1][3] if apps else '')")
+          XCODE_APP=$(ls -d /Applications/Xcode*26*.app 2>/dev/null | sort | tail -n 1 || true)
           if [ -z "$XCODE_APP" ]; then
-            echo "::error::Xcode 27 or Xcode 26 is required, but neither was found in /Applications."
+            echo "::error::Xcode 26 is required by AetherEngine 7.47.0 (tvOS 26.0 SDK), but no Xcode 26 app was found in /Applications."
             exit 1
           fi
-          echo "Selecting Xcode: $XCODE_APP"
           sudo xcode-select -s "$XCODE_APP/Contents/Developer"
-          xcodebuild -version
 
       - name: Select Apple TV simulator
         run: |
@@ -213,19 +196,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Select latest Xcode (27 or 26)
+      - name: Select latest Xcode 26
         run: |
           ls -d /Applications/Xcode*.app || true
-          XCODE_APP=$(python3 -c "import glob, os, re
-          apps = []
-          for p in glob.glob('/Applications/Xcode*.app'):
-              nums = [int(x) for x in re.findall(r'\d+', os.path.basename(p))]
-              if nums and nums[0] in (26, 27):
-                  apps.append((nums[0], nums, os.path.realpath(p) == p, p))
-          apps.sort()
-          print(apps[-1][3] if apps else '')")
+          XCODE_APP=$(ls -d /Applications/Xcode*26*.app 2>/dev/null | sort | tail -n 1 || true)
           if [ -z "$XCODE_APP" ]; then
-            echo "::error::Xcode 27 or Xcode 26 is required, but neither was found in /Applications."
+            echo "::error::Xcode 26 is required by AetherEngine 7.47.0 (tvOS 26.0 SDK), but no Xcode 26 app was found in /Applications."
             exit 1
           fi
           echo "Selecting Xcode: $XCODE_APP"

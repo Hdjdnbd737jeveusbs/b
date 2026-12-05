@@ -14,75 +14,81 @@ struct SubtitleStyleSheet: View {
     private let bottomOffsetOptions: [Double] = [40, 60, 100, 140]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                Text("Subtitle Appearance")
-                    .font(.title3.bold())
-                    .foregroundStyle(.white)
-                Spacer()
-                Image(systemName: "textformat.size")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.78))
-            }
+        VStack(alignment: .trailing) {
+            Spacer()
 
-            SubtitleStylePreviewBox(style: style)
-
-            Divider().background(Color.white.opacity(0.16))
-
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(spacing: 6) {
-                    SubtitleStyleCycleRow(title: "Font", value: style.fontName) {
-                        style.fontName = nextValue(after: style.fontName, in: SubtitleProcessor.availableFonts)
-                    }
-
-                    SubtitleStyleCycleRow(title: "Size", value: "\(Int(style.fontSize)) pt") {
-                        style.fontSize = nextValue(after: style.fontSize, in: sizeOptions)
-                    }
-
-                    SubtitleStyleCycleRow(title: "Weight", value: style.fontWeight) {
-                        style.fontWeight = nextValue(after: style.fontWeight, in: weightOptions)
-                    }
-
-                    SubtitleStyleCycleRow(
-                        title: "Color",
-                        value: style.textColor,
-                        swatchColor: style.baseColor,
-                        autoFocusOnAppear: true
-                    ) {
-                        style.textColor = nextValue(after: style.textColor, in: colorOptions)
-                    }
-
-                    SubtitleStyleCycleRow(
-                        title: "Opacity",
-                        value: "\(Int((style.textOpacity * 100).rounded()))%"
-                    ) {
-                        let currentIdx = textOpacityOptions.enumerated().min(by: {
-                            abs($0.element - style.textOpacity) < abs($1.element - style.textOpacity)
-                        })?.offset ?? 3
-                        style.textOpacity = textOpacityOptions[(currentIdx + 1) % textOpacityOptions.count]
-                    }
-
-                    SubtitleStyleCycleRow(
-                        title: "Box Opacity",
-                        value: "\(Int(style.backgroundOpacity * 100))%"
-                    ) {
-                        style.backgroundOpacity = nextValue(after: style.backgroundOpacity, in: opacityOptions)
-                    }
-
-                    SubtitleStyleCycleRow(title: "Position", value: "\(Int(style.bottomOffset)) pt") {
-                        style.bottomOffset = nextValue(after: style.bottomOffset, in: bottomOffsetOptions)
-                    }
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Text("Subtitle Appearance")
+                        .font(.system(size: 32, weight: .bold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Image(systemName: "textformat.size")
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.78))
                 }
-                .padding(.vertical, 4)
-            }
-            .auraSoftScrollEdge(.vertical)
-            .frame(maxHeight: 540)
 
-            SubtitleStyleDoneButton(onDismiss: onDismiss)
+                SubtitleStylePreviewBox(style: style)
+
+                Divider().background(Color.white.opacity(0.16))
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(spacing: 6) {
+                        SubtitleStyleCycleRow(title: "Font", value: style.fontName) {
+                            style.fontName = nextValue(after: style.fontName, in: SubtitleProcessor.availableFonts)
+                        }
+
+                        SubtitleStyleCycleRow(title: "Size", value: "\(Int(style.fontSize)) pt") {
+                            style.fontSize = nextValue(after: style.fontSize, in: sizeOptions)
+                        }
+
+                        SubtitleStyleCycleRow(title: "Weight", value: style.fontWeight) {
+                            style.fontWeight = nextValue(after: style.fontWeight, in: weightOptions)
+                        }
+
+                        SubtitleStyleCycleRow(
+                            title: "Color",
+                            value: style.textColor,
+                            swatchColor: style.baseColor,
+                            autoFocusOnAppear: true
+                        ) {
+                            style.textColor = nextValue(after: style.textColor, in: colorOptions)
+                        }
+
+                        SubtitleStyleCycleRow(
+                            title: "Opacity",
+                            value: "\(Int((style.textOpacity * 100).rounded()))%"
+                        ) {
+                            let currentIdx = textOpacityOptions.enumerated().min(by: {
+                                abs($0.element - style.textOpacity) < abs($1.element - style.textOpacity)
+                            })?.offset ?? 3
+                            style.textOpacity = textOpacityOptions[(currentIdx + 1) % textOpacityOptions.count]
+                        }
+
+                        SubtitleStyleCycleRow(
+                            title: "Box Opacity",
+                            value: "\(Int(style.backgroundOpacity * 100))%"
+                        ) {
+                            style.backgroundOpacity = nextValue(after: style.backgroundOpacity, in: opacityOptions)
+                        }
+
+                        SubtitleStyleCycleRow(title: "Position", value: "\(Int(style.bottomOffset)) pt") {
+                            style.bottomOffset = nextValue(after: style.bottomOffset, in: bottomOffsetOptions)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .frame(maxHeight: 500)
+
+                SubtitleStyleDoneButton(onDismiss: onDismiss)
+            }
+            .padding(26)
+            .frame(width: 600)
+            .auraDarkGlass(cornerRadius: 22, usesRegularMaterial: true)
+            .padding(.trailing, 70)
+            .padding(.bottom, 64)
         }
-        .padding(36)
-        .frame(maxWidth: 720)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .focusSection()
         .onExitCommand {
             onDismiss()
@@ -111,7 +117,7 @@ private struct SubtitleStylePreviewBox: View {
                 .foregroundStyle(style.colorValue)
 
             Text("The dark knight rises in 4K HDR.")
-                .font(.title3.weight(.medium))
+                .font(.system(size: 26, weight: .medium))
                 .lineLimit(1)
                 .foregroundStyle(style.colorValue)
         }
@@ -135,8 +141,8 @@ private struct SubtitleStyleCycleRow: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Text(title)
-                    .font(.headline.weight(.medium))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 28, weight: .medium))
+                    .foregroundStyle(isFocused ? Color.black : Color.white)
                     .lineLimit(1)
 
                 Spacer(minLength: 10)
@@ -147,25 +153,30 @@ private struct SubtitleStyleCycleRow: View {
                             .fill(swatchColor)
                             .frame(width: 22, height: 22)
                             .overlay(
-                                Circle().stroke(Color.white.opacity(0.45), lineWidth: 1.5)
+                                Circle().stroke(
+                                    isFocused ? Color.black.opacity(0.28) : Color.white.opacity(0.45),
+                                    lineWidth: 1.5
+                                )
                             )
                     }
                     Text(value)
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(Color.white.opacity(0.78))
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(isFocused ? Color.black.opacity(0.78) : Color.white.opacity(0.74))
                         .lineLimit(1)
-
                     Image(systemName: "chevron.up.chevron.down")
-                        .font(.caption.bold())
-                        .foregroundStyle(Color.white.opacity(0.55))
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(isFocused ? Color.black.opacity(0.6) : Color.white.opacity(0.45))
                 }
             }
             .padding(.horizontal, 20)
             .frame(minHeight: 72)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isFocused ? Color.white : Color.clear)
+            )
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle(radius: 14))
-        .tint(Color.clear)
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
         .onAppear {
             if autoFocusOnAppear {
@@ -184,13 +195,13 @@ private struct SubtitleStyleDoneButton: View {
     var body: some View {
         Button(action: onDismiss) {
             Text("Done")
-                .font(.headline.weight(.semibold))
-                .foregroundStyle(.white)
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(isFocused ? .black : .white)
                 .frame(maxWidth: .infinity, minHeight: 70)
+                .background(isFocused ? Color.white : Color.white.opacity(0.14), in: Capsule())
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .tint(Color.auraDarkGlassTint)
+        .buttonStyle(PlayerPlainButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
     }
 }

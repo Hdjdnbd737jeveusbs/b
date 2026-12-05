@@ -3,12 +3,6 @@ import SwiftUI
 // MARK: - Series Poster Card View (Clean 2:3 Portrait Card for Home Row)
 
 struct SeriesPosterCardView: View, Equatable {
-    static let defaultMemoryTabKey: String = "Series"
-
-    static func focusIdentifier(seriesId: Int) -> String {
-        "series_\(seriesId)"
-    }
-
     let series: TMDBSeries
     var overridePosterPath: String? = nil
     var isWatched: Bool = false
@@ -16,29 +10,9 @@ struct SeriesPosterCardView: View, Equatable {
     var autoPlayTrailersOnFocus: Bool = false
     var isFirstInRow: Bool = false
     var posterWidth: CGFloat = 268
-    var memoryTabKey: String? = SeriesPosterCardView.defaultMemoryTabKey
 
     @FocusState private var isFocused: Bool
-    @Namespace private var zoomNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isTrailerExpanded: Bool = false
-    @State private var navMemory = AuraNavigationMemory.shared
-    @State private var focusRestoreTask: Task<Void, Never>?
-
-    private var focusId: String {
-        Self.focusIdentifier(seriesId: series.id)
-    }
-
-    private var accessibilityCardLabel: String {
-        var parts: [String] = [series.name]
-        if let date = series.firstAirDate, date.count >= 4 {
-            parts.append(String(date.prefix(4)))
-        }
-        if isWatched && showWatchedBadge {
-            parts.append("Watched")
-        }
-        return parts.joined(separator: ", ")
-    }
 
     static func == (lhs: SeriesPosterCardView, rhs: SeriesPosterCardView) -> Bool {
         lhs.series.id == rhs.series.id &&
@@ -46,12 +20,10 @@ struct SeriesPosterCardView: View, Equatable {
         lhs.isWatched == rhs.isWatched &&
         lhs.showWatchedBadge == rhs.showWatchedBadge &&
         lhs.autoPlayTrailersOnFocus == rhs.autoPlayTrailersOnFocus &&
-        lhs.isFirstInRow == rhs.isFirstInRow && lhs.posterWidth == rhs.posterWidth &&
-        lhs.memoryTabKey == rhs.memoryTabKey
+        lhs.isFirstInRow == rhs.isFirstInRow && lhs.posterWidth == rhs.posterWidth
     }
 
     var body: some View {
-        let isReduceMotion = reduceMotion
         NavigationLink(
             destination: SeriesDetailView(
                 tmdbId: series.id,
@@ -62,7 +34,6 @@ struct SeriesPosterCardView: View, Equatable {
                 initialYear: series.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
                 initialVoteAverage: series.voteAverage
             )
-            .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
         ) {
             ZStack(alignment: .topTrailing) {
                 if let path = overridePosterPath ?? series.posterPath ?? series.backdropPath,
@@ -83,7 +54,7 @@ struct SeriesPosterCardView: View, Equatable {
                     VStack {
                         HStack {
                             Label("Trailer", systemImage: "play.fill")
-                                .font(.caption2.bold())
+                                .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 5)
@@ -99,8 +70,7 @@ struct SeriesPosterCardView: View, Equatable {
                 // Watched indicator badge (top-right circle checkmark)
                 if isWatched && showWatchedBadge {
                     Image(systemName: "checkmark")
-                        .font(.caption2.bold())
-                        .contentTransition(.symbolEffect(.replace))
+                        .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 26, height: 26)
                         .background(Color.black.opacity(0.65), in: Circle())
@@ -112,67 +82,32 @@ struct SeriesPosterCardView: View, Equatable {
                 }
             }
             .frame(width: posterWidth, height: posterWidth * 1.5)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(
+                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                    )
+            )
+            .auraCardFocusPolish(
+                isFocused: isFocused,
+                cornerRadius: 14,
+                glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
+                    ? AuraFocusStyle.cardStrokeColor
+                    : AppThemeCoordinator.shared.focusedGlowColor
             )
             .scaleEffect(isTrailerExpanded ? 1.02 : 1.0)
-            .animation(AuraMotion.adaptive(AuraMotion.smooth, reduceMotion: isReduceMotion), value: isTrailerExpanded)
+            .animation(AuraFocusStyle.spring, value: isTrailerExpanded)
         }
-        .matchedTransitionSource(id: focusId, in: zoomNamespace)
-        .scrollTransition { content, phase in
-            content
-                .opacity(phase.isIdentity || isReduceMotion ? 1.0 : 0.86)
-        }
-        .visualEffect { content, proxy in
-            let scale: CGFloat
-            if isReduceMotion {
-                scale = 1.0
-            } else if let bounds = proxy.bounds(of: .scrollView(axis: .horizontal)) {
-                let frame = proxy.frame(in: .scrollView(axis: .horizontal))
-                let edgeFade = max(0, min(1, 1.0 - max(0, (frame.minX - bounds.maxX + 60) / 220)))
-                scale = 0.96 + (0.04 * edgeFade)
-            } else {
-                scale = 1.0
-            }
-            return content.scaleEffect(scale)
-        }
-        .buttonStyle(.card)
-        .accessibilityLabel(accessibilityCardLabel)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
-        .onPlayPauseCommand {
-            AuraNavigationMemory.shared.triggerContextNavigation(
-                AuraContextNavigationTarget(
-                    tmdbId: series.id,
-                    mediaType: "series",
-                    autoPlay: true,
-                    forcePicker: false,
-                    title: series.name,
-                    posterPath: overridePosterPath ?? series.posterPath,
-                    backdropPath: series.backdropPath
-                ),
-                tabKey: memoryTabKey
-            )
-        }
-        .onAppear {
-            if let tabKey = memoryTabKey,
-               AuraNavigationMemory.shared.shouldClaimPendingRestoreFocus(tab: tabKey, itemId: focusId) {
-                claimRestoredFocusIfNeeded()
-            }
-        }
-        .onDisappear {
-            focusRestoreTask?.cancel()
-            focusRestoreTask = nil
-        }
+        .auraLeftEdgeSidebarTrigger(isFirstInRow)
         .task(id: isFocused) {
             guard isFocused else {
                 isTrailerExpanded = false
                 return
-            }
-            if let tabKey = memoryTabKey {
-                AuraNavigationMemory.shared.recordFocus(tab: tabKey, itemId: focusId)
-                AuraNavigationMemory.shared.markRestoreFocusClaimed(tab: tabKey, itemId: focusId)
             }
             AppThemeCoordinator.shared.onHomeCardFocused(
                 mediaType: "series",
@@ -192,9 +127,6 @@ struct SeriesPosterCardView: View, Equatable {
                 }
             }
         }
-        .onChange(of: navMemory.restoreTick(for: memoryTabKey ?? "")) { _, _ in
-            claimRestoredFocusIfNeeded()
-        }
         .onChange(of: isFocused) { _, focused in
             if !focused && autoPlayTrailersOnFocus {
                 isTrailerExpanded = false
@@ -211,34 +143,12 @@ struct SeriesPosterCardView: View, Equatable {
         ))
     }
 
-    @MainActor
-    private func claimRestoredFocusIfNeeded() {
-        guard let tabKey = memoryTabKey,
-              AuraNavigationMemory.shared.lastFocusedId(for: tabKey) == focusId else {
-            return
-        }
-        focusRestoreTask?.cancel()
-        focusRestoreTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 55_000_000)
-            guard !Task.isCancelled else { return }
-            isFocused = true
-            try? await Task.sleep(nanoseconds: 75_000_000)
-            guard !Task.isCancelled else { return }
-            if !isFocused {
-                isFocused = true
-            }
-            if isFocused {
-                AuraNavigationMemory.shared.markRestoreFocusClaimed(tab: tabKey, itemId: focusId)
-            }
-        }
-    }
-
     private var posterPlaceholder: some View {
         AuraShimmerPlaceholderView(cornerRadius: 14, iconName: "tv")
             .frame(width: posterWidth, height: posterWidth * 1.5)
             .overlay {
                 Text(series.name)
-                    .font(.caption.weight(.medium))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.white.opacity(0.45))
                     .lineLimit(2)
                     .multilineTextAlignment(.center)

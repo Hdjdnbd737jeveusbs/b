@@ -10,8 +10,6 @@ struct MoviesView: View {
 
     let viewModel: MoviesViewModel
     @State private var navMemory = AuraNavigationMemory.shared
-    @SceneStorage("auratv.moviesCategoryRaw") private var storedCategoryRaw: String = MovieCategory.popular.rawValue
-    @State private var didRestoreSceneCategory: Bool = false
 
     init(viewModel: MoviesViewModel = MoviesViewModel()) {
         self.viewModel = viewModel
@@ -30,7 +28,7 @@ struct MoviesView: View {
     }
 
     private var backgroundStyle: String {
-        settingsList.first?.backgroundStyle ?? "OLED Black"
+        settingsList.first?.backgroundStyle ?? "Soft Glow"
     }
 
     private var customPosters: [Int: String] {
@@ -64,9 +62,11 @@ struct MoviesView: View {
             ZStack {
                 ambientBackdropView
 
+                // Content pushed clearly below the floating tvOS sidebar pill (< Movies)
                 VStack(alignment: .leading, spacing: 28) {
                     categoryBar
                         .padding(.horizontal, horizontalInset)
+                        .padding(.top, 114)
                         .focusSection()
 
                     ScrollViewReader { scrollProxy in
@@ -154,36 +154,12 @@ struct MoviesView: View {
                         }
                         .coordinateSpace(name: "moviesScroll")
                         .focusSection()
-                        .auraSoftScrollEdge(.vertical)
                         .onChange(of: navMemory.restoreTick(for: "Movies")) { _, _ in
                             if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Movies") {
-                                var noAnim = Transaction()
-                                noAnim.disablesAnimations = true
-                                withTransaction(noAnim) {
-                                    scrollProxy.scrollTo(scrollTarget, anchor: .center)
-                                }
-                                Task { @MainActor in
-                                    try? await Task.sleep(nanoseconds: 55_000_000)
-                                    var settleTx = Transaction()
-                                    settleTx.disablesAnimations = true
-                                    withTransaction(settleTx) {
-                                        scrollProxy.scrollTo(scrollTarget, anchor: .center)
-                                    }
-                                }
+                                scrollProxy.scrollTo(scrollTarget, anchor: .center)
                             }
                         }
                     }
-                }
-            }
-        }
-        .onAppear {
-            if !didRestoreSceneCategory {
-                didRestoreSceneCategory = true
-                if let saved = MovieCategory(rawValue: storedCategoryRaw),
-                   viewModel.selectedCategory != saved {
-                    viewModel.selectedCategory = saved
-                } else {
-                    storedCategoryRaw = viewModel.selectedCategory.rawValue
                 }
             }
         }
@@ -202,8 +178,6 @@ struct MoviesView: View {
             }
         }
         .onChange(of: viewModel.selectedCategory) { _, newCategory in
-            storedCategoryRaw = newCategory.rawValue
-            AuraNavigationMemory.shared.clearPendingRestoreFocus(tab: "Movies")
             viewModel.prefetchMovies(Array(viewModel.movies(for: newCategory).prefix(20)))
         }
         .onDisappear {
@@ -258,14 +232,32 @@ private struct MovieCategoryPillButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(isFocused ? Color.black : Color.white)
+                .foregroundStyle(isSelected || isFocused ? Color.black : Color.white)
                 .padding(.horizontal, 28)
                 .frame(height: 56)
+                .background {
+                    Capsule()
+                        .fill((isSelected || isFocused) ? AnyShapeStyle(Color.white) : AnyShapeStyle(.ultraThinMaterial))
+                        .environment(\.colorScheme, .dark)
+                        .overlay {
+                            if !(isSelected || isFocused) {
+                                Capsule().fill(Color.auraDarkGlassTint)
+                            }
+                        }
+                }
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(Color.white.opacity(isFocused ? 1.0 : 0.14), lineWidth: isFocused ? 1.8 : 1)
+                )
+                .contentShape(Capsule())
+                .scaleEffect(isFocused ? 1.055 : 1.0)
+                .animation(AuraMotion.quickSpring, value: isFocused)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .tint(isSelected ? Color.auraActiveDarkGlassTint : Color.auraDarkGlassTint)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
+        .auraLeftEdgeSidebarTrigger(isFirst)
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Movies", itemId: itemId)
@@ -289,7 +281,6 @@ private struct MovieListRowView: View, Equatable {
     let showWatchedBadge: Bool
 
     @FocusState private var isFocused: Bool
-    @Namespace private var zoomNamespace
     @State private var navMemory = AuraNavigationMemory.shared
 
     private var focusId: String { "movie_\(movie.id)" }
@@ -313,7 +304,6 @@ private struct MovieListRowView: View, Equatable {
                 initialYear: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
                 initialVoteAverage: movie.voteAverage
             )
-            .navigationTransition(.zoom(sourceID: focusId, in: zoomNamespace))
         ) {
             HStack(spacing: 24) {
                 if let path = overridePosterPath ?? movie.posterPath ?? movie.backdropPath,
@@ -376,26 +366,18 @@ private struct MovieListRowView: View, Equatable {
                     .foregroundStyle(.white.opacity(0.5))
             }
             .padding(18)
-        }
-        .matchedTransitionSource(id: focusId, in: zoomNamespace)
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle(radius: 18))
-        .tint(Color.auraDarkGlassTint)
-        .focused($isFocused)
-        .onPlayPauseCommand {
-            AuraNavigationMemory.shared.triggerContextNavigation(
-                AuraContextNavigationTarget(
-                    tmdbId: movie.id,
-                    mediaType: "movie",
-                    autoPlay: true,
-                    forcePicker: false,
-                    title: movie.title,
-                    posterPath: overridePosterPath ?? movie.posterPath,
-                    backdropPath: overrideBackdropPath ?? movie.backdropPath
-                ),
-                tabKey: "Movies"
+            .background(Color.white.opacity(isFocused ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: 18))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18)
+                    .stroke(isFocused ? Color.white : Color.white.opacity(0.14), lineWidth: isFocused ? 2.5 : 1)
             )
+            .scaleEffect(isFocused ? 1.02 : 1.0)
+            .animation(AuraFocusStyle.spring, value: isFocused)
         }
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
+        .focused($isFocused)
+        .auraLeftEdgeSidebarTrigger()
         .onChange(of: isFocused) { _, focused in
             if focused {
                 AuraNavigationMemory.shared.recordFocus(tab: "Movies", itemId: focusId)

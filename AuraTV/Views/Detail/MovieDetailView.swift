@@ -17,8 +17,6 @@ struct MovieDetailView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var detailZoomNamespace
     @Query private var settingsList: [AppSettings]
     @Query private var artworkOverrides: [CustomArtwork]
     @State private var viewModel = DetailViewModel()
@@ -75,7 +73,7 @@ struct MovieDetailView: View {
     }
 
     private var backgroundStyle: String {
-        settingsList.first?.backgroundStyle ?? "OLED Black"
+        settingsList.first?.backgroundStyle ?? "Soft Glow"
     }
 
     private var effectiveResumeTime: Double {
@@ -125,8 +123,8 @@ struct MovieDetailView: View {
                             )
 
                         // Left hero metadata column (aligned at leading: 80pt)
-                        VStack(alignment: .leading, spacing: 14) {
-                            Spacer().frame(height: 68)
+                        VStack(alignment: .leading, spacing: 18) {
+                            Spacer().frame(height: 120)
 
                             titleSection
 
@@ -137,9 +135,9 @@ struct MovieDetailView: View {
                             overviewSection
 
                             actionButtons
-                                .padding(.top, 4)
+                                .padding(.top, 8)
                         }
-                        .frame(maxWidth: geometry.size.width * 0.60, minHeight: geometry.size.height * 0.64, alignment: .topLeading)
+                        .frame(maxWidth: geometry.size.width * 0.60, minHeight: geometry.size.height * 0.85, alignment: .topLeading)
                         .padding(.leading, 80)
                         .focusSection()
 
@@ -160,7 +158,6 @@ struct MovieDetailView: View {
                     }
                 }
                 .coordinateSpace(name: "detailScroll")
-                .auraSoftScrollEdge(.vertical)
 
                 if headerBlurProgress > 0.02 {
                     detailStickyHeaderBar
@@ -169,12 +166,16 @@ struct MovieDetailView: View {
                         .transition(.opacity)
                 }
             }
+            .scaleEffect(detailEntered ? 1.0 : 0.97)
+            .opacity(detailEntered ? 1.0 : 0.0)
         }
         .ignoresSafeArea()
         .defaultFocus($focusedButton, .play)
         .onAppear {
             AuraNavigationMemory.shared.pushDetail(id: detailToken) { dismiss() }
-            detailEntered = true
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                detailEntered = true
+            }
             if focusedButton == nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                     if focusedButton == nil {
@@ -209,10 +210,6 @@ struct MovieDetailView: View {
             } else if !showPlayer && !showStreamPicker && !showChangeArtwork && !showMoreOptions {
                 dismiss()
             }
-        }
-        .onPlayPauseCommand {
-            guard !showPlayer && !showStreamPicker && !showChangeArtwork && !showMoreOptions && !isLoadingStreams else { return }
-            playMovie(forcePicker: false)
         }
         .task(id: effectiveBackdropPath ?? effectivePosterPath) {
             if let artworkPath = effectiveBackdropPath ?? effectivePosterPath,
@@ -311,8 +308,6 @@ struct MovieDetailView: View {
                     showStreamPicker = false
                 }
             )
-            .presentationBackground(.ultraThinMaterial)
-            .preferredColorScheme(.dark)
         }
         .fullScreenCover(isPresented: $showChangeArtwork) {
             ChangeArtworkView(
@@ -376,7 +371,7 @@ struct MovieDetailView: View {
                             .scaleEffect(1.5)
                             .tint(.white)
                         Text("Finding streams...")
-                            .font(.callout.weight(.medium))
+                            .font(.system(size: 20, weight: .medium))
                             .foregroundStyle(.white)
                     }
                 }
@@ -398,30 +393,29 @@ struct MovieDetailView: View {
     private func backdropLayer(geometry: GeometryProxy) -> some View {
         let width = geometry.size.width
         let fullHeight = geometry.size.height
-        ZStack {
+        let heroHeight = fullHeight * 0.90
+        ZStack(alignment: .top) {
             if let path = effectiveBackdropPath,
                let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
                 AuraCachedImage(
                     url: url,
-                    targetSize: CGSize(width: 1920, height: 1080),
+                    targetSize: CGSize(width: 1920, height: 950),
                     keepPreviousWhileLoading: true,
                     crossfadeDuration: 0.28
                 ) { image in
                     image
                         .resizable()
                         .scaledToFill()
-                        .frame(width: width, height: fullHeight)
+                        .frame(width: width, height: heroHeight)
                         .clipped()
                 } placeholder: {
-                    backdropPlaceholder(width: width, height: fullHeight)
+                    backdropPlaceholder(width: width, height: heroHeight)
                 }
             } else {
-                backdropPlaceholder(width: width, height: fullHeight)
+                backdropPlaceholder(width: width, height: heroHeight)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .backgroundExtensionEffect()
-        .ignoresSafeArea()
+        .frame(width: width, height: fullHeight, alignment: .top)
         .overlay {
             if let ambientGlowColor, backgroundStyle != "OLED Black" {
                 RadialGradient(
@@ -434,7 +428,6 @@ struct MovieDetailView: View {
                     startRadius: 20,
                     endRadius: 680
                 )
-                .ignoresSafeArea()
                 .allowsHitTesting(false)
                 .animation(AuraMotion.atmosphericTransition, value: ambientGlowColor)
             }
@@ -449,20 +442,18 @@ struct MovieDetailView: View {
                 startPoint: .leading,
                 endPoint: .trailing
             )
-            .ignoresSafeArea()
         )
         .overlay(
             LinearGradient(
                 stops: [
-                    .init(color: .clear, location: 0.34),
-                    .init(color: Color.black.opacity(0.58), location: 0.62),
+                    .init(color: .clear, location: 0.36),
+                    .init(color: Color.black.opacity(0.58), location: 0.64),
                     .init(color: Color.black, location: 0.84),
                     .init(color: Color.black, location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .ignoresSafeArea()
         )
     }
 
@@ -523,13 +514,13 @@ struct MovieDetailView: View {
             if !text.isEmpty {
                 HStack(spacing: 12) {
                     Text(text)
-                        .font(.system(size: 20, weight: .medium))
+                        .font(.system(size: 24, weight: .medium))
                         .foregroundStyle(Color.white.opacity(0.84))
                         .lineLimit(1)
 
                     if let metaSource = viewModel.addonMetaSourceName, !metaSource.isEmpty {
                         Text(metaSource)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.84))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
@@ -540,7 +531,7 @@ struct MovieDetailView: View {
             }
         } else if let initialYear, !initialYear.isEmpty {
             Text(initialYear)
-                .font(.system(size: 20, weight: .medium))
+                .font(.system(size: 24, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.84))
                 .lineLimit(1)
         }
@@ -567,17 +558,16 @@ struct MovieDetailView: View {
             HStack(spacing: 12) {
                 if let year = viewModel.movieDetail?.releaseDate.flatMap({ $0.count >= 4 ? String($0.prefix(4)) : nil }) ?? initialYear, !year.isEmpty {
                     Text(year)
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.84))
                 }
                 if let rating = preferredMovieRating, rating > 0 {
                     HStack(spacing: 5) {
                         Image(systemName: "star.fill")
-                            .font(.caption)
+                            .font(.system(size: 15))
                             .foregroundStyle(Color.white.opacity(0.72))
                         Text(String(format: "%.1f", rating))
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .contentTransition(.numericText())
+                            .font(.system(size: 18, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Color.white.opacity(0.88))
                     }
                 }
@@ -586,7 +576,13 @@ struct MovieDetailView: View {
         .padding(.horizontal, 80)
         .frame(maxWidth: .infinity)
         .frame(height: 102)
-        .auraLiquidGlass(in: Rectangle())
+        .background(.ultraThinMaterial)
+        .background(Color.black.opacity(0.45))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.white.opacity(0.10))
+                .frame(height: 1)
+        }
     }
 
     @ViewBuilder
@@ -621,7 +617,7 @@ struct MovieDetailView: View {
             : ((viewModel.addonMeta?.description?.isEmpty == false) ? viewModel.addonMeta?.description : initialOverview)
         if let overview = effectiveOverview, !overview.isEmpty {
             Text(overview)
-                .font(.system(size: 23, weight: .regular))
+                .font(.system(size: 24, weight: .regular))
                 .foregroundStyle(Color.white.opacity(0.84))
                 .lineLimit(3)
                 .lineSpacing(5)
@@ -634,75 +630,63 @@ struct MovieDetailView: View {
 
     @ViewBuilder
     private var actionButtons: some View {
-        GlassEffectContainer(spacing: 16) {
-            HStack(spacing: 16) {
-                let hasProgress = viewModel.watchProgress.map { $0.progress > 0 && !$0.isCompleted } ?? false
-                let playLabel = hasProgress
-                    ? (viewModel.watchProgress?.remainingTimeFormatted.isEmpty == false ? viewModel.watchProgress!.remainingTimeFormatted : "Resume")
-                    : "Play"
+        HStack(spacing: 16) {
+            let hasProgress = viewModel.watchProgress.map { $0.progress > 0 && !$0.isCompleted } ?? false
+            let playLabel = hasProgress
+                ? (viewModel.watchProgress?.remainingTimeFormatted.isEmpty == false ? viewModel.watchProgress!.remainingTimeFormatted : "Resume")
+                : "Play"
 
-                DetailPlayPillButton(
-                    title: playLabel,
-                    progress: hasProgress ? viewModel.watchProgress?.progress : nil,
-                    onLongPress: {
-                        lastActionButton = .play
-                        playMovie(forcePicker: true)
-                    }
-                ) {
+            DetailPlayPillButton(
+                title: playLabel,
+                progress: hasProgress ? viewModel.watchProgress?.progress : nil,
+                onLongPress: {
                     lastActionButton = .play
-                    playMovie()
+                    playMovie(forcePicker: true)
                 }
-                .glassEffectID("movie_action_play", in: detailZoomNamespace)
-                .focused($focusedButton, equals: .play)
-
-                if hasProgress {
-                    DetailSecondaryPillButton(title: "Rewatch", systemName: "arrow.counterclockwise") {
-                        lastActionButton = .rewatch
-                        rewatchMovie()
-                    }
-                    .glassEffectID("movie_action_rewatch", in: detailZoomNamespace)
-                    .focused($focusedButton, equals: .rewatch)
-                }
-
-                DetailCircleGlassButton(
-                    systemName: viewModel.isWatched ? "checkmark.circle.fill" : "checkmark.circle",
-                    accessibilityLabel: viewModel.isWatched ? "Mark as Unwatched" : "Mark as Watched",
-                    isActive: viewModel.isWatched
-                ) {
-                    lastActionButton = .watched
-                    viewModel.toggleWatched(
-                        tmdbId: tmdbId,
-                        mediaType: "movie",
-                        title: viewModel.movieDetail?.title ?? "",
-                        posterPath: effectivePosterPath,
-                        backdropPath: effectiveBackdropPath,
-                        context: modelContext
-                    )
-                }
-                .glassEffectID("movie_action_watched", in: detailZoomNamespace)
-                .focused($focusedButton, equals: .watched)
-
-                DetailCircleGlassButton(
-                    systemName: "paintpalette",
-                    accessibilityLabel: "Change Artwork",
-                    isActive: customArtwork != nil
-                ) {
-                    lastActionButton = .artwork
-                    showChangeArtwork = true
-                }
-                .glassEffectID("movie_action_artwork", in: detailZoomNamespace)
-                .focused($focusedButton, equals: .artwork)
-
-                DetailCircleGlassButton(
-                    systemName: "ellipsis",
-                    accessibilityLabel: "More Options"
-                ) {
-                    lastActionButton = .more
-                    showMoreOptions = true
-                }
-                .glassEffectID("movie_action_more", in: detailZoomNamespace)
-                .focused($focusedButton, equals: .more)
+            ) {
+                lastActionButton = .play
+                playMovie()
             }
+            .focused($focusedButton, equals: .play)
+
+            if hasProgress {
+                DetailSecondaryPillButton(title: "Rewatch", systemName: "arrow.counterclockwise") {
+                    lastActionButton = .rewatch
+                    rewatchMovie()
+                }
+                .focused($focusedButton, equals: .rewatch)
+            }
+
+            DetailCircleGlassButton(
+                systemName: viewModel.isWatched ? "checkmark.circle.fill" : "checkmark.circle",
+                isActive: viewModel.isWatched
+            ) {
+                lastActionButton = .watched
+                viewModel.toggleWatched(
+                    tmdbId: tmdbId,
+                    mediaType: "movie",
+                    title: viewModel.movieDetail?.title ?? "",
+                    posterPath: effectivePosterPath,
+                    backdropPath: effectiveBackdropPath,
+                    context: modelContext
+                )
+            }
+            .focused($focusedButton, equals: .watched)
+
+            DetailCircleGlassButton(
+                systemName: "paintpalette",
+                isActive: customArtwork != nil
+            ) {
+                lastActionButton = .artwork
+                showChangeArtwork = true
+            }
+            .focused($focusedButton, equals: .artwork)
+
+            DetailCircleGlassButton(systemName: "ellipsis") {
+                lastActionButton = .more
+                showMoreOptions = true
+            }
+            .focused($focusedButton, equals: .more)
         }
     }
 
@@ -713,7 +697,7 @@ struct MovieDetailView: View {
         if !viewModel.cast.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Cast")
-                    .font(.system(size: 28, weight: .bold))
+                    .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -731,17 +715,11 @@ struct MovieDetailView: View {
                                     initialName: member.name,
                                     initialProfilePath: member.profilePath
                                 )
-                                .navigationTransition(.zoom(sourceID: "cast_\(member.id)", in: detailZoomNamespace))
                             ) {
                                 CastCardView(member: member, imageSize: 150, wrapInButton: false)
                                     .equatable()
                             }
-                            .matchedTransitionSource(id: "cast_\(member.id)", in: detailZoomNamespace)
-                            .scrollTransition { content, phase in
-                                content
-                                    .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
-                            }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(AuraButtonStyle())
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: castURLs,
@@ -756,7 +734,6 @@ struct MovieDetailView: View {
                     .padding(.vertical, 12)
                 }
                 .scrollClipDisabled()
-                .auraSoftScrollEdge(.horizontal)
             }
         }
     }
@@ -776,7 +753,7 @@ struct MovieDetailView: View {
             }
             VStack(alignment: .leading, spacing: 18) {
                 Text("Part of \(collectionTitle)")
-                    .font(.system(size: 28, weight: .bold))
+                    .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -802,7 +779,6 @@ struct MovieDetailView: View {
                     .padding(.vertical, 14)
                 }
                 .scrollClipDisabled()
-                .auraSoftScrollEdge(.horizontal)
             }
         }
     }
@@ -819,7 +795,7 @@ struct MovieDetailView: View {
             }
             VStack(alignment: .leading, spacing: 18) {
                 Text("More Like This")
-                    .font(.system(size: 28, weight: .bold))
+                    .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 80)
 
@@ -845,7 +821,6 @@ struct MovieDetailView: View {
                     .padding(.vertical, 14)
                 }
                 .scrollClipDisabled()
-                .auraSoftScrollEdge(.horizontal)
             }
         }
     }
@@ -1057,8 +1032,6 @@ private struct CollectionMovieCardView: View, Equatable {
     let isCurrentTitle: Bool
 
     @FocusState private var isFocused: Bool
-    @Namespace private var zoomNamespace
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static func == (lhs: CollectionMovieCardView, rhs: CollectionMovieCardView) -> Bool {
         lhs.movie == rhs.movie && lhs.isCurrentTitle == rhs.isCurrentTitle
@@ -1089,19 +1062,13 @@ private struct CollectionMovieCardView: View, Equatable {
                         initialYear: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
                         initialVoteAverage: movie.voteAverage
                     )
-                    .navigationTransition(.zoom(sourceID: "movie_\(movie.id)", in: zoomNamespace))
                 ) {
                     cardContent
                 }
-                .matchedTransitionSource(id: "movie_\(movie.id)", in: zoomNamespace)
             }
         }
-        .scrollTransition { content, phase in
-            content
-                .opacity(phase.isIdentity || reduceMotion ? 1.0 : 0.86)
-        }
-        .buttonStyle(.borderless)
-        .hoverEffect(.highlight)
+        .buttonStyle(AuraButtonStyle())
+        .focusEffectDisabled()
         .focused($isFocused)
     }
 
@@ -1136,7 +1103,17 @@ private struct CollectionMovieCardView: View, Equatable {
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(AuraFocusStyle.unfocusedStrokeColor, lineWidth: 1)
+                    .stroke(
+                        isFocused ? AuraFocusStyle.cardStrokeColor : AuraFocusStyle.unfocusedStrokeColor,
+                        lineWidth: isFocused ? AuraFocusStyle.cardFocusedLineWidth : 1
+                    )
+            )
+            .auraCardFocusPolish(
+                isFocused: isFocused,
+                cornerRadius: 18,
+                glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
+                    ? AppThemeCoordinator.shared.focusedGlowColor
+                    : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
             )
 
             VStack(alignment: .leading, spacing: 4) {

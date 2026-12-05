@@ -87,12 +87,12 @@ final class SettingsViewModel {
     var useIntroDB: Bool = true
 
     // Appearance & Artwork
-    var homeHeroStyle: String = "Spotlight"
+    var homeHeroStyle: String = "Ambient"
     var moviesLayoutStyle: String = "Grid"
     var showWatchedIndicators: Bool = true
     var blurUnwatchedEpisodeThumbnails: Bool = false
     var hideUnwatchedEpisodeDescriptions: Bool = false
-    var backgroundStyle: String = "OLED Black"
+    var backgroundStyle: String = "Soft Glow"
     var autoPlayMutedTrailers: Bool = true
     var includeLogosInHome: Bool = true
     var preferredArtworkLanguage: String = "English"
@@ -128,7 +128,7 @@ final class SettingsViewModel {
     // MARK: - Static Option Lists
 
     static let qualityOptions = ["4K", "1080p", "720p", "480p"]
-    static let homeLayoutOptions = ["Spotlight", "Ambient"]
+    static let homeLayoutOptions = ["Ambient", "Spotlight"]
     static let moviesLayoutOptions = ["Grid", "List"]
     static let backgroundStyleOptions = AuraBackgroundStyle.allCases.map(\.rawValue)
     static let resumeOptions = ["Ask", "Resume", "Start Over"]
@@ -281,7 +281,7 @@ final class SettingsViewModel {
                 showWatchedIndicators = settings.showWatchedIndicators
                 blurUnwatchedEpisodeThumbnails = settings.blurUnwatchedEpisodeThumbnails
                 hideUnwatchedEpisodeDescriptions = settings.hideUnwatchedEpisodeDescriptions
-                backgroundStyle = Self.backgroundStyleOptions.contains(settings.backgroundStyle) ? settings.backgroundStyle : "OLED Black"
+                backgroundStyle = Self.backgroundStyleOptions.contains(settings.backgroundStyle) ? settings.backgroundStyle : "Soft Glow"
                 autoPlayMutedTrailers = settings.autoPlayMutedTrailers
                 includeLogosInHome = settings.includeLogosInHome
                 preferredArtworkLanguage = settings.preferredArtworkLanguage
