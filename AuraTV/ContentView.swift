@@ -442,16 +442,12 @@ struct ContentView: View {
         if let homeFocusIdx = args.firstIndex(of: "-homeFocus"), args.indices.contains(homeFocusIdx + 1) {
             switch args[homeFocusIdx + 1].lowercased() {
             case "cw":
-                navMemory.recordFocus(tab: AppTab.home.rawValue, itemId: "cw_movie_37724")
+                navMemory.requestProgrammaticFocus(tab: AppTab.home.rawValue, itemId: "cw_movie_37724", scrollId: "cw_movie_37724")
             case "landscape":
                 let movieId = homeViewModel.trendingMovies.first?.id ?? 37724
-                navMemory.recordFocus(tab: AppTab.home.rawValue, itemId: "home_movie_\(movieId)")
+                navMemory.requestProgrammaticFocus(tab: AppTab.home.rawValue, itemId: "home_movie_\(movieId)", scrollId: "home_movie_\(movieId)")
             default:
                 break
-            }
-            Task { @MainActor in
-                await Task.yield()
-                navMemory.requestRestoreFocus(for: AppTab.home.rawValue)
             }
         } else if wantsCatalogSeed, case .standard(let activeTab) = launchMode {
             let focusTarget: String?
@@ -468,11 +464,7 @@ struct ContentView: View {
                 focusTarget = nil
             }
             if let focusTarget {
-                navMemory.recordFocus(tab: activeTab.rawValue, itemId: focusTarget)
-                Task { @MainActor in
-                    await Task.yield()
-                    navMemory.requestRestoreFocus(for: activeTab.rawValue)
-                }
+                navMemory.requestProgrammaticFocus(tab: activeTab.rawValue, itemId: focusTarget)
             }
         }
     }
@@ -565,6 +557,25 @@ private struct SidebarRefreshView: View {
 
 #if DEBUG
 enum ScreenshotPreviewStoreFactory {
+    /// Sample stream options shared between StreamPickerSheet previews and deterministic DEBUG UI tests.
+    static let samplePreviewStreams: [StremioStream] = [
+        StremioStream(
+            name: "[RD+] Torrentio\n4K DV",
+            title: "Skyfall.2012.2160p.UHD.BluRay.DoVi.TrueHD.7.1.HEVC\n💾 42.8 GB · ⚡ Cached",
+            url: "https://cdn.example/preview-4k.mkv"
+        ),
+        StremioStream(
+            name: "[PM+] MediaFusion\n1080p HDR",
+            title: "Skyfall.2012.1080p.BluRay.HDR10.DTS-HD.MA.5.1\n💾 16.4 GB · ⚡ Cached",
+            url: "https://cdn.example/preview-1080p.mkv"
+        ),
+        StremioStream(
+            name: "Comet\n720p WEB-DL",
+            title: "Skyfall.2012.720p.WEB-DL.AAC.2.0\n💾 3.1 GB",
+            url: "https://cdn.example/preview-720p.mkv"
+        )
+    ]
+
     /// Builds an isolated in-memory SwiftData container for DEBUG screenshot & UI test fixtures
     /// so preview launches never insert or mutate real persistent user watch history.
     @MainActor
@@ -708,23 +719,9 @@ private struct SeriesDetailPreviewHostView: View {
 private struct StreamPickerPreviewHostView: View {
     @State private var selectedStreamId: String? = "https://cdn.example/preview-4k.mkv"
 
-    private let previewStreams: [StremioStream] = [
-        StremioStream(
-            name: "[RD+] Torrentio\n4K DV",
-            title: "Skyfall.2012.2160p.UHD.BluRay.DoVi.TrueHD.7.1.HEVC\n💾 42.8 GB · ⚡ Cached",
-            url: "https://cdn.example/preview-4k.mkv"
-        ),
-        StremioStream(
-            name: "[PM+] MediaFusion\n1080p HDR",
-            title: "Skyfall.2012.1080p.BluRay.HDR10.DTS-HD.MA.5.1\n💾 16.4 GB · ⚡ Cached",
-            url: "https://cdn.example/preview-1080p.mkv"
-        ),
-        StremioStream(
-            name: "Comet\n720p WEB-DL",
-            title: "Skyfall.2012.720p.WEB-DL.AAC.2.0\n💾 3.1 GB",
-            url: "https://cdn.example/preview-720p.mkv"
-        )
-    ]
+    private var previewStreams: [StremioStream] {
+        ScreenshotPreviewStoreFactory.samplePreviewStreams
+    }
 
     var body: some View {
         StreamPickerSheet(

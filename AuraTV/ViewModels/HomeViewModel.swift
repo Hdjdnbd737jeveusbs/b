@@ -139,6 +139,12 @@ final class HomeViewModel {
         loadContinueWatching(context: context)
         loadWatchedState(context: context)
 
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-previewCatalogSeed"), !force, hasAnyHomeContent {
+            return
+        }
+        #endif
+
         let recentlyRefreshed = Date().timeIntervalSince(lastLiveRefreshDate) < 300
         let needsTVData = showTVShows && trendingSeries.isEmpty
         let needsMoviesData = showMovies && trendingMovies.isEmpty

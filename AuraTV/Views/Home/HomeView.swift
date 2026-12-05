@@ -284,6 +284,15 @@ struct HomeView: View {
                         .padding(.top, isAmbientHeroAtTop ? 0 : 114)
                     }
                     .ignoresSafeArea(.container, edges: [.top, .horizontal])
+                    .onAppear {
+                        if let scrollTarget = AuraNavigationMemory.shared.pendingFocusTarget(for: "Home") {
+                            Task { @MainActor in
+                                await Task.yield()
+                                scrollProxy.scrollTo(scrollTarget, anchor: scrollTarget == "home_top_anchor" ? .top : .center)
+                                AuraNavigationMemory.shared.requestRestoreFocus(for: "Home")
+                            }
+                        }
+                    }
                     .onChange(of: navMemory.restoreTick(for: "Home")) { _, _ in
                         if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Home") {
                             scrollProxy.scrollTo(scrollTarget, anchor: scrollTarget == "home_top_anchor" ? .top : .center)
@@ -914,9 +923,18 @@ private struct HomeLandscapeMovieCard: View, Equatable {
                 AppThemeCoordinator.shared.onHomeCardBlurred(mediaType: "movie", tmdbId: movie.id)
             }
         }
+        .onAppear {
+            if AuraNavigationMemory.shared.pendingFocusTarget(for: "Home") == focusId {
+                Task { @MainActor in
+                    await Task.yield()
+                    isFocused = true
+                }
+            }
+        }
         .onChange(of: navMemory.restoreTick(for: "Home")) { _, _ in
             if AuraNavigationMemory.shared.lastFocusedId(for: "Home") == focusId {
-                DispatchQueue.main.async {
+                Task { @MainActor in
+                    await Task.yield()
                     isFocused = true
                 }
             }
@@ -1020,9 +1038,18 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
                 AppThemeCoordinator.shared.onHomeCardBlurred(mediaType: "series", tmdbId: series.id)
             }
         }
+        .onAppear {
+            if AuraNavigationMemory.shared.pendingFocusTarget(for: "Home") == focusId {
+                Task { @MainActor in
+                    await Task.yield()
+                    isFocused = true
+                }
+            }
+        }
         .onChange(of: navMemory.restoreTick(for: "Home")) { _, _ in
             if AuraNavigationMemory.shared.lastFocusedId(for: "Home") == focusId {
-                DispatchQueue.main.async {
+                Task { @MainActor in
+                    await Task.yield()
                     isFocused = true
                 }
             }

@@ -44,12 +44,43 @@ final class AuraNavigationMemory {
 
     private init() {}
 
+    @ObservationIgnored private var pendingInitialTargetByTab: [String: String] = [:]
+
     func restoreTick(for tabKey: String) -> Int {
         restoreTickByTab[tabKey] ?? 0
     }
 
+    /// Sets a guarded focus target and triggers restore so transient default focus (such as Home Hero) yields cleanly.
+    func requestProgrammaticFocus(tab tabKey: String, itemId: String, scrollId: String? = nil) {
+        pendingInitialTargetByTab[tabKey] = itemId
+        recordFocus(tab: tabKey, itemId: itemId, scrollId: scrollId, force: true)
+        requestRestoreFocus(for: tabKey)
+    }
+
+    func pendingFocusTarget(for tabKey: String) -> String? {
+        pendingInitialTargetByTab[tabKey]
+    }
+
+    func shouldYieldInitialFocus(tab tabKey: String, currentItemId: String) -> Bool {
+        guard let pending = pendingInitialTargetByTab[tabKey] else { return false }
+        return pending != currentItemId
+    }
+
+    func clearPendingFocusTarget(for tabKey: String, expectedItemId: String? = nil) {
+        guard let current = pendingInitialTargetByTab[tabKey] else { return }
+        if expectedItemId == nil || expectedItemId == current {
+            pendingInitialTargetByTab.removeValue(forKey: tabKey)
+        }
+    }
+
     /// Writes focused item IDs into non-reactive storage so leaf card focus moves NEVER re-evaluate parent grids.
-    func recordFocus(tab tabKey: String, itemId: String, scrollId: String? = nil) {
+    func recordFocus(tab tabKey: String, itemId: String, scrollId: String? = nil, force: Bool = false) {
+        if !force, let pending = pendingInitialTargetByTab[tabKey], pending != itemId {
+            return
+        }
+        if pendingInitialTargetByTab[tabKey] == itemId {
+            pendingInitialTargetByTab.removeValue(forKey: tabKey)
+        }
         lastFocusedItemByTab[tabKey] = itemId
         if let scrollId {
             lastScrollItemByTab[tabKey] = scrollId
@@ -97,11 +128,21 @@ final class AuraNavigationMemory {
         detailDismissStack.removeAll { $0.id == id }
         if wasActive && detailDismissStack.isEmpty {
             let tab = activeTabKey
+            let expectedTarget = lastFocusedItemByTab[tab]
+            if let expectedTarget {
+                pendingInitialTargetByTab[tab] = expectedTarget
+            }
             pendingRestoreTask?.cancel()
             pendingRestoreTask = Task { @MainActor in
                 await Task.yield()
                 guard !Task.isCancelled, AuraNavigationMemory.shared.detailDismissStack.isEmpty else { return }
                 AuraNavigationMemory.shared.requestRestoreFocus(for: tab)
+                // Keep guard through the NavigationStack pop animation so transient default focus cannot overwrite it,
+                // then release automatically if the target item was scrolled off-screen or deleted.
+                try? await Task.sleep(for: .milliseconds(450))
+                if !Task.isCancelled, let expectedTarget {
+                    AuraNavigationMemory.shared.clearPendingFocusTarget(for: tab, expectedItemId: expectedTarget)
+                }
             }
         }
     }

@@ -238,6 +238,10 @@ struct SpotlightCarouselView: View {
         }
         .onChange(of: isHeroFocused) { _, focused in
             if focused {
+                if AuraNavigationMemory.shared.shouldYieldInitialFocus(tab: "Home", currentItemId: "home_hero") {
+                    AuraNavigationMemory.shared.requestRestoreFocus(for: "Home")
+                    return
+                }
                 AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: "home_hero", scrollId: "home_top_anchor")
                 if !items.isEmpty {
                     updateHeroAmbientTheme(for: currentItem)
@@ -329,6 +333,10 @@ struct SpotlightCarouselView: View {
                     }
                     .onChange(of: isHeroFocused) { _, focused in
                         if focused {
+                            if AuraNavigationMemory.shared.shouldYieldInitialFocus(tab: "Home", currentItemId: "home_hero") {
+                                AuraNavigationMemory.shared.requestRestoreFocus(for: "Home")
+                                return
+                            }
                             AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: "home_hero", scrollId: "home_top_anchor")
                             if !items.isEmpty {
                                 updateHeroAmbientTheme(for: currentItem)

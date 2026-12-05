@@ -1573,6 +1573,16 @@ final class Phase5Tests: XCTestCase {
         memory.recordFocus(tab: "Home", itemId: "home_movie_37724")
         XCTAssertFalse(memory.reconcileFocusedItem(tab: "Home", prefix: "cw_", validIds: []))
         XCTAssertEqual(memory.lastFocusedId(for: "Home"), "home_movie_37724")
+
+        // Programmatic focus guard rejects transient default-focus clobbering until target focuses.
+        memory.requestProgrammaticFocus(tab: "Home", itemId: "cw_movie_37724", scrollId: "cw_movie_37724")
+        XCTAssertTrue(memory.shouldYieldInitialFocus(tab: "Home", currentItemId: "home_hero"))
+        memory.recordFocus(tab: "Home", itemId: "home_hero", scrollId: "home_top_anchor")
+        XCTAssertEqual(memory.lastFocusedId(for: "Home"), "cw_movie_37724")
+        memory.recordFocus(tab: "Home", itemId: "cw_movie_37724")
+        XCTAssertFalse(memory.shouldYieldInitialFocus(tab: "Home", currentItemId: "home_hero"))
+        memory.recordFocus(tab: "Home", itemId: "home_hero", scrollId: "home_top_anchor")
+        XCTAssertEqual(memory.lastFocusedId(for: "Home"), "home_hero")
     }
 
     @MainActor

@@ -198,7 +198,7 @@ final class PlayerRemoteTests: XCTestCase {
 
     func testMovieDetailSheetDismissRestoresFocus() {
         let app = XCUIApplication()
-        app.launchArguments = ["-screenshotTab", "MovieDetail"]
+        app.launchArguments = ["-screenshotTab", "MovieDetail", "-previewStreams"]
         app.launch()
 
         let playButton = app.buttons["detail-play-button"]

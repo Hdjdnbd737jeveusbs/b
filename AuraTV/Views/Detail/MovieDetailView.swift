@@ -383,6 +383,11 @@ struct MovieDetailView: View {
         } message: {
             Text(streamError ?? "Unknown error")
         }
+        .onChange(of: streamError) { oldValue, newValue in
+            if oldValue != nil && newValue == nil {
+                restoreFocusAfterPresentationDismiss(target: lastActionButton)
+            }
+        }
     }
 
     // MARK: - Backdrop Layer with Cinematic Vignettes
@@ -943,6 +948,19 @@ struct MovieDetailView: View {
             playerVM.beginBackgroundStreamResolution(context: modelContext)
             return
         }
+
+        #if DEBUG
+        if forcePicker && ProcessInfo.processInfo.arguments.contains("-previewStreams") {
+            activeStreamFetchTask?.cancel()
+            isLoadingStreams = false
+            isLoadingMoreStreams = false
+            streamError = nil
+            availableStreams = ScreenshotPreviewStoreFactory.samplePreviewStreams
+            selectedStream = availableStreams.first
+            showStreamPicker = true
+            return
+        }
+        #endif
 
         activeStreamFetchTask?.cancel()
         activeStreamFetchTask = Task {
