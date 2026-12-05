@@ -318,12 +318,11 @@ final class SubtitleService: Sendable {
                     downloadURL: downloadUrl,
                     releaseInfo: release,
                     hearingImpaired: item.attributes?.hearingImpaired ?? false,
-                        isEmbedded: false,
-                        embeddedTrackId: nil,
-                        openSubtitlesFileId: fileId
-                    )
-                }
-            }.value
+                    isEmbedded: false,
+                    embeddedTrackId: nil,
+                    openSubtitlesFileId: fileId
+                )
+            }
         } catch {
             return []
         }

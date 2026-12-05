@@ -42,9 +42,12 @@ jobs:
           xcodebuild -showsdks
           TVOS_SDK_VER=$(xcrun --sdk appletvos --show-sdk-version)
           TVOSSIM_SDK_VER=$(xcrun --sdk appletvsimulator --show-sdk-version || true)
+          XCODE_VER=$(xcodebuild -version | tr '\n' ' ')
+          SWIFT_VER=$(xcrun swift --version | head -n 1)
           echo "appletvos SDK: $TVOS_SDK_VER"
           echo "appletvsimulator SDK: ${TVOSSIM_SDK_VER:-unavailable}"
           xcrun swift --version
+          echo "::notice title=Build Environment::$XCODE_VER | appletvos=$TVOS_SDK_VER | $SWIFT_VER"
           if [[ "$TVOS_SDK_VER" != 27.2* ]]; then
             echo "::error::tvOS 27.2 SDK is required (found ${TVOS_SDK_VER:-none})."
             exit 1
@@ -63,6 +66,8 @@ jobs:
             cp "$RESOLVED_PATH" build/Package.resolved
             echo "=== Resolved Swift Package Versions ($RESOLVED_PATH) ==="
             cat build/Package.resolved
+            PINS=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(', '.join(f\"{p['identity']}@{p.get('state',{}).get('version') or p.get('state',{}).get('branch') or p.get('state',{}).get('revision','')[:8]}\" for p in d.get('pins',[])))" build/Package.resolved 2>/dev/null || true)
+            echo "::notice title=Package.resolved::${PINS:-resolved}"
           else
             echo "::warning::Package.resolved was not emitted inside AuraTV.xcodeproj"
           fi
@@ -101,6 +106,8 @@ jobs:
             fi
             exit 1
           fi
+          WARN_COUNT=$(grep -cE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/build_release.log" || true)
+          echo "::notice title=Release Build Warnings::count=$WARN_COUNT"
           grep -nE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/build_release.log" | head -n 40 | while IFS= read -r line; do
             echo "::warning::$line"
           done || true
@@ -135,6 +142,8 @@ jobs:
           echo "=== Compiled Binary SDK & Arch Verification ==="
           vtool -show-build "$APP_PATH/AuraTV"
           otool -hv "$APP_PATH/AuraTV"
+          VTOOL_SUMMARY=$(vtool -show-build "$APP_PATH/AuraTV" | tr '\n' ' ' | sed 's/  */ /g')
+          echo "::notice title=Binary Mach-O::$VTOOL_SUMMARY"
           if [ -f "$APP_PATH/PlugIns/AuraTVTopShelf.appex/AuraTVTopShelf" ]; then
             vtool -show-build "$APP_PATH/PlugIns/AuraTVTopShelf.appex/AuraTVTopShelf"
           fi
@@ -271,7 +280,13 @@ jobs:
             exit 1
           fi
           echo "=== Test Summary ==="
-          grep -E "Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/test_tvos.log" | tail -n 30 || true
+          grep -nE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/test_tvos.log" | head -n 40 | while IFS= read -r line; do
+            echo "::warning::$line"
+          done || true
+          grep -E "Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/test_tvos.log" | tail -n 30 | while IFS= read -r line; do
+            echo "$line"
+            echo "::notice title=Test Result::$line"
+          done || true
 
       - name: Upload AuraTVTests xcresult
         if: always()
