@@ -154,9 +154,7 @@ struct PersonDetailView: View {
                 if let bio = detail?.biography?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !bio.isEmpty {
                     Button {
-                        withAnimation(AuraFocusStyle.spring) {
-                            bioExpanded.toggle()
-                        }
+                        bioExpanded.toggle()
                     } label: {
                         Text(bio)
                             .font(.system(size: 22))
@@ -225,7 +223,7 @@ struct PersonDetailView: View {
                             ) {
                                 PersonCreditPosterTile(credit: credit)
                             }
-                            .buttonStyle(AuraButtonStyle())
+                            .buttonStyle(.borderless)
                         } else {
                             PosterCardView(
                                 movie: credit.toTMDBMovie(),
@@ -278,7 +276,6 @@ struct PersonDetailView: View {
 
 private struct PersonCreditPosterTile: View {
     let credit: TMDBPersonCredit
-    @FocusState private var isFocused: Bool
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
     @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
 
@@ -301,14 +298,7 @@ private struct PersonCreditPosterTile: View {
                 }
             }
             .frame(width: 248, height: 372)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .shadow(
-                color: isFocused ? Color.black.opacity(0.48) : .clear,
-                radius: isFocused ? 14 : 0,
-                y: isFocused ? 10 : 0
-            )
-            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
+            .auraNativeArtworkFocusShape(cornerRadius: 18)
 
             Text(credit.displayTitle)
                 .font(.system(size: titleFontSize, weight: .semibold))
@@ -324,7 +314,6 @@ private struct PersonCreditPosterTile: View {
                     .frame(width: 248, alignment: .leading)
             }
         }
-        .focused($isFocused)
         .accessibilityLabel(credit.displayTitle)
     }
 }
@@ -337,7 +326,6 @@ private struct PersonPlayerCreditCard: View {
         Button(action: onTap) {
             PersonCreditPosterTile(credit: credit)
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
     }
 }

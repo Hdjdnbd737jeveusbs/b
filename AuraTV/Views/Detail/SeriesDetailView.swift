@@ -17,12 +17,14 @@ struct SeriesDetailView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query private var settingsList: [AppSettings]
     @Query private var artworkOverrides: [CustomArtwork]
     @State private var viewModel = DetailViewModel()
     @State private var detailToken = UUID()
     @State private var didTriggerAutoPlay = false
     @State private var prefetchTask: Task<Void, Never>?
+    @State private var focusRestoreTask: Task<Void, Never>?
     @State private var headerBlurProgress: CGFloat = 0
     @State private var detailEntered = false
     @State private var ambientGlowColor: Color? = nil
@@ -196,31 +198,22 @@ struct SeriesDetailView: View {
         .defaultFocus($focusedButton, .play)
         .onAppear {
             AuraNavigationMemory.shared.pushDetail(id: detailToken) { dismiss() }
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+            if reduceMotion {
                 detailEntered = true
-            }
-            #if DEBUG
-            if let idx = ProcessInfo.processInfo.arguments.firstIndex(of: "-detailFocus"),
-               ProcessInfo.processInfo.arguments.indices.contains(idx + 1),
-               ProcessInfo.processInfo.arguments[idx + 1].lowercased() == "season" {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                    focusedSeasonControl = .seasonMenu
+            } else {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                    detailEntered = true
                 }
-                return
             }
-            #endif
             if focusedButton == nil {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    if focusedButton == nil {
-                        focusedButton = .play
-                    }
-                }
+                focusedButton = .play
             }
         }
         .onDisappear {
             AuraNavigationMemory.shared.popDetail(id: detailToken)
             prefetchTask?.cancel()
             activeStreamFetchTask?.cancel()
+            focusRestoreTask?.cancel()
             viewModel.stopPrefetchingDetailAssets(
                 backdropPath: effectiveBackdropPath,
                 cast: viewModel.cast,
@@ -250,9 +243,28 @@ struct SeriesDetailView: View {
                 backdropPath: effectiveBackdropPath
             )
             startBackgroundEpisodePrefetch()
+            #if DEBUG
+            if let idx = ProcessInfo.processInfo.arguments.firstIndex(of: "-detailFocus"),
+               ProcessInfo.processInfo.arguments.indices.contains(idx + 1) {
+                let target = ProcessInfo.processInfo.arguments[idx + 1].lowercased()
+                if target == "season" {
+                    await Task.yield()
+                    focusedSeasonControl = .seasonMenu
+                } else if target == "episode", let firstEp = viewModel.seasonDetail?.episodes?.first {
+                    await Task.yield()
+                    restoreEpisodeToken = "S\(firstEp.seasonNumber)E\(firstEp.episodeNumber)"
+                    restoreEpisodeTick += 1
+                } else if focusedButton == nil {
+                    focusedButton = .play
+                }
+            } else if focusedButton == nil {
+                focusedButton = .play
+            }
+            #else
             if focusedButton == nil {
                 focusedButton = .play
             }
+            #endif
             if forceStreamPickerOnAppear && !didTriggerAutoPlay {
                 didTriggerAutoPlay = true
                 playSeries(forcePicker: true)
@@ -282,15 +294,15 @@ struct SeriesDetailView: View {
         }
         .onChange(of: showChangeArtwork) { _, isPresented in
             if !isPresented {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    focusedButton = .artwork
-                }
+                restoreFocusToButton(.artwork)
             }
         }
         .sheet(isPresented: $showStreamPicker, onDismiss: {
             if pendingPlayerPresentation {
                 pendingPlayerPresentation = false
                 showPlayer = true
+            } else {
+                restoreSeriesDetailFocus()
             }
         }) {
             StreamPickerSheet(
@@ -331,7 +343,9 @@ struct SeriesDetailView: View {
                 }
             )
         }
-        .fullScreenCover(isPresented: $showChangeArtwork) {
+        .fullScreenCover(isPresented: $showChangeArtwork, onDismiss: {
+            restoreFocusToButton(.artwork)
+        }) {
             ChangeArtworkView(
                 tmdbId: tmdbId,
                 mediaType: "series",
@@ -341,7 +355,9 @@ struct SeriesDetailView: View {
                 defaultLogoPath: viewModel.logoPath
             )
         }
-        .fullScreenCover(isPresented: $showPlayer) {
+        .fullScreenCover(isPresented: $showPlayer, onDismiss: {
+            restoreSeriesDetailFocus()
+        }) {
             PlayerView(viewModel: playerViewModel)
         }
         .overlay {
@@ -944,7 +960,7 @@ struct SeriesDetailView: View {
                                 CastCardView(member: member, imageSize: 150, wrapInButton: false)
                                     .equatable()
                             }
-                            .buttonStyle(AuraButtonStyle())
+                            .buttonStyle(.borderless)
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: castURLs,
@@ -1079,8 +1095,20 @@ struct SeriesDetailView: View {
         )
     }
 
+    private func restoreFocusToButton(_ target: DetailButton) {
+        focusRestoreTask?.cancel()
+        focusRestoreTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork else { return }
+            focusedButton = target
+        }
+    }
+
     private func restoreSeriesDetailFocus() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+        focusRestoreTask?.cancel()
+        focusRestoreTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork else { return }
             if lastLaunchFromEpisode, restoreEpisodeToken != nil {
                 restoreEpisodeTick += 1
             } else {

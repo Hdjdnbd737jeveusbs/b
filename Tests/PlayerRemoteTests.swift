@@ -142,6 +142,11 @@ final class PlayerRemoteTests: XCTestCase {
         let playButton = app.buttons["detail-play-button"]
         waitForFocus(playButton)
 
+        let s1Episode1 = app.buttons["episode-card-S1-E1"]
+        XCTAssertTrue(s1Episode1.waitForExistence(timeout: 12))
+        let s1Episode1InitialLabel = s1Episode1.label
+        XCTAssertFalse(s1Episode1InitialLabel.isEmpty)
+
         let seasonSelector = focusableControl(identifier: "series-season-selector", fallbackLabel: nil, in: app)
         XCTAssertTrue(seasonSelector.waitForExistence(timeout: 12))
 
@@ -175,7 +180,121 @@ final class PlayerRemoteTests: XCTestCase {
         let updatedExp = XCTNSPredicateExpectation(predicate: updatedSeasonPredicate, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [updatedExp], timeout: 10), .completed)
 
-        let summary = "Series Season Selector — collapsed: \(collapsedFrame), selected label: \(seasonSelector.label)"
+        // Close Phase 05 gap: verify Season 2 episode cards actually load and replace Season 1 cards.
+        let s2Episode1 = app.buttons["episode-card-S2-E1"]
+        XCTAssertTrue(s2Episode1.waitForExistence(timeout: 12), "Expected Season 2 episode 1 card to load after selecting Season 2")
+        XCTAssertFalse(app.buttons["episode-card-S1-E1"].exists, "Expected Season 1 episode cards to be replaced after switching to Season 2")
+        XCTAssertNotEqual(s2Episode1.label, s1Episode1InitialLabel)
+
+        remote.press(.down)
+        if !waitForFocusResult(s2Episode1, in: app, context: "SeriesDetail->Season2Episode1Focus") {
+            XCTFail("Expected reloaded Season 2 Episode 1 card to receive Siri Remote focus")
+        }
+
+        let summary = "Series Season Selector — collapsed: \(collapsedFrame), selected label: \(seasonSelector.label), episode2_1: \(s2Episode1.label)"
+        print(summary)
+        XCTContext.runActivity(named: summary) { _ in }
+    }
+
+    func testMovieDetailSheetDismissRestoresFocus() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-screenshotTab", "MovieDetail"]
+        app.launch()
+
+        let playButton = app.buttons["detail-play-button"]
+        let rewatchButton = app.buttons["detail-rewatch-button"]
+        let watchedButton = app.buttons["detail-watched-button"]
+        let artworkButton = app.buttons["detail-artwork-button"]
+        let moreMenu = focusableControl(identifier: "detail-more-menu", fallbackLabel: "More Options", in: app)
+
+        waitForFocus(playButton)
+        let remote = XCUIRemote.shared
+        remote.press(.right)
+        waitForFocus(rewatchButton)
+        remote.press(.right)
+        waitForFocus(watchedButton)
+        remote.press(.right)
+        waitForFocus(artworkButton)
+
+        // Open fullScreenCover (Change Artwork) and verify dismissal restores focus to Artwork button without fixed delays.
+        remote.press(.select)
+        let artworkPicker = app.descendants(matching: .any).matching(identifier: "artwork-category-picker").firstMatch
+        XCTAssertTrue(artworkPicker.waitForExistence(timeout: 10))
+        remote.press(.menu)
+        if !waitForFocusResult(artworkButton, in: app, context: "MovieDetail->AfterChangeArtworkDismiss") {
+            XCTFail("Expected focus to restore to detail-artwork-button after dismissing Change Artwork")
+        }
+
+        // Open sheet (Stream Picker from More menu) and verify dismissal restores focus to More Options.
+        remote.press(.right)
+        if !waitForFocusResult(moreMenu, in: app, context: "MovieDetail->MoveToMoreAfterArtwork") {
+            XCTFail("Expected focus to move from Artwork to More Options")
+        }
+        remote.press(.select)
+        guard waitForMenuOption(titled: "Choose Stream Source", exactMatch: false, in: app, timeout: 8) != nil else {
+            logAccessibilitySnapshot(in: app, context: "MovieDetail_StreamSourceMenuItem")
+            XCTFail("Expected Choose Stream Source option in More Options menu")
+            return
+        }
+        remote.press(.select)
+        let streamPickerClose = app.buttons["stream-picker-close"]
+        XCTAssertTrue(streamPickerClose.waitForExistence(timeout: 10))
+        remote.press(.menu)
+        if !waitForFocusResult(moreMenu, in: app, context: "MovieDetail->AfterStreamPickerDismiss") {
+            XCTFail("Expected focus to restore to detail-more-menu after dismissing Stream Picker sheet")
+        }
+    }
+
+    func testMediaCardNavigationAndFocusRestoration() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-screenshotTab", "Home", "-previewCatalogSeed", "-homeFocus", "cw"]
+        app.launch()
+
+        let firstCWCard = app.buttons["card-cw-movie-37724"]
+        let secondCWCard = app.buttons["card-cw-series-1396"]
+        XCTAssertTrue(firstCWCard.waitForExistence(timeout: 12))
+        if !waitForFocusResult(firstCWCard, in: app, context: "Home->InitialContinueWatching") {
+            XCTFail("Expected card-cw-movie-37724 to receive initial focus")
+        }
+        let initialCardFrame = firstCWCard.frame
+
+        let remote = XCUIRemote.shared
+        // Horizontal card navigation
+        remote.press(.right)
+        if !waitForFocusResult(secondCWCard, in: app, context: "Home->ContinueWatchingRight") {
+            XCTFail("Expected horizontal D-Pad right to focus card-cw-series-1396")
+        }
+        // Vertical shelf navigation down to trending shelf and back up to Continue Watching
+        remote.press(.down)
+        let lowerShelfCard = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'card-home-' AND hasFocus == true")).firstMatch
+        XCTAssertTrue(lowerShelfCard.waitForExistence(timeout: 8), "Expected vertical D-Pad down to focus a Home trending card")
+
+        remote.press(.up)
+        let returnedCWPredicate = NSPredicate(format: "identifier BEGINSWITH 'card-cw-' AND hasFocus == true")
+        let returnedCWCard = app.buttons.matching(returnedCWPredicate).firstMatch
+        XCTAssertTrue(returnedCWCard.waitForExistence(timeout: 8), "Expected vertical D-Pad up to return focus to Continue Watching")
+        if !elementOrDescendantHasFocus(firstCWCard) {
+            remote.press(.left)
+            if !waitForFocusResult(firstCWCard, in: app, context: "Home->ReturnLeftToSkyfallCW") {
+                XCTFail("Expected D-Pad left to focus card-cw-movie-37724 before navigation")
+            }
+        }
+
+        // Open Movie Detail -> press Menu back -> verify focus restores to exact originating card repeatedly
+        for cycle in 1...2 {
+            remote.press(.select)
+            let detailPlay = app.buttons["detail-play-button"]
+            if !waitForFocusResult(detailPlay, in: app, context: "Home->DetailCycle\(cycle)") {
+                XCTFail("Expected detail-play-button focus on navigation cycle \(cycle)")
+            }
+
+            remote.press(.menu)
+            if !waitForFocusResult(firstCWCard, in: app, context: "Home->RestoreCycle\(cycle)") {
+                XCTFail("Expected focus to restore to card-cw-movie-37724 after returning from detail (cycle \(cycle))")
+            }
+        }
+
+        let summary = "Media Card Navigation — CW card frame: \(initialCardFrame), secondCW focused & repeated Detail round-trip restored focus cleanly"
         print(summary)
         XCTContext.runActivity(named: summary) { _ in }
     }

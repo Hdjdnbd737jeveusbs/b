@@ -246,3 +246,22 @@ final class MoviesViewModel {
         }
     }
 }
+
+#if DEBUG
+extension MoviesViewModel {
+    @MainActor
+    func applyDebugCatalogPreviewIfEmpty() {
+        guard popularMovies.isEmpty else { return }
+        let seed = [
+            TMDBMovie(id: 37724, title: "Skyfall", overview: "James Bond investigates an attack on MI6.", posterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg", backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg", releaseDate: "2012-10-25", voteAverage: 7.3, genreIds: [28, 12], adult: false, popularity: 80.0),
+            TMDBMovie(id: 335984, title: "Blade Runner 2049", overview: "A young blade runner discovers a long-buried secret.", posterPath: "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg", backdropPath: "/ilRyazdMJwN05exqhwK4tMKBYZs.jpg", releaseDate: "2017-10-04", voteAverage: 7.6, genreIds: [878, 18], adult: false, popularity: 75.0),
+            TMDBMovie(id: 157336, title: "Interstellar", overview: "Explorers travel through a wormhole in space.", posterPath: "/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg", backdropPath: "/xJHokMbljvjADYdit5fK5VQsXEG.jpg", releaseDate: "2014-11-05", voteAverage: 8.4, genreIds: [12, 18, 878], adult: false, popularity: 90.0),
+            TMDBMovie(id: 438631, title: "Dune", overview: "Paul Atreides travels to the most dangerous planet.", posterPath: "/d5NXSklXo0qyIYkgV94XAgMIckC.jpg", backdropPath: "/jYEW5xZkZk2WTrdbMGAPFuByiFd.jpg", releaseDate: "2021-09-15", voteAverage: 7.8, genreIds: [878, 12], adult: false, popularity: 85.0)
+        ]
+        popularMovies = seed
+        topRatedMovies = seed
+        nowPlayingMovies = seed
+        upcomingMovies = seed
+    }
+}
+#endif

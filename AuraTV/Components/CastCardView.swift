@@ -7,7 +7,6 @@ struct CastCardView: View, Equatable {
     var imageSize: CGFloat = 112
     var wrapInButton: Bool = true
 
-    @FocusState private var isFocused: Bool
     @ScaledMetric(relativeTo: .footnote) private var nameFontSize: CGFloat = 16
     @ScaledMetric(relativeTo: .caption2) private var characterFontSize: CGFloat = 14
 
@@ -29,20 +28,17 @@ struct CastCardView: View, Equatable {
             Button(action: {}) {
                 cardContent
             }
-            .buttonStyle(AuraButtonStyle())
-            .focusEffectDisabled()
-            .focused($isFocused)
+            .buttonStyle(.borderless)
             .accessibilityLabel(accessibilityText)
         } else {
             cardContent
-                .focused($isFocused)
                 .accessibilityLabel(accessibilityText)
         }
     }
 
     private var cardContent: some View {
         VStack(spacing: 10) {
-            // Circular profile image (focus scale applied strictly to image circle)
+            // Circular profile image targeted directly with native tvOS hover/focus highlight
             Group {
                 if let path = member.profilePath,
                    let url = TMDBService.shared.imageURL(path: path, size: imageSize > 120 ? "w342" : "w185") {
@@ -59,13 +55,9 @@ struct CastCardView: View, Equatable {
                     castPlaceholder
                 }
             }
-            .shadow(
-                color: isFocused ? Color.black.opacity(0.45) : .clear,
-                radius: isFocused ? 14 : 0,
-                y: isFocused ? 8 : 0
-            )
-            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
+            .clipShape(Circle())
+            .contentShape(.hoverEffect, Circle())
+            .hoverEffect(.highlight)
 
             // Actor Name
             Text(member.name)

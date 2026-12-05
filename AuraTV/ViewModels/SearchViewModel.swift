@@ -153,3 +153,19 @@ final class SearchViewModel {
         }
     }
 }
+
+#if DEBUG
+extension SearchViewModel {
+    @MainActor
+    func applyDebugSearchPreview(query term: String) {
+        searchTask?.cancel()
+        query = term
+        if searchResults.isEmpty {
+            searchResults = [
+                TMDBSearchResult(id: 37724, mediaType: "movie", title: "Skyfall", name: nil, overview: "James Bond investigates an attack on MI6.", posterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg", backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg", releaseDate: "2012-10-25", firstAirDate: nil, voteAverage: 7.3, genreIds: [28, 12]),
+                TMDBSearchResult(id: 1396, mediaType: "tv", title: nil, name: "Breaking Bad", overview: "A chemistry teacher turns to manufacturing.", posterPath: "/ggFHVNu6YYI5L9pCfOacjizRGt.jpg", backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg", releaseDate: nil, firstAirDate: "2008-01-20", voteAverage: 8.9, genreIds: [18, 80])
+            ]
+        }
+    }
+}
+#endif

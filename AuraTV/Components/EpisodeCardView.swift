@@ -131,14 +131,7 @@ struct EpisodeCardView: View, Equatable {
                     }
                 }
                 .frame(width: 400, height: 225)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .auraCardFocusPolish(
-                    isFocused: isFocused,
-                    cornerRadius: 14,
-                    glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
-                        ? AuraFocusStyle.cardStrokeColor
-                        : AppThemeCoordinator.shared.focusedGlowColor
-                )
+                .auraNativeArtworkFocusShape(cornerRadius: 14)
 
                 // Episode Metadata
                 VStack(alignment: .leading, spacing: 5) {
@@ -170,9 +163,9 @@ struct EpisodeCardView: View, Equatable {
                 .frame(width: 400, alignment: .leading)
             }
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
+        .accessibilityIdentifier("episode-card-S\(episode.seasonNumber)-E\(episode.episodeNumber)")
         .accessibilityLabel("Episode \(episode.episodeNumber): \(episode.name)")
         .accessibilityHint("Plays episode \(episode.episodeNumber)")
         .onChange(of: restoreFocusTick) { _, _ in

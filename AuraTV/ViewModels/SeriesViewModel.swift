@@ -251,3 +251,21 @@ final class SeriesViewModel {
         }
     }
 }
+
+#if DEBUG
+extension SeriesViewModel {
+    @MainActor
+    func applyDebugCatalogPreviewIfEmpty() {
+        guard popularSeries.isEmpty else { return }
+        let seed = [
+            TMDBSeries(id: 1396, name: "Breaking Bad", overview: "A chemistry teacher turns to manufacturing.", posterPath: "/ggFHVNu6YYI5L9pCfOacjizRGt.jpg", backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg", firstAirDate: "2008-01-20", voteAverage: 8.9, genreIds: [18, 80], popularity: 95.0, originCountry: ["US"]),
+            TMDBSeries(id: 95396, name: "Severance", overview: "Employees undergo surgical separation of memories.", posterPath: "/lFf6LLrQjYldcZItzOkGmMMigP7.jpg", backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg", firstAirDate: "2022-02-18", voteAverage: 8.4, genreIds: [18, 9648], popularity: 72.0, originCountry: ["US"]),
+            TMDBSeries(id: 100088, name: "The Last of Us", overview: "Twenty years after modern civilization was destroyed.", posterPath: "/uKvVjHNqB5VmOrdxqAt2F7J78ED.jpg", backdropPath: "/uDgy6hyPd82kOHh6I95FLtLnj6p.jpg", firstAirDate: "2023-01-15", voteAverage: 8.6, genreIds: [18], popularity: 88.0, originCountry: ["US"])
+        ]
+        popularSeries = seed
+        topRatedSeries = seed
+        airingTodaySeries = seed
+        onTheAirSeries = seed
+    }
+}
+#endif

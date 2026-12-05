@@ -40,6 +40,7 @@ final class AuraNavigationMemory {
     @ObservationIgnored private var lastFocusedItemByTab: [String: String] = [:]
     @ObservationIgnored private var lastScrollItemByTab: [String: String] = [:]
     @ObservationIgnored private var detailDismissStack: [(id: UUID, dismiss: () -> Void)] = []
+    @ObservationIgnored private var pendingRestoreTask: Task<Void, Never>?
 
     private init() {}
 
@@ -69,6 +70,23 @@ final class AuraNavigationMemory {
         restoreTickByTab[tabKey, default: 0] += 1
     }
 
+    /// Prevents orphaned focus targets when a focused Watchlist or Continue Watching item is removed.
+    @discardableResult
+    func reconcileFocusedItem(tab tabKey: String, prefix: String, validIds: [String]) -> Bool {
+        guard let current = lastFocusedItemByTab[tabKey], current.hasPrefix(prefix), !validIds.contains(current) else {
+            return false
+        }
+        if let fallback = validIds.first {
+            recordFocus(tab: tabKey, itemId: fallback)
+            return true
+        }
+        lastFocusedItemByTab.removeValue(forKey: tabKey)
+        if let scroll = lastScrollItemByTab[tabKey], scroll.hasPrefix(prefix) {
+            lastScrollItemByTab.removeValue(forKey: tabKey)
+        }
+        return false
+    }
+
     func pushDetail(id: UUID, dismiss: @escaping () -> Void) {
         detailDismissStack.removeAll { $0.id == id }
         detailDismissStack.append((id: id, dismiss: dismiss))
@@ -79,87 +97,12 @@ final class AuraNavigationMemory {
         detailDismissStack.removeAll { $0.id == id }
         if wasActive && detailDismissStack.isEmpty {
             let tab = activeTabKey
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 50_000_000)
-                guard AuraNavigationMemory.shared.detailDismissStack.isEmpty else { return }
+            pendingRestoreTask?.cancel()
+            pendingRestoreTask = Task { @MainActor in
+                await Task.yield()
+                guard !Task.isCancelled, AuraNavigationMemory.shared.detailDismissStack.isEmpty else { return }
                 AuraNavigationMemory.shared.requestRestoreFocus(for: tab)
             }
         }
-    }
-}
-
-// MARK: - Media Card Platter Opt-Out (Deferred to Phase 06 Card Focus Migration)
-
-/// Opts media/poster/spotlight cards out of UIKit's default tvOS white focus platter while Phase 06 card
-/// focus migration remains pending. Interactive buttons/controls no longer use this style.
-struct AuraButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.88 : 1.0)
-    }
-}
-
-// MARK: - tvOS Card Focus Polish (Deferred to Phase 06)
-
-extension View {
-    /// Applies native tvOS 3D parallax tilt, specular sheen, soft drop shadow, and subtle color-matched glow ONLY while focused.
-    func auraCardFocusPolish(
-        isFocused: Bool,
-        cornerRadius: CGFloat = 14,
-        glowColor: Color = Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
-    ) -> some View {
-        self.modifier(AuraCardFocusPolishModifier(
-            isFocused: isFocused,
-            cornerRadius: cornerRadius,
-            glowColor: glowColor
-        ))
-    }
-}
-
-// MARK: - Native 3D Parallax, Sheen, Drop Shadow & Color-Matched Glow (Zero Unfocused Overhead)
-
-private struct AuraCardFocusPolishModifier: ViewModifier {
-    let isFocused: Bool
-    let cornerRadius: CGFloat
-    let glowColor: Color
-
-    func body(content: Content) -> some View {
-        content
-            .overlay(
-                Group {
-                    if isFocused {
-                        LinearGradient(
-                            stops: [
-                                .init(color: Color.white.opacity(0.20), location: 0.0),
-                                .init(color: Color.white.opacity(0.05), location: 0.34),
-                                .init(color: .clear, location: 0.62)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                        .allowsHitTesting(false)
-                    }
-                }
-            )
-            .rotation3DEffect(
-                .degrees(isFocused ? 1.6 : 0),
-                axis: (x: 0.25, y: -1.0, z: 0),
-                perspective: 0.55
-            )
-            .shadow(
-                color: isFocused ? (glowColor == .clear ? Color.white.opacity(0.10) : glowColor.opacity(0.22)) : .clear,
-                radius: isFocused ? 18 : 0,
-                x: 0,
-                y: isFocused ? 5 : 0
-            )
-            .shadow(
-                color: isFocused ? Color.black.opacity(0.62) : .clear,
-                radius: isFocused ? 20 : 0,
-                x: 0,
-                y: isFocused ? 11 : 0
-            )
-            .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-            .animation(AuraMotion.quickSpring, value: isFocused)
     }
 }

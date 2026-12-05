@@ -48,6 +48,7 @@ struct AuraTVApp: App {
 
     nonisolated static var isIsolatedPreviewFixtureLaunch: Bool {
         isPreviewFixtureArgument(rawScreenshotTabArgument())
+            || ProcessInfo.processInfo.arguments.contains("-previewCatalogSeed")
     }
     #endif
 

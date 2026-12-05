@@ -145,6 +145,7 @@ struct MoviesView: View {
                                 .padding(.bottom, 60)
                             }
                         }
+                        .scrollClipDisabled()
                         .focusSection()
                         .onChange(of: navMemory.restoreTick(for: "Movies")) { _, _ in
                             if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Movies") {
@@ -306,12 +307,10 @@ private struct MovieListRowView: View, Equatable {
                     .foregroundStyle(.white.opacity(0.5))
             }
             .padding(18)
-            .background(Color.white.opacity(isFocused ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .scaleEffect(isFocused ? 1.02 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
+            .background(Color.auraSurface.opacity(0.65), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.card)
+        .buttonBorderShape(.roundedRectangle(radius: 18))
         .focused($isFocused)
         .accessibilityLabel(movie.title)
         .accessibilityHint("Opens movie details")

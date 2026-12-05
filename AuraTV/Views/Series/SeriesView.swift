@@ -94,6 +94,7 @@ struct SeriesView: View {
                                 .padding(.bottom, 60)
                             }
                         }
+                        .scrollClipDisabled()
                         .focusSection()
                         .onChange(of: navMemory.restoreTick(for: "Series")) { _, _ in
                             if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Series") {

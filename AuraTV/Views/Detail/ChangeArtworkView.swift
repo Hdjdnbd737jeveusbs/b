@@ -329,7 +329,6 @@ struct ChangeArtworkView: View {
 
     @ViewBuilder
     private func artworkCard(for asset: TMDBImageAsset, isPortrait: Bool) -> some View {
-        let isFocused = focusedAssetPath == asset.filePath
         let isCurrent = isAssetActive(asset.filePath)
         let isMultiSelected = isAssetMultiSelected(asset.filePath)
         let ratio: CGFloat = isPortrait ? (2.0 / 3.0) : (16.0 / 9.0)
@@ -403,12 +402,9 @@ struct ChangeArtworkView: View {
                     }
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .scaleEffect(isFocused ? 1.04 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isFocused)
+            .auraNativeArtworkFocusShape(cornerRadius: 10)
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($focusedAssetPath, equals: asset.filePath)
         .accessibilityLabel("\(selectedTab.rawValue) artwork option")
     }
@@ -639,14 +635,18 @@ struct ChangeArtworkView: View {
 
             if focusedAssetPath == nil {
                 let targetPath = activePosterPath ?? posters.first?.filePath
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                isLoading = false
+                await Task.yield()
+                if focusedAssetPath == nil {
                     focusedAssetPath = targetPath
                 }
+            } else {
+                isLoading = false
             }
         } catch {
             errorMessage = error.localizedDescription
+            isLoading = false
         }
-        isLoading = false
     }
 
     @MainActor

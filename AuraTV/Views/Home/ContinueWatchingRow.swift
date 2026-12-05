@@ -70,6 +70,11 @@ struct ContinueWatchingRow: View {
                 }
                 .scrollClipDisabled()
                 .focusSection()
+                .onChange(of: items.map { "cw_\($0.mediaType)_\($0.tmdbId)" }) { _, validIds in
+                    if AuraNavigationMemory.shared.reconcileFocusedItem(tab: "Home", prefix: "cw_", validIds: validIds) {
+                        AuraNavigationMemory.shared.requestRestoreFocus(for: "Home")
+                    }
+                }
             }
         }
     }
@@ -241,14 +246,7 @@ private struct ContinueWatchingCard: View, Equatable {
                     }
                 }
                 .frame(width: 415, height: 233)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .auraCardFocusPolish(
-                    isFocused: isFocused,
-                    cornerRadius: 18,
-                    glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
-                        ? AppThemeCoordinator.shared.focusedGlowColor
-                        : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
-                )
+                .auraNativeArtworkFocusShape(cornerRadius: 18)
 
                 // Compact S# • E# & remaining time subtitle underneath
                 Text(subtitleText)
@@ -258,9 +256,9 @@ private struct ContinueWatchingCard: View, Equatable {
                     .frame(width: 415, alignment: .leading)
             }
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
+        .accessibilityIdentifier("card-cw-\(item.mediaType)-\(item.tmdbId)")
         .accessibilityLabel("\(item.title), \(subtitleText)")
         .accessibilityHint("Opens details or resumes playback")
         .onPlayPauseCommand {

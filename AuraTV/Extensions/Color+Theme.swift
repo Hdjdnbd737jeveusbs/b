@@ -58,7 +58,4 @@ enum AuraFocusStyle {
     static let spring: Animation = AuraMotion.quickSpring
     static let overlaySpring: Animation = .easeOut(duration: 0.16)
     static let crossfade: Animation = AuraMotion.gentleCrossfade
-    static let cardStrokeColor = Color.white.opacity(0.92)
-    static let cardFocusedLineWidth: CGFloat = 1.6
-    static let cardScale: CGFloat = 1.055
 }

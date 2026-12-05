@@ -13,7 +13,11 @@ struct PhoneQRSetupView: View {
     let onSaved: () -> Void
 
     @State private var server = LocalConfigServer()
-    @FocusState private var isDoneFocused: Bool
+    @FocusState private var focusedControl: QRControl?
+
+    private enum QRControl: Hashable {
+        case done
+    }
 
     private let ciContext = CIContext()
 
@@ -118,20 +122,19 @@ struct PhoneQRSetupView: View {
                     .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
                     .controlSize(.small)
-                    .focused($isDoneFocused)
+                    .focused($focusedControl, equals: .done)
                 }
                 .frame(maxWidth: 680, alignment: .leading)
             }
             .padding(70)
         }
+        .defaultFocus($focusedControl, .done)
         .onAppear {
             server.start(context: modelContext) {
                 settingsViewModel.loadSettings(context: modelContext)
                 onSaved()
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                isDoneFocused = true
-            }
+            focusedControl = .done
         }
         .onDisappear {
             server.stop()

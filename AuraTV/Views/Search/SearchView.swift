@@ -247,6 +247,7 @@ struct SearchView: View {
                 }
                 .padding(.bottom, 60)
             }
+            .scrollClipDisabled()
             .onChange(of: navMemory.restoreTick(for: "Search")) { _, _ in
                 if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Search") {
                     scrollProxy.scrollTo(scrollTarget, anchor: .center)
@@ -335,14 +336,7 @@ private struct SearchResultCard: View, Equatable {
                     }
                 }
                 .frame(width: cardWidth, height: cardHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .auraCardFocusPolish(
-                    isFocused: isFocused,
-                    cornerRadius: 14,
-                    glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
-                        ? AppThemeCoordinator.shared.focusedGlowColor
-                        : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
-                )
+                .auraNativeArtworkFocusShape(cornerRadius: 14)
 
                 // Title & Subtitle/Rating underneath (20pt Semibold / 16pt Medium)
                 VStack(alignment: .leading, spacing: 4) {
@@ -359,9 +353,9 @@ private struct SearchResultCard: View, Equatable {
                 .frame(width: cardWidth, alignment: .leading)
             }
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
+        .accessibilityIdentifier("card-search-\(result.mediaType ?? "m")-\(result.id)")
         .accessibilityLabel("\(result.displayTitle), \(subtitleLine)")
         .accessibilityHint("Opens details for \(result.displayTitle)")
         .onChange(of: isFocused) { _, focused in

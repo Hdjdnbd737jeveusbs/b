@@ -94,9 +94,11 @@ struct ContentView: View {
     }()
     @State private var isSidebarRefreshing: Bool = false
     @State private var sidebarRefreshTask: Task<Void, Never>?
+    @State private var tabFocusRestoreTask: Task<Void, Never>?
     @State private var launchMode: ScreenshotLaunchMode = ContentView.screenshotLaunchModeFromArguments()
     @State private var deepLinkDestination: DeepLinkDestination?
     @State private var didRestoreSceneTab: Bool = false
+    @State private var didApplyDebugCatalogSeed: Bool = false
 
     // Persist tab ViewModels across tab switches & backgrounding so grids, lists, and selected categories stay instant
     @State private var homeViewModel = HomeViewModel()
@@ -258,6 +260,9 @@ struct ContentView: View {
             case .standard(let tab): activeMode = tab.rawValue
             }
             Self.logger.notice("ContentView active tab: \(activeMode, privacy: .public)")
+            #if DEBUG
+            applyDebugCatalogPreviewIfRequested()
+            #endif
         }
         .onChange(of: selectedTab) { _, newTab in
             if newTab == .refresh {
@@ -272,10 +277,15 @@ struct ContentView: View {
             if newTab != .home {
                 AppThemeCoordinator.shared.clearHomePreview()
             }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 60_000_000)
+            tabFocusRestoreTask?.cancel()
+            tabFocusRestoreTask = Task { @MainActor in
+                await Task.yield()
+                guard !Task.isCancelled else { return }
                 AuraNavigationMemory.shared.requestRestoreFocus(for: newTab.rawValue)
             }
+        }
+        .onDisappear {
+            tabFocusRestoreTask?.cancel()
         }
         .onChange(of: searchViewModel.query) { _, newQuery in
             storedSearchQuery = newQuery
@@ -292,8 +302,10 @@ struct ContentView: View {
             case .active:
                 let activeTab = selectedTab == .refresh ? lastContentTab : selectedTab
                 AuraNavigationMemory.shared.activeTabKey = activeTab.rawValue
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 80_000_000)
+                tabFocusRestoreTask?.cancel()
+                tabFocusRestoreTask = Task { @MainActor in
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
                     AuraNavigationMemory.shared.requestRestoreFocus(for: activeTab.rawValue)
                 }
             case .background:
@@ -405,6 +417,66 @@ struct ContentView: View {
 
         return nil
     }
+
+    #if DEBUG
+    @MainActor
+    private func applyDebugCatalogPreviewIfRequested() {
+        let args = ProcessInfo.processInfo.arguments
+        let wantsCatalogSeed = args.contains("-previewCatalogSeed")
+        let wantsSearchQuery = args.firstIndex(of: "-searchQuery")
+        guard !didApplyDebugCatalogSeed, (wantsCatalogSeed || wantsSearchQuery != nil) else { return }
+        didApplyDebugCatalogSeed = true
+
+        if wantsCatalogSeed {
+            ScreenshotPreviewStoreFactory.seedStandardPreviewCatalogIfNeeded(
+                context: modelContext,
+                homeViewModel: homeViewModel,
+                moviesViewModel: moviesViewModel,
+                seriesViewModel: seriesViewModel,
+                searchViewModel: searchViewModel
+            )
+        } else if let idx = wantsSearchQuery, args.indices.contains(idx + 1) {
+            searchViewModel.applyDebugSearchPreview(query: args[idx + 1])
+        }
+
+        if let homeFocusIdx = args.firstIndex(of: "-homeFocus"), args.indices.contains(homeFocusIdx + 1) {
+            switch args[homeFocusIdx + 1].lowercased() {
+            case "cw":
+                navMemory.recordFocus(tab: AppTab.home.rawValue, itemId: "cw_movie_37724")
+            case "landscape":
+                let movieId = homeViewModel.trendingMovies.first?.id ?? 37724
+                navMemory.recordFocus(tab: AppTab.home.rawValue, itemId: "home_movie_\(movieId)")
+            default:
+                break
+            }
+            Task { @MainActor in
+                await Task.yield()
+                navMemory.requestRestoreFocus(for: AppTab.home.rawValue)
+            }
+        } else if wantsCatalogSeed, case .standard(let activeTab) = launchMode {
+            let focusTarget: String?
+            switch activeTab {
+            case .movies:
+                focusTarget = moviesViewModel.popularMovies.first.map { "movie_\($0.id)" } ?? "movie_37724"
+            case .series:
+                focusTarget = seriesViewModel.popularSeries.first.map { "series_\($0.id)" } ?? "series_1396"
+            case .collections:
+                focusTarget = "collection_movie_37724"
+            case .search:
+                focusTarget = "search_m_37724"
+            default:
+                focusTarget = nil
+            }
+            if let focusTarget {
+                navMemory.recordFocus(tab: activeTab.rawValue, itemId: focusTarget)
+                Task { @MainActor in
+                    await Task.yield()
+                    navMemory.requestRestoreFocus(for: activeTab.rawValue)
+                }
+            }
+        }
+    }
+    #endif
 }
 
 // MARK: - Root Context Navigation Destinations (Scoped per Tab NavigationStack)
@@ -495,6 +567,65 @@ private struct SidebarRefreshView: View {
 enum ScreenshotPreviewStoreFactory {
     /// Builds an isolated in-memory SwiftData container for DEBUG screenshot & UI test fixtures
     /// so preview launches never insert or mutate real persistent user watch history.
+    @MainActor
+    static func seedStandardPreviewCatalogIfNeeded(
+        context: ModelContext,
+        homeViewModel: HomeViewModel,
+        moviesViewModel: MoviesViewModel,
+        seriesViewModel: SeriesViewModel,
+        searchViewModel: SearchViewModel
+    ) {
+        let historyDescriptor = FetchDescriptor<WatchHistory>()
+        if (try? context.fetch(historyDescriptor).isEmpty) ?? true {
+            context.insert(
+                WatchHistory(
+                    tmdbId: 37724,
+                    mediaType: "movie",
+                    title: "Skyfall",
+                    posterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg",
+                    backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
+                    currentTime: 2400,
+                    totalDuration: 8580,
+                    lastWatched: Date(),
+                    isCompleted: false
+                )
+            )
+            context.insert(
+                WatchHistory(
+                    tmdbId: 1396,
+                    mediaType: "series",
+                    title: "Breaking Bad",
+                    posterPath: "/ggFHVNu6YYI5L9pCfOacjizRGt.jpg",
+                    backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg",
+                    currentTime: 900,
+                    totalDuration: 2820,
+                    seasonNumber: 1,
+                    episodeNumber: 1,
+                    episodeTitle: "Pilot",
+                    lastWatched: Date().addingTimeInterval(-3600),
+                    isCompleted: false
+                )
+            )
+        }
+
+        let watchlistDescriptor = FetchDescriptor<WatchlistItem>()
+        if (try? context.fetch(watchlistDescriptor).isEmpty) ?? true {
+            context.insert(WatchlistItem(tmdbId: 37724, mediaType: "movie", title: "Skyfall", posterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg", backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg"))
+            context.insert(WatchlistItem(tmdbId: 1396, mediaType: "series", title: "Breaking Bad", posterPath: "/ggFHVNu6YYI5L9pCfOacjizRGt.jpg", backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg"))
+            context.insert(WatchlistItem(tmdbId: 335984, mediaType: "movie", title: "Blade Runner 2049", posterPath: "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg", backdropPath: "/ilRyazdMJwN05exqhwK4tMKBYZs.jpg"))
+        }
+        try? context.save()
+
+        homeViewModel.applyDebugCatalogPreviewIfEmpty(context: context)
+        moviesViewModel.applyDebugCatalogPreviewIfEmpty()
+        seriesViewModel.applyDebugCatalogPreviewIfEmpty()
+
+        let args = ProcessInfo.processInfo.arguments
+        if let qIdx = args.firstIndex(of: "-searchQuery"), args.indices.contains(qIdx + 1) {
+            searchViewModel.applyDebugSearchPreview(query: args[qIdx + 1])
+        }
+    }
+
     @MainActor
     static func makeMovieDetailPreviewContainer() -> ModelContainer {
         let container = AuraTVApp.makeResilientModelContainer(inMemory: true)

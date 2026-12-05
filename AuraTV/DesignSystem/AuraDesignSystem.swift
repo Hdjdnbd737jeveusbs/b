@@ -448,4 +448,14 @@ extension View {
     func auraNativeGlassContainerSurface(cornerRadius: CGFloat = 16) -> some View {
         modifier(AuraNativeGlassContainerSurfaceModifier(cornerRadius: cornerRadius))
     }
+
+    /// Targets native tvOS `.borderless` depth, specular highlight, and lift strictly at a clipped artwork box
+    /// while leaving labels underneath un-plattered.
+    func auraNativeArtworkFocusShape(cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return self
+            .clipShape(shape)
+            .contentShape(.hoverEffect, shape)
+            .hoverEffect(.highlight)
+    }
 }

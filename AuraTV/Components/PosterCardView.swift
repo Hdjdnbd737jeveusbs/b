@@ -16,6 +16,7 @@ struct PosterCardView: View, Equatable {
     @FocusState private var isFocused: Bool
     @State private var isTrailerExpanded: Bool = false
     @State private var navMemory = AuraNavigationMemory.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static func == (lhs: PosterCardView, rhs: PosterCardView) -> Bool {
         lhs.movie == rhs.movie &&
@@ -70,7 +71,7 @@ struct PosterCardView: View, Equatable {
                         }
                         Spacer()
                     }
-                    .transition(.opacity)
+                    .transition(reduceMotion ? .identity : .opacity)
                 }
 
                 // Watched indicator badge (top-right circle checkmark)
@@ -84,20 +85,11 @@ struct PosterCardView: View, Equatable {
                 }
             }
             .frame(width: posterWidth, height: posterWidth * 1.5)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .auraCardFocusPolish(
-                isFocused: isFocused,
-                cornerRadius: 14,
-                glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
-                    ? AuraFocusStyle.cardStrokeColor
-                    : AppThemeCoordinator.shared.focusedGlowColor
-            )
-            .scaleEffect(isTrailerExpanded ? 1.02 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isTrailerExpanded)
+            .auraNativeArtworkFocusShape(cornerRadius: 14)
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
+        .accessibilityIdentifier("card-poster-\(movie.id)")
         .accessibilityLabel(movie.title)
         .accessibilityHint("Opens movie details")
         .task(id: isFocused) {

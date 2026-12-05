@@ -323,7 +323,7 @@ jobs:
           retention-days: 30
 
   screenshots:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion'
     name: Simulator Screenshots (tvOS)
     runs-on: xcode-27
     timeout-minutes: 45
@@ -478,7 +478,7 @@ jobs:
             -only-testing:PlayerRemoteTests \
             -resultBundlePath "$PWD/build/PlayerRemoteTests.xcresult" \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$PWD/ui_test.log"; then
-            grep -E "Gallery Frames|Production MovieDetail|Series Season|\[UI-DEBUG\]" "$PWD/ui_test.log" | tail -n 50 | while IFS= read -r line; do
+            grep -E "Gallery Frames|Production MovieDetail|Series Season|Media Card|MovieDetail Sheet|\[UI-DEBUG\]" "$PWD/ui_test.log" | tail -n 50 | while IFS= read -r line; do
               echo "::warning title=PlayerRemoteTestsDebug::$line"
             done || true
             grep -nE "([0-9]+:[0-9]+: (error|fatal error):|Test Case .* failed|XCTAssert|\*\* TEST FAILED \*\*)" "$PWD/ui_test.log" | tail -n 30 | while IFS= read -r line; do
@@ -486,7 +486,7 @@ jobs:
             done || true
             exit 1
           fi
-          grep -E "Gallery Frames|Production MovieDetail|Series Season|Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/ui_test.log" | tail -n 30 | while IFS= read -r line; do
+          grep -E "Gallery Frames|Production MovieDetail|Series Season|Media Card|MovieDetail Sheet|Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/ui_test.log" | tail -n 30 | while IFS= read -r line; do
             echo "::notice title=PlayerRemoteTests::$line"
           done || true
 
@@ -513,11 +513,11 @@ jobs:
             local tab_name="$1"     # matches AppTab.rawValue (e.g. "Home")
             local out_file="$2"
             local wait_secs="${3:-10}"
-            local extra_flag="${4:-}"
-            local extra_val="${5:-}"
+            if [ $# -ge 3 ]; then shift 3; else shift $#; fi
+            local extra_args=("$@")
 
             echo ""
-            echo "=== Capturing tab: $tab_name ==="
+            echo "=== Capturing tab: $tab_name (${extra_args[*]:-default}) ==="
 
             # Terminate existing instance (ignore error if not running)
             xcrun simctl terminate booted "$BUNDLE_ID" 2>/dev/null || true
@@ -525,12 +525,8 @@ jobs:
 
             # Plain simctl launch returns immediately with PID (retry briefly if FrontBoard is still indexing)
             for attempt in 1 2 3; do
-              if [ -n "$extra_flag" ] && [ -n "$extra_val" ]; then
-                if xcrun simctl launch booted "$BUNDLE_ID" -screenshotTab "$tab_name" "$extra_flag" "$extra_val"; then
-                  break
-                fi
-              elif [ -n "$extra_flag" ]; then
-                if xcrun simctl launch booted "$BUNDLE_ID" -screenshotTab "$tab_name" "$extra_flag"; then
+              if [ ${#extra_args[@]} -gt 0 ]; then
+                if xcrun simctl launch booted "$BUNDLE_ID" -screenshotTab "$tab_name" "${extra_args[@]}"; then
                   break
                 fi
               else
@@ -560,16 +556,19 @@ jobs:
             echo "--- end log tail ---"
           }
 
-          # Capture all 6 tabs + detail, HUD, menus, sync, loading, Change Artwork, and Phase 05 native controls screens
+          # Capture all 6 tabs + detail, HUD, menus, sync, loading, Change Artwork, Phase 05 controls, and Phase 06 focus states
           capture_tab "Home"            screenshots/01_Home.png            12
-          capture_tab "Search"          screenshots/02_Search.png          6
-          capture_tab "Series"          screenshots/03_Series.png          10
-          capture_tab "Movies"          screenshots/04_Movies.png          10
-          capture_tab "Collections"     screenshots/05_Collections.png     6
+          capture_tab "Home"            screenshots/01b_Home_ContinueWatchingFocused.png 10 -previewCatalogSeed -homeFocus cw
+          capture_tab "Home"            screenshots/01c_Home_LandscapeFocused.png        10 -previewCatalogSeed -homeFocus landscape
+          capture_tab "Search"          screenshots/02_Search.png          8 -previewCatalogSeed -searchQuery Skyfall
+          capture_tab "Series"          screenshots/03_Series.png          10 -previewCatalogSeed
+          capture_tab "Movies"          screenshots/04_Movies.png          10 -previewCatalogSeed
+          capture_tab "Collections"     screenshots/05_Collections.png     8 -previewCatalogSeed
           capture_tab "Settings"        screenshots/06_Settings.png        6
           capture_tab "MovieDetail"     screenshots/07_MovieDetail.png     10
           capture_tab "MovieDetail"     screenshots/07b_MovieDetail_RewatchFocused.png 8 -detailFocus rewatch
           capture_tab "MovieDetail"     screenshots/07c_MovieDetail_CircularFocused.png 8 -detailFocus watched
+          capture_tab "MovieDetail"     screenshots/07d_MovieDetail_CastFocused.png 8 -detailFocus cast
           capture_tab "PlayerHUD"       screenshots/08_PlayerHUD.png       8
           capture_tab "SubtitlesMenu"   screenshots/09_SubtitlesMenu.png   6
           capture_tab "SubtitleSync"    screenshots/10_SubtitleSync.png    6
@@ -579,6 +578,7 @@ jobs:
           capture_tab "NativeControlGallery" screenshots/14_NativeControlGallery_DarkArtwork.png    6 -galleryBackdrop darkArtwork
           capture_tab "NativeControlGallery" screenshots/15_NativeControlGallery_BrightArtwork.png  6 -galleryBackdrop brightArtwork
           capture_tab "SeriesDetail"    screenshots/16_SeriesDetail.png    8
+          capture_tab "SeriesDetail"    screenshots/16b_SeriesDetail_EpisodeFocused.png 8 -detailFocus episode
           capture_tab "SeriesDetail"    screenshots/17_SeriesDetail_SeasonSelector.png 8 -detailFocus season
           capture_tab "StreamPicker"    screenshots/18_StreamPicker.png    6
 

@@ -846,6 +846,13 @@ extension DetailViewModel {
             belongsToCollection: nil
         )
         self.certification = "PG-13"
+        if self.cast.isEmpty {
+            self.cast = [
+                TMDBCastMember(id: 8784, name: "Daniel Craig", character: "James Bond", profilePath: "/iFerDZUmC5Fu26i4qI8xnUVEHc7.jpg", order: 0),
+                TMDBCastMember(id: 5309, name: "Judi Dench", character: "M", profilePath: "/cpna5VGvAxuKuC31xJPBHgGUeWr.jpg", order: 1),
+                TMDBCastMember(id: 3810, name: "Javier Bardem", character: "Raoul Silva", profilePath: "/e05iq2ZVFX97FYm8aT3iN4tQ5vM.jpg", order: 2)
+            ]
+        }
     }
 
     @MainActor

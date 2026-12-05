@@ -68,14 +68,7 @@ struct SeriesCardView: View, Equatable {
                     }
                 }
                 .frame(width: cardWidth, height: cardHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .auraCardFocusPolish(
-                    isFocused: isFocused,
-                    cornerRadius: 14,
-                    glowColor: AppThemeCoordinator.shared.focusedGlowColor == .clear
-                        ? AuraFocusStyle.cardStrokeColor
-                        : AppThemeCoordinator.shared.focusedGlowColor
-                )
+                .auraNativeArtworkFocusShape(cornerRadius: 14)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(series.name)
@@ -91,9 +84,9 @@ struct SeriesCardView: View, Equatable {
                 .frame(width: cardWidth, alignment: .leading)
             }
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
+        .accessibilityIdentifier("card-series-\(series.id)")
         .accessibilityLabel("\(series.name), \(subtitleLine)")
         .accessibilityHint("Opens series details")
         .onChange(of: isFocused) { _, focused in

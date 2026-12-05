@@ -17,12 +17,14 @@ struct MovieDetailView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query private var settingsList: [AppSettings]
     @Query private var artworkOverrides: [CustomArtwork]
     @State private var viewModel = DetailViewModel()
     @State private var detailToken = UUID()
     @State private var didTriggerAutoPlay = false
     @State private var prefetchTask: Task<Void, Never>?
+    @State private var focusRestoreTask: Task<Void, Never>?
     @State private var headerBlurProgress: CGFloat = 0
     @State private var detailEntered = false
     @State private var ambientGlowColor: Color? = nil
@@ -94,23 +96,31 @@ struct MovieDetailView: View {
         case more
     }
 
-    private static var initialDetailFocusFromArguments: DetailButton {
+    private static var detailFocusArgument: String? {
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
         if let idx = args.firstIndex(of: "-detailFocus"), args.indices.contains(idx + 1) {
-            switch args[idx + 1].lowercased() {
-            case "rewatch": return .rewatch
-            case "watched": return .watched
-            case "artwork": return .artwork
-            case "more": return .more
-            default: break
-            }
+            return args[idx + 1].lowercased()
+        }
+        #endif
+        return nil
+    }
+
+    private static var initialDetailFocusFromArguments: DetailButton {
+        #if DEBUG
+        switch detailFocusArgument {
+        case "rewatch": return .rewatch
+        case "watched": return .watched
+        case "artwork": return .artwork
+        case "more": return .more
+        default: break
         }
         #endif
         return .play
     }
 
     @FocusState private var focusedButton: DetailButton?
+    @FocusState private var focusedCastMemberId: Int?
     @State private var lastActionButton: DetailButton = .play
 
     var body: some View {
@@ -190,21 +200,22 @@ struct MovieDetailView: View {
         .defaultFocus($focusedButton, Self.initialDetailFocusFromArguments)
         .onAppear {
             AuraNavigationMemory.shared.pushDetail(id: detailToken) { dismiss() }
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+            if reduceMotion {
                 detailEntered = true
+            } else {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                    detailEntered = true
+                }
             }
             if focusedButton == nil {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    if focusedButton == nil {
-                        focusedButton = Self.initialDetailFocusFromArguments
-                    }
-                }
+                focusedButton = Self.initialDetailFocusFromArguments
             }
         }
         .onDisappear {
             AuraNavigationMemory.shared.popDetail(id: detailToken)
             prefetchTask?.cancel()
             activeStreamFetchTask?.cancel()
+            focusRestoreTask?.cancel()
             viewModel.stopPrefetchingDetailAssets(
                 backdropPath: effectiveBackdropPath,
                 cast: viewModel.cast,
@@ -255,9 +266,18 @@ struct MovieDetailView: View {
                 posterPath: effectivePosterPath,
                 backdropPath: effectiveBackdropPath
             )
+            #if DEBUG
+            if Self.detailFocusArgument == "cast", let firstCast = viewModel.cast.first {
+                await Task.yield()
+                focusedCastMemberId = firstCast.id
+            } else if focusedButton == nil {
+                focusedButton = Self.initialDetailFocusFromArguments
+            }
+            #else
             if focusedButton == nil {
                 focusedButton = Self.initialDetailFocusFromArguments
             }
+            #endif
             if forceStreamPickerOnAppear && !didTriggerAutoPlay {
                 didTriggerAutoPlay = true
                 playMovie(forcePicker: true)
@@ -269,29 +289,25 @@ struct MovieDetailView: View {
         .onChange(of: showPlayer) { _, isPresented in
             if !isPresented {
                 viewModel.loadWatchProgress(tmdbId: tmdbId, mediaType: "movie", context: modelContext)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    focusedButton = lastActionButton
-                }
+                restoreFocusAfterPresentationDismiss(target: lastActionButton)
             }
         }
         .onChange(of: showStreamPicker) { _, isPresented in
             if !isPresented && !showPlayer && !pendingPlayerPresentation {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    focusedButton = lastActionButton
-                }
+                restoreFocusAfterPresentationDismiss(target: lastActionButton)
             }
         }
         .onChange(of: showChangeArtwork) { _, isPresented in
             if !isPresented {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    focusedButton = .artwork
-                }
+                restoreFocusAfterPresentationDismiss(target: .artwork)
             }
         }
         .sheet(isPresented: $showStreamPicker, onDismiss: {
             if pendingPlayerPresentation {
                 pendingPlayerPresentation = false
                 showPlayer = true
+            } else {
+                restoreFocusAfterPresentationDismiss(target: lastActionButton)
             }
         }) {
             StreamPickerSheet(
@@ -316,7 +332,9 @@ struct MovieDetailView: View {
                 }
             )
         }
-        .fullScreenCover(isPresented: $showChangeArtwork) {
+        .fullScreenCover(isPresented: $showChangeArtwork, onDismiss: {
+            restoreFocusAfterPresentationDismiss(target: .artwork)
+        }) {
             ChangeArtworkView(
                 tmdbId: tmdbId,
                 mediaType: "movie",
@@ -326,7 +344,9 @@ struct MovieDetailView: View {
                 defaultLogoPath: viewModel.logoPath
             )
         }
-        .fullScreenCover(isPresented: $showPlayer) {
+        .fullScreenCover(isPresented: $showPlayer, onDismiss: {
+            restoreFocusAfterPresentationDismiss(target: lastActionButton)
+        }) {
             PlayerView(viewModel: playerViewModel)
         }
         .navigationDestination(item: $recommendedMovieTarget) { target in
@@ -751,7 +771,8 @@ struct MovieDetailView: View {
                                 CastCardView(member: member, imageSize: 150, wrapInButton: false)
                                     .equatable()
                             }
-                            .buttonStyle(AuraButtonStyle())
+                            .buttonStyle(.borderless)
+                            .focused($focusedCastMemberId, equals: member.id)
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: castURLs,
@@ -858,6 +879,15 @@ struct MovieDetailView: View {
     }
 
     // MARK: - Helpers & Playback
+
+    private func restoreFocusAfterPresentationDismiss(target: DetailButton) {
+        focusRestoreTask?.cancel()
+        focusRestoreTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork else { return }
+            focusedButton = target
+        }
+    }
 
     private func formatRuntime(_ minutes: Int) -> String {
         let hours = minutes / 60
@@ -1099,8 +1129,7 @@ private struct CollectionMovieCardView: View, Equatable {
                 }
             }
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
         .accessibilityLabel("\(movie.title), \(subtitleLine)")
         .accessibilityHint(isCurrentTitle ? "Current title" : "Opens movie details")
@@ -1134,14 +1163,7 @@ private struct CollectionMovieCardView: View, Equatable {
                 }
             }
             .frame(width: 415, height: 233)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .auraCardFocusPolish(
-                isFocused: isFocused,
-                cornerRadius: 18,
-                glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
-                    ? AppThemeCoordinator.shared.focusedGlowColor
-                    : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
-            )
+            .auraNativeArtworkFocusShape(cornerRadius: 18)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(movie.title)

@@ -45,6 +45,7 @@ private enum GalleryControlID: String, Hashable {
     case styleCard = "gallery-style-card"
     case dialogueToggle = "gallery-dialogue-toggle"
     case alertTrigger = "gallery-show-alert"
+    case mediaCardPlatter = "gallery-card-media-sample"
 }
 
 struct NativeControlGalleryView: View {
@@ -72,22 +73,26 @@ struct NativeControlGalleryView: View {
     ]
 
     var body: some View {
-        ZStack {
-            backdropCanvas
-                .ignoresSafeArea()
+        NavigationStack {
+            ZStack {
+                backdropCanvas
+                    .ignoresSafeArea()
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 36) {
-                    diagnosticsHeader
-                    detailActionBarSection
-                    nativeButtonStylesSection
-                    shapeAndSizeSection
-                    systemSelectionControlsSection
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 36) {
+                        diagnosticsHeader
+                        detailActionBarSection
+                        nativeButtonStylesSection
+                        shapeAndSizeSection
+                        systemSelectionControlsSection
+                        mediaCardsGallerySection
+                    }
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+                    .padding(.vertical, 52)
                 }
-                .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
-                .padding(.vertical, 52)
+                .scrollClipDisabled()
+                .dynamicTypeSize(useExpandedDynamicType ? .xxLarge : .large)
             }
-            .dynamicTypeSize(useExpandedDynamicType ? .xxLarge : .large)
         }
         .defaultFocus($focusedControl, .detailResume)
         .onAppear {
@@ -486,6 +491,74 @@ struct NativeControlGalleryView: View {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: - Section 5: Native Media Card Lockups (.borderless vs .card)
+
+    private var mediaCardsGallerySection: some View {
+        let previewMovie = TMDBMovie(
+            id: 37724,
+            title: "Skyfall",
+            overview: "James Bond investigates an attack on MI6.",
+            posterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg",
+            backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
+            releaseDate: "2012-10-25",
+            voteAverage: 7.3,
+            genreIds: [28, 12],
+            adult: false,
+            popularity: 80.0
+        )
+        let previewSeries = TMDBSeries(
+            id: 1396,
+            name: "Breaking Bad",
+            overview: "A chemistry teacher turns to manufacturing.",
+            posterPath: "/ggFHVNu6YYI5L9pCfOacjizRGt.jpg",
+            backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg",
+            firstAirDate: "2008-01-20",
+            voteAverage: 8.9,
+            genreIds: [18, 80],
+            popularity: 95.0,
+            originCountry: ["US"]
+        )
+        let previewCast = TMDBCastMember(
+            id: 8784,
+            name: "Daniel Craig",
+            character: "James Bond",
+            profilePath: "/iFerDZUmC5Fu26i4qI8xnUVEHc7.jpg",
+            order: 0
+        )
+
+        return VStack(alignment: .leading, spacing: 18) {
+            Text("5. Production Media Cards (.borderless Lockups vs .card Row)")
+                .font(AuraTypography.sectionTitle)
+
+            HStack(alignment: .top, spacing: 40) {
+                PosterCardView(movie: previewMovie, isWatched: true, posterWidth: 200, memoryTabKey: nil)
+                SeriesCardView(series: previewSeries, cardWidth: 340, memoryTabKey: nil)
+                CastCardView(member: previewCast, imageSize: 132, wrapInButton: true)
+
+                Button {
+                    lastActionMessage = ".card Information Row"
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Information-Dense Row (.buttonStyle(.card))")
+                            .font(AuraTypography.cardTitle)
+                        Text("Native tvOS card platter for dense list rows without manual scale/borders.")
+                            .font(AuraTypography.cardSubtitle)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(18)
+                    .frame(width: 340, alignment: .leading)
+                }
+                .buttonStyle(.card)
+                .buttonBorderShape(.roundedRectangle(radius: 16))
+                .focused($focusedControl, equals: .mediaCardPlatter)
+                .measureControlFrame(.mediaCardPlatter, into: $measuredSizes)
+                .accessibilityIdentifier(GalleryControlID.mediaCardPlatter.rawValue)
+            }
+            .padding(.vertical, 12)
+            .focusSection()
         }
     }
 }

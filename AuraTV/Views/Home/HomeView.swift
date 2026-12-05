@@ -286,7 +286,7 @@ struct HomeView: View {
                     .ignoresSafeArea(.container, edges: [.top, .horizontal])
                     .onChange(of: navMemory.restoreTick(for: "Home")) { _, _ in
                         if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Home") {
-                            scrollProxy.scrollTo(scrollTarget, anchor: .center)
+                            scrollProxy.scrollTo(scrollTarget, anchor: scrollTarget == "home_top_anchor" ? .top : .center)
                         }
                     }
                 }
@@ -880,13 +880,12 @@ private struct HomeLandscapeMovieCard: View, Equatable {
                 backdropPath: overrideBackdropPath ?? movie.backdropPath ?? movie.posterPath,
                 logoPath: includeLogo ? overrideLogoPath : nil,
                 isWatched: isWatched && showWatchedBadge,
-                isFocused: isFocused,
                 placeholderIcon: "film"
             )
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
+        .accessibilityIdentifier("card-home-movie-\(movie.id)")
         .accessibilityLabel("\(movie.title), \(subtitleLine)")
         .accessibilityHint("Opens movie details")
         .onPlayPauseCommand {
@@ -987,13 +986,12 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
                 backdropPath: overrideBackdropPath ?? series.backdropPath ?? series.posterPath,
                 logoPath: includeLogo ? overrideLogoPath : nil,
                 isWatched: isWatched && showWatchedBadge,
-                isFocused: isFocused,
                 placeholderIcon: "tv"
             )
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
+        .accessibilityIdentifier("card-home-series-\(series.id)")
         .accessibilityLabel("\(series.name), \(subtitleLine)")
         .accessibilityHint("Opens series details")
         .onPlayPauseCommand {
@@ -1046,7 +1044,6 @@ private struct HomeLandscapeCardContent: View {
     let backdropPath: String?
     let logoPath: String?
     let isWatched: Bool
-    let isFocused: Bool
     let placeholderIcon: String
 
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
@@ -1105,14 +1102,7 @@ private struct HomeLandscapeCardContent: View {
                 }
             }
             .frame(width: 415, height: 233)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .auraCardFocusPolish(
-                isFocused: isFocused,
-                cornerRadius: 18,
-                glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
-                    ? AppThemeCoordinator.shared.focusedGlowColor
-                    : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
-            )
+            .auraNativeArtworkFocusShape(cornerRadius: 18)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
@@ -1236,14 +1226,7 @@ struct AddonCatalogMediaCard: View, Equatable {
                     }
                 }
                 .frame(width: 415, height: 233)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .auraCardFocusPolish(
-                    isFocused: isFocused,
-                    cornerRadius: 18,
-                    glowColor: (isFocused && AppThemeCoordinator.shared.focusedGlowColor != .clear)
-                        ? AppThemeCoordinator.shared.focusedGlowColor
-                        : Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
-                )
+                .auraNativeArtworkFocusShape(cornerRadius: 18)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.displayName)
@@ -1259,8 +1242,7 @@ struct AddonCatalogMediaCard: View, Equatable {
                 .frame(width: 415, alignment: .leading)
             }
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
         .accessibilityLabel("\(item.displayName), \(subtitleLine)")
         .accessibilityHint("Opens details")

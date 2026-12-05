@@ -938,10 +938,11 @@ final class Phase5Tests: XCTestCase {
     func testNativeThemeTokensAndDesignSystemOverhaul() {
         XCTAssertEqual(Color.auraBackground, Color.black)
         XCTAssertEqual(AppPalette.background, Color.black)
-        XCTAssertEqual(AuraFocusStyle.cardFocusedLineWidth, 1.6)
-        XCTAssertEqual(AuraFocusStyle.cardScale, 1.055)
 
-        // Motion curves are accessible & instantiated cleanly
+        // Focus & motion curves remain accessible & instantiated cleanly
+        _ = AuraFocusStyle.spring
+        _ = AuraFocusStyle.overlaySpring
+        _ = AuraFocusStyle.crossfade
         _ = AuraMotion.fluidSpring
         _ = AuraMotion.quickSpring
         _ = AuraMotion.gentleCrossfade
@@ -1545,5 +1546,59 @@ final class Phase5Tests: XCTestCase {
         watchlistItem.posterPath = "/p2.jpg"
         let wlAfter = WatchlistCardSnapshot(item: watchlistItem)
         XCTAssertNotEqual(wlBefore, wlAfter)
+    }
+
+    @MainActor
+    func testPhase6NavigationMemoryReconciliationWhenFocusedItemRemoved() {
+        let memory = AuraNavigationMemory.shared
+        memory.recordFocus(tab: "Collections", itemId: "collection_movie_37724")
+        let reassigned = memory.reconcileFocusedItem(
+            tab: "Collections",
+            prefix: "collection_",
+            validIds: ["collection_series_1396", "collection_movie_335984"]
+        )
+        XCTAssertTrue(reassigned)
+        XCTAssertEqual(memory.lastFocusedId(for: "Collections"), "collection_series_1396")
+
+        // When no matching items remain, stale focus target is cleared cleanly.
+        let clearedAfterEmpty = memory.reconcileFocusedItem(
+            tab: "Collections",
+            prefix: "collection_",
+            validIds: []
+        )
+        XCTAssertFalse(clearedAfterEmpty)
+        XCTAssertNil(memory.lastFocusedId(for: "Collections"))
+
+        // Non-matching prefix must remain undisturbed.
+        memory.recordFocus(tab: "Home", itemId: "home_movie_37724")
+        XCTAssertFalse(memory.reconcileFocusedItem(tab: "Home", prefix: "cw_", validIds: []))
+        XCTAssertEqual(memory.lastFocusedId(for: "Home"), "home_movie_37724")
+    }
+
+    @MainActor
+    func testPhase6DebugCatalogPreviewSeedsRemainIsolatedAndNonEmpty() {
+        #if DEBUG
+        let container = AuraTVApp.makeResilientModelContainer(inMemory: true)
+        let homeVM = HomeViewModel()
+        let moviesVM = MoviesViewModel()
+        let seriesVM = SeriesViewModel()
+        let searchVM = SearchViewModel()
+
+        ScreenshotPreviewStoreFactory.seedStandardPreviewCatalogIfNeeded(
+            context: container.mainContext,
+            homeViewModel: homeVM,
+            moviesViewModel: moviesVM,
+            seriesViewModel: seriesVM,
+            searchViewModel: searchVM
+        )
+        XCTAssertFalse(homeVM.continueWatching.isEmpty)
+        XCTAssertFalse(homeVM.trendingMovies.isEmpty)
+        XCTAssertFalse(moviesVM.popularMovies.isEmpty)
+        XCTAssertFalse(seriesVM.popularSeries.isEmpty)
+
+        searchVM.applyDebugSearchPreview(query: "Skyfall")
+        XCTAssertEqual(searchVM.query, "Skyfall")
+        XCTAssertEqual(searchVM.searchResults.count, 2)
+        #endif
     }
 }

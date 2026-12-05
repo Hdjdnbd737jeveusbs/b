@@ -33,9 +33,11 @@ struct SpotlightCarouselView: View {
     @State private var currentIndex: Int = 0
     @State private var kenBurnsExpanded: Bool = false
     @State private var metadataVisible: Bool = true
+    @State private var metadataRevealTask: Task<Void, Never>? = nil
     @State private var previewStore = HeroTrailerPreviewStore.shared
     @State private var navMemory = AuraNavigationMemory.shared
     @FocusState private var isHeroFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .callout) private var metadataFontSize: CGFloat = 20
 
     private var trailerPreview: HomeFocusedTrailerPreview? {
@@ -72,10 +74,20 @@ struct SpotlightCarouselView: View {
                 }
                 triggerKenBurnsCycle()
             }
+            .onDisappear {
+                metadataRevealTask?.cancel()
+            }
             .onChange(of: currentIndex) { _, _ in
-                metadataVisible = false
+                metadataRevealTask?.cancel()
                 triggerKenBurnsCycle()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                if reduceMotion {
+                    metadataVisible = true
+                    return
+                }
+                metadataVisible = false
+                metadataRevealTask = Task { @MainActor in
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
                     withAnimation(.easeOut(duration: 0.30)) {
                         metadataVisible = true
                     }
@@ -86,6 +98,7 @@ struct SpotlightCarouselView: View {
 
     private func triggerKenBurnsCycle() {
         kenBurnsExpanded = false
+        guard !reduceMotion else { return }
         withAnimation(.linear(duration: 14.0)) {
             kenBurnsExpanded = true
         }
@@ -210,10 +223,9 @@ struct SpotlightCarouselView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
             .clipped()
-            .scaleEffect(isHeroFocused ? 1.006 : 1.0)
-            .animation(AuraFocusStyle.spring, value: isHeroFocused)
         }
-        .buttonStyle(AuraButtonStyle())
+        // Intentionally retains .plain + .focusEffectDisabled on full-bleed masked hero so edge-to-edge dissolve is preserved.
+        .buttonStyle(.plain)
         .focusEffectDisabled()
         .focused($isHeroFocused)
         .onPlayPauseCommand {
@@ -303,12 +315,9 @@ struct SpotlightCarouselView: View {
                             .padding(.bottom, 38)
                         }
                         .frame(width: cardWidth, height: cardHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                        .scaleEffect(isHeroFocused ? 1.015 : 1.0)
-                        .animation(AuraFocusStyle.spring, value: isHeroFocused)
+                        .auraNativeArtworkFocusShape(cornerRadius: 22)
                     }
-                    .buttonStyle(AuraButtonStyle())
-                    .focusEffectDisabled()
+                    .buttonStyle(.borderless)
                     .focused($isHeroFocused)
                     .onPlayPauseCommand {
                         handlePlayAction(forcePicker: false)
@@ -364,8 +373,10 @@ struct SpotlightCarouselView: View {
                     }
                 }
                 .padding(.leading, 80)
+                .padding(.vertical, 14)
             }
-            .frame(height: 500)
+            .scrollClipDisabled()
+            .frame(height: 518)
 
             // Centered pagination dots underneath Spotlight card
             paginationDots(activeWidth: 22, dotWidth: 8, height: 5)

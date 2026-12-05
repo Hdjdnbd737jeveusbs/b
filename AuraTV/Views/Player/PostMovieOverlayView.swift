@@ -54,10 +54,7 @@ struct PostMovieRecommendationsOverlay: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: 28) {
                             ForEach(recommendations.prefix(5)) { movie in
-                                PostMovieRecommendationCard(
-                                    movie: movie,
-                                    isFocused: focusedTarget == .movie(movie.id)
-                                ) {
+                                PostMovieRecommendationCard(movie: movie) {
                                     onSelectMovie(movie)
                                 }
                                 .focused($focusedTarget, equals: .movie(movie.id))
@@ -88,8 +85,9 @@ struct PostMovieRecommendationsOverlay: View {
             }
             .padding(.vertical, 60)
         }
+        .defaultFocus($focusedTarget, recommendations.first.map { PostMovieFocus.movie($0.id) } ?? PostMovieFocus.replay)
         .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            if focusedTarget == nil {
                 if let firstId = recommendations.first?.id {
                     focusedTarget = .movie(firstId)
                 } else {
@@ -98,7 +96,7 @@ struct PostMovieRecommendationsOverlay: View {
             }
         }
         .onChange(of: recommendations.first?.id) { _, newFirst in
-            if focusedTarget == nil, let newFirst {
+            if focusedTarget == nil || focusedTarget == .replay, let newFirst {
                 focusedTarget = .movie(newFirst)
             }
         }
@@ -107,7 +105,6 @@ struct PostMovieRecommendationsOverlay: View {
 
 private struct PostMovieRecommendationCard: View {
     let movie: TMDBMovie
-    let isFocused: Bool
     let action: () -> Void
 
     private var subtitleLine: String {
@@ -136,9 +133,7 @@ private struct PostMovieRecommendationCard: View {
                     }
                 }
                 .frame(width: 360, height: 202)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .scaleEffect(isFocused ? AuraFocusStyle.cardScale : 1.0)
-                .animation(AuraFocusStyle.spring, value: isFocused)
+                .auraNativeArtworkFocusShape(cornerRadius: 18)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(movie.title)
@@ -154,9 +149,8 @@ private struct PostMovieRecommendationCard: View {
                 .frame(width: 360, alignment: .leading)
             }
         }
-        .buttonStyle(AuraButtonStyle())
+        .buttonStyle(.borderless)
         .accessibilityLabel("\(movie.title), \(subtitleLine)")
-        .focusEffectDisabled()
     }
 
     private var cardPlaceholder: some View {

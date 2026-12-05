@@ -84,6 +84,7 @@ struct SettingsView: View {
 
     @FocusState private var focusedCategory: SettingsCategory?
     @FocusState private var focusedRowID: String?
+    @State private var focusRestoreTask: Task<Void, Never>?
 
     private var visibleCategories: [SettingsCategory] {
         SettingsCategory.allCases
@@ -152,12 +153,16 @@ struct SettingsView: View {
         }
         .onAppear {
             if focusedCategory == nil && focusedRowID == nil {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                    if focusedCategory == nil && focusedRowID == nil {
-                        restoreRememberedSettingsFocus()
-                    }
+                focusRestoreTask?.cancel()
+                focusRestoreTask = Task { @MainActor in
+                    await Task.yield()
+                    guard !Task.isCancelled, focusedCategory == nil, focusedRowID == nil else { return }
+                    restoreRememberedSettingsFocus()
                 }
             }
+        }
+        .onDisappear {
+            focusRestoreTask?.cancel()
         }
         .task {
             viewModel.loadSettings(context: modelContext)

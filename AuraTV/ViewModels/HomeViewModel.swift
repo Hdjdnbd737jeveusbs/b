@@ -949,3 +949,30 @@ enum ContinueWatchingEpisodeTracker {
         return clean <= todayDateString
     }
 }
+
+#if DEBUG
+extension HomeViewModel {
+    @MainActor
+    func applyDebugCatalogPreviewIfEmpty(context: ModelContext) {
+        if trendingMovies.isEmpty {
+            trendingMovies = [
+                TMDBMovie(id: 37724, title: "Skyfall", overview: "James Bond investigates an attack on MI6.", posterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg", backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg", releaseDate: "2012-10-25", voteAverage: 7.3, genreIds: [28, 12], adult: false, popularity: 80.0),
+                TMDBMovie(id: 335984, title: "Blade Runner 2049", overview: "A young blade runner discovers a long-buried secret.", posterPath: "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg", backdropPath: "/ilRyazdMJwN05exqhwK4tMKBYZs.jpg", releaseDate: "2017-10-04", voteAverage: 7.6, genreIds: [878, 18], adult: false, popularity: 75.0),
+                TMDBMovie(id: 157336, title: "Interstellar", overview: "Explorers travel through a wormhole in space.", posterPath: "/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg", backdropPath: "/xJHokMbljvjADYdit5fK5VQsXEG.jpg", releaseDate: "2014-11-05", voteAverage: 8.4, genreIds: [12, 18, 878], adult: false, popularity: 90.0)
+            ]
+        }
+        if trendingSeries.isEmpty {
+            trendingSeries = [
+                TMDBSeries(id: 1396, name: "Breaking Bad", overview: "A chemistry teacher turns to manufacturing.", posterPath: "/ggFHVNu6YYI5L9pCfOacjizRGt.jpg", backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg", firstAirDate: "2008-01-20", voteAverage: 8.9, genreIds: [18, 80], popularity: 95.0, originCountry: ["US"]),
+                TMDBSeries(id: 95396, name: "Severance", overview: "Employees undergo a surgical separation of memories.", posterPath: "/lFf6LLrQjYldcZItzOkGmMMigP7.jpg", backdropPath: "/dQ8s4Y2a9o3w4g8g9V1B2C3D4E5.jpg", firstAirDate: "2022-02-18", voteAverage: 8.4, genreIds: [18, 9648], popularity: 72.0, originCountry: ["US"])
+            ]
+        }
+        if spotlightItems.isEmpty {
+            spotlightItems = Array(trendingMovies.prefix(3))
+        }
+        if continueWatching.isEmpty {
+            loadContinueWatching(context: context)
+        }
+    }
+}
+#endif

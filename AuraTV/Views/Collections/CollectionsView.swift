@@ -70,10 +70,16 @@ struct CollectionsView: View {
                                 .padding(.horizontal, horizontalInset)
                                 .padding(.bottom, 60)
                             }
+                            .scrollClipDisabled()
                             .focusSection()
                             .onChange(of: navMemory.restoreTick(for: "Collections")) { _, _ in
                                 if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Collections") {
                                     scrollProxy.scrollTo(scrollTarget, anchor: .center)
+                                }
+                            }
+                            .onChange(of: watchlist.map { "collection_\(CustomArtwork.makeKey(tmdbId: $0.tmdbId, mediaType: $0.mediaType))" }) { _, validIds in
+                                if AuraNavigationMemory.shared.reconcileFocusedItem(tab: "Collections", prefix: "collection_", validIds: validIds) {
+                                    AuraNavigationMemory.shared.requestRestoreFocus(for: "Collections")
                                 }
                             }
                         }
@@ -188,12 +194,7 @@ private struct WatchlistCard: View, Equatable {
                         .padding(10)
                 }
                 .frame(width: 260, height: 390)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .auraCardFocusPolish(
-                    isFocused: isFocused,
-                    cornerRadius: 14,
-                    glowColor: Color(red: 236 / 255, green: 236 / 255, blue: 238 / 255)
-                )
+                .auraNativeArtworkFocusShape(cornerRadius: 14)
 
                 // Title
                 Text(item.title)
@@ -203,9 +204,9 @@ private struct WatchlistCard: View, Equatable {
                     .frame(width: 260, alignment: .leading)
             }
         }
-        .buttonStyle(AuraButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
         .focused($isFocused)
+        .accessibilityIdentifier("card-watchlist-\(item.mediaType)-\(item.tmdbId)")
         .accessibilityLabel(item.title)
         .accessibilityHint("Opens details")
         .onChange(of: isFocused) { _, focused in

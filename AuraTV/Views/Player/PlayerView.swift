@@ -2698,20 +2698,11 @@ private struct FloatingSkipPillButton: View {
     var body: some View {
         AuraNativeCapsuleButton(title: title, systemImage: icon, action: action)
             .focused($isFocused)
-            .onAppear {
+            .task(id: shouldAutoFocus) {
                 guard shouldAutoFocus else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    if shouldAutoFocus {
-                        isFocused = true
-                    }
-                }
-            }
-            .onChange(of: shouldAutoFocus) { _, canAutoFocus in
-                guard canAutoFocus else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    if shouldAutoFocus {
-                        isFocused = true
-                    }
+                await Task.yield()
+                if !Task.isCancelled && shouldAutoFocus {
+                    isFocused = true
                 }
             }
     }
@@ -2795,20 +2786,11 @@ private struct FloatingEndOfEpisodeCard: View {
             .controlSize(.small)
             .focused($focusedButton, equals: .dismiss)
         }
-        .onAppear {
+        .task(id: shouldAutoFocus) {
             guard shouldAutoFocus else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                if shouldAutoFocus {
-                    focusedButton = .primary
-                }
-            }
-        }
-        .onChange(of: shouldAutoFocus) { _, canAutoFocus in
-            guard canAutoFocus else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                if shouldAutoFocus {
-                    focusedButton = .primary
-                }
+            await Task.yield()
+            if !Task.isCancelled && shouldAutoFocus {
+                focusedButton = .primary
             }
         }
     }
@@ -2962,11 +2944,10 @@ private struct CinematicUpNextOverlayView: View {
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .defaultFocus($focusedButton, .playNext)
         .onAppear {
             elapsedCountdown = 0
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                focusedButton = .playNext
-            }
+            focusedButton = .playNext
         }
         .task(id: episode.id) {
             elapsedCountdown = 0
