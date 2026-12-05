@@ -579,13 +579,7 @@ enum ScreenshotPreviewStoreFactory {
     /// Builds an isolated in-memory SwiftData container for DEBUG screenshot & UI test fixtures
     /// so preview launches never insert or mutate real persistent user watch history.
     @MainActor
-    static func seedStandardPreviewCatalogIfNeeded(
-        context: ModelContext,
-        homeViewModel: HomeViewModel,
-        moviesViewModel: MoviesViewModel,
-        seriesViewModel: SeriesViewModel,
-        searchViewModel: SearchViewModel
-    ) {
+    static func seedHomeContinueWatchingIfNeeded(context: ModelContext) {
         let historyDescriptor = FetchDescriptor<WatchHistory>()
         if (try? context.fetch(historyDescriptor).isEmpty) ?? true {
             context.insert(
@@ -618,6 +612,18 @@ enum ScreenshotPreviewStoreFactory {
                 )
             )
         }
+        try? context.save()
+    }
+
+    @MainActor
+    static func seedStandardPreviewCatalogIfNeeded(
+        context: ModelContext,
+        homeViewModel: HomeViewModel,
+        moviesViewModel: MoviesViewModel,
+        seriesViewModel: SeriesViewModel,
+        searchViewModel: SearchViewModel
+    ) {
+        seedHomeContinueWatchingIfNeeded(context: context)
 
         let watchlistDescriptor = FetchDescriptor<WatchlistItem>()
         if (try? context.fetch(watchlistDescriptor).isEmpty) ?? true {

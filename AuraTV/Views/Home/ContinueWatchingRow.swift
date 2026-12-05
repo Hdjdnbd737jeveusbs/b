@@ -9,6 +9,7 @@ struct ContinueWatchingRow: View {
     var includeLogos: Bool = true
     var newEpisodeSeriesIds: Set<Int> = []
     var autoPlayTrailersOnFocus: Bool = false
+    var focusedItem: FocusState<String?>.Binding
     var onPlayItem: ((WatchHistory, Bool) -> Void)? = nil
     var onRemoveItem: ((WatchHistory) -> Void)? = nil
     var onMarkWatched: ((WatchHistory) -> Void)? = nil
@@ -43,6 +44,7 @@ struct ContinueWatchingRow: View {
                                 hasNewEpisode: hasNewEp,
                                 autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
                                 isFirstInRow: item.id == firstItemId,
+                                focusedItem: focusedItem,
                                 onPlayItem: onPlayItem.map { handler in
                                     { chooseStream in handler(item, chooseStream) }
                                 },
@@ -158,12 +160,11 @@ private struct ContinueWatchingCard: View, Equatable {
     var hasNewEpisode: Bool = false
     var autoPlayTrailersOnFocus: Bool = false
     var isFirstInRow: Bool = false
+    var focusedItem: FocusState<String?>.Binding
     var onPlayItem: ((Bool) -> Void)? = nil
     var onRemoveItem: (() -> Void)? = nil
     var onMarkWatched: (() -> Void)? = nil
 
-    @FocusState private var isFocused: Bool
-    @State private var navMemory = AuraNavigationMemory.shared
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
     @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
 
@@ -257,48 +258,12 @@ private struct ContinueWatchingCard: View, Equatable {
             }
         }
         .buttonStyle(.borderless)
-        .focused($isFocused)
+        .focused(focusedItem, equals: focusId)
         .accessibilityIdentifier("card-cw-\(item.mediaType)-\(item.tmdbId)")
         .accessibilityLabel("\(item.title), \(subtitleText)")
         .accessibilityHint("Opens details or resumes playback")
         .onPlayPauseCommand {
             onPlayItem?(false)
-        }
-        .background {
-            TvOSPlayLongPressBridge(isEnabled: isFocused && onPlayItem != nil) {
-                onPlayItem?(true)
-            }
-        }
-        .onChange(of: isFocused) { _, focused in
-            if focused {
-                AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: focusId)
-                AppThemeCoordinator.shared.onHomeCardFocused(
-                    mediaType: item.mediaType,
-                    tmdbId: item.tmdbId,
-                    title: item.title,
-                    overview: nil,
-                    posterPath: item.posterPath,
-                    backdropPath: overrideBackdropPath ?? item.backdropPath ?? item.episodeStillPath,
-                    releaseYear: nil,
-                    voteAverage: nil,
-                    autoPlayTrailers: autoPlayTrailersOnFocus
-                )
-            } else if autoPlayTrailersOnFocus {
-                AppThemeCoordinator.shared.onHomeCardBlurred(mediaType: item.mediaType, tmdbId: item.tmdbId)
-            }
-        }
-        .task(id: navMemory.restoreTick(for: "Home")) {
-            let memory = AuraNavigationMemory.shared
-            guard !isFocused,
-                  memory.pendingFocusTarget(for: "Home") == focusId ||
-                  (navMemory.restoreTick(for: "Home") > 0 && memory.lastFocusedId(for: "Home") == focusId) else {
-                return
-            }
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            if memory.pendingFocusTarget(for: "Home") == focusId || memory.lastFocusedId(for: "Home") == focusId {
-                isFocused = true
-            }
         }
         .contextMenu {
             if let onPlayItem {

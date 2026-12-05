@@ -148,9 +148,15 @@ final class AuraNavigationMemory {
                 await Task.yield()
                 guard !Task.isCancelled, AuraNavigationMemory.shared.detailDismissStack.isEmpty else { return }
                 AuraNavigationMemory.shared.requestRestoreFocus(for: tab)
-                // Keep guard through the NavigationStack pop animation so transient default focus cannot overwrite it,
+                // Re-pulse after NavigationStack's pop transition completes so UIKit applies @FocusState cleanly.
+                try? await Task.sleep(for: .milliseconds(180))
+                guard !Task.isCancelled, AuraNavigationMemory.shared.detailDismissStack.isEmpty else { return }
+                if let expectedTarget, AuraNavigationMemory.shared.pendingFocusTarget(for: tab) == expectedTarget {
+                    AuraNavigationMemory.shared.requestRestoreFocus(for: tab)
+                }
+                // Keep guard briefly longer so transient default focus cannot overwrite it,
                 // then release automatically if the target item was scrolled off-screen or deleted.
-                try? await Task.sleep(for: .milliseconds(450))
+                try? await Task.sleep(for: .milliseconds(270))
                 if !Task.isCancelled, let expectedTarget {
                     AuraNavigationMemory.shared.clearPendingFocusTarget(for: tab, expectedItemId: expectedTarget)
                 }

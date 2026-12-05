@@ -27,6 +27,7 @@ struct SpotlightCarouselView: View {
     var customBackdrops: [Int: String] = [:]
     var showLogos: Bool = true
     var autoPlayTrailersOnFocus: Bool = false
+    var focusedItem: FocusState<String?>.Binding
     var onPlayItem: ((TMDBMovie, Bool) -> Void)? = nil
     var onPlayPreview: ((HomeFocusedTrailerPreview, Bool) -> Void)? = nil
 
@@ -35,10 +36,12 @@ struct SpotlightCarouselView: View {
     @State private var metadataVisible: Bool = true
     @State private var metadataRevealTask: Task<Void, Never>? = nil
     @State private var previewStore = HeroTrailerPreviewStore.shared
-    @State private var navMemory = AuraNavigationMemory.shared
-    @FocusState private var isHeroFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .callout) private var metadataFontSize: CGFloat = 20
+
+    private var isHeroFocused: Bool {
+        focusedItem.wrappedValue == "home_hero"
+    }
 
     private var trailerPreview: HomeFocusedTrailerPreview? {
         autoPlayTrailersOnFocus ? previewStore.heroTrailerPreview : nil
@@ -227,33 +230,9 @@ struct SpotlightCarouselView: View {
         // Intentionally retains .plain + .focusEffectDisabled on full-bleed masked hero so edge-to-edge dissolve is preserved.
         .buttonStyle(.plain)
         .focusEffectDisabled()
-        .focused($isHeroFocused)
+        .focused(focusedItem, equals: "home_hero")
         .onPlayPauseCommand {
             handlePlayAction(forcePicker: false)
-        }
-        .background {
-            TvOSPlayLongPressBridge(isEnabled: isHeroFocused && (onPlayItem != nil || onPlayPreview != nil)) {
-                handlePlayAction(forcePicker: true)
-            }
-        }
-        .onChange(of: isHeroFocused) { _, focused in
-            if focused {
-                if AuraNavigationMemory.shared.shouldYieldInitialFocus(tab: "Home", currentItemId: "home_hero") {
-                    AuraNavigationMemory.shared.requestRestoreFocus(for: "Home")
-                    return
-                }
-                AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: "home_hero", scrollId: "home_top_anchor")
-                if !items.isEmpty {
-                    updateHeroAmbientTheme(for: currentItem)
-                }
-            }
-        }
-        .onChange(of: navMemory.restoreTick(for: "Home")) { _, _ in
-            if AuraNavigationMemory.shared.lastFocusedId(for: "Home") == "home_hero" {
-                DispatchQueue.main.async {
-                    isHeroFocused = true
-                }
-            }
         }
         .modifier(MediaPosterContextMenuModifier(
             tmdbId: trailerPreview?.tmdbId ?? currentItem.id,
@@ -322,33 +301,9 @@ struct SpotlightCarouselView: View {
                         .auraNativeArtworkFocusShape(cornerRadius: 22)
                     }
                     .buttonStyle(.borderless)
-                    .focused($isHeroFocused)
+                    .focused(focusedItem, equals: "home_hero")
                     .onPlayPauseCommand {
                         handlePlayAction(forcePicker: false)
-                    }
-                    .background {
-                        TvOSPlayLongPressBridge(isEnabled: isHeroFocused && (onPlayItem != nil || onPlayPreview != nil)) {
-                            handlePlayAction(forcePicker: true)
-                        }
-                    }
-                    .onChange(of: isHeroFocused) { _, focused in
-                        if focused {
-                            if AuraNavigationMemory.shared.shouldYieldInitialFocus(tab: "Home", currentItemId: "home_hero") {
-                                AuraNavigationMemory.shared.requestRestoreFocus(for: "Home")
-                                return
-                            }
-                            AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: "home_hero", scrollId: "home_top_anchor")
-                            if !items.isEmpty {
-                                updateHeroAmbientTheme(for: currentItem)
-                            }
-                        }
-                    }
-                    .onChange(of: navMemory.restoreTick(for: "Home")) { _, _ in
-                        if AuraNavigationMemory.shared.lastFocusedId(for: "Home") == "home_hero" {
-                            DispatchQueue.main.async {
-                                isHeroFocused = true
-                            }
-                        }
                     }
                     .modifier(MediaPosterContextMenuModifier(
                         tmdbId: trailerPreview?.tmdbId ?? currentItem.id,

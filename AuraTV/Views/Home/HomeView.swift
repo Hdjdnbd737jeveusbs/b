@@ -36,6 +36,35 @@ struct HomeView: View {
     @State private var artworkDate = Date()
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var layoutStore = HomeCatalogLayoutStore.shared
+    @FocusState private var focusedHomeItem: String?
+    @State private var didApplyInitialDebugFocus = false
+
+    private static var debugHomeFocusArgument: String? {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let idx = args.firstIndex(of: "-homeFocus"), args.indices.contains(idx + 1) {
+            return args[idx + 1].lowercased()
+        }
+        #endif
+        return nil
+    }
+
+    private var resolvedDefaultFocusTarget: String {
+        if let remembered = AuraNavigationMemory.shared.lastFocusedId(for: "Home") {
+            return remembered
+        }
+        #if DEBUG
+        switch Self.debugHomeFocusArgument {
+        case "cw":
+            return "cw_movie_37724"
+        case "landscape":
+            return "home_movie_\(viewModel.trendingMovies.first?.id ?? 37724)"
+        default:
+            break
+        }
+        #endif
+        return "home_hero"
+    }
 
     @State private var homePlayerViewModel: PlayerViewModel?
     @State private var showHomePlayer = false
@@ -179,6 +208,7 @@ struct HomeView: View {
                                     customBackdrops: customMovieBackdrops,
                                     showLogos: includeLogos,
                                     autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
+                                    focusedItem: $focusedHomeItem,
                                     onPlayItem: { movie, forcePicker in
                                         launchPlayback(
                                             HomePlaybackRequest(
@@ -218,6 +248,7 @@ struct HomeView: View {
                                 includeLogos: includeLogos,
                                 newEpisodeSeriesIds: viewModel.newEpisodeSeriesIds,
                                 autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
+                                focusedItem: $focusedHomeItem,
                                 onPlayItem: { historyItem, forcePicker in
                                     let artworkKey = CustomArtwork.makeKey(tmdbId: historyItem.tmdbId, mediaType: historyItem.mediaType)
                                     let logoOverride = historyItem.mediaType == "series"
@@ -264,7 +295,8 @@ struct HomeView: View {
                                         AddonCatalogShelfView(
                                             catalog: catalog,
                                             titleOverride: row.effectiveTitle,
-                                            memoryTabKey: "Home"
+                                            memoryTabKey: "Home",
+                                            focusedItem: $focusedHomeItem
                                         )
                                     }
                                 }
@@ -284,24 +316,58 @@ struct HomeView: View {
                         .padding(.top, isAmbientHeroAtTop ? 0 : 114)
                     }
                     .ignoresSafeArea(.container, edges: [.top, .horizontal])
-                    .onAppear {
-                        if let scrollTarget = AuraNavigationMemory.shared.pendingFocusTarget(for: "Home") {
-                            Task { @MainActor in
-                                await Task.yield()
-                                scrollProxy.scrollTo(scrollTarget, anchor: scrollTarget == "home_top_anchor" ? .top : .center)
-                                AuraNavigationMemory.shared.requestRestoreFocus(for: "Home")
-                            }
-                        }
+                    .defaultFocus($focusedHomeItem, resolvedDefaultFocusTarget)
+                    .task(id: viewModel.continueWatching.first?.tmdbId) {
+                        #if DEBUG
+                        guard !didApplyInitialDebugFocus,
+                              Self.debugHomeFocusArgument == "cw",
+                              !viewModel.continueWatching.isEmpty else { return }
+                        scrollProxy.scrollTo("cw_movie_37724", anchor: .center)
+                        try? await Task.sleep(for: .milliseconds(160))
+                        guard !Task.isCancelled else { return }
+                        didApplyInitialDebugFocus = true
+                        focusedHomeItem = "cw_movie_37724"
+                        #endif
+                    }
+                    .task(id: viewModel.trendingMovies.first?.id) {
+                        #if DEBUG
+                        guard !didApplyInitialDebugFocus,
+                              Self.debugHomeFocusArgument == "landscape",
+                              !viewModel.trendingMovies.isEmpty else { return }
+                        let target = "home_movie_\(viewModel.trendingMovies.first?.id ?? 37724)"
+                        scrollProxy.scrollTo(target, anchor: .center)
+                        try? await Task.sleep(for: .milliseconds(160))
+                        guard !Task.isCancelled else { return }
+                        didApplyInitialDebugFocus = true
+                        focusedHomeItem = target
+                        #endif
                     }
                     .onChange(of: navMemory.restoreTick(for: "Home")) { _, _ in
                         if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Home") {
                             scrollProxy.scrollTo(scrollTarget, anchor: scrollTarget == "home_top_anchor" ? .top : .center)
+                        }
+                        if let focusTarget = AuraNavigationMemory.shared.lastFocusedId(for: "Home") {
+                            focusedHomeItem = focusTarget
+                        }
+                    }
+                    .onChange(of: focusedHomeItem) { oldId, newId in
+                        handleHomeFocusChange(from: oldId, to: newId)
+                    }
+                    .background {
+                        TvOSPlayLongPressBridge(isEnabled: true) {
+                            handleHomeLongPress()
                         }
                     }
                 }
             }
         }
         .onAppear {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-previewCatalogSeed") {
+                ScreenshotPreviewStoreFactory.seedHomeContinueWatchingIfNeeded(context: modelContext)
+                viewModel.applyDebugCatalogPreviewIfEmpty(context: modelContext)
+            }
+            #endif
             if let settings = settingsList.first,
                !settings.showHomeTVShowsRow || !settings.showHomeMoviesRow || !settings.homeRowOrder.isEmpty {
                 layoutStore.applyPreferences(
@@ -405,6 +471,175 @@ struct HomeView: View {
             Button("OK", role: .cancel) { homeStreamError = nil }
         } message: {
             Text(homeStreamError ?? "No streams available.")
+        }
+    }
+
+    private func handleHomeFocusChange(from oldId: String?, to newId: String?) {
+        if autoPlayTrailersOnFocus, let oldId, oldId != newId {
+            if oldId.hasPrefix("cw_movie_"), let tmdbId = Int(oldId.dropFirst("cw_movie_".count)) {
+                AppThemeCoordinator.shared.onHomeCardBlurred(mediaType: "movie", tmdbId: tmdbId)
+            } else if oldId.hasPrefix("cw_series_"), let tmdbId = Int(oldId.dropFirst("cw_series_".count)) {
+                AppThemeCoordinator.shared.onHomeCardBlurred(mediaType: "series", tmdbId: tmdbId)
+            } else if oldId.hasPrefix("home_movie_"), let tmdbId = Int(oldId.dropFirst("home_movie_".count)) {
+                AppThemeCoordinator.shared.onHomeCardBlurred(mediaType: "movie", tmdbId: tmdbId)
+            } else if oldId.hasPrefix("home_series_"), let tmdbId = Int(oldId.dropFirst("home_series_".count)) {
+                AppThemeCoordinator.shared.onHomeCardBlurred(mediaType: "series", tmdbId: tmdbId)
+            }
+        }
+
+        guard let newId else { return }
+
+        if newId == "home_hero",
+           AuraNavigationMemory.shared.shouldYieldInitialFocus(tab: "Home", currentItemId: "home_hero"),
+           let pendingTarget = AuraNavigationMemory.shared.pendingFocusTarget(for: "Home") {
+            focusedHomeItem = pendingTarget
+            AuraNavigationMemory.shared.requestRestoreFocus(for: "Home")
+            return
+        }
+
+        let scrollId = newId == "home_hero" ? "home_top_anchor" : newId
+        AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: newId, scrollId: scrollId)
+
+        if newId == "home_hero" {
+            if let currentHero = viewModel.spotlightItems.first {
+                AppThemeCoordinator.shared.updateFocusedArtwork(
+                    posterPath: currentHero.posterPath,
+                    backdropPath: customMovieBackdrops[currentHero.id] ?? currentHero.backdropPath
+                )
+            }
+        } else if newId.hasPrefix("cw_") {
+            if let item = viewModel.continueWatching.first(where: { "cw_\($0.mediaType)_\($0.tmdbId)" == newId }) {
+                let artworkKey = CustomArtwork.makeKey(tmdbId: item.tmdbId, mediaType: item.mediaType)
+                AppThemeCoordinator.shared.onHomeCardFocused(
+                    mediaType: item.mediaType,
+                    tmdbId: item.tmdbId,
+                    title: item.title,
+                    overview: nil,
+                    posterPath: item.posterPath,
+                    backdropPath: customContinueBackdrops[artworkKey] ?? item.backdropPath ?? item.episodeStillPath,
+                    releaseYear: nil,
+                    voteAverage: nil,
+                    autoPlayTrailers: autoPlayTrailersOnFocus
+                )
+            }
+        } else if newId.hasPrefix("home_movie_"),
+                  let tmdbId = Int(newId.dropFirst("home_movie_".count)),
+                  let movie = viewModel.trendingMovies.first(where: { $0.id == tmdbId }) {
+            AppThemeCoordinator.shared.onHomeCardFocused(
+                mediaType: "movie",
+                tmdbId: movie.id,
+                title: movie.title,
+                overview: movie.overview,
+                posterPath: movie.posterPath,
+                backdropPath: customMovieBackdrops[movie.id] ?? movie.backdropPath,
+                releaseYear: movie.releaseDate.map { String($0.prefix(4)) },
+                voteAverage: movie.voteAverage,
+                autoPlayTrailers: autoPlayTrailersOnFocus
+            )
+        } else if newId.hasPrefix("home_series_"),
+                  let tmdbId = Int(newId.dropFirst("home_series_".count)),
+                  let series = viewModel.trendingSeries.first(where: { $0.id == tmdbId }) {
+            AppThemeCoordinator.shared.onHomeCardFocused(
+                mediaType: "series",
+                tmdbId: series.id,
+                title: series.name,
+                overview: series.overview,
+                posterPath: series.posterPath,
+                backdropPath: customSeriesBackdrops[series.id] ?? series.backdropPath,
+                releaseYear: series.firstAirDate.map { String($0.prefix(4)) },
+                voteAverage: series.voteAverage,
+                autoPlayTrailers: autoPlayTrailersOnFocus
+            )
+        }
+    }
+
+    private func handleHomeLongPress() {
+        guard let focusedId = focusedHomeItem else { return }
+        if focusedId == "home_hero" {
+            if autoPlayTrailersOnFocus, let preview = HeroTrailerPreviewStore.shared.heroTrailerPreview {
+                launchPlaybackForPreview(preview, forcePicker: true)
+            } else if let movie = viewModel.spotlightItems.first {
+                launchPlayback(
+                    HomePlaybackRequest(
+                        tmdbId: movie.id,
+                        mediaType: "movie",
+                        title: movie.title,
+                        overview: movie.overview ?? "",
+                        posterPath: movie.posterPath,
+                        backdropPath: customMovieBackdrops[movie.id] ?? movie.backdropPath,
+                        logoPath: includeLogos ? (customMovieLogos[movie.id] ?? viewModel.spotlightLogos[movie.id]) : nil,
+                        seasonNumber: nil,
+                        episodeNumber: nil,
+                        episodeTitle: nil,
+                        episodeStillPath: nil,
+                        resumeFrom: 0
+                    ),
+                    forcePicker: true
+                )
+            }
+        } else if focusedId.hasPrefix("cw_"),
+                  let historyItem = viewModel.continueWatching.first(where: { "cw_\($0.mediaType)_\($0.tmdbId)" == focusedId }) {
+            let artworkKey = CustomArtwork.makeKey(tmdbId: historyItem.tmdbId, mediaType: historyItem.mediaType)
+            let logoOverride = historyItem.mediaType == "series"
+                ? (customSeriesLogos[historyItem.tmdbId] ?? viewModel.rowLogos["series_\(historyItem.tmdbId)"])
+                : (customMovieLogos[historyItem.tmdbId] ?? viewModel.rowLogos["movie_\(historyItem.tmdbId)"])
+            launchPlayback(
+                HomePlaybackRequest(
+                    tmdbId: historyItem.tmdbId,
+                    mediaType: historyItem.mediaType,
+                    title: historyItem.title,
+                    overview: "",
+                    posterPath: historyItem.posterPath,
+                    backdropPath: customContinueBackdrops[artworkKey] ?? historyItem.backdropPath,
+                    logoPath: includeLogos ? logoOverride : nil,
+                    seasonNumber: historyItem.seasonNumber,
+                    episodeNumber: historyItem.episodeNumber,
+                    episodeTitle: historyItem.episodeTitle,
+                    episodeStillPath: historyItem.episodeStillPath,
+                    resumeFrom: historyItem.currentTime
+                ),
+                forcePicker: true
+            )
+        } else if focusedId.hasPrefix("home_movie_"),
+                  let tmdbId = Int(focusedId.dropFirst("home_movie_".count)),
+                  let selectedMovie = viewModel.trendingMovies.first(where: { $0.id == tmdbId }) {
+            launchPlayback(
+                HomePlaybackRequest(
+                    tmdbId: selectedMovie.id,
+                    mediaType: "movie",
+                    title: selectedMovie.title,
+                    overview: selectedMovie.overview ?? "",
+                    posterPath: selectedMovie.posterPath,
+                    backdropPath: customMovieBackdrops[selectedMovie.id] ?? selectedMovie.backdropPath,
+                    logoPath: includeLogos ? (customMovieLogos[selectedMovie.id] ?? viewModel.rowLogos["movie_\(selectedMovie.id)"] ?? viewModel.spotlightLogos[selectedMovie.id]) : nil,
+                    seasonNumber: nil,
+                    episodeNumber: nil,
+                    episodeTitle: nil,
+                    episodeStillPath: nil,
+                    resumeFrom: 0
+                ),
+                forcePicker: true
+            )
+        } else if focusedId.hasPrefix("home_series_"),
+                  let tmdbId = Int(focusedId.dropFirst("home_series_".count)),
+                  let selectedSeries = viewModel.trendingSeries.first(where: { $0.id == tmdbId }) {
+            launchPlayback(
+                HomePlaybackRequest(
+                    tmdbId: selectedSeries.id,
+                    mediaType: "series",
+                    title: selectedSeries.name,
+                    overview: selectedSeries.overview ?? "",
+                    posterPath: selectedSeries.posterPath,
+                    backdropPath: customSeriesBackdrops[selectedSeries.id] ?? selectedSeries.backdropPath,
+                    logoPath: includeLogos ? (customSeriesLogos[selectedSeries.id] ?? viewModel.rowLogos["series_\(selectedSeries.id)"]) : nil,
+                    seasonNumber: nil,
+                    episodeNumber: nil,
+                    episodeTitle: nil,
+                    episodeStillPath: nil,
+                    resumeFrom: 0
+                ),
+                forcePicker: true
+            )
         }
     }
 
@@ -746,6 +981,7 @@ struct HomeView: View {
                     includeLogo: includeLogos,
                     autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
                     isFirstInRow: series.id == firstSeriesId,
+                    focusedItem: $focusedHomeItem,
                     onPlayItem: { selectedSeries, forcePicker in
                         launchPlayback(
                             HomePlaybackRequest(
@@ -798,6 +1034,7 @@ struct HomeView: View {
                     includeLogo: includeLogos,
                     autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
                     isFirstInRow: movie.id == firstMovieId,
+                    focusedItem: $focusedHomeItem,
                     onPlayItem: { selectedMovie, forcePicker in
                         launchPlayback(
                             HomePlaybackRequest(
@@ -844,10 +1081,8 @@ private struct HomeLandscapeMovieCard: View, Equatable {
     var includeLogo: Bool = true
     var autoPlayTrailersOnFocus: Bool = false
     var isFirstInRow: Bool = false
+    var focusedItem: FocusState<String?>.Binding
     var onPlayItem: ((TMDBMovie, Bool) -> Void)? = nil
-
-    @FocusState private var isFocused: Bool
-    @State private var navMemory = AuraNavigationMemory.shared
 
     private var focusId: String { "home_movie_\(movie.id)" }
 
@@ -893,48 +1128,12 @@ private struct HomeLandscapeMovieCard: View, Equatable {
             )
         }
         .buttonStyle(.borderless)
-        .focused($isFocused)
+        .focused(focusedItem, equals: focusId)
         .accessibilityIdentifier("card-home-movie-\(movie.id)")
         .accessibilityLabel("\(movie.title), \(subtitleLine)")
         .accessibilityHint("Opens movie details")
         .onPlayPauseCommand {
             onPlayItem?(movie, false)
-        }
-        .background {
-            TvOSPlayLongPressBridge(isEnabled: isFocused && onPlayItem != nil) {
-                onPlayItem?(movie, true)
-            }
-        }
-        .onChange(of: isFocused) { _, focused in
-            if focused {
-                AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: focusId)
-                AppThemeCoordinator.shared.onHomeCardFocused(
-                    mediaType: "movie",
-                    tmdbId: movie.id,
-                    title: movie.title,
-                    overview: movie.overview,
-                    posterPath: movie.posterPath,
-                    backdropPath: overrideBackdropPath ?? movie.backdropPath,
-                    releaseYear: movie.releaseDate.map { String($0.prefix(4)) },
-                    voteAverage: movie.voteAverage,
-                    autoPlayTrailers: autoPlayTrailersOnFocus
-                )
-            } else if autoPlayTrailersOnFocus {
-                AppThemeCoordinator.shared.onHomeCardBlurred(mediaType: "movie", tmdbId: movie.id)
-            }
-        }
-        .task(id: navMemory.restoreTick(for: "Home")) {
-            let memory = AuraNavigationMemory.shared
-            guard !isFocused,
-                  memory.pendingFocusTarget(for: "Home") == focusId ||
-                  (navMemory.restoreTick(for: "Home") > 0 && memory.lastFocusedId(for: "Home") == focusId) else {
-                return
-            }
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            if memory.pendingFocusTarget(for: "Home") == focusId || memory.lastFocusedId(for: "Home") == focusId {
-                isFocused = true
-            }
         }
         .modifier(MediaPosterContextMenuModifier(
             tmdbId: movie.id,
@@ -956,10 +1155,8 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
     var includeLogo: Bool = true
     var autoPlayTrailersOnFocus: Bool = false
     var isFirstInRow: Bool = false
+    var focusedItem: FocusState<String?>.Binding
     var onPlayItem: ((TMDBSeries, Bool) -> Void)? = nil
-
-    @FocusState private var isFocused: Bool
-    @State private var navMemory = AuraNavigationMemory.shared
 
     private var focusId: String { "home_series_\(series.id)" }
 
@@ -1005,48 +1202,12 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
             )
         }
         .buttonStyle(.borderless)
-        .focused($isFocused)
+        .focused(focusedItem, equals: focusId)
         .accessibilityIdentifier("card-home-series-\(series.id)")
         .accessibilityLabel("\(series.name), \(subtitleLine)")
         .accessibilityHint("Opens series details")
         .onPlayPauseCommand {
             onPlayItem?(series, false)
-        }
-        .background {
-            TvOSPlayLongPressBridge(isEnabled: isFocused && onPlayItem != nil) {
-                onPlayItem?(series, true)
-            }
-        }
-        .onChange(of: isFocused) { _, focused in
-            if focused {
-                AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: focusId)
-                AppThemeCoordinator.shared.onHomeCardFocused(
-                    mediaType: "series",
-                    tmdbId: series.id,
-                    title: series.name,
-                    overview: series.overview,
-                    posterPath: series.posterPath,
-                    backdropPath: overrideBackdropPath ?? series.backdropPath,
-                    releaseYear: series.firstAirDate.map { String($0.prefix(4)) },
-                    voteAverage: series.voteAverage,
-                    autoPlayTrailers: autoPlayTrailersOnFocus
-                )
-            } else if autoPlayTrailersOnFocus {
-                AppThemeCoordinator.shared.onHomeCardBlurred(mediaType: "series", tmdbId: series.id)
-            }
-        }
-        .task(id: navMemory.restoreTick(for: "Home")) {
-            let memory = AuraNavigationMemory.shared
-            guard !isFocused,
-                  memory.pendingFocusTarget(for: "Home") == focusId ||
-                  (navMemory.restoreTick(for: "Home") > 0 && memory.lastFocusedId(for: "Home") == focusId) else {
-                return
-            }
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            if memory.pendingFocusTarget(for: "Home") == focusId || memory.lastFocusedId(for: "Home") == focusId {
-                isFocused = true
-            }
         }
         .modifier(MediaPosterContextMenuModifier(
             tmdbId: series.id,
@@ -1153,6 +1314,7 @@ struct AddonCatalogShelfView: View {
     let catalog: LoadedAddonCatalog
     var titleOverride: String? = nil
     var memoryTabKey: String = "Home"
+    var focusedItem: FocusState<String?>.Binding
 
     var body: some View {
         let firstItemId = catalog.items.first?.id
@@ -1163,7 +1325,8 @@ struct AddonCatalogShelfView: View {
                     item: item,
                     catalogKey: catalog.id,
                     memoryTabKey: memoryTabKey,
-                    isFirstInRow: item.id == firstItemId
+                    isFirstInRow: item.id == firstItemId,
+                    focusedItem: focusedItem
                 )
                 .equatable()
                 .id("addon_\(catalog.id)_\(item.id)")
@@ -1185,9 +1348,7 @@ struct AddonCatalogMediaCard: View, Equatable {
     let catalogKey: String
     var memoryTabKey: String = "Home"
     var isFirstInRow: Bool = false
-
-    @FocusState private var isFocused: Bool
-    @State private var navMemory = AuraNavigationMemory.shared
+    var focusedItem: FocusState<String?>.Binding
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
     @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
 
@@ -1264,21 +1425,9 @@ struct AddonCatalogMediaCard: View, Equatable {
             }
         }
         .buttonStyle(.borderless)
-        .focused($isFocused)
+        .focused(focusedItem, equals: focusId)
         .accessibilityLabel("\(item.displayName), \(subtitleLine)")
         .accessibilityHint("Opens details")
-        .onChange(of: isFocused) { _, focused in
-            if focused {
-                AuraNavigationMemory.shared.recordFocus(tab: memoryTabKey, itemId: focusId)
-            }
-        }
-        .onChange(of: navMemory.restoreTick(for: memoryTabKey)) { _, _ in
-            if AuraNavigationMemory.shared.lastFocusedId(for: memoryTabKey) == focusId {
-                DispatchQueue.main.async {
-                    isFocused = true
-                }
-            }
-        }
         .modifier(AddonCatalogContextMenuModifier(item: item))
     }
 
