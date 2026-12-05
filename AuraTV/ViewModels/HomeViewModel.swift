@@ -209,14 +209,17 @@ final class HomeViewModel {
 
                 Self.logger.notice("Loaded \(movies.results.count) trending movies and \(series.results.count) trending series")
 
-                let cwSnapshot = Array(self.continueWatching.prefix(12))
+                let cwSlice = Array(self.continueWatching.prefix(12))
+                let cwMovieIds = Set(cwSlice.filter { $0.mediaType != "series" }.map(\.tmdbId))
+                let cwSeriesIds = Set(cwSlice.filter { $0.mediaType == "series" }.map(\.tmdbId))
                 let moviesForLogos = currentShowMovies ? Array(movies.results.prefix(10)) : []
                 let seriesForLogos = currentShowTV ? Array(series.results.prefix(10)) : []
                 async let spotlightDone: Void = self.enrichSpotlightItems(topSix)
                 async let rowLogosDone: Void = self.enrichRowLogos(
                     movies: moviesForLogos,
                     series: seriesForLogos,
-                    continueWatchingItems: cwSnapshot
+                    continueWatchingMovieIds: cwMovieIds,
+                    continueWatchingSeriesIds: cwSeriesIds
                 )
                 _ = await (spotlightDone, rowLogosDone)
                 self.persistHomeSnapshot()
@@ -402,10 +405,11 @@ final class HomeViewModel {
     private func enrichRowLogos(
         movies: [TMDBMovie],
         series: [TMDBSeries],
-        continueWatchingItems: [WatchHistory] = []
+        continueWatchingMovieIds: Set<Int> = [],
+        continueWatchingSeriesIds: Set<Int> = []
     ) async {
-        let movieIds = Set(movies.map(\.id) + continueWatchingItems.filter { $0.mediaType != "series" }.map(\.tmdbId))
-        let seriesIds = Set(series.map(\.id) + continueWatchingItems.filter { $0.mediaType == "series" }.map(\.tmdbId))
+        let movieIds = Set(movies.map(\.id)).union(continueWatchingMovieIds)
+        let seriesIds = Set(series.map(\.id)).union(continueWatchingSeriesIds)
         let resolved = await Self.fetchRowLogoMap(movieIds: movieIds, seriesIds: seriesIds, service: service)
         guard !Task.isCancelled else { return }
 

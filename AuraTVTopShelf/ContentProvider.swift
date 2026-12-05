@@ -80,7 +80,7 @@ final class ContentProvider: TVTopShelfContentProvider {
 
     private static func fetchTrendingFallback(
         apiKey: String,
-        completion: @escaping ([TopShelfEntry]) -> Void
+        completion: @escaping @Sendable ([TopShelfEntry]) -> Void
     ) {
         guard let encoded = apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: "https://api.themoviedb.org/3/trending/movie/day?api_key=\(encoded)") else {

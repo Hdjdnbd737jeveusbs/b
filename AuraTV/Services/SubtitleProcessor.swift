@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 import CoreText
 import CryptoKit
+import os
 
 // MARK: - Subtitle Processor (Arabic RTL & Punctuation Fixes)
 
@@ -129,26 +130,24 @@ enum ImportedSubtitleFonts {
     static let maximumBytes = 6 * 1024 * 1024
     private static let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("SubtitleFonts", isDirectory: true)
-    private static let lock = NSLock()
-    private static var registered = [String: String]()
-    private static let restored: Void = {
+    private static let registeredLock: OSAllocatedUnfairLock<[String: String]> = {
+        var initial = [String: String]()
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for file in files where file.pathExtension == "font" {
             guard let data = try? Data(contentsOf: file), data.count <= maximumBytes,
                   let font = makeFont(data), let name = font.postScriptName as String? else { continue }
             if CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil) {
-                registered[name] = file.lastPathComponent
+                initial[name] = file.lastPathComponent
             }
         }
+        return OSAllocatedUnfairLock(initialState: initial)
     }()
 
-    static func restore() { _ = restored }
+    static func restore() { _ = registeredLock }
 
     static var names: [String] {
         restore()
-        lock.lock()
-        defer { lock.unlock() }
-        return registered.keys.sorted()
+        return registeredLock.withLock { $0.keys.sorted() }
     }
 
     static func install(_ data: Data) throws -> String {
@@ -158,19 +157,19 @@ enum ImportedSubtitleFonts {
             throw FontImportError.invalidFont
         }
         let filename = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() + ".font"
-        lock.lock()
-        defer { lock.unlock() }
-        if registered[name] == filename { return name }
-        guard registered.count < 24 else { throw FontImportError.limit }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let file = directory.appendingPathComponent(filename)
-        try data.write(to: file, options: .atomic)
-        guard CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil) else {
-            try? FileManager.default.removeItem(at: file)
-            throw FontImportError.conflict
+        return try registeredLock.withLock { registered in
+            if registered[name] == filename { return name }
+            guard registered.count < 24 else { throw FontImportError.limit }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appendingPathComponent(filename)
+            try data.write(to: file, options: .atomic)
+            guard CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil) else {
+                try? FileManager.default.removeItem(at: file)
+                throw FontImportError.conflict
+            }
+            registered[name] = filename
+            return name
         }
-        registered[name] = filename
-        return name
     }
 
     private static func makeFont(_ data: Data) -> CGFont? {

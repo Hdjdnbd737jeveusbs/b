@@ -32,10 +32,6 @@ final class SubtitleService: Sendable {
     private let cacheDirectory: URL
     private let credentialsLock = OSAllocatedUnfairLock(initialState: Credentials())
 
-    private static let srtTimeRegex: Regex<AnyRegexOutput>? = try? Regex(
-        #"(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})"#
-    )
-
     private init() {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 20
@@ -518,7 +514,9 @@ final class SubtitleService: Sendable {
         // Split by empty lines
         let blocks = normalized.components(separatedBy: "\n\n")
         var cueIndex = 1
-        let timeRegex = Self.srtTimeRegex
+        let timeRegex = try? Regex(
+            #"(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})"#
+        )
 
         for block in blocks {
             let lines = block.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
