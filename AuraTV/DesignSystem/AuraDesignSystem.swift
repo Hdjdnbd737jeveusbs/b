@@ -376,6 +376,7 @@ struct AuraNativeMoreMenu<MenuContent: View>: View {
                 .font(AuraTypography.actionLabel)
                 .frame(width: 32, height: 32)
         }
+        .menuStyle(.button)
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .accessibilityLabel(accessibilityTitle)

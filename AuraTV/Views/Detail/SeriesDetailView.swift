@@ -168,7 +168,6 @@ struct SeriesDetailView: View {
 
                         // Full-width Episodes section with inline Season Pill Tabs
                         episodesSection
-                            .focusSection()
 
                         // Full-width circular Cast row
                         castSection
