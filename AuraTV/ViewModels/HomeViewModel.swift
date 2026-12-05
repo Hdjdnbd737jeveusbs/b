@@ -239,7 +239,7 @@ final class HomeViewModel {
 
     private nonisolated static func fetchTrendingPair(
         service: TMDBService
-    ) async throws -> (TMDBMovieResponse, TMDBSeriesResponse) {
+    ) async throws -> (TMDBResponse<TMDBMovie>, TMDBResponse<TMDBSeries>) {
         async let movies = service.fetchTrendingMovies(page: 1)
         async let series = service.fetchTrendingSeries(page: 1)
         return try await (movies, series)

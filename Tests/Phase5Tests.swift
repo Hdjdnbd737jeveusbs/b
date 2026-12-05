@@ -1318,6 +1318,27 @@ final class Phase5Tests: XCTestCase {
     }
 
     func testPhase3TimedTapCollectionCancellationAndTimeoutDeterminism() async {
+        struct GateState: Sendable {
+            var stopped = false
+            var continuation: CheckedContinuation<Int?, Never>?
+        }
+
+        func makeGateStopper(
+            stops: OSAllocatedUnfairLock<Int>,
+            gate: OSAllocatedUnfairLock<GateState>
+        ) -> (@MainActor @Sendable () -> Void) {
+            {
+                stops.withLock { $0 += 1 }
+                let pending = gate.withLock { state -> CheckedContinuation<Int?, Never>? in
+                    state.stopped = true
+                    let c = state.continuation
+                    state.continuation = nil
+                    return c
+                }
+                pending?.resume(returning: nil)
+            }
+        }
+
         // 1. Immediate completion calls stopTap once and returns value
         let completedStops = OSAllocatedUnfairLock(initialState: 0)
         let immediateResult = await AudioDialogueSyncAnalyzer.runTimedTapCollection(
@@ -1330,18 +1351,21 @@ final class Phase5Tests: XCTestCase {
 
         // 2. Timeout calls stopTap once and exits promptly
         let timeoutStops = OSAllocatedUnfairLock(initialState: 0)
-        let (stream, finishStream) = AsyncStream<Int>.makeStream()
+        let timeoutGate = OSAllocatedUnfairLock(initialState: GateState())
         let timedOutResult: Int? = await AudioDialogueSyncAnalyzer.runTimedTapCollection(
             timeout: 0.05,
-            stopTap: {
-                timeoutStops.withLock { $0 += 1 }
-                finishStream.finish()
-            },
+            stopTap: makeGateStopper(stops: timeoutStops, gate: timeoutGate),
             collect: {
-                for await value in stream {
-                    return value
+                await withCheckedContinuation { cont in
+                    let alreadyStopped = timeoutGate.withLock { state -> Bool in
+                        if state.stopped { return true }
+                        state.continuation = cont
+                        return false
+                    }
+                    if alreadyStopped {
+                        cont.resume(returning: nil)
+                    }
                 }
-                return nil
             }
         )
         XCTAssertNil(timedOutResult)
@@ -1349,19 +1373,22 @@ final class Phase5Tests: XCTestCase {
 
         // 3. External cancellation invokes stopTap once and returns nil
         let cancelStops = OSAllocatedUnfairLock(initialState: 0)
-        let (cancelStream, cancelFinish) = AsyncStream<Int>.makeStream()
+        let cancelGate = OSAllocatedUnfairLock(initialState: GateState())
         let task = Task<Int?, Never> {
             await AudioDialogueSyncAnalyzer.runTimedTapCollection(
                 timeout: 5.0,
-                stopTap: {
-                    cancelStops.withLock { $0 += 1 }
-                    cancelFinish.finish()
-                },
+                stopTap: makeGateStopper(stops: cancelStops, gate: cancelGate),
                 collect: {
-                    for await value in cancelStream {
-                        return value
+                    await withCheckedContinuation { cont in
+                        let alreadyStopped = cancelGate.withLock { state -> Bool in
+                            if state.stopped { return true }
+                            state.continuation = cont
+                            return false
+                        }
+                        if alreadyStopped {
+                            cont.resume(returning: 42)
+                        }
                     }
-                    return 42
                 }
             )
         }

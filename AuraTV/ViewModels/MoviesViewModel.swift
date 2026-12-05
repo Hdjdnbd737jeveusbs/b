@@ -49,7 +49,7 @@ final class MoviesViewModel {
 
     private nonisolated static func fetchInitialCategories(
         service: TMDBService
-    ) async throws -> (TMDBMovieResponse, TMDBMovieResponse, TMDBMovieResponse, TMDBMovieResponse) {
+    ) async throws -> (TMDBResponse<TMDBMovie>, TMDBResponse<TMDBMovie>, TMDBResponse<TMDBMovie>, TMDBResponse<TMDBMovie>) {
         async let popular = service.fetchPopularMovies(page: 1)
         async let topRated = service.fetchTopRatedMovies(page: 1)
         async let nowPlaying = service.fetchNowPlayingMovies(page: 1)

@@ -49,7 +49,7 @@ final class SeriesViewModel {
 
     private nonisolated static func fetchInitialCategories(
         service: TMDBService
-    ) async throws -> (TMDBSeriesResponse, TMDBSeriesResponse, TMDBSeriesResponse, TMDBSeriesResponse) {
+    ) async throws -> (TMDBResponse<TMDBSeries>, TMDBResponse<TMDBSeries>, TMDBResponse<TMDBSeries>, TMDBResponse<TMDBSeries>) {
         async let popular = service.fetchPopularSeries(page: 1)
         async let topRated = service.fetchTopRatedSeries(page: 1)
         async let airingToday = service.fetchAiringTodaySeries(page: 1)
