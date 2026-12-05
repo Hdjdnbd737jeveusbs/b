@@ -108,9 +108,21 @@ jobs:
           fi
           WARN_COUNT=$(grep -cE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/build_release.log" || true)
           echo "::notice title=Release Build Warnings::count=$WARN_COUNT"
-          grep -nE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/build_release.log" | head -n 40 | while IFS= read -r line; do
-            echo "::warning::$line"
-          done || true
+          python3 -c '
+          import re, sys
+          lines = [l.strip() for l in open(sys.argv[1], errors="replace") if re.search(r"(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:", l)]
+          seen, s = [], set()
+          for l in lines:
+              short = re.sub(r"^/Users/runner/work/[^/]+/[^/]+/", "", l)
+              if short not in s:
+                  s.add(short)
+                  seen.append(short)
+          print(f"Unique source warnings: {len(seen)}")
+          chunk = 12
+          for idx in range(0, min(len(seen), chunk * 8), chunk):
+              part = " || ".join(seen[idx:idx+chunk])
+              print(f"::warning title=Source Warnings ({idx+1}-{min(idx+chunk, len(seen))}/{len(seen)})::{part}")
+          ' "$PWD/build_release.log" || true
           echo "SYMROOT_DIR=$SYMROOT_DIR" >> $GITHUB_ENV
           echo "BUILD_OUT_DIR=$BUILD_OUT_DIR" >> $GITHUB_ENV
 
@@ -280,9 +292,22 @@ jobs:
             exit 1
           fi
           echo "=== Test Summary ==="
-          grep -nE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/test_tvos.log" | head -n 40 | while IFS= read -r line; do
-            echo "::warning::$line"
-          done || true
+          TEST_WARN_COUNT=$(grep -cE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/test_tvos.log" || true)
+          echo "::notice title=Test Build Warnings::count=$TEST_WARN_COUNT"
+          python3 -c '
+          import re, sys
+          lines = [l.strip() for l in open(sys.argv[1], errors="replace") if re.search(r"(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:", l)]
+          seen, s = [], set()
+          for l in lines:
+              short = re.sub(r"^/Users/runner/work/[^/]+/[^/]+/", "", l)
+              if short not in s:
+                  s.add(short)
+                  seen.append(short)
+          chunk = 12
+          for idx in range(0, min(len(seen), chunk * 8), chunk):
+              part = " || ".join(seen[idx:idx+chunk])
+              print(f"::warning title=Test Warnings ({idx+1}-{min(idx+chunk, len(seen))}/{len(seen)})::{part}")
+          ' "$PWD/test_tvos.log" || true
           grep -E "Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/test_tvos.log" | tail -n 30 | while IFS= read -r line; do
             echo "$line"
             echo "::notice title=Test Result::$line"
