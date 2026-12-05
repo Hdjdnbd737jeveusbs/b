@@ -44,11 +44,151 @@ final class DetailViewModel {
 
     private let service = TMDBService.shared
     private var activeLoadTask: Task<Void, Never>?
+    private var seasonLoadTask: Task<Void, Never>?
+    private var loadGeneration: UInt64 = 0
+    private var seasonLoadGeneration: UInt64 = 0
+
+    nonisolated static func isCancellationError(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return true }
+        if case let TMDBError.networkError(underlying) = error {
+            return isCancellationError(underlying)
+        }
+        if case let AIOStreamsError.networkError(underlying) = error {
+            return isCancellationError(underlying)
+        }
+        return false
+    }
+
+    func cancelPendingLoads() {
+        loadGeneration &+= 1
+        seasonLoadGeneration &+= 1
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+        seasonLoadTask?.cancel()
+        seasonLoadTask = nil
+        isLoading = false
+    }
+
+    private struct ResolvedMoviePayload: Sendable {
+        let detail: TMDBMovieDetail
+        let logoPath: String?
+        let ratings: MDBListRatingsSummary?
+        let certification: String?
+        let imdbId: String?
+        let addonMeta: (addonName: String, meta: StremioMeta)?
+        let collection: TMDBCollectionDetail?
+        let similarMovies: [TMDBMovie]
+    }
+
+    private struct ResolvedSeriesPayload: Sendable {
+        let detail: TMDBSeriesDetail
+        let logoPath: String?
+        let ratings: MDBListRatingsSummary?
+        let certification: String?
+        let imdbId: String?
+        let addonMeta: (addonName: String, meta: StremioMeta)?
+        let similarSeries: [TMDBSeries]
+    }
+
+    private nonisolated static func fetchMoviePayload(
+        id: Int,
+        service: TMDBService,
+        hasMetaAddons: Bool
+    ) async throws -> ResolvedMoviePayload {
+        async let detailTask = service.fetchMovieDetails(id: id)
+        async let logoTask = service.fetchBestLogoPath(mediaType: "movie", id: id)
+        async let ratingsTask = MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "movie")
+        async let extTask: TMDBExternalIds? = try? await service.fetchMovieExternalIds(id: id)
+        async let similarTask: [TMDBMovie] = (try? await service.fetchSimilarMovies(id: id)) ?? []
+
+        let detail = try await detailTask
+        try Task.checkCancellation()
+        let resolvedLogo = await logoTask
+        let resolvedRatings = await ratingsTask
+        let extIds = await extTask
+        let resolvedSimilar = await similarTask
+        let cert = Self.extractMovieCertification(from: detail)
+
+        var resolvedCollection: TMDBCollectionDetail? = nil
+        if let collectionId = detail.belongsToCollection?.id {
+            try Task.checkCancellation()
+            resolvedCollection = try? await service.fetchCollection(id: collectionId)
+        }
+
+        var resolvedAddonMeta: (addonName: String, meta: StremioMeta)? = nil
+        if hasMetaAddons {
+            try Task.checkCancellation()
+            let stremioId = (extIds?.imdbId?.isEmpty == false) ? extIds!.imdbId! : "tmdb:\(id)"
+            resolvedAddonMeta = await AIOStreamsService.shared.fetchMetaFromEnabledAddons(
+                type: "movie",
+                stremioId: stremioId
+            )
+        }
+
+        return ResolvedMoviePayload(
+            detail: detail,
+            logoPath: resolvedLogo,
+            ratings: resolvedRatings,
+            certification: cert,
+            imdbId: extIds?.imdbId,
+            addonMeta: resolvedAddonMeta,
+            collection: resolvedCollection,
+            similarMovies: resolvedSimilar
+        )
+    }
+
+    private nonisolated static func fetchSeriesPayload(
+        id: Int,
+        service: TMDBService,
+        hasMetaAddons: Bool
+    ) async throws -> ResolvedSeriesPayload {
+        async let detailTask = service.fetchSeriesDetails(id: id)
+        async let logoTask = service.fetchBestLogoPath(mediaType: "tv", id: id)
+        async let ratingsTask = MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "series")
+        async let extTask: TMDBExternalIds? = try? await service.fetchSeriesExternalIds(id: id)
+        async let similarTask: [TMDBSeries] = (try? await service.fetchSimilarSeries(id: id)) ?? []
+
+        let detail = try await detailTask
+        try Task.checkCancellation()
+        let resolvedLogo = await logoTask
+        let resolvedRatings = await ratingsTask
+        let extIds = await extTask
+        let resolvedSimilar = await similarTask
+        let cert = Self.extractSeriesCertification(from: detail)
+
+        var resolvedAddonMeta: (addonName: String, meta: StremioMeta)? = nil
+        if hasMetaAddons {
+            try Task.checkCancellation()
+            let stremioId = (extIds?.imdbId?.isEmpty == false) ? extIds!.imdbId! : "tmdb:\(id)"
+            resolvedAddonMeta = await AIOStreamsService.shared.fetchMetaFromEnabledAddons(
+                type: "series",
+                stremioId: stremioId
+            )
+        }
+
+        return ResolvedSeriesPayload(
+            detail: detail,
+            logoPath: resolvedLogo,
+            ratings: resolvedRatings,
+            certification: cert,
+            imdbId: extIds?.imdbId,
+            addonMeta: resolvedAddonMeta,
+            similarSeries: resolvedSimilar
+        )
+    }
 
     // MARK: - Movie Detail
 
     @MainActor
     func loadMovieDetail(id: Int, context: ModelContext? = nil) async {
+        loadGeneration &+= 1
+        let gen = loadGeneration
+        seasonLoadGeneration &+= 1
+        seasonLoadTask?.cancel()
+        seasonLoadTask = nil
         activeLoadTask?.cancel()
 
         isLoading = true
@@ -75,85 +215,69 @@ final class DetailViewModel {
 
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.isLoading = false }
+            defer {
+                if self.loadGeneration == gen {
+                    self.isLoading = false
+                    self.activeLoadTask = nil
+                }
+            }
 
             do {
                 let svc = self.service
                 let hasMetaAddons = !AIOStreamsService.shared.enabledMetaAddons.isEmpty
-                let resolved = try await Task.detached(priority: .userInitiated) {
-                    let detailTask = Task { try await svc.fetchMovieDetails(id: id) }
-                    let logoTask = Task { await svc.fetchBestLogoPath(mediaType: "movie", id: id) }
-                    let ratingsTask = Task { await MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "movie") }
-                    let extTask = Task { try? await svc.fetchMovieExternalIds(id: id) }
-                    let similarTask = Task { (try? await svc.fetchSimilarMovies(id: id)) ?? [] }
+                let resolved = try await Self.fetchMoviePayload(
+                    id: id,
+                    service: svc,
+                    hasMetaAddons: hasMetaAddons
+                )
+                try Task.checkCancellation()
+                guard self.loadGeneration == gen else { return }
 
-                    let detail: TMDBMovieDetail
-                    do {
-                        detail = try await detailTask.value
-                    } catch {
-                        logoTask.cancel()
-                        ratingsTask.cancel()
-                        extTask.cancel()
-                        similarTask.cancel()
-                        throw error
-                    }
-                    let resolvedLogo = await logoTask.value
-                    let resolvedRatings = await ratingsTask.value
-                    let extIds = await extTask.value
-                    let resolvedSimilar = await similarTask.value
-                    let cert = Self.extractMovieCertification(from: detail)
-
-                    var resolvedCollection: TMDBCollectionDetail? = nil
-                    if let collectionId = detail.belongsToCollection?.id {
-                        resolvedCollection = try? await svc.fetchCollection(id: collectionId)
-                    }
-
-                    var resolvedAddonMeta: (addonName: String, meta: StremioMeta)? = nil
-                    if hasMetaAddons {
-                        let stremioId = (extIds?.imdbId?.isEmpty == false) ? extIds!.imdbId! : "tmdb:\(id)"
-                        resolvedAddonMeta = await AIOStreamsService.shared.fetchMetaFromEnabledAddons(
-                            type: "movie",
-                            stremioId: stremioId
-                        )
-                    }
-                    return (detail, resolvedLogo, resolvedRatings, cert, extIds?.imdbId, resolvedAddonMeta, resolvedCollection, resolvedSimilar)
-                }.value
-
-                self.movieDetail = resolved.0
-                self.logoPath = resolved.1
-                self.mdblistRatings = resolved.2
-                self.cast = resolved.0.credits?.cast ?? []
-                self.certification = resolved.3
-                self.resolvedImdbId = resolved.4
-                self.addonMeta = resolved.5?.meta
-                self.addonMetaSourceName = resolved.5?.addonName
-                self.similarMovies = resolved.7
-                if let col = resolved.6 {
+                self.movieDetail = resolved.detail
+                self.logoPath = resolved.logoPath
+                self.mdblistRatings = resolved.ratings
+                self.cast = resolved.detail.credits?.cast ?? []
+                self.certification = resolved.certification
+                self.resolvedImdbId = resolved.imdbId
+                self.addonMeta = resolved.addonMeta?.meta
+                self.addonMetaSourceName = resolved.addonMeta?.addonName
+                self.similarMovies = resolved.similarMovies
+                if let col = resolved.collection {
                     self.collectionName = col.name
                     self.collectionParts = Self.chronologicalCollectionParts(col.parts ?? [])
-                } else if let summary = resolved.0.belongsToCollection {
+                } else if let summary = resolved.detail.belongsToCollection {
                     self.collectionName = summary.name
                 }
                 self.prefetchDetailAssets(
-                    backdropPath: resolved.0.backdropPath,
-                    posterPath: resolved.0.posterPath,
+                    backdropPath: resolved.detail.backdropPath,
+                    posterPath: resolved.detail.posterPath,
                     cast: self.cast,
                     collectionParts: self.collectionParts,
                     similarMovieParts: self.similarMovies
                 )
             } catch {
+                guard !Self.isCancellationError(error), !Task.isCancelled, self.loadGeneration == gen else { return }
                 self.error = error.localizedDescription
             }
         }
 
         activeLoadTask = task
-        await task.value
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     // MARK: - Series Detail
 
     @MainActor
     func loadSeriesDetail(id: Int, context: ModelContext? = nil) async {
+        loadGeneration &+= 1
+        let gen = loadGeneration
+        seasonLoadGeneration &+= 1
+        seasonLoadTask?.cancel()
+        seasonLoadTask = nil
         activeLoadTask?.cancel()
 
         isLoading = true
@@ -180,88 +304,95 @@ final class DetailViewModel {
 
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.isLoading = false }
+            defer {
+                if self.loadGeneration == gen {
+                    self.isLoading = false
+                    self.activeLoadTask = nil
+                }
+            }
 
             do {
                 let svc = self.service
                 let hasMetaAddons = !AIOStreamsService.shared.enabledMetaAddons.isEmpty
-                let resolved = try await Task.detached(priority: .userInitiated) {
-                    let detailTask = Task { try await svc.fetchSeriesDetails(id: id) }
-                    let logoTask = Task { await svc.fetchBestLogoPath(mediaType: "tv", id: id) }
-                    let ratingsTask = Task { await MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "series") }
-                    let extTask = Task { try? await svc.fetchSeriesExternalIds(id: id) }
-                    let similarTask = Task { (try? await svc.fetchSimilarSeries(id: id)) ?? [] }
+                let resolved = try await Self.fetchSeriesPayload(
+                    id: id,
+                    service: svc,
+                    hasMetaAddons: hasMetaAddons
+                )
+                try Task.checkCancellation()
+                guard self.loadGeneration == gen else { return }
 
-                    let detail: TMDBSeriesDetail
-                    do {
-                        detail = try await detailTask.value
-                    } catch {
-                        logoTask.cancel()
-                        ratingsTask.cancel()
-                        extTask.cancel()
-                        similarTask.cancel()
-                        throw error
-                    }
-                    let resolvedLogo = await logoTask.value
-                    let resolvedRatings = await ratingsTask.value
-                    let extIds = await extTask.value
-                    let resolvedSimilar = await similarTask.value
-                    let cert = Self.extractSeriesCertification(from: detail)
+                self.seriesDetail = resolved.detail
+                self.logoPath = resolved.logoPath
+                self.mdblistRatings = resolved.ratings
+                self.cast = resolved.detail.credits?.cast ?? []
+                self.certification = resolved.certification
+                self.resolvedImdbId = resolved.imdbId
+                self.addonMeta = resolved.addonMeta?.meta
+                self.addonMetaSourceName = resolved.addonMeta?.addonName
+                self.similarSeries = resolved.similarSeries
 
-                    var resolvedAddonMeta: (addonName: String, meta: StremioMeta)? = nil
-                    if hasMetaAddons {
-                        let stremioId = (extIds?.imdbId?.isEmpty == false) ? extIds!.imdbId! : "tmdb:\(id)"
-                        resolvedAddonMeta = await AIOStreamsService.shared.fetchMetaFromEnabledAddons(
-                            type: "series",
-                            stremioId: stremioId
-                        )
-                    }
-                    return (detail, resolvedLogo, resolvedRatings, cert, extIds?.imdbId, resolvedAddonMeta, resolvedSimilar)
-                }.value
-
-                self.seriesDetail = resolved.0
-                self.logoPath = resolved.1
-                self.mdblistRatings = resolved.2
-                self.cast = resolved.0.credits?.cast ?? []
-                self.certification = resolved.3
-                self.resolvedImdbId = resolved.4
-                self.addonMeta = resolved.5?.meta
-                self.addonMetaSourceName = resolved.5?.addonName
-                self.similarSeries = resolved.6
-
-                if let seasons = resolved.0.seasons, !seasons.isEmpty,
+                if let seasons = resolved.detail.seasons, !seasons.isEmpty,
                    let fallbackSeason = seasons.first(where: { $0.seasonNumber > 0 }) ?? seasons.first {
                     let targetSeason = self.watchProgress?.seasonNumber ?? fallbackSeason.seasonNumber
                     self.selectedSeasonNumber = targetSeason
                     await self.loadSeasonDetail(seriesId: id, seasonNumber: targetSeason)
                 }
+                guard !Task.isCancelled, self.loadGeneration == gen else { return }
                 self.prefetchDetailAssets(
-                    backdropPath: resolved.0.backdropPath,
-                    posterPath: resolved.0.posterPath,
+                    backdropPath: resolved.detail.backdropPath,
+                    posterPath: resolved.detail.posterPath,
                     cast: self.cast,
                     episodes: self.seasonDetail?.episodes ?? [],
                     similarSeriesParts: self.similarSeries
                 )
             } catch {
+                guard !Self.isCancellationError(error), !Task.isCancelled, self.loadGeneration == gen else { return }
                 self.error = error.localizedDescription
             }
         }
 
         activeLoadTask = task
-        await task.value
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     // MARK: - Season Detail
 
     @MainActor
     func loadSeasonDetail(seriesId: Int, seasonNumber: Int) async {
-        do {
-            let detail = try await service.fetchSeasonDetails(seriesId: seriesId, seasonNumber: seasonNumber)
-            seasonDetail = detail
-            selectedSeasonNumber = seasonNumber
-            prefetchDetailAssets(episodes: detail.episodes ?? [])
-        } catch {
-            self.error = error.localizedDescription
+        seasonLoadGeneration &+= 1
+        let seasonGen = seasonLoadGeneration
+        seasonLoadTask?.cancel()
+
+        let svc = service
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.seasonLoadGeneration == seasonGen {
+                    self.seasonLoadTask = nil
+                }
+            }
+            do {
+                let detail = try await svc.fetchSeasonDetails(seriesId: seriesId, seasonNumber: seasonNumber)
+                try Task.checkCancellation()
+                guard self.seasonLoadGeneration == seasonGen else { return }
+                self.seasonDetail = detail
+                self.selectedSeasonNumber = seasonNumber
+                self.prefetchDetailAssets(episodes: detail.episodes ?? [])
+            } catch {
+                guard !Self.isCancellationError(error), !Task.isCancelled, self.seasonLoadGeneration == seasonGen else { return }
+                self.error = error.localizedDescription
+            }
+        }
+        seasonLoadTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
         }
     }
 

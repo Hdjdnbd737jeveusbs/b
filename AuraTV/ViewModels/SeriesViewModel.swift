@@ -44,7 +44,26 @@ final class SeriesViewModel {
 
     private let service = TMDBService.shared
     private var activeLoadTask: Task<Void, Never>?
+    private var loadGeneration: UInt64 = 0
     private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "Series")
+
+    private nonisolated static func fetchInitialCategories(
+        service: TMDBService
+    ) async throws -> (TMDBSeriesResponse, TMDBSeriesResponse, TMDBSeriesResponse, TMDBSeriesResponse) {
+        async let popular = service.fetchPopularSeries(page: 1)
+        async let topRated = service.fetchTopRatedSeries(page: 1)
+        async let airingToday = service.fetchAiringTodaySeries(page: 1)
+        async let onTheAir = service.fetchOnTheAirSeries(page: 1)
+        return try await (popular, topRated, airingToday, onTheAir)
+    }
+
+    @MainActor
+    func cancelPendingLoad() {
+        loadGeneration &+= 1
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+        isLoading = false
+    }
 
     // MARK: - Initial Load
 
@@ -57,46 +76,37 @@ final class SeriesViewModel {
         }
 
         if let activeLoadTask {
-            await activeLoadTask.value
+            await withTaskCancellationHandler {
+                await activeLoadTask.value
+            } onCancel: {
+                activeLoadTask.cancel()
+            }
             return
         }
 
+        loadGeneration &+= 1
+        let gen = loadGeneration
         isLoading = popularSeries.isEmpty
         error = nil
 
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
-                self.isLoading = false
-                self.activeLoadTask = nil
+                if self.loadGeneration == gen {
+                    self.isLoading = false
+                    self.activeLoadTask = nil
+                }
             }
 
             Self.logger.notice("Fetching TMDB series categories...")
-            let addonCatalogTask = Task { @MainActor [weak self] in
-                await self?.refreshAddonCatalogs(force: force)
-            }
-            defer { addonCatalogTask.cancel() }
+            async let addonCatalogDone: Void = self.refreshAddonCatalogs(force: force)
             do {
-                let svc = self.service
-                let (popularRes, topRatedRes, airingTodayRes, onTheAirRes) = try await Task.detached(priority: .userInitiated) {
-                    let popularTask = Task { try await svc.fetchPopularSeries(page: 1) }
-                    let topRatedTask = Task { try await svc.fetchTopRatedSeries(page: 1) }
-                    let airingTodayTask = Task { try await svc.fetchAiringTodaySeries(page: 1) }
-                    let onTheAirTask = Task { try await svc.fetchOnTheAirSeries(page: 1) }
-                    do {
-                        let p = try await popularTask.value
-                        let t = try await topRatedTask.value
-                        let a = try await airingTodayTask.value
-                        let o = try await onTheAirTask.value
-                        return (p, t, a, o)
-                    } catch {
-                        popularTask.cancel()
-                        topRatedTask.cancel()
-                        airingTodayTask.cancel()
-                        onTheAirTask.cancel()
-                        throw error
-                    }
-                }.value
+                let (popularRes, topRatedRes, airingTodayRes, onTheAirRes) = try await Self.fetchInitialCategories(service: self.service)
+                try Task.checkCancellation()
+                guard self.loadGeneration == gen else {
+                    _ = await addonCatalogDone
+                    return
+                }
 
                 self.popularSeries = popularRes.results
                 self.popularPage = popularRes.page
@@ -118,14 +128,20 @@ final class SeriesViewModel {
 
                 Self.logger.notice("Loaded \(popularRes.results.count) popular, \(topRatedRes.results.count) topRated, \(airingTodayRes.results.count) airingToday, \(onTheAirRes.results.count) onTheAir series")
             } catch {
-                self.error = error.localizedDescription
-                Self.logger.error("TMDB series fetch failed: \(error.localizedDescription, privacy: .public)")
+                if !DetailViewModel.isCancellationError(error), !Task.isCancelled, self.loadGeneration == gen {
+                    self.error = error.localizedDescription
+                    Self.logger.error("TMDB series fetch failed: \(error.localizedDescription, privacy: .public)")
+                }
             }
-            await addonCatalogTask.value
+            _ = await addonCatalogDone
         }
 
         activeLoadTask = task
-        await task.value
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     // MARK: - Load More (Pagination)

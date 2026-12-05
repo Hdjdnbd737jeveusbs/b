@@ -44,7 +44,26 @@ final class MoviesViewModel {
 
     private let service = TMDBService.shared
     private var activeLoadTask: Task<Void, Never>?
+    private var loadGeneration: UInt64 = 0
     private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "Movies")
+
+    private nonisolated static func fetchInitialCategories(
+        service: TMDBService
+    ) async throws -> (TMDBMovieResponse, TMDBMovieResponse, TMDBMovieResponse, TMDBMovieResponse) {
+        async let popular = service.fetchPopularMovies(page: 1)
+        async let topRated = service.fetchTopRatedMovies(page: 1)
+        async let nowPlaying = service.fetchNowPlayingMovies(page: 1)
+        async let upcoming = service.fetchUpcomingMovies(page: 1)
+        return try await (popular, topRated, nowPlaying, upcoming)
+    }
+
+    @MainActor
+    func cancelPendingLoad() {
+        loadGeneration &+= 1
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+        isLoading = false
+    }
 
     // MARK: - Initial Load
 
@@ -57,46 +76,37 @@ final class MoviesViewModel {
         }
 
         if let activeLoadTask {
-            await activeLoadTask.value
+            await withTaskCancellationHandler {
+                await activeLoadTask.value
+            } onCancel: {
+                activeLoadTask.cancel()
+            }
             return
         }
 
+        loadGeneration &+= 1
+        let gen = loadGeneration
         isLoading = popularMovies.isEmpty
         error = nil
 
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
-                self.isLoading = false
-                self.activeLoadTask = nil
+                if self.loadGeneration == gen {
+                    self.isLoading = false
+                    self.activeLoadTask = nil
+                }
             }
 
             Self.logger.notice("Fetching TMDB movies categories...")
-            let addonCatalogTask = Task { @MainActor [weak self] in
-                await self?.refreshAddonCatalogs(force: force)
-            }
-            defer { addonCatalogTask.cancel() }
+            async let addonCatalogDone: Void = self.refreshAddonCatalogs(force: force)
             do {
-                let svc = self.service
-                let (popularRes, topRatedRes, nowPlayingRes, upcomingRes) = try await Task.detached(priority: .userInitiated) {
-                    let popularTask = Task { try await svc.fetchPopularMovies(page: 1) }
-                    let topRatedTask = Task { try await svc.fetchTopRatedMovies(page: 1) }
-                    let nowPlayingTask = Task { try await svc.fetchNowPlayingMovies(page: 1) }
-                    let upcomingTask = Task { try await svc.fetchUpcomingMovies(page: 1) }
-                    do {
-                        let p = try await popularTask.value
-                        let t = try await topRatedTask.value
-                        let n = try await nowPlayingTask.value
-                        let u = try await upcomingTask.value
-                        return (p, t, n, u)
-                    } catch {
-                        popularTask.cancel()
-                        topRatedTask.cancel()
-                        nowPlayingTask.cancel()
-                        upcomingTask.cancel()
-                        throw error
-                    }
-                }.value
+                let (popularRes, topRatedRes, nowPlayingRes, upcomingRes) = try await Self.fetchInitialCategories(service: self.service)
+                try Task.checkCancellation()
+                guard self.loadGeneration == gen else {
+                    _ = await addonCatalogDone
+                    return
+                }
 
                 self.popularMovies = popularRes.results
                 self.popularPage = popularRes.page
@@ -118,14 +128,20 @@ final class MoviesViewModel {
 
                 Self.logger.notice("Loaded \(popularRes.results.count) popular, \(topRatedRes.results.count) topRated, \(nowPlayingRes.results.count) nowPlaying, \(upcomingRes.results.count) upcoming movies")
             } catch {
-                self.error = error.localizedDescription
-                Self.logger.error("TMDB movies fetch failed: \(error.localizedDescription, privacy: .public)")
+                if !DetailViewModel.isCancellationError(error), !Task.isCancelled, self.loadGeneration == gen {
+                    self.error = error.localizedDescription
+                    Self.logger.error("TMDB movies fetch failed: \(error.localizedDescription, privacy: .public)")
+                }
             }
-            await addonCatalogTask.value
+            _ = await addonCatalogDone
         }
 
         activeLoadTask = task
-        await task.value
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     // MARK: - Load More (Pagination)

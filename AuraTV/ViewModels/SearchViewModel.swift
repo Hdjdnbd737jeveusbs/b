@@ -29,6 +29,20 @@ final class SearchViewModel {
 
     // MARK: - Search
 
+    private nonisolated static func performSearch(
+        query: String,
+        service: TMDBService
+    ) async throws -> ([TMDBSearchResult], [StremioMetaPreview]) {
+        async let tmdbResults: [TMDBSearchResult] = {
+            let response = try await service.searchMulti(query: query, page: 1)
+            return response.results.filter { result in
+                result.mediaType == "movie" || result.mediaType == "tv"
+            }
+        }()
+        async let addonMatches = AIOStreamsService.shared.searchEnabledCatalogs(query: query)
+        return try await (tmdbResults, addonMatches)
+    }
+
     /// Performs a debounced 300ms off-MainActor multi-search against TMDB.
     @MainActor
     func search() async {
@@ -43,27 +57,15 @@ final class SearchViewModel {
 
         isSearching = true
         error = nil
+        defer {
+            if query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed || Task.isCancelled {
+                isSearching = false
+            }
+        }
 
         do {
-            let svc = self.service
-            let tmdbTask = Task.detached(priority: .userInitiated) {
-                let response = try await svc.searchMulti(query: trimmed, page: 1)
-                return response.results.filter { result in
-                    result.mediaType == "movie" || result.mediaType == "tv"
-                }
-            }
-            let addonTask = Task.detached(priority: .userInitiated) {
-                await AIOStreamsService.shared.searchEnabledCatalogs(query: trimmed)
-            }
-
-            let filtered: [TMDBSearchResult]
-            do {
-                filtered = try await tmdbTask.value
-            } catch {
-                addonTask.cancel()
-                throw error
-            }
-            let addonMatches = await addonTask.value
+            let (filtered, addonMatches) = try await Self.performSearch(query: trimmed, service: service)
+            try Task.checkCancellation()
             guard query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
             searchResults = filtered
             addonSearchResults = addonMatches
@@ -72,10 +74,9 @@ final class SearchViewModel {
                 recentSearches = RecentSearchStore.add(trimmed)
             }
         } catch {
+            guard !DetailViewModel.isCancellationError(error), !Task.isCancelled else { return }
             self.error = error.localizedDescription
         }
-
-        isSearching = false
     }
 
     @MainActor

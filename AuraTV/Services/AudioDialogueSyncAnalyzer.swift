@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import os
 #if canImport(AetherEngine)
 import AetherEngine
 #endif
@@ -28,63 +29,115 @@ struct AudioDialogueSyncAnalyzer: Sendable {
     static let maximumCaptureTimeout: TimeInterval = 20.0
     static let maxLagSeconds: Double = 30.0
 
+    /// Structured off-MainActor timed collector helper.
+    /// Ensures `stopTap()` runs deterministically at most once across completion, timeout, and parent cancellation.
+    static func runTimedTapCollection<Result: Sendable>(
+        timeout: TimeInterval = maximumCaptureTimeout,
+        stopTap: @MainActor @Sendable @escaping () -> Void,
+        collect: @Sendable @escaping () async -> Result?
+    ) async -> Result? {
+        let didStopLock = OSAllocatedUnfairLock(initialState: false)
+        let stopTapOnce: @Sendable () async -> Void = {
+            let shouldStop = didStopLock.withLock { didStop -> Bool in
+                guard !didStop else { return false }
+                didStop = true
+                return true
+            }
+            if shouldStop {
+                await stopTap()
+            }
+        }
+
+        enum RaceEvent: Sendable {
+            case finished(Result?)
+            case timedOut
+        }
+
+        return await withTaskCancellationHandler {
+            let result = await withTaskGroup(of: RaceEvent.self) { group in
+                group.addTask {
+                    let value = await collect()
+                    return .finished(value)
+                }
+
+                group.addTask {
+                    let sleepNs = UInt64(max(0.01, timeout) * 1_000_000_000)
+                    try? await Task.sleep(nanoseconds: sleepNs)
+                    if !Task.isCancelled {
+                        await stopTapOnce()
+                    }
+                    return .timedOut
+                }
+
+                var finalResult: Result? = nil
+                while let event = await group.next() {
+                    switch event {
+                    case .finished(let value):
+                        finalResult = value
+                        group.cancelAll()
+                        return finalResult
+                    case .timedOut:
+                        break
+                    }
+                }
+                return finalResult
+            }
+
+            await stopTapOnce()
+            return Task.isCancelled ? nil : result
+        } onCancel: {
+            let shouldStop = didStopLock.withLock { didStop -> Bool in
+                guard !didStop else { return false }
+                didStop = true
+                return true
+            }
+            if shouldStop {
+                Task { @MainActor in
+                    stopTap()
+                }
+            }
+        }
+    }
+
     #if canImport(AetherEngine)
     /// Consumes decoded mono 48kHz PCM buffers from `AetherEngine.installAudioTap(channels: .dialogue)`
     /// completely off `@MainActor`, detects adaptive speech activity, and correlates against `targetCues`.
-    /// Calls `stopTap()` in all exit paths (success, timeout, cancellation).
+    /// Calls `stopTap()` once in all exit paths (success, timeout, cancellation).
     static func collectAndAlign(
         stream: AsyncStream<AudioTapBuffer>,
         targetCues: [AuraSubtitleCue],
+        timeout: TimeInterval = maximumCaptureTimeout,
         stopTap: @MainActor @Sendable @escaping () -> Void
     ) async -> AlignmentResult? {
         let cuesSnapshot = targetCues
-        let task = Task.detached(priority: .userInitiated) { () -> AlignmentResult? in
-            let deadline = Date().addingTimeInterval(maximumCaptureTimeout)
+        let deadline = Date().addingTimeInterval(timeout)
+
+        return await runTimedTapCollection(timeout: timeout, stopTap: stopTap) {
             var bins: [AudioRMSBin] = []
             bins.reserveCapacity(640)
 
             var accumulator = SampleAccumulator()
             var nextCorrelationAt = Date().addingTimeInterval(minimumAnalyzedDuration)
 
-            let collector = Task.detached(priority: .userInitiated) { () -> AlignmentResult? in
-                for await tapBuffer in stream {
-                    if Task.isCancelled || Date() >= deadline { break }
+            for await tapBuffer in stream {
+                if Task.isCancelled || Date() >= deadline { break }
 
-                    extractBins(from: tapBuffer, accumulator: &accumulator, into: &bins)
-                    if bins.count > 700 {
-                        bins.removeFirst(bins.count - 700)
-                    }
+                extractBins(from: tapBuffer, accumulator: &accumulator, into: &bins)
+                if bins.count > 700 {
+                    bins.removeFirst(bins.count - 700)
+                }
 
-                    let analyzedSeconds = Double(bins.count) * AudioRMSBin.duration
-                    let now = Date()
-                    if analyzedSeconds >= minimumAnalyzedDuration && now >= nextCorrelationAt {
-                        nextCorrelationAt = now.addingTimeInterval(2.0)
-                        if let result = correlate(bins: bins, targetCues: cuesSnapshot) {
-                            return result
-                        }
+                let analyzedSeconds = Double(bins.count) * AudioRMSBin.duration
+                let now = Date()
+                if analyzedSeconds >= minimumAnalyzedDuration && now >= nextCorrelationAt {
+                    nextCorrelationAt = now.addingTimeInterval(2.0)
+                    if let result = correlate(bins: bins, targetCues: cuesSnapshot) {
+                        return result
                     }
                 }
-                guard !Task.isCancelled else { return nil }
-                return correlate(bins: bins, targetCues: cuesSnapshot)
             }
-
-            let timeoutWatchdog = Task.detached(priority: .utility) {
-                while !Task.isCancelled && Date() < deadline {
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                }
-                await stopTap()
-            }
-
-            let result = await collector.value
-            timeoutWatchdog.cancel()
-            await stopTap()
-            return result
-        }
-
-        return await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
+            guard !Task.isCancelled else { return nil }
+            return correlate(bins: bins, targetCues: cuesSnapshot)
         }
     }
 

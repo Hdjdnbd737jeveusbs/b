@@ -1013,15 +1013,13 @@ struct SeriesDetailView: View {
         let episodeNum = ep.episodeNumber
         prefetchTask?.cancel()
         prefetchTask = Task { @MainActor in
-            let streams = await Task.detached(priority: .utility) { [tmdbId] in
-                await AIOStreamsService.shared.prefetchStreamsForEpisode(
-                    tmdbId: tmdbId,
-                    season: seasonNum,
-                    episode: episodeNum,
-                    preferredQuality: quality,
-                    preferredProvider: provider
-                )
-            }.value
+            let streams = await AIOStreamsService.shared.prefetchStreamsForEpisode(
+                tmdbId: tmdbId,
+                season: seasonNum,
+                episode: episodeNum,
+                preferredQuality: quality,
+                preferredProvider: provider
+            )
             if !Task.isCancelled && availableStreams.isEmpty && !streams.isEmpty {
                 availableStreams = streams
             }
@@ -1252,12 +1250,10 @@ struct SeriesDetailView: View {
                     showStreamPicker = false
                     streamError = "No playable streams found for S\(season):E\(episode)."
                 }
-            } catch is CancellationError {
-                isLoadingStreams = false
-                isLoadingMoreStreams = false
             } catch {
                 isLoadingStreams = false
                 isLoadingMoreStreams = false
+                guard !DetailViewModel.isCancellationError(error), !Task.isCancelled else { return }
                 if forcePicker {
                     showStreamPicker = false
                 }

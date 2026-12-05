@@ -223,12 +223,10 @@ struct MovieDetailView: View {
             let quality = preferredQuality
             prefetchTask?.cancel()
             prefetchTask = Task { @MainActor in
-                let streams = await Task.detached(priority: .utility) { [tmdbId] in
-                    await AIOStreamsService.shared.prefetchStreamsForMovie(
-                        tmdbId: tmdbId,
-                        preferredQuality: quality
-                    )
-                }.value
+                let streams = await AIOStreamsService.shared.prefetchStreamsForMovie(
+                    tmdbId: tmdbId,
+                    preferredQuality: quality
+                )
                 if !Task.isCancelled && availableStreams.isEmpty && !streams.isEmpty {
                     availableStreams = streams
                 }
@@ -951,12 +949,10 @@ struct MovieDetailView: View {
                     showStreamPicker = false
                     streamError = "No playable streams found for \(movieTitle)."
                 }
-            } catch is CancellationError {
-                isLoadingStreams = false
-                isLoadingMoreStreams = false
             } catch {
                 isLoadingStreams = false
                 isLoadingMoreStreams = false
+                guard !DetailViewModel.isCancellationError(error), !Task.isCancelled else { return }
                 if forcePicker {
                     showStreamPicker = false
                 }

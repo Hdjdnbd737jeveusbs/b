@@ -168,93 +168,81 @@ final class HomeViewModel {
             }
 
             Self.logger.notice("Fetching TMDB trending movies and series...")
-            let addonCatalogsTask = Task { @MainActor [weak self] in
-                await self?.refreshAddonCatalogs(force: force)
-            }
-            defer { addonCatalogsTask.cancel() }
+            async let addonCatalogsDone: Void = self.refreshAddonCatalogs(force: force)
 
             do {
-                let svc = self.service
-                let moviesTask = Task.detached(priority: .userInitiated) {
-                    try await svc.fetchTrendingMovies(page: 1)
+                let (movies, series) = try await Self.fetchTrendingPair(service: self.service)
+                try Task.checkCancellation()
+
+                let currentRows = HomeCatalogRowConfig.reconcile(
+                    saved: HomeCatalogRowConfig.load(from: .standard),
+                    available: HomeCatalogRowConfig.builtInDescriptors
+                )
+                let currentShowTV = HomeCatalogRowConfig.isBuiltInRowVisible(HomeCatalogRowConfig.tvShowsID, in: currentRows)
+                let currentShowMovies = HomeCatalogRowConfig.isBuiltInRowVisible(HomeCatalogRowConfig.moviesID, in: currentRows)
+
+                if currentShowMovies {
+                    if self.trendingMovies != movies.results {
+                        self.trendingMovies = movies.results
+                    }
+                } else if !self.trendingMovies.isEmpty {
+                    self.trendingMovies = []
                 }
-                let seriesTask = Task.detached(priority: .userInitiated) {
-                    try await svc.fetchTrendingSeries(page: 1)
+
+                if currentShowTV {
+                    if self.trendingSeries != series.results {
+                        self.trendingSeries = series.results
+                    }
+                } else if !self.trendingSeries.isEmpty {
+                    self.trendingSeries = []
                 }
 
-                do {
-                    let movies = try await moviesTask.value
-                    let series = try await seriesTask.value
-                    let currentRows = HomeCatalogRowConfig.reconcile(
-                        saved: HomeCatalogRowConfig.load(from: .standard),
-                        available: HomeCatalogRowConfig.builtInDescriptors
-                    )
-                    let currentShowTV = HomeCatalogRowConfig.isBuiltInRowVisible(HomeCatalogRowConfig.tvShowsID, in: currentRows)
-                    let currentShowMovies = HomeCatalogRowConfig.isBuiltInRowVisible(HomeCatalogRowConfig.moviesID, in: currentRows)
-
-                    if currentShowMovies {
-                        if self.trendingMovies != movies.results {
-                            self.trendingMovies = movies.results
-                        }
-                    } else if !self.trendingMovies.isEmpty {
-                        self.trendingMovies = []
-                    }
-
-                    if currentShowTV {
-                        if self.trendingSeries != series.results {
-                            self.trendingSeries = series.results
-                        }
-                    } else if !self.trendingSeries.isEmpty {
-                        self.trendingSeries = []
-                    }
-
-                    // Top 6 trending movies for the hero carousel
-                    let topSix = Array(movies.results.prefix(6))
-                    if self.spotlightItems != topSix {
-                        self.spotlightItems = topSix
-                    }
-
-                    self.lastLiveRefreshDate = Date()
-                    self.prefetchHomeImages()
-                    self.syncTopShelfSnapshot()
-
-                    Self.logger.notice("Loaded \(movies.results.count) trending movies and \(series.results.count) trending series")
-
-                    // Enrich top hero items & visible row logos off MainActor in parallel via Task handles
-                    let spotlightTask = Task { @MainActor [weak self] in
-                        await self?.enrichSpotlightItems(topSix)
-                    }
-                    let cwSnapshot = Array(self.continueWatching.prefix(12))
-                    let moviesForLogos = currentShowMovies ? Array(movies.results.prefix(10)) : []
-                    let seriesForLogos = currentShowTV ? Array(series.results.prefix(10)) : []
-                    let rowLogoTask = Task { @MainActor [weak self] in
-                        await self?.enrichRowLogos(
-                            movies: moviesForLogos,
-                            series: seriesForLogos,
-                            continueWatchingItems: cwSnapshot
-                        )
-                    }
-                    await spotlightTask.value
-                    await rowLogoTask.value
-                    self.persistHomeSnapshot()
-                } catch {
-                    moviesTask.cancel()
-                    seriesTask.cancel()
-                    throw error
+                // Top 6 trending movies for the hero carousel
+                let topSix = Array(movies.results.prefix(6))
+                if self.spotlightItems != topSix {
+                    self.spotlightItems = topSix
                 }
+
+                self.lastLiveRefreshDate = Date()
+                self.prefetchHomeImages()
+                self.syncTopShelfSnapshot()
+
+                Self.logger.notice("Loaded \(movies.results.count) trending movies and \(series.results.count) trending series")
+
+                let cwSnapshot = Array(self.continueWatching.prefix(12))
+                let moviesForLogos = currentShowMovies ? Array(movies.results.prefix(10)) : []
+                let seriesForLogos = currentShowTV ? Array(series.results.prefix(10)) : []
+                async let spotlightDone: Void = self.enrichSpotlightItems(topSix)
+                async let rowLogosDone: Void = self.enrichRowLogos(
+                    movies: moviesForLogos,
+                    series: seriesForLogos,
+                    continueWatchingItems: cwSnapshot
+                )
+                _ = await (spotlightDone, rowLogosDone)
+                self.persistHomeSnapshot()
             } catch {
-                if !self.hasAnyHomeContent {
+                if !DetailViewModel.isCancellationError(error), !Task.isCancelled, !self.hasAnyHomeContent {
                     self.error = error.localizedDescription
                 }
-                Self.logger.error("TMDB fetch failed: \(error.localizedDescription, privacy: .public)")
+                if !DetailViewModel.isCancellationError(error) && !Task.isCancelled {
+                    Self.logger.error("TMDB fetch failed: \(error.localizedDescription, privacy: .public)")
+                }
             }
-            await addonCatalogsTask.value
+            _ = await addonCatalogsDone
             self.persistHomeSnapshot()
         }
 
         activeLoadTask = task
         await task.value
         await checkNewEpisodesForTrackedSeriesIfNeeded(context: context, force: force)
+    }
+
+    private nonisolated static func fetchTrendingPair(
+        service: TMDBService
+    ) async throws -> (TMDBMovieResponse, TMDBSeriesResponse) {
+        async let movies = service.fetchTrendingMovies(page: 1)
+        async let series = service.fetchTrendingSeries(page: 1)
+        return try await (movies, series)
     }
 
     @MainActor
@@ -328,50 +316,86 @@ final class HomeViewModel {
 
     // MARK: - Spotlight Enrichment (Off-MainActor + Single Batch Commit)
 
-    @MainActor
-    private func enrichSpotlightItems(_ items: [TMDBMovie]) async {
-        let tmdbService = self.service
-        let batch = await Task.detached(priority: .utility) {
-            var logos: [Int: String] = [:]
-            var runtimes: [Int: Int] = [:]
-            var certs: [Int: String] = [:]
-            var ratings: [Int: Double] = [:]
+    private struct SpotlightBatch: Sendable {
+        let logos: [Int: String]
+        let runtimes: [Int: Int]
+        let certs: [Int: String]
+        let ratings: [Int: Double]
+    }
 
-            await withTaskGroup(of: (Int, String?, Int?, String?, Double?).self) { group in
-                for item in items {
-                    group.addTask {
-                        let logoTask = Task { await tmdbService.fetchBestLogoPath(mediaType: "movie", id: item.id) }
-                        let detailTask = Task { try? await tmdbService.fetchMovieDetails(id: item.id) }
-                        let mdblistTask = Task { await MDBListService.shared.fetchRatings(tmdbId: item.id, mediaType: "movie") }
+    private nonisolated static func fetchSpotlightEnrichmentBatch(
+        items: [TMDBMovie],
+        service: TMDBService
+    ) async -> SpotlightBatch {
+        var logos: [Int: String] = [:]
+        var runtimes: [Int: Int] = [:]
+        var certs: [Int: String] = [:]
+        var ratings: [Int: Double] = [:]
 
-                        let resolvedLogo = await logoTask.value
-                        let resolvedDetail = await detailTask.value
-                        let resolvedRatings = await mdblistTask.value
-                        let runtime = resolvedDetail?.runtime
-                        let cert = Self.extractUSCertification(from: resolvedDetail)
-                        let movieRating: Double? = {
-                            if let lb = resolvedRatings?.letterboxd, lb > 0 { return lb }
-                            if let imdb = resolvedRatings?.imdb, imdb > 0 { return imdb }
-                            return nil
-                        }()
-                        return (item.id, resolvedLogo, runtime, cert, movieRating)
-                    }
-                }
+        await withTaskGroup(of: (Int, String?, Int?, String?, Double?).self) { group in
+            for item in items {
+                group.addTask {
+                    async let resolvedLogo = service.fetchBestLogoPath(mediaType: "movie", id: item.id)
+                    async let resolvedDetail: TMDBMovieDetail? = try? await service.fetchMovieDetails(id: item.id)
+                    async let resolvedRatings = MDBListService.shared.fetchRatings(tmdbId: item.id, mediaType: "movie")
 
-                for await (id, logo, runtime, cert, movieRating) in group {
-                    if let logo { logos[id] = logo }
-                    if let runtime, runtime > 0 { runtimes[id] = runtime }
-                    if let cert, !cert.isEmpty { certs[id] = cert }
-                    if let movieRating { ratings[id] = movieRating }
+                    let (logo, detail, mdblist) = await (resolvedLogo, resolvedDetail, resolvedRatings)
+                    let runtime = detail?.runtime
+                    let cert = Self.extractUSCertification(from: detail)
+                    let movieRating: Double? = {
+                        if let lb = mdblist?.letterboxd, lb > 0 { return lb }
+                        if let imdb = mdblist?.imdb, imdb > 0 { return imdb }
+                        return nil
+                    }()
+                    return (item.id, logo, runtime, cert, movieRating)
                 }
             }
-            return (logos, runtimes, certs, ratings)
-        }.value
 
-        if !batch.0.isEmpty { spotlightLogos.merge(batch.0) { _, new in new } }
-        if !batch.1.isEmpty { spotlightRuntimes.merge(batch.1) { _, new in new } }
-        if !batch.2.isEmpty { spotlightCertifications.merge(batch.2) { _, new in new } }
-        if !batch.3.isEmpty { spotlightRatings.merge(batch.3) { _, new in new } }
+            for await (id, logo, runtime, cert, movieRating) in group {
+                if let logo { logos[id] = logo }
+                if let runtime, runtime > 0 { runtimes[id] = runtime }
+                if let cert, !cert.isEmpty { certs[id] = cert }
+                if let movieRating { ratings[id] = movieRating }
+            }
+        }
+        return SpotlightBatch(logos: logos, runtimes: runtimes, certs: certs, ratings: ratings)
+    }
+
+    @MainActor
+    private func enrichSpotlightItems(_ items: [TMDBMovie]) async {
+        let batch = await Self.fetchSpotlightEnrichmentBatch(items: items, service: service)
+        guard !Task.isCancelled else { return }
+
+        if !batch.logos.isEmpty { spotlightLogos.merge(batch.logos) { _, new in new } }
+        if !batch.runtimes.isEmpty { spotlightRuntimes.merge(batch.runtimes) { _, new in new } }
+        if !batch.certs.isEmpty { spotlightCertifications.merge(batch.certs) { _, new in new } }
+        if !batch.ratings.isEmpty { spotlightRatings.merge(batch.ratings) { _, new in new } }
+    }
+
+    private nonisolated static func fetchRowLogoMap(
+        movieIds: Set<Int>,
+        seriesIds: Set<Int>,
+        service: TMDBService
+    ) async -> [String: String] {
+        var map: [String: String] = [:]
+        await withTaskGroup(of: (String, String?).self) { group in
+            for id in movieIds {
+                group.addTask {
+                    let path = await service.fetchBestLogoPath(mediaType: "movie", id: id)
+                    return ("movie_\(id)", path)
+                }
+            }
+            for id in seriesIds {
+                group.addTask {
+                    let path = await service.fetchBestLogoPath(mediaType: "tv", id: id)
+                    return ("series_\(id)", path)
+                }
+            }
+            for await (key, path) in group {
+                if let path { map[key] = path }
+            }
+        }
+        return map
     }
 
     @MainActor
@@ -380,30 +404,10 @@ final class HomeViewModel {
         series: [TMDBSeries],
         continueWatchingItems: [WatchHistory] = []
     ) async {
-        let tmdbService = self.service
         let movieIds = Set(movies.map(\.id) + continueWatchingItems.filter { $0.mediaType != "series" }.map(\.tmdbId))
         let seriesIds = Set(series.map(\.id) + continueWatchingItems.filter { $0.mediaType == "series" }.map(\.tmdbId))
-        let resolved = await Task.detached(priority: .utility) {
-            var map: [String: String] = [:]
-            await withTaskGroup(of: (String, String?).self) { group in
-                for id in movieIds {
-                    group.addTask {
-                        let path = await tmdbService.fetchBestLogoPath(mediaType: "movie", id: id)
-                        return ("movie_\(id)", path)
-                    }
-                }
-                for id in seriesIds {
-                    group.addTask {
-                        let path = await tmdbService.fetchBestLogoPath(mediaType: "tv", id: id)
-                        return ("series_\(id)", path)
-                    }
-                }
-                for await (key, path) in group {
-                    if let path { map[key] = path }
-                }
-            }
-            return map
-        }.value
+        let resolved = await Self.fetchRowLogoMap(movieIds: movieIds, seriesIds: seriesIds, service: service)
+        guard !Task.isCancelled else { return }
 
         if !resolved.isEmpty {
             rowLogos.merge(resolved) { _, new in new }
@@ -559,45 +563,13 @@ final class HomeViewModel {
         let tmdbService = self.service
         let checkTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.newEpisodeCheckTask = nil }
             let todayString = ContinueWatchingEpisodeTracker.todayDateString()
-            let discovered = await Task.detached(priority: .utility) {
-                var results: [Int: TMDBEpisode] = [:]
-                await withTaskGroup(of: (Int, TMDBEpisode?).self) { group in
-                    for input in trackedInputs {
-                        group.addTask {
-                            guard let detail = try? await tmdbService.fetchSeriesDetails(id: input.tmdbId) else {
-                                return (input.tmdbId, nil)
-                            }
-                            var candidateSeasons: [Int] = [input.highestWatched.season, input.highestWatched.season + 1]
-                            if let lastAiredSeason = detail.lastEpisodeToAir?.seasonNumber,
-                               !candidateSeasons.contains(lastAiredSeason) {
-                                candidateSeasons.append(lastAiredSeason)
-                            }
-                            var loadedEpisodes: [TMDBEpisode] = []
-                            for seasonNum in candidateSeasons where seasonNum > 0 {
-                                if let seasonDetail = try? await tmdbService.fetchSeasonDetails(seriesId: input.tmdbId, seasonNumber: seasonNum),
-                                   let eps = seasonDetail.episodes {
-                                    loadedEpisodes.append(contentsOf: eps)
-                                }
-                            }
-                            let nextEp = ContinueWatchingEpisodeTracker.findNewlyAiredNextEpisode(
-                                highestWatched: input.highestWatched,
-                                lastEpisodeToAir: detail.lastEpisodeToAir,
-                                loadedEpisodes: loadedEpisodes,
-                                dismissedTokens: input.dismissedTokens,
-                                todayDateString: todayString
-                            )
-                            return (input.tmdbId, nextEp)
-                        }
-                    }
-                    for await (seriesId, episode) in group {
-                        if let episode {
-                            results[seriesId] = episode
-                        }
-                    }
-                }
-                return results
-            }.value
+            let discovered = await Self.discoverNewEpisodesBatch(
+                trackedInputs: trackedInputs,
+                todayString: todayString,
+                service: tmdbService
+            )
 
             guard !Task.isCancelled else { return }
             self.lastNewEpisodeCheckDate = Date()
@@ -646,11 +618,56 @@ final class HomeViewModel {
                 try? context.save()
             }
             self.loadContinueWatching(context: context)
-            self.newEpisodeCheckTask = nil
         }
 
         newEpisodeCheckTask = checkTask
         await checkTask.value
+    }
+
+    private nonisolated static func discoverNewEpisodesBatch(
+        trackedInputs: [(tmdbId: Int, highestWatched: (season: Int, episode: Int), dismissedTokens: Set<String>)],
+        todayString: String,
+        service: TMDBService
+    ) async -> [Int: TMDBEpisode] {
+        var results: [Int: TMDBEpisode] = [:]
+        await withTaskGroup(of: (Int, TMDBEpisode?).self) { group in
+            for input in trackedInputs {
+                group.addTask {
+                    guard !Task.isCancelled,
+                          let detail = try? await service.fetchSeriesDetails(id: input.tmdbId) else {
+                        return (input.tmdbId, nil)
+                    }
+                    var candidateSeasons: [Int] = [input.highestWatched.season, input.highestWatched.season + 1]
+                    if let lastAiredSeason = detail.lastEpisodeToAir?.seasonNumber,
+                       !candidateSeasons.contains(lastAiredSeason) {
+                        candidateSeasons.append(lastAiredSeason)
+                    }
+                    var loadedEpisodes: [TMDBEpisode] = []
+                    for seasonNum in candidateSeasons where seasonNum > 0 {
+                        if Task.isCancelled { break }
+                        if let seasonDetail = try? await service.fetchSeasonDetails(seriesId: input.tmdbId, seasonNumber: seasonNum),
+                           let eps = seasonDetail.episodes {
+                            loadedEpisodes.append(contentsOf: eps)
+                        }
+                    }
+                    guard !Task.isCancelled else { return (input.tmdbId, nil) }
+                    let nextEp = ContinueWatchingEpisodeTracker.findNewlyAiredNextEpisode(
+                        highestWatched: input.highestWatched,
+                        lastEpisodeToAir: detail.lastEpisodeToAir,
+                        loadedEpisodes: loadedEpisodes,
+                        dismissedTokens: input.dismissedTokens,
+                        todayDateString: todayString
+                    )
+                    return (input.tmdbId, nextEp)
+                }
+            }
+            for await (seriesId, episode) in group {
+                if let episode {
+                    results[seriesId] = episode
+                }
+            }
+        }
+        return results
     }
 
     @MainActor
