@@ -5,6 +5,7 @@ import SwiftData
 import SwiftUI
 import UIKit
 import XCTest
+import os
 @testable import AuraTV
 
 final class Phase5Tests: XCTestCase {
@@ -1148,5 +1149,258 @@ final class Phase5Tests: XCTestCase {
         let persistentHistory = try persistentContainer.mainContext.fetch(FetchDescriptor<WatchHistory>())
         XCTAssertTrue(persistentHistory.isEmpty)
         #endif
+    }
+
+    // MARK: - Phase 03 Architecture, Concurrency & Modern API Regression Tests
+
+    func testPhase3AccessLogMetricsTelemetryHelper() {
+        var initial = PlaybackStats()
+        initial.activeEngine = "AVPlayer"
+        initial.forwardBuffer = "14.2 s"
+        initial.throughput = "8.4 Mbps"
+        initial.droppedFrames = 1
+
+        let updated = AVPlayerCoordinator.applyingAccessLogMetrics(
+            droppedFrames: 4,
+            observedBitrate: 12_500_000,
+            to: initial
+        )
+        XCTAssertEqual(updated.activeEngine, "AVPlayer")
+        XCTAssertEqual(updated.forwardBuffer, "14.2 s")
+        XCTAssertEqual(updated.droppedFrames, 4)
+        XCTAssertEqual(updated.throughput, "12.5 Mbps")
+
+        let preserved = AVPlayerCoordinator.applyingAccessLogMetrics(
+            droppedFrames: nil,
+            observedBitrate: 0,
+            to: updated
+        )
+        XCTAssertEqual(preserved.droppedFrames, 4)
+        XCTAssertEqual(preserved.throughput, "12.5 Mbps")
+    }
+
+    @MainActor
+    func testPhase3ServiceIsolationAndConcurrentCacheSafety() async {
+        let origTMDBKey = TMDBService.shared.apiKey
+        let origMDBKey = MDBListService.shared.apiKey
+        let origSubDLKey = SubtitleService.shared.subdlApiKey
+        let origOpenSubKey = SubtitleService.shared.openSubtitlesApiKey
+        defer {
+            TMDBService.shared.apiKey = origTMDBKey
+            TMDBService.shared.clearLogoCache()
+            MDBListService.shared.apiKey = origMDBKey
+            MDBListService.shared.clearMemoryCache()
+            SubtitleService.shared.subdlApiKey = origSubDLKey
+            SubtitleService.shared.openSubtitlesApiKey = origOpenSubKey
+            AIOStreamsService.shared.clearAddonRuntimeCaches()
+        }
+
+        // Concurrent lock-protected key mutations & cache resets must not race or trap
+        await withTaskGroup(of: Void.self) { group in
+            for idx in 0..<24 {
+                group.addTask {
+                    TMDBService.shared.apiKey = "tmdb_test_\(idx)"
+                    _ = TMDBService.shared.apiKey
+                    TMDBService.shared.clearLogoCache()
+
+                    MDBListService.shared.apiKey = "mdblist_test_\(idx)"
+                    _ = MDBListService.shared.apiKey
+                    MDBListService.shared.clearMemoryCache()
+
+                    SubtitleService.shared.subdlApiKey = "subdl_test_\(idx)"
+                    SubtitleService.shared.openSubtitlesApiKey = "opensub_test_\(idx)"
+                    _ = (SubtitleService.shared.subdlApiKey, SubtitleService.shared.openSubtitlesApiKey)
+                }
+            }
+        }
+
+        TMDBService.shared.apiKey = "verified_key"
+        XCTAssertEqual(TMDBService.shared.apiKey, "verified_key")
+
+        let srtPayload = """
+        1
+        00:00:01,250 --> 00:00:03,750
+        Hello world
+
+        2
+        00:00:04,000 --> 00:00:06,500
+        Second line
+        """
+        let cues = SubtitleService.shared.parseSRTorVTT(srtPayload, isArabicHint: false)
+        XCTAssertEqual(cues.count, 2)
+        XCTAssertEqual(cues.first?.text, "Hello world")
+        XCTAssertEqual(cues.last?.startTime ?? 0, 4.0, accuracy: 0.01)
+
+        AIOStreamsService.shared.invalidatePrefetchCache()
+        AIOStreamsService.shared.clearAddonRuntimeCaches()
+    }
+
+    @MainActor
+    func testPhase3SidebarRefreshConcurrentExecutionAndCancellation() async {
+        let started = OSAllocatedUnfairLock(initialState: [String]())
+        let completed = OSAllocatedUnfairLock(initialState: [String]())
+
+        await ContentView.performSidebarRefresh(
+            home: {
+                started.withLock { $0.append("home") }
+                await Task.yield()
+                completed.withLock { $0.append("home") }
+            },
+            series: {
+                started.withLock { $0.append("series") }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+                completed.withLock { $0.append("series") }
+            },
+            movies: {
+                started.withLock { $0.append("movies") }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+                completed.withLock { $0.append("movies") }
+            }
+        )
+
+        XCTAssertEqual(Set(started.withLock { $0 }), Set(["home", "series", "movies"]))
+        XCTAssertEqual(Set(completed.withLock { $0 }), Set(["home", "series", "movies"]))
+
+        let cancellationObserved = OSAllocatedUnfairLock(initialState: false)
+        let refreshTask = Task { @MainActor in
+            await ContentView.performSidebarRefresh(
+                home: {},
+                series: {
+                    do {
+                        try await Task.sleep(nanoseconds: 500_000_000)
+                    } catch {
+                        if error is CancellationError {
+                            cancellationObserved.withLock { $0 = true }
+                        }
+                    }
+                },
+                movies: {}
+            )
+        }
+        await Task.yield()
+        refreshTask.cancel()
+        await refreshTask.value
+        XCTAssertTrue(cancellationObserved.withLock { $0 })
+    }
+
+    @MainActor
+    func testPhase3CancellationClassificationAndViewModelResets() {
+        XCTAssertTrue(DetailViewModel.isCancellationError(CancellationError()))
+        XCTAssertTrue(DetailViewModel.isCancellationError(URLError(.cancelled)))
+        XCTAssertTrue(
+            DetailViewModel.isCancellationError(
+                NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
+            )
+        )
+        XCTAssertTrue(DetailViewModel.isCancellationError(TMDBError.networkError(CancellationError())))
+        XCTAssertTrue(DetailViewModel.isCancellationError(AIOStreamsError.networkError(URLError(.cancelled))))
+
+        XCTAssertFalse(DetailViewModel.isCancellationError(URLError(.timedOut)))
+        XCTAssertFalse(DetailViewModel.isCancellationError(TMDBError.missingAPIKey))
+
+        let detailVM = DetailViewModel()
+        detailVM.isLoading = true
+        detailVM.cancelPendingLoads()
+        XCTAssertFalse(detailVM.isLoading)
+        XCTAssertNil(detailVM.error)
+
+        let moviesVM = MoviesViewModel()
+        moviesVM.isLoading = true
+        moviesVM.cancelPendingLoad()
+        XCTAssertFalse(moviesVM.isLoading)
+        XCTAssertNil(moviesVM.error)
+
+        let seriesVM = SeriesViewModel()
+        seriesVM.isLoading = true
+        seriesVM.cancelPendingLoad()
+        XCTAssertFalse(seriesVM.isLoading)
+        XCTAssertNil(seriesVM.error)
+    }
+
+    func testPhase3TimedTapCollectionCancellationAndTimeoutDeterminism() async {
+        // 1. Immediate completion calls stopTap once and returns value
+        let completedStops = OSAllocatedUnfairLock(initialState: 0)
+        let immediateResult = await AudioDialogueSyncAnalyzer.runTimedTapCollection(
+            timeout: 2.0,
+            stopTap: { completedStops.withLock { $0 += 1 } },
+            collect: { "ok" }
+        )
+        XCTAssertEqual(immediateResult, "ok")
+        XCTAssertEqual(completedStops.withLock { $0 }, 1)
+
+        // 2. Timeout calls stopTap once and exits promptly
+        let timeoutStops = OSAllocatedUnfairLock(initialState: 0)
+        let (stream, finishStream) = AsyncStream<Int>.makeStream()
+        let timedOutResult: Int? = await AudioDialogueSyncAnalyzer.runTimedTapCollection(
+            timeout: 0.05,
+            stopTap: {
+                timeoutStops.withLock { $0 += 1 }
+                finishStream.finish()
+            },
+            collect: {
+                for await value in stream {
+                    return value
+                }
+                return nil
+            }
+        )
+        XCTAssertNil(timedOutResult)
+        XCTAssertEqual(timeoutStops.withLock { $0 }, 1)
+
+        // 3. External cancellation invokes stopTap once and returns nil
+        let cancelStops = OSAllocatedUnfairLock(initialState: 0)
+        let (cancelStream, cancelFinish) = AsyncStream<Int>.makeStream()
+        let task = Task<Int?, Never> {
+            await AudioDialogueSyncAnalyzer.runTimedTapCollection(
+                timeout: 5.0,
+                stopTap: {
+                    cancelStops.withLock { $0 += 1 }
+                    cancelFinish.finish()
+                },
+                collect: {
+                    for await value in cancelStream {
+                        return value
+                    }
+                    return 42
+                }
+            )
+        }
+        try? await Task.sleep(nanoseconds: 25_000_000)
+        task.cancel()
+        let cancelledResult = await task.value
+        XCTAssertNil(cancelledResult)
+        XCTAssertEqual(cancelStops.withLock { $0 }, 1)
+    }
+
+    @MainActor
+    func testPhase3SystemMediaCoordinatorAttachDetachLifecycle() {
+        let vm = PlayerViewModel()
+        vm.configure(
+            url: URL(string: "https://cdn.example/phase3.mkv")!,
+            title: "Phase 3 Media",
+            backdropPath: nil,
+            posterPath: nil,
+            tmdbId: 777,
+            mediaType: "movie",
+            resumeFrom: 120,
+            availableStreams: [],
+            selectedStream: nil
+        )
+
+        let coordinator = AuraSystemMediaCoordinator.shared
+        coordinator.attach(viewModel: vm)
+        XCTAssertTrue(coordinator.commandsRegistered)
+        XCTAssertEqual(coordinator.lastPublishedSnapshot?.title, "Phase 3 Media")
+        let countAfterAttach = coordinator.nowPlayingRefreshCount
+        XCTAssertGreaterThanOrEqual(countAfterAttach, 1)
+
+        coordinator.detach(viewModel: vm)
+        XCTAssertNil(coordinator.lastPublishedSnapshot)
+        XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
+
+        coordinator.attach(viewModel: vm)
+        XCTAssertTrue(coordinator.commandsRegistered)
+        XCTAssertEqual(coordinator.lastPublishedSnapshot?.title, "Phase 3 Media")
+        coordinator.detach(viewModel: vm)
     }
 }
