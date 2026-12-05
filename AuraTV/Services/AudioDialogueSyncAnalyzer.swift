@@ -29,6 +29,11 @@ struct AudioDialogueSyncAnalyzer: Sendable {
     static let maximumCaptureTimeout: TimeInterval = 20.0
     static let maxLagSeconds: Double = 30.0
 
+    private enum TimedCollectionRaceEvent<Result: Sendable>: Sendable {
+        case finished(Result?)
+        case timedOut
+    }
+
     /// Structured off-MainActor timed collector helper.
     /// Ensures `stopTap()` runs deterministically at most once across completion, timeout, and parent cancellation.
     static func runTimedTapCollection<Result: Sendable>(
@@ -48,13 +53,8 @@ struct AudioDialogueSyncAnalyzer: Sendable {
             }
         }
 
-        enum RaceEvent: Sendable {
-            case finished(Result?)
-            case timedOut
-        }
-
         return await withTaskCancellationHandler {
-            let result = await withTaskGroup(of: RaceEvent.self) { group in
+            let result = await withTaskGroup(of: TimedCollectionRaceEvent<Result>.self) { group in
                 group.addTask {
                     let value = await collect()
                     return .finished(value)

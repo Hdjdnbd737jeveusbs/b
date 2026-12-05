@@ -625,7 +625,7 @@ final class HomeViewModel {
     }
 
     private nonisolated static func discoverNewEpisodesBatch(
-        trackedInputs: [(tmdbId: Int, highestWatched: (season: Int, episode: Int), dismissedTokens: Set<String>)],
+        trackedInputs: [ContinueWatchingEpisodeTracker.SeriesCheckInput],
         todayString: String,
         service: TMDBService
     ) async -> [Int: TMDBEpisode] {

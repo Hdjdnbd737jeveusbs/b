@@ -9,8 +9,13 @@ struct SeriesView: View {
     let viewModel: SeriesViewModel
     @State private var navMemory = AuraNavigationMemory.shared
 
-    init(viewModel: SeriesViewModel = SeriesViewModel()) {
+    init(viewModel: SeriesViewModel) {
         self.viewModel = viewModel
+    }
+
+    @MainActor
+    init() {
+        self.viewModel = SeriesViewModel()
     }
 
     private var backgroundStyle: String {

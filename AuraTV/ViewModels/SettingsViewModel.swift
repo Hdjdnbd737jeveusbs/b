@@ -21,6 +21,7 @@ private struct WatchHistoryExport: Codable {
 }
 
 @Observable
+@MainActor
 final class SettingsViewModel {
 
     // MARK: - Published State
@@ -119,37 +120,37 @@ final class SettingsViewModel {
 
     // MARK: - Static Option Lists
 
-    static let qualityOptions = ["4K", "1080p", "720p", "480p"]
-    static let homeLayoutOptions = ["Ambient", "Spotlight"]
-    static let moviesLayoutOptions = ["Grid", "List"]
-    static let backgroundStyleOptions = AuraBackgroundStyle.allCases.map(\.rawValue)
-    static let resumeOptions = ["Ask", "Resume", "Start Over"]
-    static let nextEpisodeOptions = ["On · 10 s", "On · 5 s", "Off"]
-    static let playerEngineOptions = ["AetherEngine", "AVPlayer"]
-    static let audioModeOptions = ["Dolby Digital Plus 5.1", "Stereo"]
-    static let sessionCacheLimitOptions = [2, 3, 4]
-    static let bufferAheadOptions = ["Standard", "Extended", "Unlimited"]
-    static let rewindOnResumeOptions = [0, 3, 5, 10]
-    static let externalPlayerOptions = ["Built-in AetherEngine", "Infuse", "VidHub", "VLC", "SenPlayer"]
-    static let subtitleAutoOptions = ["Preferred Languages", "Always On", "Off"]
-    static let subtitleSizeOptions: [Double] = [34, 44, 54, 58, 64]
-    static let fontWeightOptions = ["Regular", "Medium", "Semibold", "Bold"]
-    static var fontNameOptions: [String] { SubtitleProcessor.availableFonts }
-    static let subtitleColorOptions = SubtitleStyle.allColorNames
-    static let subtitleBackgroundOpacityOptions: [Double] = [0.0, 0.25, 0.5, 0.75]
-    static let subtitleBottomOffsetOptions: [Double] = [40, 56, 80, 110, 140]
-    static let aiTranslationProviderOptions = [
+    nonisolated static let qualityOptions = ["4K", "1080p", "720p", "480p"]
+    nonisolated static let homeLayoutOptions = ["Ambient", "Spotlight"]
+    nonisolated static let moviesLayoutOptions = ["Grid", "List"]
+    nonisolated static let backgroundStyleOptions = AuraBackgroundStyle.allCases.map(\.rawValue)
+    nonisolated static let resumeOptions = ["Ask", "Resume", "Start Over"]
+    nonisolated static let nextEpisodeOptions = ["On · 10 s", "On · 5 s", "Off"]
+    nonisolated static let playerEngineOptions = ["AetherEngine", "AVPlayer"]
+    nonisolated static let audioModeOptions = ["Dolby Digital Plus 5.1", "Stereo"]
+    nonisolated static let sessionCacheLimitOptions = [2, 3, 4]
+    nonisolated static let bufferAheadOptions = ["Standard", "Extended", "Unlimited"]
+    nonisolated static let rewindOnResumeOptions = [0, 3, 5, 10]
+    nonisolated static let externalPlayerOptions = ["Built-in AetherEngine", "Infuse", "VidHub", "VLC", "SenPlayer"]
+    nonisolated static let subtitleAutoOptions = ["Preferred Languages", "Always On", "Off"]
+    nonisolated static let subtitleSizeOptions: [Double] = [34, 44, 54, 58, 64]
+    nonisolated static let fontWeightOptions = ["Regular", "Medium", "Semibold", "Bold"]
+    nonisolated static var fontNameOptions: [String] { SubtitleProcessor.availableFonts }
+    nonisolated static let subtitleColorOptions = SubtitleStyle.allColorNames
+    nonisolated static let subtitleBackgroundOpacityOptions: [Double] = [0.0, 0.25, 0.5, 0.75]
+    nonisolated static let subtitleBottomOffsetOptions: [Double] = [40, 56, 80, 110, 140]
+    nonisolated static let aiTranslationProviderOptions = [
         "OpenAI",
         "Gemini",
         "Claude",
         "Groq",
         "Custom (Ollama / OpenAI)"
     ]
-    static let skipModeOptions = ["Skip After Delay", "Show Button", "Off"]
-    static let skipDelayOptions = [3, 5, 8, 10]
-    static let artworkLanguageOptions = ["English", "Arabic", "All Languages"]
+    nonisolated static let skipModeOptions = ["Skip After Delay", "Show Button", "Off"]
+    nonisolated static let skipDelayOptions = [3, 5, 8, 10]
+    nonisolated static let artworkLanguageOptions = ["English", "Arabic", "All Languages"]
 
-    static let languageOptions: [(code: String, name: String)] = [
+    nonisolated static let languageOptions: [(code: String, name: String)] = [
         ("en", "English"),
         ("ar", "Arabic"),
         ("es", "Spanish"),

@@ -13,8 +13,13 @@ struct SearchView: View {
     @ScaledMetric(relativeTo: .title3) private var emptyTitleSize: CGFloat = 26
     @ScaledMetric(relativeTo: .body) private var emptySubtitleSize: CGFloat = 18
 
-    init(viewModel: SearchViewModel = SearchViewModel()) {
+    init(viewModel: SearchViewModel) {
         self.viewModel = viewModel
+    }
+
+    @MainActor
+    init() {
+        self.viewModel = SearchViewModel()
     }
 
     var body: some View {

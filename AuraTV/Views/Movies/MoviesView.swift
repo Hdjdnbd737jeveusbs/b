@@ -11,8 +11,13 @@ struct MoviesView: View {
     let viewModel: MoviesViewModel
     @State private var navMemory = AuraNavigationMemory.shared
 
-    init(viewModel: MoviesViewModel = MoviesViewModel()) {
+    init(viewModel: MoviesViewModel) {
         self.viewModel = viewModel
+    }
+
+    @MainActor
+    init() {
+        self.viewModel = MoviesViewModel()
     }
 
     private var watchedMovieIds: Set<Int> {
