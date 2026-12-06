@@ -458,15 +458,50 @@ final class PlayerRemoteTests: XCTestCase {
         return homeButton.exists && homeButton.frame.width > 200
     }
 
+    private func hasAnyFocusedSidebarRow(in app: XCUIApplication) -> Bool {
+        ["Search", "Home", "Series", "Movies", "Collections", "Settings"].contains {
+            sidebarRowHasFocus(titled: $0, in: app)
+        }
+    }
+
     private func ensureSidebarExpanded(via remote: XCUIRemote, in app: XCUIApplication) {
-        if isSidebarExpanded(in: app) { return }
+        if isSidebarExpanded(in: app) {
+            if !hasAnyFocusedSidebarRow(in: app) {
+                let rowFocusExp = XCTNSPredicateExpectation(
+                    predicate: NSPredicate { _, _ in self.hasAnyFocusedSidebarRow(in: app) },
+                    object: nil
+                )
+                if XCTWaiter.wait(for: [rowFocusExp], timeout: 2.0) != .completed {
+                    remote.press(.down)
+                }
+            }
+            return
+        }
+
         remote.press(.left)
-        let expanded = NSPredicate { _, _ in self.isSidebarExpanded(in: app) }
-        let exp = XCTNSPredicateExpectation(predicate: expanded, object: nil)
-        if XCTWaiter.wait(for: [exp], timeout: 1.5) != .completed {
+        let expandedAndFocused = NSPredicate { _, _ in
+            self.isSidebarExpanded(in: app) && self.hasAnyFocusedSidebarRow(in: app)
+        }
+        let exp = XCTNSPredicateExpectation(predicate: expandedAndFocused, object: nil)
+        if XCTWaiter.wait(for: [exp], timeout: 4.5) == .completed {
+            return
+        }
+
+        if !isSidebarExpanded(in: app) {
             remote.press(.menu)
-            let exp2 = XCTNSPredicateExpectation(predicate: expanded, object: nil)
-            _ = XCTWaiter.wait(for: [exp2], timeout: 4)
+            let exp2 = XCTNSPredicateExpectation(predicate: expandedAndFocused, object: nil)
+            if XCTWaiter.wait(for: [exp2], timeout: 4.5) == .completed {
+                return
+            }
+        }
+
+        if isSidebarExpanded(in: app) && !hasAnyFocusedSidebarRow(in: app) {
+            remote.press(.down)
+            let exp3 = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in self.hasAnyFocusedSidebarRow(in: app) },
+                object: nil
+            )
+            _ = XCTWaiter.wait(for: [exp3], timeout: 2.0)
         }
     }
 
