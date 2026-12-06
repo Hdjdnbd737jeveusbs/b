@@ -12,14 +12,14 @@ struct MediaRowView<Content: View>: View {
             Text(title)
                 .font(.system(size: headerFontSize, weight: .bold))
                 .foregroundStyle(.white)
-                .padding(.horizontal, 80)
+                .padding(.horizontal, AuraDesignMetrics.screenHorizontalMargin)
 
             // Horizontal Scrollable Cards (400x225 16:9, spacing 32)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 32) {
+                LazyHStack(spacing: AuraDesignMetrics.shelfCardSpacing) {
                     content()
                 }
-                .padding(.horizontal, 80)
+                .padding(.horizontal, AuraDesignMetrics.screenHorizontalMargin)
                 .padding(.vertical, 14)
             }
             .scrollClipDisabled()

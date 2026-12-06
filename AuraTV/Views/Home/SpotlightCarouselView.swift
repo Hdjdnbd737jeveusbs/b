@@ -35,7 +35,21 @@ struct SpotlightCarouselView: View {
     @State private var kenBurnsExpanded: Bool = false
     @State private var metadataVisible: Bool = true
     @State private var metadataRevealTask: Task<Void, Never>? = nil
+    @State private var heroNavigationTarget: HeroNavDestination? = nil
     @State private var previewStore = HeroTrailerPreviewStore.shared
+
+    private struct HeroNavDestination: Identifiable, Hashable {
+        let id = UUID()
+        let tmdbId: Int
+        let mediaType: String
+        let title: String
+        let overview: String?
+        let posterPath: String?
+        let backdropPath: String?
+        let logoPath: String?
+        let releaseYear: String?
+        let voteAverage: Double?
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .callout) private var metadataFontSize: CGFloat = 20
 
@@ -59,6 +73,30 @@ struct SpotlightCarouselView: View {
                     ambientHero
                 case .spotlight:
                     spotlightHero
+                }
+            }
+            .navigationDestination(item: $heroNavigationTarget) { target in
+                if target.mediaType == "series" {
+                    SeriesDetailView(
+                        tmdbId: target.tmdbId,
+                        initialTitle: target.title,
+                        initialOverview: target.overview,
+                        initialPosterPath: target.posterPath,
+                        initialBackdropPath: target.backdropPath,
+                        initialYear: target.releaseYear,
+                        initialVoteAverage: target.voteAverage
+                    )
+                } else {
+                    MovieDetailView(
+                        tmdbId: target.tmdbId,
+                        initialTitle: target.title,
+                        initialOverview: target.overview,
+                        initialPosterPath: target.posterPath,
+                        initialBackdropPath: target.backdropPath,
+                        initialLogoPath: target.logoPath,
+                        initialYear: target.releaseYear,
+                        initialVoteAverage: target.voteAverage
+                    )
                 }
             }
             .onReceive(timer) { _ in
@@ -145,13 +183,14 @@ struct SpotlightCarouselView: View {
     // MARK: - Style A: Full-Bleed Ambient Hero (Default)
 
     private var ambientHero: some View {
-        NavigationLink(destination: activeHeroDestination) {
+        Button {
+            heroNavigationTarget = makeHeroNavDestination()
+        } label: {
             ZStack(alignment: .bottomLeading) {
-                // Full-bleed edge-to-edge hero backdrop (~64% of 1080pt = 690pt) dissolving smoothly into background
+                // Full-bleed edge-to-edge hero backdrop (~64% of 1080pt = 690pt) dissolving cleanly into pure black canvas
                 heroBackdropLayer(width: nil, height: 690)
                     .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
                     .clipped()
-                    .backgroundExtensionEffect()
                     .overlay(
                         LinearGradient(
                             stops: [
@@ -168,8 +207,8 @@ struct SpotlightCarouselView: View {
                             stops: [
                                 .init(color: .clear, location: 0.35),
                                 .init(color: Color.black.opacity(0.32), location: 0.62),
-                                .init(color: Color.black.opacity(0.62), location: 0.82),
-                                .init(color: Color.black.opacity(0.78), location: 1.0)
+                                .init(color: Color.black.opacity(0.66), location: 0.82),
+                                .init(color: Color.black.opacity(0.88), location: 1.0)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
@@ -221,16 +260,18 @@ struct SpotlightCarouselView: View {
                             .padding(.bottom, 12)
                     }
                 }
-                .padding(.horizontal, 80)
+                .padding(.horizontal, AuraDesignMetrics.screenHorizontalMargin)
                 .padding(.bottom, 54)
             }
             .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
+            .contentShape(Rectangle())
             .clipped()
         }
-        // Intentionally retains .plain + .focusEffectDisabled on full-bleed masked hero so edge-to-edge dissolve is preserved.
+        // Intentionally retains .plain + .focusEffectDisabled on full-bleed masked hero via Button (avoiding NavigationLink's focus slab).
         .buttonStyle(.plain)
         .focusEffectDisabled()
         .focused(focusedItem, equals: "home_hero")
+        .accessibilityIdentifier("home-ambient-hero")
         .onPlayPauseCommand {
             handlePlayAction(forcePicker: false)
         }
@@ -347,6 +388,33 @@ struct SpotlightCarouselView: View {
     }
 
     // MARK: - Subviews
+
+    private func makeHeroNavDestination() -> HeroNavDestination {
+        if let preview = trailerPreview {
+            return HeroNavDestination(
+                tmdbId: preview.tmdbId,
+                mediaType: preview.mediaType,
+                title: preview.title,
+                overview: preview.overview,
+                posterPath: preview.posterPath,
+                backdropPath: preview.backdropPath,
+                logoPath: (preview.mediaType != "series" && showLogos) ? logos[preview.tmdbId] : nil,
+                releaseYear: preview.releaseYear,
+                voteAverage: preview.voteAverage
+            )
+        }
+        return HeroNavDestination(
+            tmdbId: currentItem.id,
+            mediaType: "movie",
+            title: currentItem.title,
+            overview: currentItem.overview,
+            posterPath: currentItem.posterPath,
+            backdropPath: customBackdrops[currentItem.id] ?? currentItem.backdropPath,
+            logoPath: showLogos ? logos[currentItem.id] : nil,
+            releaseYear: currentItem.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+            voteAverage: currentItem.voteAverage
+        )
+    }
 
     @ViewBuilder
     private var activeHeroDestination: some View {

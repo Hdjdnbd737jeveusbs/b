@@ -1611,4 +1611,25 @@ final class Phase5Tests: XCTestCase {
         XCTAssertEqual(searchVM.searchResults.count, 2)
         #endif
     }
+
+    @MainActor
+    func testPhase7NativeSidebarMetricsAndRefreshTabPreservation() {
+        XCTAssertEqual(AuraDesignMetrics.catalogHeaderTopPadding, 28)
+        XCTAssertEqual(AuraDesignMetrics.homeSectionSpacing, 26)
+        XCTAssertEqual(AuraDesignMetrics.homeBottomMargin, 72)
+
+        XCTAssertEqual(
+            ContentView.AppTab.allCases.map(\.rawValue),
+            ["Search", "Home", "Series", "Movies", "Collections", "Settings", "Refresh"]
+        )
+
+        // Programmatic focus restoration memory preserves Home target across navigation transitions.
+        let memory = AuraNavigationMemory.shared
+        memory.activeTabKey = ContentView.AppTab.home.rawValue
+        memory.requestProgrammaticFocus(tab: ContentView.AppTab.home.rawValue, itemId: "home_movie_37724", scrollId: "home_row_movies")
+        XCTAssertEqual(memory.lastFocusedId(for: ContentView.AppTab.home.rawValue), "home_movie_37724")
+        XCTAssertEqual(memory.lastScrollId(for: ContentView.AppTab.home.rawValue), "home_row_movies")
+        memory.recordFocus(tab: ContentView.AppTab.home.rawValue, itemId: "home_movie_37724", scrollId: "home_row_movies")
+        XCTAssertNil(memory.pendingFocusTarget(for: ContentView.AppTab.home.rawValue))
+    }
 }

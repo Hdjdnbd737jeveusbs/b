@@ -163,9 +163,18 @@ enum AuraDesignMetrics {
     static let wideCardCornerRadius: CGFloat = 18
     static let sidebarCornerRadius: CGFloat = 28
 
-    /// Legacy top offset inherited from the historical top navigation pill across 5 screens
-    /// (`HomeView`, `MoviesView`, `SeriesView`, `CollectionsView`, `PersonDetailView`).
-    /// Tracked explicitly for removal/re-layout during Phases 07 and 08.
+    /// Top padding inside native safe-area-aware catalog headers (`Home` Spotlight, `Movies`, `Series`, `Collections`)
+    /// so controls clear the collapsed tvOS `.sidebarAdaptable` pill (~82pt from screen top) atop the native 60pt top safe area.
+    static let catalogHeaderTopPadding: CGFloat = 28
+
+    /// Consistent vertical spacing between Home hero, Continue Watching, and media shelves.
+    static let homeSectionSpacing: CGFloat = 26
+
+    /// Bottom scroll breathing room below the final Home shelf.
+    static let homeBottomMargin: CGFloat = 72
+
+    /// Legacy top offset inherited from the historical top navigation pill.
+    /// Removed from Home, Movies, Series, and Collections in Phase 07; retained on `PersonDetailView` until Phase 08.
     static let legacyFloatingHeaderTopOffset: CGFloat = 114
 
     /// Compact legacy offset used when `PersonDetailView` is presented over player chrome.

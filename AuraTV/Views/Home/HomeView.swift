@@ -37,6 +37,7 @@ struct HomeView: View {
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var layoutStore = HomeCatalogLayoutStore.shared
     @FocusState private var focusedHomeItem: String?
+    @Namespace private var homeFocusNamespace
     @State private var didApplyInitialDebugFocus = false
 
     private static var debugHomeFocusArgument: String? {
@@ -195,7 +196,7 @@ struct HomeView: View {
                     )
 
                     ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: 12) {
+                        LazyVStack(alignment: .leading, spacing: AuraDesignMetrics.homeSectionSpacing) {
                             if shouldRenderHeroCarousel {
                                 // Hero Spotlight / Ambient Banner (zero top spacing offset so Ambient stays full-bleed)
                                 SpotlightCarouselView(
@@ -279,6 +280,7 @@ struct HomeView: View {
                                     viewModel.markContinueWatchingAsWatched(historyItem, context: modelContext)
                                 }
                             )
+                            .id("home_row_cw")
 
                             // Ordered, Renameable, Hideable Built-In & JSON Addon Shelves
                             ForEach(Array(visibleLayoutRows.enumerated()), id: \.element.id) { rowIndex, row in
@@ -300,6 +302,7 @@ struct HomeView: View {
                                         )
                                     }
                                 }
+                                .id("home_row_\(row.id)")
                                 .onAppear {
                                     viewModel.prefetchVerticalRowsAhead(
                                         currentRowIndex: rowIndex,
@@ -311,18 +314,19 @@ struct HomeView: View {
                                 }
                             }
 
-                            Spacer().frame(height: 60)
+                            Spacer().frame(height: AuraDesignMetrics.homeBottomMargin)
                         }
-                        .padding(.top, isAmbientHeroAtTop ? 0 : 114)
+                        .padding(.top, isAmbientHeroAtTop ? 0 : AuraDesignMetrics.catalogHeaderTopPadding)
                     }
-                    .ignoresSafeArea(.container, edges: [.top, .horizontal])
+                    .ignoresSafeArea(.container, edges: isAmbientHeroAtTop ? [.top, .horizontal] : .horizontal)
+                    .focusScope(homeFocusNamespace)
                     .defaultFocus($focusedHomeItem, resolvedDefaultFocusTarget)
                     .task(id: viewModel.continueWatching.first?.tmdbId) {
                         #if DEBUG
                         guard !didApplyInitialDebugFocus,
                               Self.debugHomeFocusArgument == "cw",
                               !viewModel.continueWatching.isEmpty else { return }
-                        scrollProxy.scrollTo("cw_movie_37724", anchor: .center)
+                        scrollProxy.scrollTo("home_row_cw", anchor: .center)
                         try? await Task.sleep(for: .milliseconds(160))
                         guard !Task.isCancelled else { return }
                         didApplyInitialDebugFocus = true
@@ -335,6 +339,8 @@ struct HomeView: View {
                               Self.debugHomeFocusArgument == "landscape",
                               !viewModel.trendingMovies.isEmpty else { return }
                         let target = "home_movie_\(viewModel.trendingMovies.first?.id ?? 37724)"
+                        scrollProxy.scrollTo("home_row_\(HomeCatalogRowConfig.moviesID)", anchor: .center)
+                        await Task.yield()
                         scrollProxy.scrollTo(target, anchor: .center)
                         try? await Task.sleep(for: .milliseconds(160))
                         guard !Task.isCancelled else { return }

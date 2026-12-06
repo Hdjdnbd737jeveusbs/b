@@ -64,6 +64,21 @@ final class AuraNavigationMemory {
         }
     }
 
+    /// Guards transient default focus when returning to a tab without immediately stealing focus from an open sidebar.
+    func prepareTabReturnFocusGuard(tab tabKey: String) {
+        guard let remembered = lastFocusedItemByTab[tabKey],
+              !(tabKey == "Home" && remembered == "home_hero") else {
+            return
+        }
+        pendingTargetExpiryTaskByTab[tabKey]?.cancel()
+        pendingInitialTargetByTab[tabKey] = remembered
+        pendingTargetExpiryTaskByTab[tabKey] = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4.0))
+            guard !Task.isCancelled else { return }
+            AuraNavigationMemory.shared.clearPendingFocusTarget(for: tabKey, expectedItemId: remembered)
+        }
+    }
+
     func pendingFocusTarget(for tabKey: String) -> String? {
         pendingInitialTargetByTab[tabKey]
     }
@@ -148,15 +163,7 @@ final class AuraNavigationMemory {
                 await Task.yield()
                 guard !Task.isCancelled, AuraNavigationMemory.shared.detailDismissStack.isEmpty else { return }
                 AuraNavigationMemory.shared.requestRestoreFocus(for: tab)
-                // Re-pulse after NavigationStack's pop transition completes so UIKit applies @FocusState cleanly.
-                try? await Task.sleep(for: .milliseconds(180))
-                guard !Task.isCancelled, AuraNavigationMemory.shared.detailDismissStack.isEmpty else { return }
-                if let expectedTarget, AuraNavigationMemory.shared.pendingFocusTarget(for: tab) == expectedTarget {
-                    AuraNavigationMemory.shared.requestRestoreFocus(for: tab)
-                }
-                // Keep guard briefly longer so transient default focus cannot overwrite it,
-                // then release automatically if the target item was scrolled off-screen or deleted.
-                try? await Task.sleep(for: .milliseconds(270))
+                await Task.yield()
                 if !Task.isCancelled, let expectedTarget {
                     AuraNavigationMemory.shared.clearPendingFocusTarget(for: tab, expectedItemId: expectedTarget)
                 }

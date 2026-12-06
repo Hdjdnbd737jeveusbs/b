@@ -299,6 +299,171 @@ final class PlayerRemoteTests: XCTestCase {
         XCTContext.runActivity(named: summary) { _ in }
     }
 
+    func testSidebarNavigationSelectedFocusedAndTabPreservation() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-screenshotTab", "Home", "-previewCatalogSeed", "-homeFocus", "cw"]
+        app.launch()
+
+        let firstCWCard = app.buttons["card-cw-movie-37724"]
+        XCTAssertTrue(firstCWCard.waitForExistence(timeout: 12))
+        if !waitForFocusResult(firstCWCard, in: app, context: "Phase7->InitialHomeCW") {
+            XCTFail("Expected initial Home Continue Watching card focus before opening sidebar")
+        }
+        attachScreenshot(named: "Phase7_01_Home_SidebarDismissed", in: app)
+
+        let remote = XCUIRemote.shared
+        ensureSidebarExpanded(via: remote, in: app)
+
+        // Home is both selected and focused initially when opening sidebar.
+        if !waitForSidebarRowFocus(titled: "Home", in: app, context: "Phase7->SidebarHomeFocused") {
+            XCTFail("Expected Home sidebar row to receive focus when opening sidebar")
+        }
+        attachScreenshot(named: "Phase7_02_Sidebar_HomeSelectedAndFocused", in: app)
+
+        // Focus Search row while Home destination remains selected underneath.
+        remote.press(.up)
+        if !waitForSidebarRowFocus(titled: "Search", in: app, context: "Phase7->SidebarSearchFocused") {
+            XCTFail("Expected D-Pad up in sidebar to focus Search")
+        }
+        XCTAssertTrue(firstCWCard.exists, "Focusing Search in sidebar must not immediately destroy Home content selection")
+        attachScreenshot(named: "Phase7_03_Sidebar_SearchFocused_HomeSelected", in: app)
+
+        // Focus Series row while Home remains selected underneath, then move right back into Home content.
+        remote.press(.down) // Home
+        _ = waitForSidebarRowFocus(titled: "Home", in: app, context: "Phase7->SidebarBackToHome")
+        remote.press(.down) // Series
+        if !waitForSidebarRowFocus(titled: "Series", in: app, context: "Phase7->SidebarSeriesFocused") {
+            XCTFail("Expected D-Pad down from Home to focus Series in sidebar")
+        }
+        XCTAssertTrue(firstCWCard.exists, "Temporarily focusing Series must keep Home selected until activated")
+        attachScreenshot(named: "Phase7_04_Sidebar_SeriesFocused_HomeSelected", in: app)
+
+        remote.press(.right)
+        if !waitForFocusResult(firstCWCard, in: app, context: "Phase7->ReturnFromSidebarToHomeContent") {
+            XCTFail("Expected D-Pad right from sidebar to dismiss sidebar and return focus into Home content")
+        }
+
+        // Switch through Series, Movies, Collections, Settings, Search, and back to Home.
+        navigateToSidebarDestination(titled: "Series", via: remote, in: app)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "series-category-picker").firstMatch.waitForExistence(timeout: 8),
+            "Expected Series category picker after selecting Series")
+        attachScreenshot(named: "Phase7_05_SeriesTab", in: app)
+
+        navigateToSidebarDestination(titled: "Movies", via: remote, in: app)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "movies-category-picker").firstMatch.waitForExistence(timeout: 8),
+            "Expected Movies category picker after selecting Movies")
+        attachScreenshot(named: "Phase7_06_MoviesTab", in: app)
+
+        navigateToSidebarDestination(titled: "Collections", via: remote, in: app)
+        XCTAssertTrue(app.staticTexts["Collections"].waitForExistence(timeout: 8),
+            "Expected Collections header after selecting Collections")
+        attachScreenshot(named: "Phase7_07_CollectionsTab", in: app)
+
+        navigateToSidebarDestination(titled: "Settings", via: remote, in: app)
+        XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 8)
+            || app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Playback'")).firstMatch.waitForExistence(timeout: 8),
+            "Expected Settings screen after selecting Settings")
+        attachScreenshot(named: "Phase7_08_SettingsTab", in: app)
+
+        navigateToSidebarDestination(titled: "Search", via: remote, in: app)
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 8)
+            || app.textFields.firstMatch.waitForExistence(timeout: 8)
+            || app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'Search'")).firstMatch.waitForExistence(timeout: 8),
+            "Expected native Search UI after selecting Search")
+
+        // Return to Home and verify Home focus + Detail round-trip preservation.
+        if !isSidebarExpanded(in: app) {
+            remote.press(.menu)
+        }
+        navigateToSidebarDestination(titled: "Home", via: remote, in: app)
+        if isSidebarExpanded(in: app) {
+            remote.press(.right)
+        }
+        if !waitForFocusResult(firstCWCard, in: app, context: "Phase7->HomeFocusPreservedAfterTabTour") {
+            XCTFail("Expected returning to Home tab to preserve remembered Continue Watching focus")
+        }
+
+        remote.press(.select)
+        let detailPlay = app.buttons["detail-play-button"]
+        if !waitForFocusResult(detailPlay, in: app, context: "Phase7->DetailFromHomeAfterTabTour") {
+            XCTFail("Expected detail-play-button focus after opening Skyfall from Home")
+        }
+        remote.press(.menu)
+        if !waitForFocusResult(firstCWCard, in: app, context: "Phase7->RestoreHomeFocusAfterDetailPop") {
+            XCTFail("Expected Home card-cw-movie-37724 focus restoration after Detail pop")
+        }
+
+        let summary = "Sidebar Navigation — Search, Home, Series, Movies, Collections, Settings verified; focus vs selected distinct; tab return restored focus"
+        print(summary)
+        XCTContext.runActivity(named: summary) { _ in }
+    }
+
+    private func isSidebarExpanded(in app: XCUIApplication) -> Bool {
+        let homeButton = app.buttons["Home"]
+        return homeButton.exists && homeButton.frame.width > 200
+    }
+
+    private func ensureSidebarExpanded(via remote: XCUIRemote, in app: XCUIApplication) {
+        if isSidebarExpanded(in: app) { return }
+        remote.press(.left)
+        let expanded = NSPredicate { _, _ in self.isSidebarExpanded(in: app) }
+        let exp = XCTNSPredicateExpectation(predicate: expanded, object: nil)
+        if XCTWaiter.wait(for: [exp], timeout: 1.5) != .completed {
+            remote.press(.menu)
+            let exp2 = XCTNSPredicateExpectation(predicate: expanded, object: nil)
+            _ = XCTWaiter.wait(for: [exp2], timeout: 4)
+        }
+    }
+
+    private func sidebarRowHasFocus(titled title: String, in app: XCUIApplication) -> Bool {
+        let row = app.buttons[title]
+        guard row.exists, row.frame.width > 200 else { return false }
+        if row.hasFocus { return true }
+        let focusedElements = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "hasFocus == true"))
+            .allElementsBoundByIndex
+        return focusedElements.contains { focused in
+            focused.frame.width > 200 && abs(focused.frame.midY - row.frame.midY) <= 14
+        }
+    }
+
+    private func waitForSidebarRowFocus(titled title: String, in app: XCUIApplication, context: String) -> Bool {
+        let predicate = NSPredicate { _, _ in self.sidebarRowHasFocus(titled: title, in: app) }
+        let condition = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+        let result = XCTWaiter.wait(for: [condition], timeout: 6)
+        if result != .completed {
+            logAccessibilitySnapshot(in: app, context: context)
+            return false
+        }
+        return true
+    }
+
+    private func navigateToSidebarDestination(titled target: String, via remote: XCUIRemote, in app: XCUIApplication) {
+        let ordered = ["Search", "Home", "Series", "Movies", "Collections", "Settings", "Refresh"]
+        guard let targetIdx = ordered.firstIndex(of: target) else { return }
+
+        ensureSidebarExpanded(via: remote, in: app)
+        let currentIdx = ordered.firstIndex(where: { sidebarRowHasFocus(titled: $0, in: app) }) ?? 1
+        let delta = targetIdx - currentIdx
+        if delta > 0 {
+            for _ in 0..<delta { remote.press(.down) }
+        } else if delta < 0 {
+            for _ in 0..<(-delta) { remote.press(.up) }
+        }
+        _ = waitForSidebarRowFocus(titled: target, in: app, context: "Phase7->FocusSidebar_\(target)")
+        remote.press(.select)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+    }
+
+    private func attachScreenshot(named name: String, in app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        XCTContext.runActivity(named: "Screenshot: \(name)") { activity in
+            activity.add(attachment)
+        }
+    }
+
     private func focusableControl(identifier: String, fallbackLabel: String?, in app: XCUIApplication) -> XCUIElement {
         let buttonMatch = app.buttons[identifier]
         if buttonMatch.exists {

@@ -55,6 +55,7 @@ struct CastCardView: View, Equatable {
                     castPlaceholder
                 }
             }
+            .frame(width: imageSize, height: imageSize)
             .clipShape(Circle())
             .contentShape(.hoverEffect, Circle())
             .hoverEffect(.highlight)

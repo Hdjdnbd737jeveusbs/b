@@ -9,6 +9,8 @@ struct CollectionsView: View {
     @Query private var artworkOverrides: [CustomArtwork]
     @Environment(\.modelContext) private var modelContext
     @State private var navMemory = AuraNavigationMemory.shared
+    @ScaledMetric(relativeTo: .largeTitle) private var headerTitleFontSize: CGFloat = 46
+    @ScaledMetric(relativeTo: .title3) private var headerSubtitleFontSize: CGFloat = 22
 
     private var posterOverrideMap: [String: String] {
         Dictionary(
@@ -21,9 +23,9 @@ struct CollectionsView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let horizontalInset: CGFloat = 80
+            let horizontalInset: CGFloat = AuraDesignMetrics.screenHorizontalMargin
             let cardWidth: CGFloat = 260
-            let spacing: CGFloat = 32
+            let spacing: CGFloat = AuraDesignMetrics.shelfCardSpacing
             let availableWidth = max(geometry.size.width - (horizontalInset * 2), cardWidth)
             let columnCount = max(1, Int((availableWidth + spacing) / (cardWidth + spacing)))
             let gridColumns = Array(repeating: GridItem(.fixed(cardWidth), spacing: spacing), count: columnCount)
@@ -31,22 +33,22 @@ struct CollectionsView: View {
             ZStack {
                 AuraDynamicBackgroundView(styleSetting: settingsList.first?.backgroundStyle ?? "Soft Glow")
 
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 26) {
                     // Header
                     HStack {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Collections")
-                                .font(.system(size: 52, weight: .bold))
+                                .font(.system(size: headerTitleFontSize, weight: .bold))
                                 .foregroundStyle(.white)
 
                             Text("Watchlist (\(watchlist.count) items)")
-                                .font(.system(size: 24))
+                                .font(.system(size: headerSubtitleFontSize))
                                 .foregroundStyle(Color.auraSecondaryText)
                         }
                         Spacer()
                     }
                     .padding(.horizontal, horizontalInset)
-                    .padding(.top, 114)
+                    .padding(.top, AuraDesignMetrics.catalogHeaderTopPadding)
 
                     // Content
                     if watchlist.isEmpty {

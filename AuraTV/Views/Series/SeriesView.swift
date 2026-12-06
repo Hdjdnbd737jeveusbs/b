@@ -33,9 +33,9 @@ struct SeriesView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let horizontalInset: CGFloat = 80
-            let cardWidth: CGFloat = 400
-            let spacing: CGFloat = 32
+            let horizontalInset: CGFloat = AuraDesignMetrics.screenHorizontalMargin
+            let cardWidth: CGFloat = AuraDesignMetrics.landscapeCardSize.width
+            let spacing: CGFloat = AuraDesignMetrics.shelfCardSpacing
             let availableWidth = max(geometry.size.width - (horizontalInset * 2), cardWidth)
             let columnCount = max(1, Int((availableWidth + spacing) / (cardWidth + spacing)))
             let gridColumns = Array(repeating: GridItem(.fixed(cardWidth), spacing: spacing), count: columnCount)
@@ -44,11 +44,11 @@ struct SeriesView: View {
             ZStack {
                 ambientBackdropView
 
-                // Content pushed clearly below the floating tvOS sidebar pill (< Series)
-                VStack(alignment: .leading, spacing: 28) {
+                // Content clears the collapsed tvOS .sidebarAdaptable pill cleanly atop the native top safe area
+                VStack(alignment: .leading, spacing: 26) {
                     categoryBar
                         .padding(.horizontal, horizontalInset)
-                        .padding(.top, 114)
+                        .padding(.top, AuraDesignMetrics.catalogHeaderTopPadding)
                         .focusSection()
 
                     ScrollViewReader { scrollProxy in

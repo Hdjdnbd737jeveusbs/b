@@ -266,8 +266,6 @@ struct ContentView: View {
         }
         .onChange(of: selectedTab) { _, newTab in
             if newTab == .refresh {
-                AuraNavigationMemory.shared.activeTabKey = AppTab.refresh.rawValue
-                AppThemeCoordinator.shared.clearHomePreview()
                 triggerSidebarRefresh()
                 return
             }
@@ -276,6 +274,8 @@ struct ContentView: View {
             AuraNavigationMemory.shared.activeTabKey = newTab.rawValue
             if newTab != .home {
                 AppThemeCoordinator.shared.clearHomePreview()
+            } else {
+                AuraNavigationMemory.shared.prepareTabReturnFocusGuard(tab: newTab.rawValue)
             }
             tabFocusRestoreTask?.cancel()
             tabFocusRestoreTask = Task { @MainActor in
@@ -286,6 +286,7 @@ struct ContentView: View {
         }
         .onDisappear {
             tabFocusRestoreTask?.cancel()
+            sidebarRefreshTask?.cancel()
         }
         .onChange(of: searchViewModel.query) { _, newQuery in
             storedSearchQuery = newQuery
@@ -342,9 +343,13 @@ struct ContentView: View {
 
     private func triggerSidebarRefresh() {
         let returnTab = lastContentTab == .refresh ? .home : lastContentTab
-        guard !isSidebarRefreshing else {
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 350_000_000)
+        AuraNavigationMemory.shared.activeTabKey = returnTab.rawValue
+
+        if isSidebarRefreshing {
+            sidebarRefreshTask?.cancel()
+            sidebarRefreshTask = Task { @MainActor in
+                await Task.yield()
+                guard !Task.isCancelled else { return }
                 if selectedTab == .refresh {
                     selectedTab = returnTab
                 }
@@ -364,12 +369,8 @@ struct ContentView: View {
                 series: { await seriesVM.loadSeries(force: true) },
                 movies: { await moviesVM.loadMovies(force: true) }
             )
-            guard !Task.isCancelled else {
-                isSidebarRefreshing = false
-                return
-            }
-            try? await Task.sleep(nanoseconds: 450_000_000)
             isSidebarRefreshing = false
+            guard !Task.isCancelled else { return }
             if selectedTab == .refresh {
                 selectedTab = returnTab
             }
@@ -551,6 +552,7 @@ private struct SidebarRefreshView: View {
                     .accessibilityHint("Returns to the \(returnTabTitle) tab")
             }
         }
+        .defaultFocus($isButtonFocused, true)
         .preferredColorScheme(.dark)
     }
 }
