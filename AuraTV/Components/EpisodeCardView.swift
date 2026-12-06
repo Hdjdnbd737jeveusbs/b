@@ -1,10 +1,12 @@
 import SwiftUI
 
-// MARK: - Episode Card View (16:9 Aspect Ratio)
+// MARK: - Episode Card View (Exact 16:9 Aspect Ratio Matching Approved Series Reference)
 
 struct EpisodeCardView: View, Equatable {
     let episode: TMDBEpisode
     var isWatched: Bool = false
+    var progress: Double? = nil
+    var fallbackBackdropPath: String? = nil
     var blurThumbnail: Bool = false
     var hideDescription: Bool = false
     var isSpoilerRevealed: Bool = false
@@ -16,12 +18,16 @@ struct EpisodeCardView: View, Equatable {
     var onChooseSource: (() -> Void)? = nil
 
     @FocusState private var isFocused: Bool
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
-    @ScaledMetric(relativeTo: .caption) private var descFontSize: CGFloat = 16
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
+    @ScaledMetric(relativeTo: .caption) private var descFontSize: CGFloat = 15
+
+    private let cardSize = AuraDesignMetrics.detailShelfCardSize
 
     static func == (lhs: EpisodeCardView, rhs: EpisodeCardView) -> Bool {
         lhs.episode == rhs.episode &&
         lhs.isWatched == rhs.isWatched &&
+        lhs.progress == rhs.progress &&
+        lhs.fallbackBackdropPath == rhs.fallbackBackdropPath &&
         lhs.blurThumbnail == rhs.blurThumbnail &&
         lhs.hideDescription == rhs.hideDescription &&
         lhs.isSpoilerRevealed == rhs.isSpoilerRevealed &&
@@ -32,6 +38,8 @@ struct EpisodeCardView: View, Equatable {
     init(
         episode: TMDBEpisode,
         isWatched: Bool = false,
+        progress: Double? = nil,
+        fallbackBackdropPath: String? = nil,
         blurThumbnail: Bool = false,
         hideDescription: Bool = false,
         isSpoilerRevealed: Bool = false,
@@ -44,6 +52,8 @@ struct EpisodeCardView: View, Equatable {
     ) {
         self.episode = episode
         self.isWatched = isWatched
+        self.progress = progress
+        self.fallbackBackdropPath = fallbackBackdropPath
         self.blurThumbnail = blurThumbnail
         self.hideDescription = hideDescription
         self.isSpoilerRevealed = isSpoilerRevealed
@@ -63,19 +73,42 @@ struct EpisodeCardView: View, Equatable {
         hideDescription && !isWatched && !isSpoilerRevealed && !isFocused
     }
 
+    private var stillCandidateURLs: [URL] {
+        [episode.stillPath, fallbackBackdropPath]
+            .compactMap { $0 }
+            .compactMap { TMDBService.shared.imageURL(path: $0, size: "w780") }
+    }
+
+    private var primarySubtitleText: String {
+        if shouldHideDescription {
+            return "Spoiler protected · Focus to reveal"
+        }
+        if let runtime = episode.runtime, runtime > 0 {
+            return formatRuntime(runtime)
+        }
+        if let airDate = episode.airDate, airDate.count >= 4 {
+            return String(airDate.prefix(4))
+        }
+        return "Episode \(episode.episodeNumber)"
+    }
+
     var body: some View {
         Button(action: { onPlay?() }) {
             VStack(alignment: .leading, spacing: 10) {
-                // Episode still image (16:9 400x225)
-                ZStack(alignment: .bottomTrailing) {
+                // Exact 16:9 336x189 episode still fitting 5 cards cleanly across 1920pt
+                ZStack(alignment: .bottomLeading) {
                     Group {
-                        if let path = episode.stillPath,
-                           let url = TMDBService.shared.imageURL(path: path, size: "w780") {
-                            AuraCachedImage(url: url, targetSize: CGSize(width: 400, height: 225)) { image in
+                        if let url = stillCandidateURLs.first {
+                            AuraCachedImage(
+                                url: url,
+                                targetSize: cardSize,
+                                cropToFill: true,
+                                fallbackURLs: Array(stillCandidateURLs.dropFirst())
+                            ) { image in
                                 image
                                     .resizable()
                                     .aspectRatio(contentMode: .fill)
-                                    .frame(width: 400, height: 225)
+                                    .frame(width: cardSize.width, height: cardSize.height)
                                     .clipped()
                             } placeholder: {
                                 episodePlaceholder
@@ -84,36 +117,44 @@ struct EpisodeCardView: View, Equatable {
                             episodePlaceholder
                         }
                     }
-                    .frame(width: 400, height: 225)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .frame(width: cardSize.width, height: cardSize.height)
                     .overlay {
                         if shouldBlurThumbnail {
-                            RoundedRectangle(cornerRadius: 14)
+                            RoundedRectangle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
                                 .fill(Color.auraCardSurface)
                                 .overlay {
                                     VStack(spacing: 6) {
                                         Image(systemName: "eye.slash.fill")
-                                            .font(.system(size: 22, weight: .semibold))
+                                            .font(.system(size: 20, weight: .semibold))
                                         Text("Spoiler Shield")
-                                            .font(.system(size: 14, weight: .semibold))
+                                            .font(.system(size: 13, weight: .semibold))
                                     }
                                     .foregroundStyle(.white.opacity(0.9))
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
                                     .background(Color.white.opacity(0.10), in: Capsule())
                                 }
+                        } else if isFocused {
+                            Circle()
+                                .fill(Color.black.opacity(0.56))
+                                .frame(width: 44, height: 44)
+                                .overlay {
+                                    Image(systemName: AuraSymbols.play)
+                                        .font(.system(size: 16, weight: .bold))
+                                        .foregroundStyle(.white)
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
 
-                    // Top-right watched badge & bottom-right runtime badge
                     if isWatched {
                         VStack {
                             HStack {
                                 Spacer()
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.system(size: 18, weight: .bold))
+                                Image(systemName: AuraSymbols.watchedFill)
+                                    .font(.system(size: 16, weight: .bold))
                                     .foregroundStyle(.white)
-                                    .padding(6)
+                                    .padding(5)
                                     .background(Color.black.opacity(0.65), in: Circle())
                                     .padding(8)
                             }
@@ -121,54 +162,57 @@ struct EpisodeCardView: View, Equatable {
                         }
                     }
 
-                    if let runtime = episode.runtime, runtime > 0 {
-                        Text(formatRuntime(runtime))
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 5))
-                            .padding(8)
+                    if let progress, progress > 0 && progress < 0.90 {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.56),
+                                .init(color: Color.black.opacity(0.62), location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .allowsHitTesting(false)
+
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.white.opacity(0.28))
+                                    .frame(height: 4)
+
+                                Capsule()
+                                    .fill(Color.white.opacity(0.96))
+                                    .frame(width: max(geo.size.width * min(progress, 1.0), 8), height: 4)
+                            }
+                        }
+                        .frame(height: 4)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
                     }
                 }
-                .frame(width: 400, height: 225)
-                .auraNativeArtworkFocusShape(cornerRadius: 14)
+                .frame(width: cardSize.width, height: cardSize.height)
+                .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
 
-                // Episode Metadata
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 8) {
-                        Text("E\(episode.episodeNumber)")
-                            .font(.system(size: titleFontSize, weight: .bold))
-                            .foregroundStyle(Color.auraAccent)
+                // Episode Number · Title & Duration below artwork (matches approved Series layout)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("S\(episode.seasonNumber), E\(episode.episodeNumber) · \(episode.name)")
+                        .font(.system(size: titleFontSize, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
 
-                        Text(episode.name)
-                            .font(.system(size: titleFontSize, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                    }
-
-                    if shouldHideDescription {
-                        Text("Synopsis hidden · Focus or mark watched to reveal")
-                            .font(.system(size: descFontSize))
-                            .foregroundStyle(.white.opacity(0.45))
-                            .italic()
-                            .lineLimit(2)
-                    } else if let overview = episode.overview, !overview.isEmpty {
-                        Text(overview)
-                            .font(.system(size: descFontSize))
-                            .foregroundStyle(Color.auraSecondaryText)
-                            .lineLimit(2)
-                            .lineSpacing(2)
-                    }
+                    Text(primarySubtitleText)
+                        .font(.system(size: descFontSize, weight: .medium))
+                        .foregroundStyle(AuraColorSystem.metadataGray)
+                        .lineLimit(1)
                 }
-                .frame(width: 400, alignment: .leading)
+                .frame(width: cardSize.width, alignment: .leading)
             }
         }
         .buttonStyle(.borderless)
         .focused($isFocused)
         .accessibilityIdentifier("episode-card-S\(episode.seasonNumber)-E\(episode.episodeNumber)")
         .accessibilityLabel("Episode \(episode.episodeNumber): \(episode.name)")
-        .accessibilityHint("Plays episode \(episode.episodeNumber)")
+        .accessibilityValue(primarySubtitleText)
+        .accessibilityHint(episode.overview ?? "Plays episode \(episode.episodeNumber)")
         .onChange(of: restoreFocusTick) { _, _ in
             let token = "S\(episode.seasonNumber)E\(episode.episodeNumber)"
             if restoreFocusToken == token {
@@ -216,14 +260,8 @@ struct EpisodeCardView: View, Equatable {
     }
 
     private var episodePlaceholder: some View {
-        AuraShimmerPlaceholderView(cornerRadius: 14, iconName: "play.rectangle")
-            .frame(width: 400, height: 225)
-            .overlay(alignment: .bottom) {
-                Text("Episode \(episode.episodeNumber)")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.white.opacity(0.35))
-                    .padding(.bottom, 16)
-            }
+        AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "play.rectangle")
+            .frame(width: cardSize.width, height: cardSize.height)
     }
 
     private func formatRuntime(_ minutes: Int) -> String {
@@ -232,7 +270,7 @@ struct EpisodeCardView: View, Equatable {
         if hours > 0 {
             return "\(hours)h \(mins)m"
         } else {
-            return "\(mins)m"
+            return "\(mins) min"
         }
     }
 }

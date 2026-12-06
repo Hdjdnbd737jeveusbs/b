@@ -323,7 +323,7 @@ jobs:
           retention-days: 30
 
   screenshots:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details'
     name: Simulator Screenshots (tvOS)
     runs-on: xcode-27
     timeout-minutes: 45
@@ -490,7 +490,7 @@ jobs:
             fi
             exit 1
           fi
-          grep -E "Gallery Frames|Production MovieDetail|Series Season|Media Card|MovieDetail Sheet|Sidebar Navigation|Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/ui_test.log" | tail -n 30 | while IFS= read -r line; do
+          grep -E "Gallery Frames|Production MovieDetail|Series Season|Media Card|MovieDetail Sheet|Sidebar Navigation|Phase08 Details|Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/ui_test.log" | tail -n 30 | while IFS= read -r line; do
             echo "::notice title=PlayerRemoteTests::$line"
           done || true
 
@@ -574,7 +574,28 @@ jobs:
           capture_tab "Series"          screenshots/05c_Catalog_ArtworkFallback.png 10 -previewCatalogSeed -catalogFocus second -catalogFallback
           capture_tab "Settings"        screenshots/06_Settings.png        6
 
-          # Export Siri-Remote-verified Phase 07.2 visual state captures from PlayerRemoteTests.xcresult at native 3840x2160
+          capture_tab "MovieDetail"     screenshots/07_MovieDetail.png     10 -noResumeProgress
+          capture_tab "MovieDetail"     screenshots/07b_MovieDetail_ResumeFocused.png 8
+          capture_tab "MovieDetail"     screenshots/07c_MovieDetail_CircularFocused.png 8 -detailFocus watched
+          capture_tab "MovieDetail"     screenshots/07d_MovieDetail_CastFocused.png 8 -detailFocus cast
+          capture_tab "PlayerHUD"       screenshots/08_PlayerHUD.png       8
+          capture_tab "SubtitlesMenu"   screenshots/09_SubtitlesMenu.png   6
+          capture_tab "SubtitleSync"    screenshots/10_SubtitleSync.png    6
+          capture_tab "PlaybackLoading" screenshots/11_PlaybackLoading.png 6
+          capture_tab "ChangeArtwork"   screenshots/12_ChangeArtwork.png   10
+          capture_tab "NativeControlGallery" screenshots/13_NativeControlGallery_DarkMonochrome.png 6 -galleryBackdrop darkMonochrome
+          capture_tab "NativeControlGallery" screenshots/14_NativeControlGallery_DarkArtwork.png    6 -galleryBackdrop darkArtwork
+          capture_tab "NativeControlGallery" screenshots/15_NativeControlGallery_BrightArtwork.png  6 -galleryBackdrop brightArtwork
+          capture_tab "SeriesDetail"    screenshots/16_SeriesDetail.png    8 -noResumeProgress
+          capture_tab "SeriesDetail"    screenshots/16b_SeriesDetail_EpisodeFocused.png 8 -detailFocus episode
+          capture_tab "SeriesDetail"    screenshots/17_SeriesDetail_SeasonSelector.png 8 -detailFocus season
+          capture_tab "SeriesDetail"    screenshots/17c_SeriesDetail_ManySeasons.png 8 -noResumeProgress -manySeasons
+          capture_tab "StreamPicker"    screenshots/18_StreamPicker.png    6
+          capture_tab "PersonDetail"    screenshots/19_PersonDetail.png    8
+          capture_tab "PersonDetail"    screenshots/19b_PersonDetail_CardFocused.png 8 -detailFocus credit
+          capture_tab "PersonDetail"    screenshots/19c_PersonDetail_Fallback.png 8 -personFallback
+
+          # Export Siri-Remote-verified Phase 07.2 + Phase 08 visual state captures from PlayerRemoteTests.xcresult at native 3840x2160
           rm -rf build/exported_ui_attachments
           if xcrun xcresulttool export attachments --path "$PWD/build/PlayerRemoteTests.xcresult" --output-path "$PWD/build/exported_ui_attachments" 2>/dev/null; then
             python3 -c '
@@ -592,6 +613,19 @@ jobs:
               "Phase72_05_Collections": ["screenshots/05_Collections.png"],
               "Phase72_05b_Collections_CardFocused": ["screenshots/05b_Collections_CardFocused.png"],
               "Phase72_05c_Catalog_ArtworkFallback": ["screenshots/05c_Catalog_ArtworkFallback.png"],
+              "Phase08_01_MovieDetail_Default": ["screenshots/07_MovieDetail.png"],
+              "Phase08_02_MovieDetail_PlayFocused": ["screenshots/07a_MovieDetail_PlayFocused.png"],
+              "Phase08_03_MovieDetail_CircularActionFocused": ["screenshots/07c_MovieDetail_CircularFocused.png"],
+              "Phase08_04_MovieDetail_CastFocused": ["screenshots/07d_MovieDetail_CastFocused.png"],
+              "Phase08_05_MovieDetail_MoreLikeThis": ["screenshots/07e_MovieDetail_MoreLikeThis.png"],
+              "Phase08_06_SeriesDetail_Default": ["screenshots/16_SeriesDetail.png"],
+              "Phase08_07_SeriesDetail_SeasonFocused": ["screenshots/17_SeriesDetail_SeasonSelector.png"],
+              "Phase08_08_SeriesDetail_Season2Selected": ["screenshots/17b_SeriesDetail_Season2Selected.png"],
+              "Phase08_09_SeriesDetail_EpisodeFocused": ["screenshots/16b_SeriesDetail_EpisodeFocused.png"],
+              "Phase08_10_SeriesDetail_ManySeasons": ["screenshots/17c_SeriesDetail_ManySeasons.png"],
+              "Phase08_11_PersonDetail_Default": ["screenshots/19_PersonDetail.png"],
+              "Phase08_12_PersonDetail_CardFocused": ["screenshots/19b_PersonDetail_CardFocused.png"],
+              "Phase08_13_PersonDetail_Fallback": ["screenshots/19c_PersonDetail_Fallback.png"],
           }
           exported = []
           missing = []
@@ -619,30 +653,14 @@ jobs:
                       missing.append(key)
           else:
               missing = sorted(mapping.keys())
-          print(f"::notice title=Phase72 Verified Screenshots::exported={len(exported)} ({chr(44).join(exported)}), missing={missing}")
+          print(f"::notice title=Phase08 Verified Screenshots::exported={len(exported)}/{len(mapping)}, missing={missing}")
           if missing:
-              sys.exit(f"Missing required Phase 07.2 verified attachments: {missing}")
+              sys.exit(f"Missing required verified attachments: {missing}")
           '
           else
             echo "::error::Failed to export attachments from PlayerRemoteTests.xcresult"
             exit 1
           fi
-          capture_tab "MovieDetail"     screenshots/07_MovieDetail.png     10
-          capture_tab "MovieDetail"     screenshots/07b_MovieDetail_RewatchFocused.png 8 -detailFocus rewatch
-          capture_tab "MovieDetail"     screenshots/07c_MovieDetail_CircularFocused.png 8 -detailFocus watched
-          capture_tab "MovieDetail"     screenshots/07d_MovieDetail_CastFocused.png 8 -detailFocus cast
-          capture_tab "PlayerHUD"       screenshots/08_PlayerHUD.png       8
-          capture_tab "SubtitlesMenu"   screenshots/09_SubtitlesMenu.png   6
-          capture_tab "SubtitleSync"    screenshots/10_SubtitleSync.png    6
-          capture_tab "PlaybackLoading" screenshots/11_PlaybackLoading.png 6
-          capture_tab "ChangeArtwork"   screenshots/12_ChangeArtwork.png   10
-          capture_tab "NativeControlGallery" screenshots/13_NativeControlGallery_DarkMonochrome.png 6 -galleryBackdrop darkMonochrome
-          capture_tab "NativeControlGallery" screenshots/14_NativeControlGallery_DarkArtwork.png    6 -galleryBackdrop darkArtwork
-          capture_tab "NativeControlGallery" screenshots/15_NativeControlGallery_BrightArtwork.png  6 -galleryBackdrop brightArtwork
-          capture_tab "SeriesDetail"    screenshots/16_SeriesDetail.png    8
-          capture_tab "SeriesDetail"    screenshots/16b_SeriesDetail_EpisodeFocused.png 8 -detailFocus episode
-          capture_tab "SeriesDetail"    screenshots/17_SeriesDetail_SeasonSelector.png 8 -detailFocus season
-          capture_tab "StreamPicker"    screenshots/18_StreamPicker.png    6
 
           echo ""
           echo "=== All screenshots ==="

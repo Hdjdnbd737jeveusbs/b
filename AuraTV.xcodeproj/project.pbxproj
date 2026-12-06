@@ -123,6 +123,7 @@
 		1091 /* AuraDesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2091 /* AuraDesignSystem.swift */; };
 		1092 /* NativeControlGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2092 /* NativeControlGalleryView.swift */; };
 		1093 /* AuraCatalogLayoutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2093 /* AuraCatalogLayoutView.swift */; };
+		1094 /* AuraMediaDetailLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2094 /* AuraMediaDetailLayout.swift */; };
 		B003 /* AetherEngine in Frameworks */ = {isa = PBXBuildFile; productRef = B002 /* AetherEngine */; };
 		B006 /* SwiftAssRenderer in Frameworks */ = {isa = PBXBuildFile; productRef = B005 /* SwiftAssRenderer */; };
 		B009 /* Nuke in Frameworks */ = {isa = PBXBuildFile; productRef = B008 /* Nuke */; };
@@ -245,6 +246,7 @@
 		2091 /* AuraDesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuraDesignSystem.swift; sourceTree = "<group>"; };
 		2092 /* NativeControlGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeControlGalleryView.swift; sourceTree = "<group>"; };
 		2093 /* AuraCatalogLayoutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuraCatalogLayoutView.swift; sourceTree = "<group>"; };
+		2094 /* AuraMediaDetailLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuraMediaDetailLayout.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -314,6 +316,7 @@
 				2022 /* SeriesCardView.swift */,
 				2048 /* TitleLogoView.swift */,
 				2093 /* AuraCatalogLayoutView.swift */,
+				2094 /* AuraMediaDetailLayout.swift */,
 			);
 			path = Components;
 			sourceTree = "<group>";
@@ -734,6 +737,7 @@
 				1091 /* AuraDesignSystem.swift in Sources */,
 				1092 /* NativeControlGalleryView.swift in Sources */,
 				1093 /* AuraCatalogLayoutView.swift in Sources */,
+				1094 /* AuraMediaDetailLayout.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

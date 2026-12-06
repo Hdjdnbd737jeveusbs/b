@@ -1,0 +1,685 @@
+import SwiftUI
+import AVKit
+
+// MARK: - Shared Detail Focus Targets
+
+enum AuraDetailFocusButton: Hashable {
+    case play
+    case rewatch
+    case watched
+    case artwork
+    case more
+}
+
+// MARK: - Unified Movie & Series Detail Shell (Approved Series Master Reference)
+
+struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
+    let title: String
+    let mediaType: String
+    let tmdbId: Int
+    let logoPath: String?
+    let yearText: String?
+    let rating: Double?
+    let backdropPath: String?
+    let posterPath: String?
+    let ambientGlowColor: Color?
+    let backgroundStyle: String
+    let detailEntered: Bool
+    let reduceMotion: Bool
+    @ViewBuilder var heroContent: () -> HeroContent
+    @ViewBuilder var sectionsContent: () -> SectionsContent
+
+    @State private var headerBlurProgress: CGFloat = 0
+
+    private var backdropCandidateURLs: [URL] {
+        [backdropPath, posterPath]
+            .compactMap { $0 }
+            .compactMap { TMDBService.shared.imageURL(path: $0, size: "w1280") }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .topLeading) {
+                Color.black.ignoresSafeArea()
+
+                backdropLayer(geometry: geometry)
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: AuraDesignMetrics.detailSectionSpacing) {
+                        Color.clear
+                            .frame(height: 1)
+                            .background(
+                                GeometryReader { scrollGeo in
+                                    let minY = scrollGeo.frame(in: .named("detailScroll")).minY
+                                    Color.clear
+                                        .onChange(of: minY) { _, newY in
+                                            let progress = min(max((-newY - 260) / 140, 0), 1)
+                                            if abs(progress - headerBlurProgress) > 0.02 {
+                                                headerBlurProgress = progress
+                                            }
+                                        }
+                                }
+                            )
+
+                        heroContent()
+                            .frame(
+                                maxWidth: geometry.size.width * 0.58,
+                                minHeight: geometry.size.height * 0.50,
+                                alignment: .topLeading
+                            )
+                            .padding(.leading, AuraDesignMetrics.screenHorizontalInset)
+                            .focusSection()
+
+                        sectionsContent()
+
+                        Spacer().frame(height: 60)
+                    }
+                }
+                .coordinateSpace(name: "detailScroll")
+
+                if headerBlurProgress > 0.02 {
+                    stickyHeaderBar
+                        .opacity(headerBlurProgress)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .scaleEffect(detailEntered ? 1.0 : 0.97)
+            .opacity(detailEntered ? 1.0 : 0.0)
+        }
+        .ignoresSafeArea()
+    }
+
+    @ViewBuilder
+    private func backdropLayer(geometry: GeometryProxy) -> some View {
+        let width = geometry.size.width
+        let fullHeight = geometry.size.height
+        let heroHeight = fullHeight * 0.86
+
+        ZStack(alignment: .top) {
+            if let primaryURL = backdropCandidateURLs.first {
+                AuraCachedImage(
+                    url: primaryURL,
+                    targetSize: CGSize(width: 1920, height: 950),
+                    keepPreviousWhileLoading: true,
+                    crossfadeDuration: 0.28,
+                    fallbackURLs: Array(backdropCandidateURLs.dropFirst())
+                ) { image in
+                    image
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: width, height: heroHeight)
+                        .clipped()
+                        .backgroundExtensionEffect()
+                } placeholder: {
+                    Rectangle()
+                        .fill(Color.auraSurface)
+                        .frame(width: width, height: heroHeight)
+                }
+            } else {
+                Rectangle()
+                    .fill(Color.auraSurface)
+                    .frame(width: width, height: heroHeight)
+            }
+        }
+        .frame(width: width, height: fullHeight, alignment: .top)
+        .overlay {
+            if let ambientGlowColor, backgroundStyle != "OLED Black" {
+                RadialGradient(
+                    stops: [
+                        .init(color: ambientGlowColor.opacity(0.14), location: 0.0),
+                        .init(color: ambientGlowColor.opacity(0.04), location: 0.46),
+                        .init(color: .clear, location: 0.84)
+                    ],
+                    center: UnitPoint(x: 0.68, y: 0.14),
+                    startRadius: 20,
+                    endRadius: 680
+                )
+                .allowsHitTesting(false)
+                .animation(AuraMotion.atmosphericTransition, value: ambientGlowColor)
+            }
+        }
+        .overlay(AuraCinematicScrim.detailLeftScrim)
+        .overlay(
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.34),
+                    .init(color: Color.black.opacity(0.60), location: 0.58),
+                    .init(color: Color.black, location: 0.80),
+                    .init(color: Color.black, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .ignoresSafeArea()
+    }
+
+    private var stickyHeaderBar: some View {
+        HStack(spacing: 18) {
+            TitleLogoView(
+                title: title,
+                mediaType: mediaType == "series" ? "tv" : "movie",
+                tmdbId: tmdbId,
+                preloadedLogoPath: logoPath,
+                maxWidth: 260,
+                maxHeight: 54,
+                fallbackFontSize: 28,
+                alignment: .leading
+            )
+
+            Spacer()
+
+            HStack(spacing: 12) {
+                if let yearText, !yearText.isEmpty {
+                    Text(yearText)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.84))
+                }
+                if let rating, rating > 0 {
+                    HStack(spacing: 5) {
+                        Image(systemName: AuraSymbols.rating)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(AuraColorSystem.metadataGray)
+                        Text(String(format: "%.1f", rating))
+                            .font(.system(size: 18, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(Color.white.opacity(0.88))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+        .frame(maxWidth: .infinity)
+        .frame(height: 102)
+        .background(.ultraThinMaterial)
+        .background(Color.black.opacity(0.45))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.white.opacity(0.10))
+                .frame(height: 1)
+        }
+    }
+}
+
+// MARK: - Unified Hero Identity Column (ClearLogo, Compact Metadata, Technical Badges & Synopsis)
+
+struct AuraDetailHeroIdentityBlock: View {
+    let title: String?
+    let tmdbMediaType: String // "movie" or "tv"
+    let tmdbId: Int
+    let logoPath: String?
+    let metadataItems: [String]
+    let fallbackYear: String?
+    let addonMetaSourceName: String?
+    let preferredRating: Double?
+    let overview: String?
+
+    @ScaledMetric(relativeTo: .body) private var overviewFontSize: CGFloat = 22
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Spacer().frame(height: AuraDesignMetrics.detailHeroTopInset)
+
+            if let title, !title.isEmpty {
+                TitleLogoView(
+                    title: title,
+                    mediaType: tmdbMediaType,
+                    tmdbId: tmdbId,
+                    preloadedLogoPath: logoPath,
+                    maxWidth: 540,
+                    maxHeight: 124,
+                    fallbackFontSize: 54,
+                    alignment: .leading
+                )
+            } else {
+                ProgressView()
+                    .tint(.white)
+            }
+
+            if !metadataItems.isEmpty {
+                HStack(spacing: 12) {
+                    Text(metadataItems.joined(separator: " · "))
+                        .font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.84))
+                        .lineLimit(1)
+
+                    if let addonMetaSourceName, !addonMetaSourceName.isEmpty {
+                        Text(addonMetaSourceName)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.84))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(AppPalette.badgeFill, in: Capsule())
+                            .overlay(Capsule().stroke(AppPalette.badgeBorder, lineWidth: 1))
+                    }
+                }
+            } else if let fallbackYear, !fallbackYear.isEmpty {
+                Text(fallbackYear)
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.84))
+                    .lineLimit(1)
+            }
+
+            TechnicalMetadataBadgeStrip(rating: preferredRating)
+
+            if let overview, !overview.isEmpty {
+                Text(overview)
+                    .font(.system(size: overviewFontSize, weight: .regular))
+                    .foregroundStyle(Color.white.opacity(0.84))
+                    .lineLimit(3)
+                    .lineSpacing(5)
+                    .frame(maxWidth: 700, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+// MARK: - Unified Detail Action Bar (Icon-Only Play Pill / Resume Pill + Circle & More Controls)
+
+struct AuraDetailActionBar<ExtraMenuContent: View>: View {
+    let playAccessibilityLabel: String
+    let resumeLabel: String?
+    let resumeProgress: Double?
+    let showRewatch: Bool
+    let isWatched: Bool
+    let hasCustomArtwork: Bool
+    let isInWatchlist: Bool
+    let focusedButton: FocusState<AuraDetailFocusButton?>.Binding
+    let onPlay: (Bool) -> Void
+    let onRewatch: () -> Void
+    let onToggleWatched: () -> Void
+    let onOpenArtwork: () -> Void
+    let onToggleWatchlist: () -> Void
+    let onWatchTrailer: () -> Void
+    let onFocusRecorded: (AuraDetailFocusButton) -> Void
+    @ViewBuilder var extraMenuContent: () -> ExtraMenuContent
+
+    var body: some View {
+        let isResuming = (resumeProgress ?? 0) > 0 && (resumeProgress ?? 0) < 0.90
+        let buttonTitle = isResuming ? (resumeLabel ?? playAccessibilityLabel) : playAccessibilityLabel
+
+        AuraNativeGlassActionGroup(spacing: AuraDesignMetrics.detailActionSpacing) {
+            AuraNativePlayCapsuleButton(
+                title: buttonTitle,
+                progress: isResuming ? resumeProgress : nil,
+                iconOnly: !isResuming,
+                onLongPress: {
+                    onFocusRecorded(.play)
+                    onPlay(true)
+                }
+            ) {
+                onFocusRecorded(.play)
+                onPlay(false)
+            }
+            .focused(focusedButton, equals: .play)
+            .accessibilityIdentifier("detail-play-button")
+
+            if showRewatch {
+                AuraNativeCapsuleButton(title: "Rewatch", systemImage: AuraSymbols.rewatch) {
+                    onFocusRecorded(.rewatch)
+                    onRewatch()
+                }
+                .focused(focusedButton, equals: .rewatch)
+                .accessibilityIdentifier("detail-rewatch-button")
+            }
+
+            AuraNativeCircleButton(
+                systemImage: isWatched ? AuraSymbols.watchedFill : AuraSymbols.checkmark,
+                accessibilityTitle: isWatched ? "Marked as Watched" : "Mark as Watched",
+                isSelected: isWatched
+            ) {
+                onFocusRecorded(.watched)
+                onToggleWatched()
+            }
+            .focused(focusedButton, equals: .watched)
+            .accessibilityIdentifier("detail-watched-button")
+
+            AuraNativeCircleButton(
+                systemImage: AuraSymbols.artwork,
+                accessibilityTitle: "Change Artwork",
+                isSelected: hasCustomArtwork
+            ) {
+                onFocusRecorded(.artwork)
+                onOpenArtwork()
+            }
+            .focused(focusedButton, equals: .artwork)
+            .accessibilityIdentifier("detail-artwork-button")
+
+            AuraNativeMoreMenu {
+                Button {
+                    onFocusRecorded(.more)
+                    onPlay(true)
+                } label: {
+                    Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
+                }
+
+                Button {
+                    onFocusRecorded(.more)
+                    onWatchTrailer()
+                } label: {
+                    Label("Watch Trailer", systemImage: AuraSymbols.trailer)
+                }
+
+                Button {
+                    onFocusRecorded(.more)
+                    onToggleWatchlist()
+                } label: {
+                    Label(
+                        isInWatchlist ? "Remove from Watchlist" : "Add to Watchlist",
+                        systemImage: isInWatchlist ? "bookmark.slash" : "bookmark"
+                    )
+                }
+
+                Button {
+                    onFocusRecorded(.more)
+                    onOpenArtwork()
+                } label: {
+                    Label("Change Artwork...", systemImage: AuraSymbols.artwork)
+                }
+
+                Button {
+                    onFocusRecorded(.more)
+                    onToggleWatched()
+                } label: {
+                    Label(
+                        isWatched ? "Mark as Unwatched" : "Mark as Watched",
+                        systemImage: isWatched ? "eye.slash" : AuraSymbols.checkmark
+                    )
+                }
+
+                extraMenuContent()
+            }
+            .focused(focusedButton, equals: .more)
+            .accessibilityIdentifier("detail-more-menu")
+        }
+    }
+}
+
+// MARK: - Horizontal Season Selector (Approved Clean Pills: White Capsule Focused, Plain Text Unfocused)
+
+enum AuraSeasonDisplayOrdering {
+    /// Places numbered seasons (Season 1, 2, 3...) first in ascending order, preserving Specials (0) at the end.
+    static func orderedSeasons(from seasons: [TMDBSeason]) -> [TMDBSeason] {
+        seasons.sorted { lhs, rhs in
+            if lhs.seasonNumber == 0 && rhs.seasonNumber != 0 { return false }
+            if rhs.seasonNumber == 0 && lhs.seasonNumber != 0 { return true }
+            return lhs.seasonNumber < rhs.seasonNumber
+        }
+    }
+
+    static func label(for season: TMDBSeason) -> String {
+        let trimmed = season.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        return season.seasonNumber == 0 ? "Specials" : "Season \(season.seasonNumber)"
+    }
+}
+
+struct AuraHorizontalSeasonSelector: View {
+    let seasons: [TMDBSeason]
+    let selectedSeasonNumber: Int
+    var showSpoilerToggle: Bool = false
+    var showAllSpoilers: Bool = false
+    var focusedSeasonNumber: FocusState<Int?>.Binding
+    var isSpoilerToggleFocused: FocusState<Bool>.Binding
+    let onSelectSeason: (Int) -> Void
+    var onToggleSpoilers: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 18) {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 12) {
+                        ForEach(seasons) { season in
+                            AuraSeasonTabButton(
+                                title: AuraSeasonDisplayOrdering.label(for: season),
+                                seasonNumber: season.seasonNumber,
+                                isSelected: season.seasonNumber == selectedSeasonNumber,
+                                focusedSeasonNumber: focusedSeasonNumber
+                            ) {
+                                onSelectSeason(season.seasonNumber)
+                            }
+                            .id(season.seasonNumber)
+                        }
+                    }
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+                    .padding(.vertical, AuraDesignMetrics.detailActionFocusClearancePadding)
+                }
+                .scrollClipDisabled()
+                .onChange(of: focusedSeasonNumber.wrappedValue) { _, newValue in
+                    guard let newValue else { return }
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        proxy.scrollTo(newValue, anchor: .center)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+
+            if showSpoilerToggle, let onToggleSpoilers {
+                AuraNativeCapsuleButton(
+                    title: showAllSpoilers ? "Hide Spoilers" : "Reveal Spoilers",
+                    systemImage: showAllSpoilers ? "eye.fill" : "eye.slash.fill",
+                    isSelected: showAllSpoilers,
+                    action: onToggleSpoilers
+                )
+                .controlSize(.small)
+                .focused(isSpoilerToggleFocused)
+                .padding(.trailing, AuraDesignMetrics.screenHorizontalInset)
+                .accessibilityIdentifier("series-spoiler-toggle")
+                .accessibilityHint("Toggles visibility of unwatched episode artwork and descriptions")
+            }
+        }
+        .focusSection()
+    }
+}
+
+private struct AuraSeasonTabButton: View {
+    let title: String
+    let seasonNumber: Int
+    let isSelected: Bool
+    var focusedSeasonNumber: FocusState<Int?>.Binding
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .callout) private var labelFontSize: CGFloat = 20
+
+    private var isFocused: Bool {
+        focusedSeasonNumber.wrappedValue == seasonNumber
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: labelFontSize, weight: (isFocused || isSelected) ? .semibold : .medium))
+                    .foregroundStyle(isFocused ? Color.black : (isSelected ? Color.white : Color.white.opacity(0.62)))
+                    .lineLimit(1)
+
+                if isSelected && !isFocused {
+                    Capsule(style: .continuous)
+                        .fill(Color.white.opacity(0.92))
+                        .frame(width: 24, height: 3)
+                } else {
+                    Color.clear
+                        .frame(width: 24, height: 3)
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 9)
+            .padding(.bottom, 6)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(isFocused ? Color.white : Color.clear)
+            )
+            .scaleEffect(isFocused && !reduceMotion ? 1.05 : 1.0)
+            .animation(AuraMotion.nativeFocusCurve(reduceMotion: reduceMotion), value: isFocused)
+        }
+        .buttonStyle(AuraSeasonClearButtonStyle())
+        .focusEffectDisabled()
+        .focused(focusedSeasonNumber, equals: seasonNumber)
+        .accessibilityIdentifier("series-season-pill-\(seasonNumber)")
+        .accessibilityLabel(title)
+        .accessibilityValue(isSelected ? "Selected" : "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityHint("Selects \(title)")
+    }
+}
+
+private struct AuraSeasonClearButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+
+// MARK: - Shared Horizontal Detail Shelf Recommendation Card (Exact 16:9 + Neutral Gray Star)
+
+struct AuraDetailShelfRecommendationCard<Destination: View>: View {
+    let title: String
+    let year: String?
+    let rating: Double?
+    let genre: String?
+    let fallbackSubtitle: String
+    let backdropPath: String?
+    let posterPath: String?
+    var badgeText: String? = nil
+    var cardSize: CGSize = AuraDesignMetrics.detailShelfCardSize
+    var isCurrentTitle: Bool = false
+    var accessibilityId: String? = nil
+    @ViewBuilder var destination: () -> Destination
+
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
+
+    private var candidateURLs: [URL] {
+        [backdropPath, posterPath]
+            .compactMap { $0 }
+            .compactMap { TMDBService.shared.imageURL(path: $0, size: "w780") }
+    }
+
+    private var accessibleSubtitle: String {
+        AuraMediaMetadataLineView.accessibleText(
+            year: year,
+            rating: rating,
+            genre: genre,
+            fallbackText: fallbackSubtitle,
+            placement: .afterYear
+        )
+    }
+
+    var body: some View {
+        Group {
+            if isCurrentTitle {
+                Button {} label: {
+                    cardContent
+                }
+            } else {
+                NavigationLink(destination: destination()) {
+                    cardContent
+                }
+            }
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier(accessibilityId ?? "")
+        .accessibilityLabel("\(title), \(accessibleSubtitle)")
+        .accessibilityHint(isCurrentTitle ? "Current title" : "Opens details")
+    }
+
+    private var cardContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ZStack(alignment: .topLeading) {
+                if let url = candidateURLs.first {
+                    AuraCachedImage(
+                        url: url,
+                        targetSize: cardSize,
+                        cropToFill: true,
+                        fallbackURLs: Array(candidateURLs.dropFirst())
+                    ) { image in
+                        image
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: cardSize.width, height: cardSize.height)
+                            .clipped()
+                    } placeholder: {
+                        AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "film")
+                            .frame(width: cardSize.width, height: cardSize.height)
+                    }
+                } else {
+                    AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "film")
+                        .frame(width: cardSize.width, height: cardSize.height)
+                }
+
+                if let badgeText, !badgeText.isEmpty {
+                    Text(badgeText)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.92), in: Capsule())
+                        .padding(10)
+                }
+            }
+            .frame(width: cardSize.width, height: cardSize.height)
+            .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: titleFontSize, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                AuraMediaMetadataLineView(
+                    year: year,
+                    rating: rating,
+                    genre: genre,
+                    fallbackText: fallbackSubtitle,
+                    placement: .afterYear,
+                    fontSize: subtitleFontSize,
+                    foregroundColor: AuraColorSystem.metadataGray,
+                    starColor: AuraColorSystem.metadataGray
+                )
+            }
+            .frame(width: cardSize.width, alignment: .leading)
+        }
+    }
+}
+
+// MARK: - Native Full-Screen Trailer Sheet
+
+struct AuraPlayableTrailer: Identifiable, Hashable {
+    let id = UUID()
+    let title: String
+    let streamURL: URL
+}
+
+struct AuraTrailerModalView: View {
+    let trailer: AuraPlayableTrailer
+    @Environment(\.dismiss) private var dismiss
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let player {
+                VideoPlayer(player: player)
+                    .ignoresSafeArea()
+            } else {
+                ProgressView()
+                    .tint(.white)
+            }
+        }
+        .onAppear {
+            let avPlayer = AVPlayer(url: trailer.streamURL)
+            player = avPlayer
+            avPlayer.play()
+        }
+        .onDisappear {
+            player?.pause()
+            player = nil
+        }
+        .onExitCommand {
+            dismiss()
+        }
+    }
+}

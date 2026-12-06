@@ -1796,4 +1796,105 @@ final class Phase5Tests: XCTestCase {
         XCTAssertEqual(dune?.backdropPath, "/xS0g3s4blsiPmtpjjb7chFjI1ip.jpg")
         XCTAssertTrue(moviesVM.popularMovies.allSatisfy { ($0.backdropPath ?? "").hasSuffix(".jpg") })
     }
+
+    @MainActor
+    func testPhase8UnifiedDetailSeasonOrderingCachingAndPersonPresentation() async {
+        // 1. Season ordering keeps numbered seasons ascending and preserves Specials (0) at the end.
+        let unorderedSeasons = [
+            TMDBSeason(id: 30, name: "Specials", seasonNumber: 0, episodeCount: 4, posterPath: nil, overview: nil, airDate: nil),
+            TMDBSeason(id: 33, name: "Season 3", seasonNumber: 3, episodeCount: 10, posterPath: nil, overview: nil, airDate: nil),
+            TMDBSeason(id: 31, name: "Season 1", seasonNumber: 1, episodeCount: 10, posterPath: nil, overview: nil, airDate: nil),
+            TMDBSeason(id: 32, name: "", seasonNumber: 2, episodeCount: 10, posterPath: nil, overview: nil, airDate: nil)
+        ]
+        let ordered = AuraSeasonDisplayOrdering.orderedSeasons(from: unorderedSeasons)
+        XCTAssertEqual(ordered.map(\.seasonNumber), [1, 2, 3, 0])
+        XCTAssertEqual(AuraSeasonDisplayOrdering.label(for: ordered[1]), "Season 2")
+        XCTAssertEqual(AuraSeasonDisplayOrdering.label(for: ordered[3]), "Specials")
+
+        // 2. DetailViewModel season cache avoids redundant fetches when toggling back to an already-loaded season.
+        let vm = DetailViewModel()
+        let cachedS2 = TMDBSeasonDetail(episodes: [
+            TMDBEpisode(id: 901, name: "Cached Ep 1", overview: "Cached", episodeNumber: 1, seasonNumber: 2, stillPath: "/ep1.jpg", airDate: "2024-01-01", voteAverage: 8.2, runtime: 48)
+        ])
+        vm.seedCachedSeasonForTesting(seriesId: 999999, seasonNumber: 2, detail: cachedS2)
+        XCTAssertTrue(vm.isSeasonCached(seriesId: 999999, seasonNumber: 2))
+        await vm.loadSeasonDetail(seriesId: 999999, seasonNumber: 2)
+        XCTAssertEqual(vm.selectedSeasonNumber, 2)
+        XCTAssertEqual(vm.seasonDetail?.episodes?.first?.name, "Cached Ep 1")
+        XCTAssertNil(vm.error)
+
+        // 3. Person hero resolver picks landscape (>= 1.25 aspect), proportional portrait fallback, or neutral fallback.
+        let portraitOnlyPerson = TMDBPersonDetail(
+            id: 1,
+            name: "Actor Example",
+            birthday: "1980-05-10",
+            placeOfBirth: "London, England, UK",
+            profilePath: "/portrait_only.jpg",
+            knownForDepartment: "Acting",
+            images: TMDBPersonImagesResponse(profiles: [
+                TMDBImageAsset(filePath: "/portrait_only.jpg", iso6391: nil, aspectRatio: 0.667, width: 1000, height: 1500)
+            ]),
+            taggedImages: TMDBPersonTaggedImagesResponse(results: [
+                TMDBImageAsset(filePath: "/poster_tagged.jpg", iso6391: nil, aspectRatio: 0.667, width: 1000, height: 1500)
+            ])
+        )
+        XCTAssertEqual(
+            TMDBPersonPresentationHelper.resolveHeroArtwork(detail: portraitOnlyPerson, initialProfilePath: nil),
+            .portrait("/portrait_only.jpg")
+        )
+        XCTAssertEqual(
+            TMDBPersonPresentationHelper.resolveHeroArtwork(detail: portraitOnlyPerson, initialProfilePath: "/portrait_only.jpg", forceFallback: true),
+            .fallback
+        )
+
+        let landscapePerson = TMDBPersonDetail(
+            id: 2,
+            name: "Director Example",
+            birthday: "1970-01-01",
+            deathday: "2020-02-02",
+            placeOfBirth: "Dublin, Ireland",
+            profilePath: "/portrait.jpg",
+            knownForDepartment: "Directing",
+            taggedImages: TMDBPersonTaggedImagesResponse(results: [
+                TMDBImageAsset(filePath: "/wide_still.jpg", iso6391: nil, aspectRatio: 1.778, width: 1920, height: 1080)
+            ])
+        )
+        XCTAssertEqual(
+            TMDBPersonPresentationHelper.resolveHeroArtwork(detail: landscapePerson, initialProfilePath: nil),
+            .landscape("/wide_still.jpg")
+        )
+
+        let fixedDate = Date(timeIntervalSince1970: 1_767_225_600) // 2026-01-01 UTC
+        let metaLiving = TMDBPersonPresentationHelper.compactMetadataLine(
+            detail: portraitOnlyPerson,
+            initialKnownFor: nil,
+            referenceDate: fixedDate
+        )
+        XCTAssertEqual(metaLiving, "Actor · UK · 1980 (45)")
+        let metaDeceased = TMDBPersonPresentationHelper.compactMetadataLine(
+            detail: landscapePerson,
+            initialKnownFor: nil,
+            referenceDate: fixedDate
+        )
+        XCTAssertEqual(metaDeceased, "Director · Ireland · 1970–2020")
+
+        // 4. Unified 16:9 detail shelf geometry & 4-column person filmography grid geometry.
+        XCTAssertEqual(AuraDesignMetrics.detailShelfCardSize, CGSize(width: 336, height: 189))
+        XCTAssertEqual(AuraDesignMetrics.detailShelfCardSize.width / AuraDesignMetrics.detailShelfCardSize.height, 16.0 / 9.0, accuracy: 0.001)
+        let personGridCard = AuraDesignMetrics.catalogGridCardSize(forAvailableWidth: 1920 - (AuraDesignMetrics.screenHorizontalInset * 2))
+        XCTAssertEqual(personGridCard, CGSize(width: 416, height: 234))
+
+        let mockWorks: [TMDBPersonCredit] = (1...5).map { idx in
+            TMDBPersonCredit(
+                id: idx, mediaType: idx == 5 ? "tv" : "movie",
+                title: idx == 5 ? nil : "Film \(idx)", name: idx == 5 ? "Series \(idx)" : nil,
+                character: nil, job: nil, overview: nil, posterPath: "/p\(idx).jpg", backdropPath: "/b\(idx).jpg",
+                releaseDate: "2024-01-01", firstAirDate: nil, voteAverage: 8.0, voteCount: 100, popularity: Double(10 - idx), genreIds: [18], originCountry: nil
+            )
+        }
+        let split = TMDBPersonPresentationHelper.splitFilmographySections(from: mockWorks)
+        XCTAssertEqual(split.knownFor.count, 4)
+        XCTAssertEqual(split.movies.count, 4)
+        XCTAssertEqual(split.series.count, 1)
+    }
 }

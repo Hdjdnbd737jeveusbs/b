@@ -147,51 +147,59 @@ final class PlayerRemoteTests: XCTestCase {
         let s1Episode1InitialLabel = s1Episode1.label
         XCTAssertFalse(s1Episode1InitialLabel.isEmpty)
 
-        let seasonSelector = focusableControl(identifier: "series-season-selector", fallbackLabel: nil, in: app)
-        XCTAssertTrue(seasonSelector.waitForExistence(timeout: 12))
+        let season1Pill = app.buttons["series-season-pill-1"]
+        let season2Pill = app.buttons["series-season-pill-2"]
+        let season3Pill = app.buttons["series-season-pill-3"]
+        XCTAssertTrue(season1Pill.waitForExistence(timeout: 12), "Expected horizontal Season 1 pill")
+        XCTAssertTrue(season2Pill.waitForExistence(timeout: 8), "Expected horizontal Season 2 pill")
+        XCTAssertTrue(season3Pill.waitForExistence(timeout: 8), "Expected horizontal Season 3 pill")
+        XCTAssertEqual(season1Pill.frame.minY, season2Pill.frame.minY, accuracy: 6, "Season pills must sit horizontally on the same row")
+        XCTAssertLessThan(season1Pill.frame.maxX, season2Pill.frame.minX)
 
         let remote = XCUIRemote.shared
         remote.press(.down)
-        if !waitForFocusResult(seasonSelector, in: app, context: "SeriesDetail->SeasonSelector") {
-            XCTFail("Expected series-season-selector to receive focus when pressing down from Play")
+        if !waitForFocusResult(season1Pill, in: app, context: "SeriesDetail->Season1PillFocus") {
+            XCTFail("Expected series-season-pill-1 to receive focus when pressing down from Play")
         }
-        let collapsedFrame = seasonSelector.frame
+        XCTAssertEqual(season1Pill.value as? String, "Selected")
+        let s1PillFocusedFrame = season1Pill.frame
+        let s2PillUnfocusedFrame = season2Pill.frame
 
-        remote.press(.select)
-        guard let season2Option = waitForMenuOption(titled: "Season 2", exactMatch: true, in: app, timeout: 8) else {
-            logAccessibilitySnapshot(in: app, context: "SeriesDetail_SeasonMenuOpened")
-            XCTFail("Expected native Season 2 menu option to appear")
-            return
+        // Moving focus right highlights Season 2 without switching selected season or issuing redundant fetches.
+        remote.press(.right)
+        if !waitForFocusResult(season2Pill, in: app, context: "SeriesDetail->Season2PillFocusOnly") {
+            XCTFail("Expected D-Pad right to move focus from Season 1 pill to Season 2 pill")
         }
-        XCTAssertTrue(season2Option.exists)
+        XCTAssertEqual(season1Pill.value as? String, "Selected", "Moving focus must keep Season 1 selected until activated")
+        XCTAssertNotEqual(season2Pill.value as? String, "Selected")
+        settleArtwork(seconds: 1.0)
+        attachScreenshot(named: "Phase08_07_SeriesDetail_SeasonFocused", in: app)
 
-        let expandedAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        expandedAttachment.name = "SeriesDetail_SeasonSelectorExpanded"
-        expandedAttachment.lifetime = .keepAlways
-        add(expandedAttachment)
-
-        remote.press(.down)
+        // Selecting Season 2 loads Season 2 episodes beneath and preserves focus on Season 2 pill.
         remote.press(.select)
-
         let updatedSeasonPredicate = NSPredicate { _, _ in
-            let current = self.focusableControl(identifier: "series-season-selector", fallbackLabel: nil, in: app)
-            return current.exists && (current.label.contains("Season 2") || (current.value as? String)?.contains("Season 2") == true)
+            (season2Pill.value as? String) == "Selected"
         }
-        let updatedExp = XCTNSPredicateExpectation(predicate: updatedSeasonPredicate, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [updatedExp], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: updatedSeasonPredicate, object: nil)], timeout: 10), .completed)
+        XCTAssertTrue(elementOrDescendantHasFocus(season2Pill), "Selecting Season 2 must keep focus on the Season 2 pill without stealing focus")
 
-        // Close Phase 05 gap: verify Season 2 episode cards actually load and replace Season 1 cards.
         let s2Episode1 = app.buttons["episode-card-S2-E1"]
         XCTAssertTrue(s2Episode1.waitForExistence(timeout: 12), "Expected Season 2 episode 1 card to load after selecting Season 2")
         XCTAssertFalse(app.buttons["episode-card-S1-E1"].exists, "Expected Season 1 episode cards to be replaced after switching to Season 2")
         XCTAssertNotEqual(s2Episode1.label, s1Episode1InitialLabel)
+        settleArtwork(seconds: 2.0)
+        attachScreenshot(named: "Phase08_08_SeriesDetail_Season2Selected", in: app)
 
         remote.press(.down)
         if !waitForFocusResult(s2Episode1, in: app, context: "SeriesDetail->Season2Episode1Focus") {
             XCTFail("Expected reloaded Season 2 Episode 1 card to receive Siri Remote focus")
         }
+        let epFrame = s2Episode1.frame
+        XCTAssertEqual(epFrame.width, 336, accuracy: 20, "Episode card must fit 5-across 336pt 16:9 width")
+        settleArtwork(seconds: 1.5)
+        attachScreenshot(named: "Phase08_09_SeriesDetail_EpisodeFocused", in: app)
 
-        let summary = "Series Season Selector — collapsed: \(collapsedFrame), selected label: \(seasonSelector.label), episode2_1: \(s2Episode1.label)"
+        let summary = "Series Season Selector — pillFocused: \(s1PillFocusedFrame), pillUnfocused: \(s2PillUnfocusedFrame), ep2_1Frame: \(epFrame), label: \(s2Episode1.label)"
         print(summary)
         XCTContext.runActivity(named: summary) { _ in }
     }
@@ -569,6 +577,150 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must be collapsed during fallback verification")
         settleArtwork(seconds: 2.6)
         attachScreenshot(named: "Phase72_05c_Catalog_ArtworkFallback", in: app)
+    }
+
+    func testPhase08MediaDetailsAllStatesAndGeometry() {
+        let remote = XCUIRemote.shared
+        let app = XCUIApplication()
+
+        // 1. Movie Detail Default (Icon-only Play Pill) -> Circular Action -> Cast -> More Like This + Person Round-Trip
+        app.launchArguments = ["-screenshotTab", "MovieDetail", "-noResumeProgress"]
+        app.launch()
+
+        let moviePlay = app.buttons["detail-play-button"]
+        let movieWatched = app.buttons["detail-watched-button"]
+        waitForFocus(moviePlay)
+        XCTAssertFalse(app.staticTexts["Play"].exists, "Standard Movie Play capsule must be icon-only with no visible 'Play' text")
+        XCTAssertGreaterThanOrEqual(moviePlay.frame.width, 100)
+        XCTAssertLessThanOrEqual(moviePlay.frame.width, 180)
+        XCTAssertEqual(movieWatched.frame.width, movieWatched.frame.height, accuracy: 6)
+        let moviePlayFrame = moviePlay.frame
+        settleArtwork(seconds: 2.2)
+        attachScreenshot(named: "Phase08_01_MovieDetail_Default", in: app)
+        attachScreenshot(named: "Phase08_02_MovieDetail_PlayFocused", in: app)
+
+        remote.press(.right)
+        if !waitForFocusResult(movieWatched, in: app, context: "Phase08->MovieCircularWatchedFocus") {
+            XCTFail("Expected D-Pad right from icon-only Play pill to focus circular Watched control")
+        }
+        let movieWatchedFocusedFrame = movieWatched.frame
+        XCTAssertEqual(movieWatchedFocusedFrame.width, movieWatchedFocusedFrame.height, accuracy: 6)
+        settleArtwork(seconds: 0.8)
+        attachScreenshot(named: "Phase08_03_MovieDetail_CircularActionFocused", in: app)
+
+        // Move down to Cast row & capture circular focus containment
+        remote.press(.down)
+        let focusedCastPredicate = NSPredicate(format: "identifier BEGINSWITH 'card-cast-' AND hasFocus == true")
+        let focusedCastCard = app.buttons.matching(focusedCastPredicate).firstMatch
+        XCTAssertTrue(focusedCastCard.waitForExistence(timeout: 12), "Expected D-Pad down from Movie action bar to focus circular Cast card")
+        let castFocusedId = focusedCastCard.identifier
+        let castFocusedFrame = focusedCastCard.frame
+        settleArtwork(seconds: 1.8)
+        attachScreenshot(named: "Phase08_04_MovieDetail_CastFocused", in: app)
+
+        // Push PersonDetailView from focused Cast card and verify clean Menu dismissal returns focus to Cast
+        remote.press(.select)
+        let pushedPersonName = app.staticTexts["person-detail-name"]
+        XCTAssertTrue(pushedPersonName.waitForExistence(timeout: 12), "Selecting a Cast card must push PersonDetailView")
+        remote.press(.menu)
+        let restoredCastButton = app.buttons[castFocusedId]
+        XCTAssertTrue(restoredCastButton.waitForExistence(timeout: 10))
+        if !waitForFocusResult(restoredCastButton, in: app, context: "Phase08->ReturnFromPersonToCast") {
+            XCTFail("Dismissing PersonDetailView must restore focus to originating Cast card")
+        }
+
+        // Navigate down to More Like This recommendation card
+        let similarFocusedPredicate = NSPredicate(format: "(identifier == 'detail-first-similar-card' OR identifier BEGINSWITH 'card-similar-movie-') AND hasFocus == true")
+        let focusedSimilarMovie = app.buttons.matching(similarFocusedPredicate).firstMatch
+        for _ in 0..<3 {
+            if focusedSimilarMovie.exists {
+                break
+            }
+            remote.press(.down)
+            settleArtwork(seconds: 0.45)
+        }
+        XCTAssertTrue(focusedSimilarMovie.waitForExistence(timeout: 10), "Expected More Like This card on MovieDetailView to receive focus")
+        let similarFrame = focusedSimilarMovie.frame
+        XCTAssertEqual(similarFrame.width, 336, accuracy: 20)
+        settleArtwork(seconds: 1.8)
+        attachScreenshot(named: "Phase08_05_MovieDetail_MoreLikeThis", in: app)
+        app.terminate()
+
+        // 2. Series Detail Default (Icon-only Play Pill) + Many Seasons Scrolling
+        app.launchArguments = ["-screenshotTab", "SeriesDetail", "-noResumeProgress"]
+        app.launch()
+        let seriesPlay = app.buttons["detail-play-button"]
+        waitForFocus(seriesPlay)
+        XCTAssertFalse(app.staticTexts["Play"].exists, "Standard Series Play capsule must be icon-only with no visible 'Play' text")
+        XCTAssertTrue(app.buttons["series-season-pill-1"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["episode-card-S1-E1"].waitForExistence(timeout: 10))
+        settleArtwork(seconds: 2.2)
+        attachScreenshot(named: "Phase08_06_SeriesDetail_Default", in: app)
+        app.terminate()
+
+        app.launchArguments = ["-screenshotTab", "SeriesDetail", "-noResumeProgress", "-manySeasons"]
+        app.launch()
+        let manySeason1 = app.buttons["series-season-pill-1"]
+        XCTAssertTrue(manySeason1.waitForExistence(timeout: 12))
+        waitForFocus(app.buttons["detail-play-button"])
+        remote.press(.down)
+        _ = waitForFocusResult(manySeason1, in: app, context: "Phase08->ManySeasonsStart")
+        for _ in 0..<4 {
+            remote.press(.right)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        let season5Pill = app.buttons["series-season-pill-5"]
+        XCTAssertTrue(season5Pill.waitForExistence(timeout: 8))
+        if !waitForFocusResult(season5Pill, in: app, context: "Phase08->ManySeasonsScrollTo5") {
+            XCTFail("Expected horizontal season scroll to focus Season 5 pill")
+        }
+        settleArtwork(seconds: 1.4)
+        attachScreenshot(named: "Phase08_10_SeriesDetail_ManySeasons", in: app)
+        app.terminate()
+
+        // 3. Person Detail Default + 4-Column Card Focused + Person Artwork Fallback
+        app.launchArguments = ["-screenshotTab", "PersonDetail"]
+        app.launch()
+        let personName = app.staticTexts["person-detail-name"]
+        let kf0 = app.buttons["card-person-knownfor-0"]
+        let kf3 = app.buttons["card-person-knownfor-3"]
+        XCTAssertTrue(personName.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["person-detail-metadata"].waitForExistence(timeout: 10))
+        XCTAssertTrue(kf0.waitForExistence(timeout: 12))
+        XCTAssertTrue(kf3.waitForExistence(timeout: 12))
+        XCTAssertLessThanOrEqual(personName.frame.minX, 95, "Person name must align with 80pt leading margin without legacy 114pt distortion")
+        XCTAssertEqual(kf0.frame.minY, kf3.frame.minY, accuracy: 6, "Person Known For row must place 4 cards cleanly across row 1")
+        let personCardFrame = kf0.frame
+        XCTAssertEqual(personCardFrame.width, 416, accuracy: 20, "Person filmography card must match 416pt 4-column catalog width")
+        settleArtwork(seconds: 2.2)
+        attachScreenshot(named: "Phase08_11_PersonDetail_Default", in: app)
+
+        let kf1 = app.buttons["card-person-knownfor-1"]
+        if elementOrDescendantHasFocus(kf0), kf1.exists {
+            remote.press(.right)
+            _ = waitForFocusResult(kf1, in: app, context: "Phase08->PersonKnownForSecondFocus")
+        } else {
+            if !elementOrDescendantHasFocus(kf0) {
+                remote.press(.down)
+            }
+            if !waitForFocusResult(kf0, in: app, context: "Phase08->PersonKnownForFocus") {
+                XCTFail("Expected first Known For card to receive focus on PersonDetailView")
+            }
+        }
+        settleArtwork(seconds: 1.8)
+        attachScreenshot(named: "Phase08_12_PersonDetail_CardFocused", in: app)
+        app.terminate()
+
+        app.launchArguments = ["-screenshotTab", "PersonDetail", "-personFallback"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["person-detail-name"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["card-person-knownfor-0"].waitForExistence(timeout: 12))
+        settleArtwork(seconds: 2.0)
+        attachScreenshot(named: "Phase08_13_PersonDetail_Fallback", in: app)
+
+        let summary = "Phase08 Details — MoviePlayIcon=\(moviePlayFrame), MovieCircle=\(movieWatchedFocusedFrame), Cast=\(castFocusedFrame), Similar16x9=\(similarFrame), PersonGridCard=\(personCardFrame)"
+        print(summary)
+        XCTContext.runActivity(named: summary) { _ in }
     }
 
     private func ensureSidebarCollapsed(via remote: XCUIRemote, in app: XCUIApplication) {

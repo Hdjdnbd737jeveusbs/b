@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Actor / Person Detail View (TMDB Bio + Filmography Credits)
+// MARK: - Actor / Person Detail View (Approved Pure Cinematic Gallery)
 
 struct PersonDetailView: View {
     let personId: Int
@@ -18,61 +18,129 @@ struct PersonDetailView: View {
     @State private var isLoading: Bool = true
     @State private var bioExpanded: Bool = false
     @State private var ambientGlowColor: Color? = nil
+    @FocusState private var focusedCreditKey: String?
     @FocusState private var isBioFocused: Bool
     @FocusState private var isCloseFocused: Bool
+
+    private static var forceFallbackHero: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-personFallback")
+        #else
+        false
+        #endif
+    }
+
+    private static var debugFocusCredit: Bool {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let idx = args.firstIndex(of: "-detailFocus"), args.indices.contains(idx + 1) {
+            return args[idx + 1].lowercased() == "credit"
+        }
+        #endif
+        return false
+    }
 
     private var effectiveName: String {
         detail?.name ?? initialName ?? "Actor"
     }
 
-    private var effectiveProfilePath: String? {
-        detail?.profilePath ?? initialProfilePath
+    private var heroArtwork: TMDBPersonPresentationHelper.PersonHeroArtwork {
+        TMDBPersonPresentationHelper.resolveHeroArtwork(
+            detail: detail,
+            initialProfilePath: initialProfilePath,
+            forceFallback: Self.forceFallbackHero
+        )
     }
 
-    private var subtitleLine: String? {
-        var parts: [String] = []
-        if let dept = detail?.knownForDepartment ?? initialKnownFor, !dept.isEmpty {
-            parts.append(dept)
-        }
-        if let birthday = detail?.birthday, birthday.count >= 4 {
-            parts.append("Born \(birthday)")
-        }
-        if let place = detail?.placeOfBirth, !place.isEmpty {
-            parts.append(place)
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: "  ·  ")
+    private var metadataLine: String? {
+        TMDBPersonPresentationHelper.compactMetadataLine(
+            detail: detail,
+            initialKnownFor: initialKnownFor
+        )
+    }
+
+    private var personSections: (knownFor: [TMDBPersonCredit], movies: [TMDBPersonCredit], series: [TMDBPersonCredit]) {
+        TMDBPersonPresentationHelper.splitFilmographySections(from: works)
     }
 
     var body: some View {
-        ZStack {
-            Color.black
-                .ignoresSafeArea()
+        GeometryReader { geometry in
+            let horizontalInset = AuraDesignMetrics.screenHorizontalInset
+            let spacing = AuraDesignMetrics.catalogGridSpacing
+            let totalWidth = geometry.size.width + geometry.safeAreaInsets.leading + geometry.safeAreaInsets.trailing
+            let availableWidth = max(totalWidth - (horizontalInset * 2), 320)
+            let cardSize = AuraDesignMetrics.catalogGridCardSize(
+                forAvailableWidth: availableWidth,
+                spacing: spacing,
+                columns: AuraDesignMetrics.catalogGridColumns
+            )
+            let gridColumns = Array(
+                repeating: GridItem(.fixed(cardSize.width), spacing: spacing),
+                count: AuraDesignMetrics.catalogGridColumns
+            )
 
-            if let ambientGlowColor {
-                RadialGradient(
-                    stops: [
-                        .init(color: ambientGlowColor.opacity(0.14), location: 0.0),
-                        .init(color: ambientGlowColor.opacity(0.04), location: 0.44),
-                        .init(color: .clear, location: 0.82)
-                    ],
-                    center: UnitPoint(x: 0.25, y: 0.14),
-                    startRadius: 20,
-                    endRadius: 680
-                )
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-            }
+            ZStack(alignment: .top) {
+                Color.black.ignoresSafeArea()
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 44) {
-                    headerSection
-                    filmographySection
+                personHeroArtworkLayer(geometry: geometry)
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: 36) {
+                        headerSection(geometry: geometry)
+                            .padding(.top, isPresentedOverPlayer ? 48 : 168)
+
+                        if isLoading && works.isEmpty {
+                            loadingGridPlaceholder(cardSize: cardSize, gridColumns: gridColumns)
+                        } else if works.isEmpty {
+                            Text("No filmography credits available.")
+                                .font(.system(size: 22))
+                                .foregroundStyle(AuraColorSystem.metadataGray)
+                                .padding(.horizontal, horizontalInset)
+                        } else {
+                            let sections = personSections
+                            if !sections.knownFor.isEmpty {
+                                personCreditGridSection(
+                                    title: "Known For",
+                                    credits: sections.knownFor,
+                                    sectionIdPrefix: "knownfor",
+                                    cardSize: cardSize,
+                                    gridColumns: gridColumns
+                                )
+                            }
+
+                            if !sections.movies.isEmpty {
+                                personCreditGridSection(
+                                    title: "Movies",
+                                    credits: sections.movies,
+                                    sectionIdPrefix: "movies",
+                                    cardSize: cardSize,
+                                    gridColumns: gridColumns
+                                )
+                            }
+
+                            if !sections.series.isEmpty {
+                                personCreditGridSection(
+                                    title: "TV Shows",
+                                    credits: sections.series,
+                                    sectionIdPrefix: "series",
+                                    cardSize: cardSize,
+                                    gridColumns: gridColumns
+                                )
+                            }
+                        }
+
+                        if let bio = detail?.biography?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !bio.isEmpty {
+                            biographySection(bio: bio)
+                        }
+
+                        Spacer().frame(height: AuraDesignMetrics.homeBottomMargin)
+                    }
                 }
-                .padding(.top, isPresentedOverPlayer ? 64 : 114)
-                .padding(.bottom, 90)
+                .scrollClipDisabled()
             }
         }
-        .ignoresSafeArea()
+        .ignoresSafeArea(.container, edges: [.top, .horizontal])
         .onAppear {
             if !isPresentedOverPlayer {
                 AuraNavigationMemory.shared.pushDetail(id: detailToken) {
@@ -97,162 +165,346 @@ struct PersonDetailView: View {
         }
     }
 
+    // MARK: - Editorial Hero Artwork (Landscape Preferred -> Proportional Portrait Fallback -> Neutral Silhouette)
+
     @ViewBuilder
-    private var headerSection: some View {
-        HStack(alignment: .top, spacing: 44) {
-            Group {
-                if let path = effectiveProfilePath,
-                   let url = TMDBService.shared.imageURL(path: path, size: "h632") {
+    private func personHeroArtworkLayer(geometry: GeometryProxy) -> some View {
+        let width = geometry.size.width + geometry.safeAreaInsets.leading + geometry.safeAreaInsets.trailing
+        let heroHeight: CGFloat = 560
+
+        ZStack(alignment: .topTrailing) {
+            Color.black
+
+            if let ambientGlowColor {
+                RadialGradient(
+                    stops: [
+                        .init(color: ambientGlowColor.opacity(0.18), location: 0.0),
+                        .init(color: ambientGlowColor.opacity(0.05), location: 0.48),
+                        .init(color: .clear, location: 0.85)
+                    ],
+                    center: UnitPoint(x: 0.78, y: 0.20),
+                    startRadius: 20,
+                    endRadius: 680
+                )
+                .allowsHitTesting(false)
+            }
+
+            switch heroArtwork {
+            case .landscape(let path):
+                if let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
                     AuraCachedImage(
                         url: url,
-                        targetSize: CGSize(width: 240, height: 320),
+                        targetSize: CGSize(width: 1280, height: heroHeight),
                         cropToFill: true
                     ) { image in
                         image
                             .resizable()
                             .aspectRatio(contentMode: .fill)
-                            .frame(width: 240, height: 320, alignment: .top)
+                            .frame(width: width * 0.72, height: heroHeight, alignment: .top)
                             .clipped()
                     } placeholder: {
-                        portraitPlaceholder
+                        neutralFallbackHeroBackdrop(width: width, height: heroHeight)
                     }
-                } else {
-                    portraitPlaceholder
-                }
-            }
-            .frame(width: 240, height: 320)
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
-
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .center, spacing: 20) {
-                    Text(effectiveName)
-                        .font(.system(size: 52, weight: .bold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-
-                    Spacer()
-
-                    if isPresentedOverPlayer, let onClose {
-                        AuraNativeCapsuleButton(
-                            title: "Resume",
-                            systemImage: AuraSymbols.dismiss,
-                            action: onClose
+                    .overlay(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0.0),
+                                .init(color: Color.black.opacity(0.68), location: 0.24),
+                                .init(color: .clear, location: 0.62)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
                         )
-                        .controlSize(.small)
-                        .focused($isCloseFocused)
-                    }
+                    )
+                    .overlay(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.42),
+                                .init(color: Color.black.opacity(0.68), location: 0.76),
+                                .init(color: .black, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                } else {
+                    neutralFallbackHeroBackdrop(width: width, height: heroHeight)
                 }
 
-                if let subtitleLine {
-                    Text(subtitleLine)
+            case .portrait(let path):
+                // Keeps native 2:3 vertical portrait proportions without horizontal stretching
+                let portraitHeight: CGFloat = heroHeight
+                let portraitWidth: CGFloat = portraitHeight * (2.0 / 3.0)
+                if let url = TMDBService.shared.imageURL(path: path, size: "h632") {
+                    AuraCachedImage(
+                        url: url,
+                        targetSize: CGSize(width: portraitWidth, height: portraitHeight),
+                        cropToFill: false
+                    ) { image in
+                        image
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: portraitWidth, height: portraitHeight, alignment: .top)
+                    } placeholder: {
+                        neutralFallbackHeroBackdrop(width: width, height: heroHeight)
+                    }
+                    .overlay(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black, location: 0.0),
+                                .init(color: Color.black.opacity(0.42), location: 0.26),
+                                .init(color: .clear, location: 0.62)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .overlay(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.44),
+                                .init(color: Color.black.opacity(0.72), location: 0.78),
+                                .init(color: .black, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .padding(.trailing, 80)
+                } else {
+                    neutralFallbackHeroBackdrop(width: width, height: heroHeight)
+                }
+
+            case .fallback:
+                neutralFallbackHeroBackdrop(width: width, height: heroHeight)
+            }
+        }
+        .frame(width: width, height: heroHeight, alignment: .topTrailing)
+        .clipped()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func neutralFallbackHeroBackdrop(width: CGFloat, height: CGFloat) -> some View {
+        ZStack(alignment: .trailing) {
+            LinearGradient(
+                stops: [
+                    .init(color: Color.black, location: 0.0),
+                    .init(color: AuraColorSystem.elevatedSurface, location: 0.65),
+                    .init(color: AuraColorSystem.playerSurface, location: 1.0)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+
+            Circle()
+                .fill(Color.white.opacity(0.05))
+                .frame(width: 240, height: 240)
+                .overlay {
+                    Image(systemName: "person.fill")
+                        .font(.system(size: 88, weight: .regular))
+                        .foregroundStyle(Color.white.opacity(0.18))
+                }
+                .padding(.trailing, 140)
+                .padding(.bottom, 40)
+        }
+        .frame(width: width, height: height)
+        .overlay(
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.48),
+                    .init(color: Color.black.opacity(0.78), location: 0.84),
+                    .init(color: .black, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .accessibilityIdentifier("person-hero-fallback-surface")
+    }
+
+    // MARK: - Header Identity (Margin-Aligned Person Name & Compact Metadata)
+
+    @ViewBuilder
+    private func headerSection(geometry: GeometryProxy) -> some View {
+        HStack(alignment: .center, spacing: 24) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(effectiveName)
+                    .font(.system(size: 54, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .accessibilityIdentifier("person-detail-name")
+
+                if let metadataLine {
+                    Text(metadataLine)
                         .font(.system(size: 22, weight: .medium))
-                        .foregroundStyle(Color.auraSecondaryText)
-                        .lineLimit(2)
-                }
-
-                if let bio = detail?.biography?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !bio.isEmpty {
-                    Button {
-                        bioExpanded.toggle()
-                    } label: {
-                        Text(bio)
-                            .font(.system(size: 22))
-                            .foregroundStyle(.primary.opacity(0.86))
-                            .lineSpacing(5)
-                            .lineLimit(bioExpanded ? nil : 4)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: 980, alignment: .leading)
-                    }
-                    .buttonStyle(.borderless)
-                    .focused($isBioFocused)
+                        .foregroundStyle(AuraColorSystem.metadataGray)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("person-detail-metadata")
                 } else if isLoading {
                     ProgressView()
                         .tint(.white)
-                        .padding(.top, 8)
+                        .padding(.top, 4)
                 }
             }
+            .frame(maxWidth: geometry.size.width * 0.56, alignment: .leading)
+
+            Spacer()
+
+            if isPresentedOverPlayer, let onClose {
+                AuraNativeCapsuleButton(
+                    title: "Resume",
+                    systemImage: AuraSymbols.dismiss,
+                    action: onClose
+                )
+                .controlSize(.small)
+                .focused($isCloseFocused)
+            }
         }
-        .padding(.horizontal, 80)
+        .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
     }
 
-    @ViewBuilder
-    private var filmographySection: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            Text("Filmography")
-                .font(.system(size: 32, weight: .bold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 80)
+    // MARK: - 4-Column 16:9 Filmography Grid Section
 
-            if isLoading && works.isEmpty {
-                HStack(spacing: 24) {
-                    ForEach(0..<5, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(Color.auraSurface)
-                            .frame(width: 240, height: 360)
-                    }
-                }
-                .padding(.horizontal, 80)
-            } else if works.isEmpty {
-                Text("No filmography credits available.")
-                    .font(.system(size: 22))
-                    .foregroundStyle(Color.auraSecondaryText)
-                    .padding(.horizontal, 80)
-            } else {
-                let columns = [GridItem(.adaptive(minimum: 230, maximum: 268), spacing: 36)]
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 44) {
-                    ForEach(works, id: \.uniqueCreditKey) { credit in
+    @ViewBuilder
+    private func personCreditGridSection(
+        title: String,
+        credits: [TMDBPersonCredit],
+        sectionIdPrefix: String,
+        cardSize: CGSize,
+        gridColumns: [GridItem]
+    ) -> some View {
+        let urls: [URL] = credits.compactMap {
+            TMDBService.shared.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+        }
+
+        VStack(alignment: .leading, spacing: 18) {
+            Text(title)
+                .font(.system(size: 26, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+
+            LazyVGrid(
+                columns: gridColumns,
+                alignment: .leading,
+                spacing: AuraDesignMetrics.catalogRowVerticalSpacing
+            ) {
+                ForEach(Array(credits.enumerated()), id: \.element.uniqueCreditKey) { idx, credit in
+                    let focusToken = "\(sectionIdPrefix)_\(credit.uniqueCreditKey)"
+                    let accessibilityId = "card-person-\(sectionIdPrefix)-\(idx)"
+
+                    Group {
                         if isPresentedOverPlayer, let onSelectCreditFromPlayer {
-                            PersonPlayerCreditCard(credit: credit) {
+                            PersonPlayerGridCard(
+                                credit: credit,
+                                cardSize: cardSize,
+                                accessibilityId: accessibilityId
+                            ) {
                                 onSelectCreditFromPlayer(
                                     credit.id,
                                     credit.isTVSeries ? "series" : "movie"
                                 )
                             }
-                        } else if credit.isTVSeries {
-                            NavigationLink(
-                                destination: SeriesDetailView(
-                                    tmdbId: credit.id,
-                                    initialTitle: credit.displayTitle,
-                                    initialOverview: credit.overview,
-                                    initialPosterPath: credit.posterPath,
-                                    initialBackdropPath: credit.backdropPath,
-                                    initialYear: credit.releaseYear,
-                                    initialVoteAverage: credit.voteAverage
-                                )
-                            ) {
-                                PersonCreditPosterTile(credit: credit)
-                            }
-                            .buttonStyle(.borderless)
                         } else {
-                            PosterCardView(
-                                movie: credit.toTMDBMovie(),
-                                posterWidth: 248,
-                                memoryTabKey: nil
-                            )
-                            .equatable()
+                            AuraDetailShelfRecommendationCard(
+                                title: credit.displayTitle,
+                                year: credit.releaseYear,
+                                rating: credit.voteAverage,
+                                genre: nil,
+                                fallbackSubtitle: credit.isTVSeries ? "TV Series" : "Movie",
+                                backdropPath: credit.backdropPath,
+                                posterPath: credit.posterPath,
+                                cardSize: cardSize,
+                                accessibilityId: accessibilityId
+                            ) {
+                                if credit.isTVSeries {
+                                    SeriesDetailView(
+                                        tmdbId: credit.id,
+                                        initialTitle: credit.displayTitle,
+                                        initialOverview: credit.overview,
+                                        initialPosterPath: credit.posterPath,
+                                        initialBackdropPath: credit.backdropPath,
+                                        initialYear: credit.releaseYear,
+                                        initialVoteAverage: credit.voteAverage
+                                    )
+                                } else {
+                                    MovieDetailView(
+                                        tmdbId: credit.id,
+                                        initialTitle: credit.displayTitle,
+                                        initialOverview: credit.overview,
+                                        initialPosterPath: credit.posterPath,
+                                        initialBackdropPath: credit.backdropPath,
+                                        initialYear: credit.releaseYear,
+                                        initialVoteAverage: credit.voteAverage
+                                    )
+                                }
+                            }
                         }
                     }
+                    .id(focusToken)
+                    .focused($focusedCreditKey, equals: focusToken)
+                    .onAppear {
+                        AuraImageCache.shared.prefetchWindow(
+                            urls: urls,
+                            currentIndex: idx,
+                            lookahead: 6,
+                            targetSize: cardSize
+                        )
+                    }
                 }
-                .padding(.horizontal, 80)
-                .padding(.vertical, 12)
             }
+            .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+            .padding(.vertical, 8)
+            .focusSection()
         }
     }
 
-    private var portraitPlaceholder: some View {
-        Rectangle()
-            .fill(Color.auraSurface)
-            .overlay {
-                Image(systemName: "person.fill")
-                    .font(.system(size: 64))
-                    .foregroundStyle(.white.opacity(0.25))
+    private func loadingGridPlaceholder(cardSize: CGSize, gridColumns: [GridItem]) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Known For")
+                .font(.system(size: 26, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+
+            LazyVGrid(columns: gridColumns, alignment: .leading, spacing: AuraDesignMetrics.catalogRowVerticalSpacing) {
+                ForEach(0..<4, id: \.self) { _ in
+                    AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "film")
+                        .frame(width: cardSize.width, height: cardSize.height)
+                }
             }
+            .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+        }
     }
+
+    private func biographySection(bio: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Biography")
+                .font(.system(size: 24, weight: .bold))
+                .foregroundStyle(.white)
+
+            Button {
+                bioExpanded.toggle()
+            } label: {
+                Text(bio)
+                    .font(.system(size: 20))
+                    .foregroundStyle(.white.opacity(0.82))
+                    .lineSpacing(5)
+                    .lineLimit(bioExpanded ? nil : 4)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: 1120, alignment: .leading)
+            }
+            .buttonStyle(.borderless)
+            .focused($isBioFocused)
+        }
+        .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+    }
+
+    // MARK: - Loading & Verified Offline Preview Seed
 
     private func loadPerson() async {
         isLoading = works.isEmpty
-        if let path = initialProfilePath,
+        if !Self.forceFallbackHero,
+           let path = initialProfilePath,
            let url = TMDBService.shared.imageURL(path: path, size: "w185") {
             ambientGlowColor = await AuraImageCache.shared.extractGlowColor(for: url)
         }
@@ -262,70 +514,199 @@ struct PersonDetailView: View {
             }.value
             detail = fetched
             works = TMDBPersonCreditMapper.sortedUniqueWorks(from: fetched.combinedCredits)
-            if ambientGlowColor == nil,
+            if !Self.forceFallbackHero,
+               ambientGlowColor == nil,
                let profile = fetched.profilePath,
                let url = TMDBService.shared.imageURL(path: profile, size: "w185") {
                 ambientGlowColor = await AuraImageCache.shared.extractGlowColor(for: url)
             }
         } catch {
-            // Keep initial name/portrait gracefully
+            #if DEBUG
+            if AuraTVApp.isIsolatedPreviewFixtureLaunch {
+                applyOfflinePersonPreviewFixture()
+            }
+            #endif
         }
         isLoading = false
-    }
-}
-
-private struct PersonCreditPosterTile: View {
-    let credit: TMDBPersonCredit
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ZStack(alignment: .bottomLeading) {
-                if let path = credit.posterPath ?? credit.backdropPath,
-                   let url = TMDBService.shared.imageURL(path: path, size: "w500") {
-                    AuraCachedImage(url: url, targetSize: CGSize(width: 248, height: 372)) { image in
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: 248, height: 372)
-                            .clipped()
-                    } placeholder: {
-                        Rectangle().fill(Color.auraSurface)
-                    }
-                } else {
-                    Rectangle().fill(Color.auraSurface)
-                }
-            }
-            .frame(width: 248, height: 372)
-            .auraNativeArtworkFocusShape(cornerRadius: 18)
-
-            Text(credit.displayTitle)
-                .font(.system(size: titleFontSize, weight: .semibold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .frame(width: 248, alignment: .leading)
-
-            if let role = credit.character ?? credit.releaseYear, !role.isEmpty {
-                Text(role)
-                    .font(.system(size: subtitleFontSize))
-                    .foregroundStyle(Color.auraSecondaryText)
-                    .lineLimit(1)
-                    .frame(width: 248, alignment: .leading)
-            }
+        #if DEBUG
+        if Self.debugFocusCredit, let firstCredit = personSections.knownFor.first ?? works.first {
+            await Task.yield()
+            focusedCreditKey = "knownfor_\(firstCredit.uniqueCreditKey)"
         }
-        .accessibilityLabel(credit.displayTitle)
+        #endif
     }
+
+    #if DEBUG
+    @MainActor
+    private func applyOfflinePersonPreviewFixture() {
+        detail = TMDBPersonDetail(
+            id: personId,
+            name: initialName ?? "Daniel Craig",
+            biography: "English actor known for portraying secret agent James Bond across five feature films.",
+            birthday: "1968-03-02",
+            deathday: nil,
+            placeOfBirth: "Chester, Cheshire, England, UK",
+            profilePath: Self.forceFallbackHero ? nil : (initialProfilePath ?? "/iFerDZUmC5Fu26i4qI8xnUVEHc7.jpg"),
+            knownForDepartment: "Acting",
+            combinedCredits: nil
+        )
+        works = [
+            TMDBPersonCredit(
+                id: 37724,
+                mediaType: "movie",
+                title: "Skyfall",
+                name: nil,
+                character: "James Bond",
+                job: nil,
+                overview: "James Bond investigates an attack on MI6.",
+                posterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg",
+                backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
+                releaseDate: "2012-10-25",
+                firstAirDate: nil,
+                voteAverage: 7.3,
+                voteCount: 15000,
+                popularity: 95.0,
+                genreIds: [28, 12],
+                originCountry: nil
+            ),
+            TMDBPersonCredit(
+                id: 335984,
+                mediaType: "movie",
+                title: "Blade Runner 2049",
+                name: nil,
+                character: nil,
+                job: nil,
+                overview: "A young blade runner discovers a long-buried secret.",
+                posterPath: "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg",
+                backdropPath: "/gNdLJU9TxrpGx4dkZidjys3fyy0.jpg",
+                releaseDate: "2017-10-04",
+                firstAirDate: nil,
+                voteAverage: 7.6,
+                voteCount: 13000,
+                popularity: 90.0,
+                genreIds: [878, 18],
+                originCountry: nil
+            ),
+            TMDBPersonCredit(
+                id: 157336,
+                mediaType: "movie",
+                title: "Interstellar",
+                name: nil,
+                character: nil,
+                job: nil,
+                overview: "Explorers travel through a wormhole in space.",
+                posterPath: "/yQvGrMoipbRoddT0ZR8tPoR7NfX.jpg",
+                backdropPath: "/8sNiAPPYU14PUepFNeSNGUTiHW.jpg",
+                releaseDate: "2014-11-05",
+                firstAirDate: nil,
+                voteAverage: 8.4,
+                voteCount: 34000,
+                popularity: 88.0,
+                genreIds: [12, 18],
+                originCountry: nil
+            ),
+            TMDBPersonCredit(
+                id: 438631,
+                mediaType: "movie",
+                title: "Dune",
+                name: nil,
+                character: nil,
+                job: nil,
+                overview: "Paul Atreides travels to the most dangerous planet.",
+                posterPath: "/v1tRXZ4JtD2Iv6fjkPvT4GiwslV.jpg",
+                backdropPath: "/xS0g3s4blsiPmtpjjb7chFjI1ip.jpg",
+                releaseDate: "2021-09-15",
+                firstAirDate: nil,
+                voteAverage: 7.8,
+                voteCount: 24000,
+                popularity: 86.0,
+                genreIds: [878, 12],
+                originCountry: nil
+            ),
+            TMDBPersonCredit(
+                id: 1396,
+                mediaType: "tv",
+                title: nil,
+                name: "Breaking Bad",
+                character: nil,
+                job: nil,
+                overview: "A chemistry teacher turns to manufacturing.",
+                posterPath: "/anFx9aTOOYqgS3v7x3R84Kz67ly.jpg",
+                backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg",
+                releaseDate: nil,
+                firstAirDate: "2008-01-20",
+                voteAverage: 8.9,
+                voteCount: 14000,
+                popularity: 84.0,
+                genreIds: [18, 80],
+                originCountry: ["US"]
+            )
+        ]
+    }
+    #endif
 }
 
-private struct PersonPlayerCreditCard: View {
+private struct PersonPlayerGridCard: View {
     let credit: TMDBPersonCredit
+    let cardSize: CGSize
+    let accessibilityId: String
     let onTap: () -> Void
+
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
 
     var body: some View {
         Button(action: onTap) {
-            PersonCreditPosterTile(credit: credit)
+            VStack(alignment: .leading, spacing: 10) {
+                let candidateURLs = [credit.backdropPath, credit.posterPath]
+                    .compactMap { $0 }
+                    .compactMap { TMDBService.shared.imageURL(path: $0, size: "w780") }
+                if let url = candidateURLs.first {
+                    AuraCachedImage(
+                        url: url,
+                        targetSize: cardSize,
+                        cropToFill: true,
+                        fallbackURLs: Array(candidateURLs.dropFirst())
+                    ) { image in
+                        image
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: cardSize.width, height: cardSize.height)
+                            .clipped()
+                    } placeholder: {
+                        AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "film")
+                            .frame(width: cardSize.width, height: cardSize.height)
+                    }
+                    .frame(width: cardSize.width, height: cardSize.height)
+                    .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+                } else {
+                    AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "film")
+                        .frame(width: cardSize.width, height: cardSize.height)
+                        .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(credit.displayTitle)
+                        .font(.system(size: titleFontSize, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+
+                    AuraMediaMetadataLineView(
+                        year: credit.releaseYear,
+                        rating: credit.voteAverage,
+                        genre: nil,
+                        fallbackText: credit.isTVSeries ? "TV Series" : "Movie",
+                        placement: .afterYear,
+                        fontSize: subtitleFontSize,
+                        foregroundColor: AuraColorSystem.metadataGray,
+                        starColor: AuraColorSystem.metadataGray
+                    )
+                }
+                .frame(width: cardSize.width, alignment: .leading)
+            }
         }
         .buttonStyle(.borderless)
+        .accessibilityIdentifier(accessibilityId)
+        .accessibilityLabel(credit.displayTitle)
     }
 }

@@ -162,6 +162,16 @@ enum AuraDesignMetrics {
     /// Standard 16:9 landscape card geometry.
     static let landscapeCardSize = CGSize(width: 400, height: 225)
 
+    /// Shared Detail screen episode & recommendation 16:9 card geometry (5 cards visible across 1920pt).
+    static let detailShelfCardSize = CGSize(width: 336, height: 189)
+    static let detailShelfCardSpacing: CGFloat = 28
+
+    /// Shared Detail screen vertical top content offset & section rhythm aligning Movie and Series heroes.
+    static let detailHeroTopInset: CGFloat = 112
+    static let detailSectionSpacing: CGFloat = 28
+    static let detailPlayIconCapsuleMinWidth: CGFloat = 104
+    static let detailCastAvatarSize: CGFloat = 150
+
     /// Featured 16:9 Continue Watching card geometry aligned with Home shelves.
     static let continueWatchingCardSize = CGSize(width: 336, height: 189)
 
@@ -315,10 +325,11 @@ struct AuraNativeCapsuleButton: View {
     }
 }
 
-/// Genuine native primary Play/Resume capsule button with optional inline progress track and long-press stream picker support.
+/// Genuine native primary Play/Resume capsule button with icon-only Play mode, optional inline progress track, and long-press stream picker support.
 struct AuraNativePlayCapsuleButton: View {
     let title: String
     var progress: Double? = nil
+    var iconOnly: Bool = false
     var onLongPress: (() -> Void)? = nil
     let action: () -> Void
 
@@ -333,6 +344,12 @@ struct AuraNativePlayCapsuleButton: View {
             Group {
                 if let progress, progress > 0 && progress < 0.90 {
                     AuraNativePlayProgressLabel(remainingTimeText: title, progress: progress)
+                        .padding(.horizontal, 14)
+                } else if iconOnly {
+                    Image(systemName: AuraSymbols.play)
+                        .font(AuraTypography.actionLabel)
+                        .frame(minWidth: AuraDesignMetrics.detailPlayIconCapsuleMinWidth, minHeight: 32)
+                        .padding(.horizontal, 4)
                 } else {
                     HStack(spacing: 10) {
                         Image(systemName: AuraSymbols.play)
@@ -341,9 +358,9 @@ struct AuraNativePlayCapsuleButton: View {
                             .font(AuraTypography.actionLabel)
                             .lineLimit(1)
                     }
+                    .padding(.horizontal, 14)
                 }
             }
-            .padding(.horizontal, 14)
             .frame(minHeight: 32)
             .background {
                 if let onLongPress {

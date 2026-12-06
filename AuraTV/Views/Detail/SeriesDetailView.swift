@@ -28,15 +28,15 @@ struct SeriesDetailView: View {
     @State private var headerBlurProgress: CGFloat = 0
     @State private var detailEntered = false
     @State private var ambientGlowColor: Color? = nil
-    @ScaledMetric(relativeTo: .body) private var overviewFontSize: CGFloat = 22
     @ScaledMetric(relativeTo: .title3) private var sectionHeaderFontSize: CGFloat = 26
-    @ScaledMetric(relativeTo: .caption) private var episodeSubtitleFontSize: CGFloat = 16
 
-    // Streaming state
+    // Streaming & Trailer state
     @State private var showStreamPicker = false
     @State private var showPlayer = false
     @State private var pendingPlayerPresentation = false
     @State private var showChangeArtwork = false
+    @State private var activeTrailer: AuraPlayableTrailer?
+    @State private var trailerUnavailableMessage: String?
     @State private var availableStreams: [StremioStream] = []
     @State private var selectedStream: StremioStream?
     @State private var isLoadingStreams = false
@@ -101,101 +101,117 @@ struct SeriesDetailView: View {
         )
     }
 
-    enum SeriesButton: Hashable {
-        case play
-        case rewatch
-        case watched
-        case artwork
-        case more
+    private static var detailFocusArgument: String? {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let idx = args.firstIndex(of: "-detailFocus"), args.indices.contains(idx + 1) {
+            return args[idx + 1].lowercased()
+        }
+        #endif
+        return nil
     }
 
-    enum SeasonFocusTarget: Hashable {
-        case seasonMenu
-        case spoilerToggle
+    private static var initialDetailFocusFromArguments: AuraDetailFocusButton? {
+        #if DEBUG
+        switch detailFocusArgument {
+        case "rewatch": return .rewatch
+        case "watched": return .watched
+        case "artwork": return .artwork
+        case "more": return .more
+        case "season", "episode", "cast": return nil
+        default: break
+        }
+        #endif
+        return .play
     }
 
-    @FocusState private var focusedButton: SeriesButton?
-    @FocusState private var focusedSeasonControl: SeasonFocusTarget?
-    @State private var lastActionButton: SeriesButton = .play
+    @FocusState private var focusedButton: AuraDetailFocusButton?
+    @FocusState private var focusedSeasonNumber: Int?
+    @FocusState private var isSpoilerToggleFocused: Bool
+    @FocusState private var focusedCastMemberId: Int?
+    @State private var lastActionButton: AuraDetailFocusButton = .play
+    @State private var lastFocusedCastMemberId: Int?
+    @State private var didApplyInitialFocus: Bool = false
     @State private var restoreEpisodeToken: String? = nil
     @State private var restoreEpisodeTick: Int = 0
     @State private var lastLaunchFromEpisode: Bool = false
 
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .topLeading) {
-                Color.black.ignoresSafeArea()
+    private var backgroundStyle: String {
+        settingsList.first?.backgroundStyle ?? "Soft Glow"
+    }
 
-                // Full-bleed dark cinema backdrop fading seamlessly into pure black (#000000)
-                backdropLayer(geometry: geometry)
+    private var resolvedTitle: String? {
+        viewModel.seriesDetail?.name ?? initialTitle
+    }
 
-                // Scrollable foreground content
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 34) {
-                        Color.clear
-                            .frame(height: 1)
-                            .background(
-                                GeometryReader { scrollGeo in
-                                    let minY = scrollGeo.frame(in: .named("detailScroll")).minY
-                                    Color.clear
-                                        .onChange(of: minY) { _, newY in
-                                            let progress = min(max((-newY - 260) / 140, 0), 1)
-                                            if abs(progress - headerBlurProgress) > 0.02 {
-                                                headerBlurProgress = progress
-                                            }
-                                        }
-                                }
-                            )
+    private var resolvedYear: String? {
+        viewModel.seriesDetail?.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil } ?? initialYear
+    }
 
-                        // Left hero metadata column
-                        VStack(alignment: .leading, spacing: 18) {
-                            Spacer().frame(height: geometry.size.height * 0.13)
-
-                            titleSection
-
-                            metadataLine
-
-                            technicalBadgesRow
-
-                            overviewSection
-
-                            currentEpisodeSubtitle
-
-                            actionButtons
-                                .padding(.top, 4)
-                        }
-                        .frame(maxWidth: geometry.size.width * 0.60, minHeight: geometry.size.height * 0.66, alignment: .topLeading)
-                        .padding(.leading, 80)
-                        .focusSection()
-
-                        // Full-width Episodes section with inline Season Pill Tabs
-                        episodesSection
-
-                        // Full-width circular Cast row
-                        castSection
-                            .focusSection()
-
-                        // Similar Series / More Like This row
-                        similarSeriesSection
-                            .focusSection()
-
-                        Spacer().frame(height: 60)
-                    }
-                }
-                .coordinateSpace(name: "detailScroll")
-
-                if headerBlurProgress > 0.02 {
-                    detailStickyHeaderBar
-                        .opacity(headerBlurProgress)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
-            }
-            .scaleEffect(detailEntered ? 1.0 : 0.97)
-            .opacity(detailEntered ? 1.0 : 0.0)
+    private var resolvedMetadataItems: [String] {
+        guard let detail = viewModel.seriesDetail else { return [] }
+        let year = detail.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
+        let cert = viewModel.certification.flatMap { $0.isEmpty ? nil : $0 }
+        let seasonsText = detail.numberOfSeasons.flatMap { n in
+            n > 0 ? "\(n) Season\(n == 1 ? "" : "s")" : nil
         }
-        .ignoresSafeArea()
-        .defaultFocus($focusedButton, .play)
+        let rawGenres = detail.genres?.map(\.name) ?? viewModel.addonMeta?.genres ?? []
+        let joinedGenres = rawGenres.prefix(2).joined(separator: ", ")
+        let genres = joinedGenres.isEmpty ? nil : joinedGenres
+        return [year, cert, seasonsText, genres].compactMap { $0 }
+    }
+
+    private var resolvedOverview: String? {
+        if let overview = viewModel.seriesDetail?.overview, !overview.isEmpty {
+            return overview
+        }
+        if let addonOverview = viewModel.addonMeta?.description, !addonOverview.isEmpty {
+            return addonOverview
+        }
+        return initialOverview
+    }
+
+    var body: some View {
+        AuraMediaDetailShell(
+            title: resolvedTitle ?? "Series",
+            mediaType: "series",
+            tmdbId: tmdbId,
+            logoPath: effectiveLogoPath,
+            yearText: resolvedYear,
+            rating: preferredSeriesRating,
+            backdropPath: effectiveBackdropPath,
+            posterPath: effectivePosterPath,
+            ambientGlowColor: ambientGlowColor,
+            backgroundStyle: backgroundStyle,
+            detailEntered: detailEntered,
+            reduceMotion: reduceMotion
+        ) {
+            VStack(alignment: .leading, spacing: 18) {
+                AuraDetailHeroIdentityBlock(
+                    title: resolvedTitle,
+                    tmdbMediaType: "tv",
+                    tmdbId: viewModel.seriesDetail?.id ?? tmdbId,
+                    logoPath: effectiveLogoPath,
+                    metadataItems: resolvedMetadataItems,
+                    fallbackYear: initialYear,
+                    addonMetaSourceName: viewModel.addonMetaSourceName,
+                    preferredRating: preferredSeriesRating,
+                    overview: resolvedOverview
+                )
+
+                actionButtons
+                    .padding(.top, 4)
+            }
+        } sectionsContent: {
+            episodesSection
+
+            castSection
+                .focusSection()
+
+            similarSeriesSection
+                .focusSection()
+        }
+        .defaultFocus($focusedButton, Self.initialDetailFocusFromArguments ?? .play)
         .onAppear {
             AuraNavigationMemory.shared.pushDetail(id: detailToken) { dismiss() }
             if reduceMotion {
@@ -205,8 +221,16 @@ struct SeriesDetailView: View {
                     detailEntered = true
                 }
             }
-            if focusedButton == nil {
-                focusedButton = .play
+            if !didApplyInitialFocus, focusedButton == nil, let initial = Self.initialDetailFocusFromArguments {
+                didApplyInitialFocus = true
+                focusedButton = initial
+            } else if let castId = lastFocusedCastMemberId, focusedButton == nil, focusedSeasonNumber == nil {
+                focusedCastMemberId = castId
+            }
+        }
+        .onChange(of: focusedCastMemberId) { _, newValue in
+            if let newValue {
+                lastFocusedCastMemberId = newValue
             }
         }
         .onDisappear {
@@ -235,6 +259,9 @@ struct SeriesDetailView: View {
         }
         .task {
             await viewModel.loadSeriesDetail(id: tmdbId, context: modelContext)
+            #if DEBUG
+            viewModel.applyOfflineSeriesManySeasonsIfRequested()
+            #endif
             if seriesImdbId == nil, let imdb = viewModel.resolvedImdbId {
                 seriesImdbId = imdb
             }
@@ -244,18 +271,19 @@ struct SeriesDetailView: View {
             )
             startBackgroundEpisodePrefetch()
             #if DEBUG
-            if let idx = ProcessInfo.processInfo.arguments.firstIndex(of: "-detailFocus"),
-               ProcessInfo.processInfo.arguments.indices.contains(idx + 1) {
-                let target = ProcessInfo.processInfo.arguments[idx + 1].lowercased()
+            if let target = Self.detailFocusArgument {
                 if target == "season" {
                     await Task.yield()
-                    focusedSeasonControl = .seasonMenu
+                    focusedSeasonNumber = viewModel.selectedSeasonNumber
                 } else if target == "episode", let firstEp = viewModel.seasonDetail?.episodes?.first {
                     await Task.yield()
                     restoreEpisodeToken = "S\(firstEp.seasonNumber)E\(firstEp.episodeNumber)"
                     restoreEpisodeTick += 1
+                } else if target == "cast", let firstCast = viewModel.cast.first {
+                    await Task.yield()
+                    focusedCastMemberId = firstCast.id
                 } else if focusedButton == nil {
-                    focusedButton = .play
+                    focusedButton = Self.initialDetailFocusFromArguments ?? .play
                 }
             } else if focusedButton == nil {
                 focusedButton = .play
@@ -360,6 +388,11 @@ struct SeriesDetailView: View {
         }) {
             PlayerView(viewModel: playerViewModel)
         }
+        .fullScreenCover(item: $activeTrailer, onDismiss: {
+            restoreFocusToButton(.more)
+        }) { trailer in
+            AuraTrailerModalView(trailer: trailer)
+        }
         .overlay {
             if isLoadingStreams {
                 ZStack {
@@ -383,222 +416,18 @@ struct SeriesDetailView: View {
         } message: {
             Text(streamError ?? "Unknown error")
         }
-    }
-
-    // MARK: - Backdrop Layer with Vignettes
-
-    @ViewBuilder
-    private func backdropLayer(geometry: GeometryProxy) -> some View {
-        let width = geometry.size.width
-        let fullHeight = geometry.size.height
-        let heroHeight = fullHeight * 0.84
-        let backgroundStyle = settingsList.first?.backgroundStyle ?? "Soft Glow"
-        ZStack(alignment: .top) {
-            if let path = effectiveBackdropPath,
-               let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
-                AuraCachedImage(
-                    url: url,
-                    targetSize: CGSize(width: 1920, height: 950),
-                    keepPreviousWhileLoading: true,
-                    crossfadeDuration: 0.28
-                ) { image in
-                    image
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: width, height: heroHeight)
-                        .clipped()
-                        .backgroundExtensionEffect()
-                } placeholder: {
-                    backdropPlaceholder(width: width, height: heroHeight)
-                }
-            } else {
-                backdropPlaceholder(width: width, height: heroHeight)
+        .alert("Trailer Unavailable", isPresented: .init(
+            get: { trailerUnavailableMessage != nil },
+            set: { if !$0 { trailerUnavailableMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {
+                restoreFocusToButton(.more)
             }
-        }
-        .frame(width: width, height: fullHeight, alignment: .top)
-        .overlay {
-            if let ambientGlowColor, backgroundStyle != "OLED Black" {
-                RadialGradient(
-                    stops: [
-                        .init(color: ambientGlowColor.opacity(0.14), location: 0.0),
-                        .init(color: ambientGlowColor.opacity(0.04), location: 0.46),
-                        .init(color: .clear, location: 0.82)
-                    ],
-                    center: UnitPoint(x: 0.68, y: 0.14),
-                    startRadius: 20,
-                    endRadius: 680
-                )
-                .allowsHitTesting(false)
-                .animation(AuraMotion.atmosphericTransition, value: ambientGlowColor)
-            }
-        }
-        .overlay(
-            LinearGradient(
-                stops: [
-                    .init(color: Color.black.opacity(0.88), location: 0.0),
-                    .init(color: Color.black.opacity(0.42), location: 0.44),
-                    .init(color: .clear, location: 0.85)
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-        )
-        .overlay(
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.34),
-                    .init(color: Color.black.opacity(0.62), location: 0.60),
-                    .init(color: Color.black, location: 0.78),
-                    .init(color: Color.black, location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .ignoresSafeArea()
-    }
-
-    @ViewBuilder
-    private func backdropPlaceholder(width: CGFloat, height: CGFloat) -> some View {
-        Rectangle()
-            .fill(Color.auraSurface)
-            .frame(width: width, height: height)
-    }
-
-    // MARK: - Title Logo
-
-    @ViewBuilder
-    private var titleSection: some View {
-        if let detail = viewModel.seriesDetail {
-            TitleLogoView(
-                title: detail.name,
-                mediaType: "tv",
-                tmdbId: detail.id,
-                preloadedLogoPath: effectiveLogoPath,
-                maxWidth: 580,
-                maxHeight: 140,
-                fallbackFontSize: 58,
-                alignment: .leading
-            )
-        } else if let initialTitle, !initialTitle.isEmpty {
-            TitleLogoView(
-                title: initialTitle,
-                mediaType: "tv",
-                tmdbId: tmdbId,
-                preloadedLogoPath: effectiveLogoPath,
-                maxWidth: 580,
-                maxHeight: 140,
-                fallbackFontSize: 58,
-                alignment: .leading
-            )
-        } else {
-            ProgressView()
-                .tint(.white)
+        } message: {
+            Text(trailerUnavailableMessage ?? "No playable trailer was found for this title.")
         }
     }
 
-    // MARK: - Metadata Line
-
-    @ViewBuilder
-    private var metadataLine: some View {
-        if let detail = viewModel.seriesDetail {
-            HStack(spacing: 10) {
-                if let date = detail.firstAirDate, date.count >= 4 {
-                    Text(String(date.prefix(4)))
-                }
-
-                if let cert = viewModel.certification, !cert.isEmpty {
-                    Text("·")
-                        .foregroundStyle(.white.opacity(0.5))
-                    Text(cert)
-                }
-
-                if let numSeasons = detail.numberOfSeasons, numSeasons > 0 {
-                    Text("·")
-                        .foregroundStyle(.white.opacity(0.5))
-                    Text("\(numSeasons) Season\(numSeasons == 1 ? "" : "s")")
-                }
-
-                let rawGenres = detail.genres?.map(\.name) ?? viewModel.addonMeta?.genres ?? []
-                if !rawGenres.isEmpty {
-                    Text("·")
-                        .foregroundStyle(.white.opacity(0.5))
-                    Text(rawGenres.prefix(2).joined(separator: ", "))
-                        .lineLimit(1)
-                }
-                if let metaSource = viewModel.addonMetaSourceName, !metaSource.isEmpty {
-                    Text(metaSource)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.84))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(AppPalette.badgeFill, in: Capsule())
-                        .overlay(Capsule().stroke(AppPalette.badgeBorder, lineWidth: 1))
-                }
-            }
-            .font(.system(size: 24, weight: .medium))
-            .foregroundStyle(Color.white.opacity(0.84))
-        } else if let initialYear, !initialYear.isEmpty {
-            Text(initialYear)
-                .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.84))
-        }
-    }
-
-    @ViewBuilder
-    private var detailStickyHeaderBar: some View {
-        HStack(spacing: 18) {
-            TitleLogoView(
-                title: viewModel.seriesDetail?.name ?? initialTitle ?? "",
-                mediaType: "tv",
-                tmdbId: tmdbId,
-                preloadedLogoPath: effectiveLogoPath,
-                maxWidth: 260,
-                maxHeight: 54,
-                fallbackFontSize: 28,
-                alignment: .leading
-            )
-
-            Spacer()
-
-            HStack(spacing: 12) {
-                if let year = viewModel.seriesDetail?.firstAirDate.flatMap({ $0.count >= 4 ? String($0.prefix(4)) : nil }) ?? initialYear, !year.isEmpty {
-                    Text(year)
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.84))
-                }
-                if let rating = preferredSeriesRating, rating > 0 {
-                    HStack(spacing: 5) {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 15))
-                            .foregroundStyle(Color.white.opacity(0.72))
-                        Text(String(format: "%.1f", rating))
-                            .font(.system(size: 18, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Color.white.opacity(0.88))
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 80)
-        .frame(maxWidth: .infinity)
-        .frame(height: 102)
-        .background(.ultraThinMaterial)
-        .background(Color.black.opacity(0.45))
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.white.opacity(0.10))
-                .frame(height: 1)
-        }
-    }
-
-    // MARK: - Technical Badges + Star Rating (16pt Semibold, ~25% Larger)
-
-    @ViewBuilder
-    private var technicalBadgesRow: some View {
-        TechnicalMetadataBadgeStrip(rating: preferredSeriesRating)
-    }
-
-    /// Series prioritize IMDb rating via MDBList (or addon IMDb fallback), falling back to TMDB only if unavailable.
     private var preferredSeriesRating: Double? {
         if let imdb = viewModel.mdblistRatings?.imdb, imdb > 0 {
             return imdb
@@ -613,41 +442,11 @@ struct SeriesDetailView: View {
         return nil
     }
 
-    // MARK: - 3-Line Synopsis
-
-    @ViewBuilder
-    private var overviewSection: some View {
-        let effectiveOverview = (viewModel.seriesDetail?.overview?.isEmpty == false)
-            ? viewModel.seriesDetail?.overview
-            : ((viewModel.addonMeta?.description?.isEmpty == false) ? viewModel.addonMeta?.description : initialOverview)
-        if let overview = effectiveOverview, !overview.isEmpty {
-            Text(overview)
-                .font(.system(size: overviewFontSize, weight: .regular))
-                .foregroundStyle(Color.white.opacity(0.84))
-                .lineLimit(3)
-                .lineSpacing(5)
-                .frame(maxWidth: 740, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    // MARK: - Current Episode Subtitle ("S2 · E1 - Episode Title")
-
-    @ViewBuilder
-    private var currentEpisodeSubtitle: some View {
-        if let ep = activeEpisode {
-            Text("S\(ep.seasonNumber) · E\(ep.episodeNumber) — \(ep.name)")
-                .font(.system(size: episodeSubtitleFontSize, weight: .regular))
-                .foregroundStyle(.white.opacity(0.92))
-                .lineLimit(1)
-        }
-    }
-
     private var activeEpisode: TMDBEpisode? {
         viewModel.resolveActiveEpisode(tmdbId: tmdbId)
     }
 
-    // MARK: - Action Buttons Row (Genuine Native tvOS 27.2 Glass Action Bar)
+    // MARK: - Unified Detail Action Bar
 
     @ViewBuilder
     private var actionButtons: some View {
@@ -666,47 +465,40 @@ struct SeriesDetailView: View {
                 && !progress.isCompleted
         }()
 
-        let playButtonLabel: String = {
-            guard let currentEp else { return "Play" }
-            if isResumingSameEpisode, let rem = viewModel.watchProgress?.remainingTimeFormatted, !rem.isEmpty {
-                return "S\(currentEp.seasonNumber) · E\(currentEp.episodeNumber) · \(rem)"
-            }
-            return "S\(currentEp.seasonNumber) · E\(currentEp.episodeNumber)"
+        let resumeLabel: String? = {
+            guard isResumingSameEpisode, let currentEp else { return nil }
+            return "Resume S\(currentEp.seasonNumber), E\(currentEp.episodeNumber)"
         }()
 
-        AuraNativeGlassActionGroup(spacing: AuraDesignMetrics.detailActionSpacing) {
-            AuraNativePlayCapsuleButton(
-                title: playButtonLabel,
-                progress: isResumingSameEpisode ? viewModel.watchProgress?.progress : nil,
-                onLongPress: {
-                    lastActionButton = .play
-                    lastLaunchFromEpisode = false
-                    playSeries(forcePicker: true)
-                }
-            ) {
-                lastActionButton = .play
+        let playAccessibilityLabel: String = {
+            guard let currentEp else { return "Play" }
+            if isResumingSameEpisode, let rem = viewModel.watchProgress?.remainingTimeFormatted, !rem.isEmpty {
+                return "Resume S\(currentEp.seasonNumber), E\(currentEp.episodeNumber), \(rem) left"
+            }
+            if isResumingSameEpisode {
+                return "Resume S\(currentEp.seasonNumber), E\(currentEp.episodeNumber)"
+            }
+            return "Play S\(currentEp.seasonNumber), E\(currentEp.episodeNumber)"
+        }()
+
+        AuraDetailActionBar(
+            playAccessibilityLabel: playAccessibilityLabel,
+            resumeLabel: resumeLabel,
+            resumeProgress: isResumingSameEpisode ? viewModel.watchProgress?.progress : nil,
+            showRewatch: viewModel.watchProgress != nil && (isResumingSameEpisode || (viewModel.watchProgress?.currentTime ?? 0) > 0),
+            isWatched: viewModel.isWatched,
+            hasCustomArtwork: customArtwork != nil,
+            isInWatchlist: viewModel.isInWatchlist,
+            focusedButton: $focusedButton,
+            onPlay: { forcePicker in
                 lastLaunchFromEpisode = false
-                playSeries()
-            }
-            .focused($focusedButton, equals: .play)
-            .accessibilityIdentifier("detail-play-button")
-
-            if viewModel.watchProgress != nil && (isResumingSameEpisode || (viewModel.watchProgress?.currentTime ?? 0) > 0) {
-                AuraNativeCapsuleButton(title: "Rewatch", systemImage: AuraSymbols.rewatch) {
-                    lastActionButton = .rewatch
-                    lastLaunchFromEpisode = false
-                    rewatchSeries()
-                }
-                .focused($focusedButton, equals: .rewatch)
-                .accessibilityIdentifier("detail-rewatch-button")
-            }
-
-            AuraNativeCircleButton(
-                systemImage: viewModel.isWatched ? AuraSymbols.watchedFill : AuraSymbols.checkmark,
-                accessibilityTitle: viewModel.isWatched ? "Marked as Watched" : "Mark as Watched",
-                isSelected: viewModel.isWatched
-            ) {
-                lastActionButton = .watched
+                playSeries(forcePicker: forcePicker)
+            },
+            onRewatch: {
+                lastLaunchFromEpisode = false
+                rewatchSeries()
+            },
+            onToggleWatched: {
                 viewModel.toggleWatched(
                     tmdbId: tmdbId,
                     mediaType: "series",
@@ -715,164 +507,85 @@ struct SeriesDetailView: View {
                     backdropPath: effectiveBackdropPath,
                     context: modelContext
                 )
-            }
-            .focused($focusedButton, equals: .watched)
-            .accessibilityIdentifier("detail-watched-button")
-
-            AuraNativeCircleButton(
-                systemImage: AuraSymbols.artwork,
-                accessibilityTitle: "Change Artwork",
-                isSelected: customArtwork != nil
-            ) {
-                lastActionButton = .artwork
+            },
+            onOpenArtwork: {
                 showChangeArtwork = true
+            },
+            onToggleWatchlist: {
+                viewModel.toggleWatchlist(
+                    tmdbId: tmdbId,
+                    mediaType: "series",
+                    title: viewModel.seriesDetail?.name ?? "",
+                    posterPath: effectivePosterPath,
+                    backdropPath: effectiveBackdropPath,
+                    context: modelContext
+                )
+            },
+            onWatchTrailer: {
+                launchSeriesTrailer()
+            },
+            onFocusRecorded: { btn in
+                lastActionButton = btn
             }
-            .focused($focusedButton, equals: .artwork)
-            .accessibilityIdentifier("detail-artwork-button")
-
-            AuraNativeMoreMenu {
-                Button {
-                    lastActionButton = .more
-                    playSeries(forcePicker: true)
-                } label: {
-                    Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
-                }
-
-                Button {
-                    lastActionButton = .more
-                    viewModel.toggleWatchlist(
-                        tmdbId: tmdbId,
-                        mediaType: "series",
-                        title: viewModel.seriesDetail?.name ?? "",
-                        posterPath: effectivePosterPath,
-                        backdropPath: effectiveBackdropPath,
-                        context: modelContext
-                    )
-                } label: {
-                    Label(
-                        viewModel.isInWatchlist ? "Remove from Watchlist" : "Add to Watchlist",
-                        systemImage: viewModel.isInWatchlist ? "bookmark.slash" : "bookmark"
-                    )
-                }
-
-                Button {
-                    lastActionButton = .more
-                    showChangeArtwork = true
-                } label: {
-                    Label("Change Artwork...", systemImage: AuraSymbols.artwork)
-                }
-
-                Button {
-                    lastActionButton = .more
-                    viewModel.toggleWatched(
-                        tmdbId: tmdbId,
-                        mediaType: "series",
-                        title: viewModel.seriesDetail?.name ?? "",
-                        posterPath: effectivePosterPath,
-                        backdropPath: effectiveBackdropPath,
-                        context: modelContext
-                    )
-                } label: {
-                    Label(
-                        viewModel.isWatched ? "Mark as Unwatched" : "Mark as Watched",
-                        systemImage: viewModel.isWatched ? "eye.slash" : AuraSymbols.checkmark
-                    )
-                }
-
-                Button {
-                    lastActionButton = .more
-                    rewatchSeries()
-                } label: {
-                    Label("Restart from S1 • E1", systemImage: AuraSymbols.rewatch)
-                }
+        ) {
+            Button {
+                lastActionButton = .more
+                rewatchSeries()
+            } label: {
+                Label("Restart from S1 • E1", systemImage: AuraSymbols.rewatch)
             }
-            .focused($focusedButton, equals: .more)
-            .accessibilityIdentifier("detail-more-menu")
         }
     }
 
-    // MARK: - Episodes Section (Native Season Menu Picker & Spoiler Toggle)
+    // MARK: - Horizontal Season Selector & Episodes Shelf
 
     @ViewBuilder
     private var episodesSection: some View {
-        let seasons = viewModel.seriesDetail?.seasons?.filter { $0.seasonNumber > 0 }
-            ?? viewModel.seriesDetail?.seasons
-            ?? []
+        let orderedSeasons = AuraSeasonDisplayOrdering.orderedSeasons(
+            from: viewModel.seriesDetail?.seasons ?? []
+        )
 
-        if !seasons.isEmpty || !(viewModel.seasonDetail?.episodes?.isEmpty ?? true) {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Episodes")
-                        .font(.system(size: sectionHeaderFontSize, weight: .bold))
-                        .foregroundStyle(.white)
-
-                    if !seasons.isEmpty || blurUnwatchedThumbnails || hideUnwatchedDescriptions {
-                        HStack(spacing: 14) {
-                            if !seasons.isEmpty {
-                                let selectedSeason = seasons.first(where: { $0.seasonNumber == viewModel.selectedSeasonNumber }) ?? seasons.first
-                                let selectedSeasonLabel = {
-                                    if let selectedSeason {
-                                        return selectedSeason.name.isEmpty ? "Season \(selectedSeason.seasonNumber)" : selectedSeason.name
-                                    }
-                                    return "Season \(viewModel.selectedSeasonNumber)"
-                                }()
-                                let seasonSelection = Binding<Int>(
-                                    get: { viewModel.selectedSeasonNumber },
-                                    set: { newSeason in
-                                        guard newSeason != viewModel.selectedSeasonNumber else { return }
-                                        Task {
-                                            await viewModel.loadSeasonDetail(
-                                                seriesId: tmdbId,
-                                                seasonNumber: newSeason
-                                            )
-                                        }
-                                    }
+        if !orderedSeasons.isEmpty || !(viewModel.seasonDetail?.episodes?.isEmpty ?? true) {
+            VStack(alignment: .leading, spacing: 14) {
+                if !orderedSeasons.isEmpty || blurUnwatchedThumbnails || hideUnwatchedDescriptions {
+                    AuraHorizontalSeasonSelector(
+                        seasons: orderedSeasons,
+                        selectedSeasonNumber: viewModel.selectedSeasonNumber,
+                        showSpoilerToggle: blurUnwatchedThumbnails || hideUnwatchedDescriptions,
+                        showAllSpoilers: viewModel.showAllSpoilers,
+                        focusedSeasonNumber: $focusedSeasonNumber,
+                        isSpoilerToggleFocused: $isSpoilerToggleFocused,
+                        onSelectSeason: { newSeason in
+                            guard newSeason != viewModel.selectedSeasonNumber else { return }
+                            Task {
+                                await viewModel.loadSeasonDetail(
+                                    seriesId: tmdbId,
+                                    seasonNumber: newSeason
                                 )
-
-                                Picker("Season", selection: seasonSelection) {
-                                    ForEach(seasons) { season in
-                                        let seasonTitle = season.name.isEmpty ? "Season \(season.seasonNumber)" : season.name
-                                        Text(seasonTitle).tag(season.seasonNumber)
-                                    }
-                                }
-                                .labelsHidden()
-                                .pickerStyle(.menu)
-                                .buttonStyle(.glass)
-                                .buttonBorderShape(.capsule)
-                                .controlSize(.small)
-                                .focused($focusedSeasonControl, equals: .seasonMenu)
-                                .accessibilityIdentifier("series-season-selector")
-                                .accessibilityLabel("Season selector, \(selectedSeasonLabel)")
-                                .accessibilityHint("Choose a season to browse episodes")
                             }
-
-                            Spacer(minLength: 0)
-
-                            if blurUnwatchedThumbnails || hideUnwatchedDescriptions {
-                                AuraNativeCapsuleButton(
-                                    title: viewModel.showAllSpoilers ? "Hide Spoilers" : "Reveal Spoilers",
-                                    systemImage: viewModel.showAllSpoilers ? "eye.fill" : "eye.slash.fill",
-                                    isSelected: viewModel.showAllSpoilers
-                                ) {
-                                    viewModel.showAllSpoilers.toggle()
-                                }
-                                .controlSize(.small)
-                                .focused($focusedSeasonControl, equals: .spoilerToggle)
-                                .accessibilityHint("Toggles visibility of unwatched episode artwork and descriptions")
-                                .accessibilityIdentifier("series-spoiler-toggle")
-                            }
+                        },
+                        onToggleSpoilers: {
+                            viewModel.showAllSpoilers.toggle()
                         }
-                        .padding(.vertical, AuraDesignMetrics.detailActionFocusClearancePadding)
-                        .focusSection()
-                    }
+                    )
                 }
-                .padding(.horizontal, 80)
 
                 if let episodes = viewModel.seasonDetail?.episodes, !episodes.isEmpty {
                     let episodeURLs = episodes.compactMap { TMDBService.shared.imageURL(path: $0.stillPath, size: "w780") }
                     ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(spacing: 32) {
+                        LazyHStack(spacing: AuraDesignMetrics.detailShelfCardSpacing) {
                             ForEach(Array(episodes.enumerated()), id: \.element.id) { idx, episode in
+                                let epProgress: Double? = {
+                                    guard let wp = viewModel.watchProgress,
+                                          wp.seasonNumber == episode.seasonNumber,
+                                          wp.episodeNumber == episode.episodeNumber,
+                                          wp.progress > 0,
+                                          wp.progress < 0.90,
+                                          !wp.isCompleted else {
+                                        return nil
+                                    }
+                                    return wp.progress
+                                }()
                                 EpisodeCardView(
                                     episode: episode,
                                     isWatched: viewModel.isEpisodeWatched(
@@ -880,6 +593,8 @@ struct SeriesDetailView: View {
                                         season: episode.seasonNumber,
                                         episode: episode.episodeNumber
                                     ),
+                                    progress: epProgress,
+                                    fallbackBackdropPath: effectiveBackdropPath,
                                     blurThumbnail: blurUnwatchedThumbnails,
                                     hideDescription: hideUnwatchedDescriptions,
                                     isSpoilerRevealed: viewModel.isEpisodeSpoilerRevealed(
@@ -914,13 +629,13 @@ struct SeriesDetailView: View {
                                         urls: episodeURLs,
                                         currentIndex: idx,
                                         lookahead: 6,
-                                        targetSize: CGSize(width: 400, height: 225)
+                                        targetSize: AuraDesignMetrics.detailShelfCardSize
                                     )
                                 }
                             }
                         }
                         .id("season_row_\(viewModel.selectedSeasonNumber)")
-                        .padding(.horizontal, 80)
+                        .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
                         .padding(.vertical, 14)
                     }
                     .scrollClipDisabled()
@@ -931,7 +646,7 @@ struct SeriesDetailView: View {
         }
     }
 
-    // MARK: - Cast Section (32pt Bold Header + 150x150 Circular Portraits)
+    // MARK: - Cast Section (Circular Portraits Linking to Person Details)
 
     @ViewBuilder
     private var castSection: some View {
@@ -940,7 +655,7 @@ struct SeriesDetailView: View {
                 Text("Cast")
                     .font(.system(size: sectionHeaderFontSize, weight: .bold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 80)
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
                 let castList = Array(viewModel.cast.prefix(20))
                 let castURLs: [URL] = castList.compactMap {
@@ -957,10 +672,14 @@ struct SeriesDetailView: View {
                                     initialProfilePath: member.profilePath
                                 )
                             ) {
-                                CastCardView(member: member, imageSize: 150, wrapInButton: false)
+                                CastCardView(member: member, imageSize: AuraDesignMetrics.detailCastAvatarSize, wrapInButton: false)
                                     .equatable()
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(AuraCastCircleButtonStyle())
+                            .focusEffectDisabled()
+                            .focused($focusedCastMemberId, equals: member.id)
+                            .accessibilityIdentifier("card-cast-\(member.id)")
+                            .accessibilityLabel(member.character.map { "\(member.name) as \($0)" } ?? member.name)
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: castURLs,
@@ -971,7 +690,7 @@ struct SeriesDetailView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 80)
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
                     .padding(.vertical, 12)
                 }
                 .scrollClipDisabled()
@@ -992,30 +711,57 @@ struct SeriesDetailView: View {
                 Text("More Like This")
                     .font(.system(size: sectionHeaderFontSize, weight: .bold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 80)
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 32) {
+                    LazyHStack(spacing: AuraDesignMetrics.detailShelfCardSpacing) {
                         ForEach(Array(similar.enumerated()), id: \.element.id) { idx, item in
-                            SeriesCardView(
-                                series: item,
-                                cardWidth: 400
-                            )
-                            .equatable()
+                            AuraDetailShelfRecommendationCard(
+                                title: item.name,
+                                year: item.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                                rating: item.voteAverage,
+                                genre: TMDBGenres.tvGenreNames(for: item.genreIds).first,
+                                fallbackSubtitle: "TV Series",
+                                backdropPath: item.backdropPath,
+                                posterPath: item.posterPath,
+                                cardSize: AuraDesignMetrics.detailShelfCardSize
+                            ) {
+                                SeriesDetailView(
+                                    tmdbId: item.id,
+                                    initialTitle: item.name,
+                                    initialOverview: item.overview,
+                                    initialPosterPath: item.posterPath,
+                                    initialBackdropPath: item.backdropPath,
+                                    initialYear: item.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                                    initialVoteAverage: item.voteAverage
+                                )
+                            }
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: urls,
                                     currentIndex: idx,
                                     lookahead: 6,
-                                    targetSize: CGSize(width: 400, height: 225)
+                                    targetSize: AuraDesignMetrics.detailShelfCardSize
                                 )
                             }
                         }
                     }
-                    .padding(.horizontal, 80)
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
                     .padding(.vertical, 14)
                 }
                 .scrollClipDisabled()
+            }
+        }
+    }
+
+    private func launchSeriesTrailer() {
+        let title = resolvedTitle ?? "Trailer"
+        Task { @MainActor in
+            let trailer = await TrailerPreviewService.shared.fetchTrailer(mediaType: "series", tmdbId: tmdbId)
+            if let streamURL = trailer?.playableStreamURL {
+                activeTrailer = AuraPlayableTrailer(title: trailer?.videoName ?? title, streamURL: streamURL)
+            } else {
+                trailerUnavailableMessage = "No playable trailer was found for \(title)."
             }
         }
     }
@@ -1095,11 +841,11 @@ struct SeriesDetailView: View {
         )
     }
 
-    private func restoreFocusToButton(_ target: SeriesButton) {
+    private func restoreFocusToButton(_ target: AuraDetailFocusButton) {
         focusRestoreTask?.cancel()
         focusRestoreTask = Task { @MainActor in
             await Task.yield()
-            guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork else { return }
+            guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork, activeTrailer == nil else { return }
             focusedButton = target
         }
     }
@@ -1108,7 +854,7 @@ struct SeriesDetailView: View {
         focusRestoreTask?.cancel()
         focusRestoreTask = Task { @MainActor in
             await Task.yield()
-            guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork else { return }
+            guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork, activeTrailer == nil else { return }
             if lastLaunchFromEpisode, restoreEpisodeToken != nil {
                 restoreEpisodeTick += 1
             } else {

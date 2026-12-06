@@ -12,6 +12,7 @@ struct ContentView: View {
         #if DEBUG
         case movieDetail
         case seriesDetail
+        case personDetail
         case streamPicker
         case playerHUD
         case subtitlesMenu
@@ -48,6 +49,8 @@ struct ContentView: View {
             return .movieDetail
         case "seriesdetail":
             return .seriesDetail
+        case "persondetail":
+            return .personDetail
         case "streampicker":
             return .streamPicker
         case "playerhud":
@@ -141,6 +144,8 @@ struct ContentView: View {
                     MovieDetailPreviewHostView()
                 case .seriesDetail:
                     SeriesDetailPreviewHostView()
+                case .personDetail:
+                    PersonDetailPreviewHostView()
                 case .streamPicker:
                     StreamPickerPreviewHostView()
                 case .playerHUD:
@@ -650,7 +655,8 @@ enum ScreenshotPreviewStoreFactory {
                 item.tmdbId == 37724 && item.mediaType == "movie"
             }
         )
-        if (try? context.fetch(descriptor).first) == nil {
+        if !ProcessInfo.processInfo.arguments.contains("-noResumeProgress"),
+           (try? context.fetch(descriptor).first) == nil {
             let demoProgress = WatchHistory(
                 tmdbId: 37724,
                 mediaType: "movie",
@@ -676,7 +682,8 @@ enum ScreenshotPreviewStoreFactory {
                 item.tmdbId == 1396 && item.mediaType == "series"
             }
         )
-        if (try? context.fetch(descriptor).first) == nil {
+        if !ProcessInfo.processInfo.arguments.contains("-noResumeProgress"),
+           (try? context.fetch(descriptor).first) == nil {
             let demoProgress = WatchHistory(
                 tmdbId: 1396,
                 mediaType: "series",
@@ -693,6 +700,23 @@ enum ScreenshotPreviewStoreFactory {
             try? context.save()
         }
         return container
+    }
+}
+
+private struct PersonDetailPreviewHostView: View {
+    @State private var previewContainer: ModelContainer = AuraTVApp.makeResilientModelContainer(inMemory: true)
+
+    var body: some View {
+        NavigationStack {
+            PersonDetailView(
+                personId: 8784,
+                initialName: "Daniel Craig",
+                initialProfilePath: "/iFerDZUmC5Fu26i4qI8xnUVEHc7.jpg",
+                initialKnownFor: "Acting"
+            )
+        }
+        .modelContainer(previewContainer)
+        .preferredColorScheme(.dark)
     }
 }
 

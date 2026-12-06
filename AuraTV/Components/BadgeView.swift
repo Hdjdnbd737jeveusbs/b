@@ -130,10 +130,10 @@ struct TechnicalMetadataBadgeStrip: View {
                 HStack(spacing: 5) {
                     Image(systemName: "star.fill")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.76))
+                        .foregroundStyle(AuraColorSystem.metadataGray)
                     Text(String(format: "%.1f", rating))
                         .font(.system(size: 18, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(Color.white.opacity(0.92))
+                        .foregroundStyle(Color.white.opacity(0.88))
                 }
                 .padding(.leading, 4)
             }

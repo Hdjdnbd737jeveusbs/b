@@ -427,7 +427,7 @@ final class TMDBService: Sendable {
         try await request(
             endpoint: "person/\(id)",
             queryItems: [
-                .init(name: "append_to_response", value: "combined_credits")
+                .init(name: "append_to_response", value: "combined_credits,images,tagged_images")
             ]
         )
     }

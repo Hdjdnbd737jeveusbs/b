@@ -129,7 +129,7 @@ struct TMDBCredits: Codable, Hashable, Sendable {
     let crew: [TMDBCrewMember]?
 }
 
-struct TMDBImageAsset: Codable, Hashable {
+struct TMDBImageAsset: Codable, Hashable, Sendable {
     let filePath: String
     let iso6391: String?
     let aspectRatio: Double?
@@ -270,6 +270,14 @@ struct TMDBVideo: Codable, Identifiable, Hashable {
 
 // MARK: - Person / Actor Details & Combined Credits
 
+struct TMDBPersonImagesResponse: Codable, Sendable {
+    let profiles: [TMDBImageAsset]?
+}
+
+struct TMDBPersonTaggedImagesResponse: Codable, Sendable {
+    let results: [TMDBImageAsset]?
+}
+
 struct TMDBPersonDetail: Codable, Identifiable, Sendable {
     let id: Int
     let name: String
@@ -280,6 +288,137 @@ struct TMDBPersonDetail: Codable, Identifiable, Sendable {
     let profilePath: String?
     let knownForDepartment: String?
     let combinedCredits: TMDBPersonCombinedCreditsResponse?
+    let images: TMDBPersonImagesResponse?
+    let taggedImages: TMDBPersonTaggedImagesResponse?
+
+    init(
+        id: Int,
+        name: String,
+        biography: String? = nil,
+        birthday: String? = nil,
+        deathday: String? = nil,
+        placeOfBirth: String? = nil,
+        profilePath: String? = nil,
+        knownForDepartment: String? = nil,
+        combinedCredits: TMDBPersonCombinedCreditsResponse? = nil,
+        images: TMDBPersonImagesResponse? = nil,
+        taggedImages: TMDBPersonTaggedImagesResponse? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.biography = biography
+        self.birthday = birthday
+        self.deathday = deathday
+        self.placeOfBirth = placeOfBirth
+        self.profilePath = profilePath
+        self.knownForDepartment = knownForDepartment
+        self.combinedCredits = combinedCredits
+        self.images = images
+        self.taggedImages = taggedImages
+    }
+}
+
+enum TMDBPersonPresentationHelper {
+    enum PersonHeroArtwork: Equatable, Sendable {
+        case landscape(String)
+        case portrait(String)
+        case fallback
+    }
+
+    static func resolveHeroArtwork(
+        detail: TMDBPersonDetail?,
+        initialProfilePath: String?,
+        forceFallback: Bool = false
+    ) -> PersonHeroArtwork {
+        if forceFallback {
+            return .fallback
+        }
+
+        if let tagged = detail?.taggedImages?.results,
+           let wide = tagged.first(where: { ($0.aspectRatio ?? 0) >= 1.25 && !$0.filePath.isEmpty }) {
+            return .landscape(wide.filePath)
+        }
+
+        if let profiles = detail?.images?.profiles,
+           let wide = profiles.first(where: { ($0.aspectRatio ?? 0) >= 1.25 && !$0.filePath.isEmpty }) {
+            return .landscape(wide.filePath)
+        }
+
+        if let portraitPath = detail?.profilePath ?? initialProfilePath,
+           !portraitPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .portrait(portraitPath)
+        }
+
+        return .fallback
+    }
+
+    static func compactMetadataLine(
+        detail: TMDBPersonDetail?,
+        initialKnownFor: String?,
+        referenceDate: Date = Date()
+    ) -> String? {
+        var parts: [String] = []
+
+        if let rawDept = detail?.knownForDepartment ?? initialKnownFor {
+            let trimmed = rawDept.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                let role: String = {
+                    switch trimmed.lowercased() {
+                    case "acting": return "Actor"
+                    case "directing": return "Director"
+                    case "writing": return "Writer"
+                    default: return trimmed
+                    }
+                }()
+                parts.append(role)
+            }
+        }
+
+        if let place = detail?.placeOfBirth?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
+            let country = place
+                .split(separator: ",")
+                .last?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let country, !country.isEmpty {
+                parts.append(country)
+            } else {
+                parts.append(place)
+            }
+        }
+
+        if let birthday = detail?.birthday, birthday.count >= 4, let birthYear = Int(birthday.prefix(4)) {
+            if let deathday = detail?.deathday, deathday.count >= 4, let deathYear = Int(deathday.prefix(4)) {
+                parts.append("\(birthYear)–\(deathYear)")
+            } else if let age = computedAge(from: birthday, referenceDate: referenceDate) {
+                parts.append("\(birthYear) (\(age))")
+            } else {
+                parts.append("\(birthYear)")
+            }
+        }
+
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static func splitFilmographySections(
+        from works: [TMDBPersonCredit]
+    ) -> (knownFor: [TMDBPersonCredit], movies: [TMDBPersonCredit], series: [TMDBPersonCredit]) {
+        let knownFor = Array(works.prefix(4))
+        let movies = works.filter { !$0.isTVSeries }
+        let series = works.filter { $0.isTVSeries }
+        return (knownFor, movies, series)
+    }
+
+    private static func computedAge(from birthdayString: String, referenceDate: Date) -> Int? {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let birthDate = formatter.date(from: String(birthdayString.prefix(10))) else {
+            return nil
+        }
+        let years = Calendar(identifier: .gregorian).dateComponents([.year], from: birthDate, to: referenceDate).year
+        return years.flatMap { $0 > 0 ? $0 : nil }
+    }
 }
 
 struct TMDBPersonCombinedCreditsResponse: Codable, Sendable {

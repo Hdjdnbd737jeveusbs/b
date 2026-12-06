@@ -47,6 +47,7 @@ final class DetailViewModel {
     private var seasonLoadTask: Task<Void, Never>?
     private var loadGeneration: UInt64 = 0
     private var seasonLoadGeneration: UInt64 = 0
+    private var seasonCache: [Int: [Int: TMDBSeasonDetail]] = [:]
 
     nonisolated static func isCancellationError(_ error: Error) -> Bool {
         if error is CancellationError { return true }
@@ -378,17 +379,35 @@ final class DetailViewModel {
 
     // MARK: - Season Detail
 
+    func isSeasonCached(seriesId: Int, seasonNumber: Int) -> Bool {
+        seasonCache[seriesId]?[seasonNumber] != nil
+    }
+
+    #if DEBUG
+    func seedCachedSeasonForTesting(seriesId: Int, seasonNumber: Int, detail: TMDBSeasonDetail) {
+        seasonCache[seriesId, default: [:]][seasonNumber] = detail
+    }
+    #endif
+
     @MainActor
     func loadSeasonDetail(seriesId: Int, seasonNumber: Int) async {
         #if DEBUG
         if let arg = AuraTVApp.rawScreenshotTabArgument()?.lowercased(),
            arg == "seriesdetail",
            seriesId == 1396 {
-            self.seasonDetail = Self.offlinePreviewSeasonDetail(seasonNumber: seasonNumber)
+            let detail = seasonCache[seriesId]?[seasonNumber] ?? Self.offlinePreviewSeasonDetail(seasonNumber: seasonNumber)
+            seasonCache[seriesId, default: [:]][seasonNumber] = detail
+            self.seasonDetail = detail
             self.selectedSeasonNumber = seasonNumber
             return
         }
         #endif
+        if let cached = seasonCache[seriesId]?[seasonNumber] {
+            self.seasonDetail = cached
+            self.selectedSeasonNumber = seasonNumber
+            self.prefetchDetailAssets(episodes: cached.episodes ?? [])
+            return
+        }
         seasonLoadGeneration &+= 1
         let seasonGen = seasonLoadGeneration
         seasonLoadTask?.cancel()
@@ -405,6 +424,7 @@ final class DetailViewModel {
                 let detail = try await svc.fetchSeasonDetails(seriesId: seriesId, seasonNumber: seasonNumber)
                 try Task.checkCancellation()
                 guard self.seasonLoadGeneration == seasonGen else { return }
+                self.seasonCache[seriesId, default: [:]][seasonNumber] = detail
                 self.seasonDetail = detail
                 self.selectedSeasonNumber = seasonNumber
                 self.prefetchDetailAssets(episodes: detail.episodes ?? [])
@@ -867,13 +887,13 @@ extension DetailViewModel {
             id: 1396,
             name: "Breaking Bad",
             overview: "A chemistry teacher diagnosed with inoperable lung cancer turns to manufacturing and selling methamphetamine to secure his family's future.",
-            posterPath: nil,
-            backdropPath: nil,
+            posterPath: "/anFx9aTOOYqgS3v7x3R84Kz67ly.jpg",
+            backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg",
             firstAirDate: "2008-01-20",
             voteAverage: 8.9,
             genres: [TMDBGenre(id: 18, name: "Drama"), TMDBGenre(id: 80, name: "Crime")],
-            numberOfSeasons: 3,
-            numberOfEpisodes: 33,
+            numberOfSeasons: seasons.count,
+            numberOfEpisodes: 62,
             seasons: seasons,
             lastEpisodeToAir: nil,
             nextEpisodeToAir: nil,
@@ -886,30 +906,81 @@ extension DetailViewModel {
         self.certification = "TV-MA"
         let targetSeason = self.watchProgress?.seasonNumber ?? 1
         self.selectedSeasonNumber = targetSeason
-        self.seasonDetail = Self.offlinePreviewSeasonDetail(seasonNumber: targetSeason)
+        let previewSeason = Self.offlinePreviewSeasonDetail(seasonNumber: targetSeason)
+        self.seasonCache[1396, default: [:]][targetSeason] = previewSeason
+        self.seasonDetail = previewSeason
+    }
+
+    @MainActor
+    func applyOfflineSeriesManySeasonsIfRequested() {
+        guard ProcessInfo.processInfo.arguments.contains("-manySeasons") else { return }
+        if seriesDetail == nil {
+            applyOfflineSeriesPreviewFixture()
+        }
+        guard let current = seriesDetail else { return }
+        let expandedSeasons: [TMDBSeason] = (1...10).map { num in
+            TMDBSeason(id: 3570 + num, name: "Season \(num)", seasonNumber: num, episodeCount: 10, posterPath: nil, overview: nil, airDate: nil)
+        } + [
+            TMDBSeason(id: 3570, name: "Specials", seasonNumber: 0, episodeCount: 4, posterPath: nil, overview: nil, airDate: nil)
+        ]
+        self.seriesDetail = TMDBSeriesDetail(
+            id: current.id,
+            name: current.name,
+            overview: current.overview,
+            posterPath: current.posterPath,
+            backdropPath: current.backdropPath,
+            firstAirDate: current.firstAirDate,
+            voteAverage: current.voteAverage,
+            genres: current.genres,
+            numberOfSeasons: 10,
+            numberOfEpisodes: current.numberOfEpisodes,
+            seasons: expandedSeasons,
+            lastEpisodeToAir: current.lastEpisodeToAir,
+            nextEpisodeToAir: current.nextEpisodeToAir,
+            status: current.status,
+            tagline: current.tagline,
+            episodeRunTime: current.episodeRunTime,
+            credits: current.credits,
+            contentRatings: current.contentRatings
+        )
     }
 
     nonisolated static func offlinePreviewSeasonDetail(seasonNumber: Int) -> TMDBSeasonDetail {
-        TMDBSeasonDetail(episodes: [
+        if seasonNumber == 1 {
+            return TMDBSeasonDetail(episodes: [
+                TMDBEpisode(id: 101, name: "Pilot", overview: "Walter White is diagnosed with cancer and begins cooking meth.", episodeNumber: 1, seasonNumber: 1, stillPath: "/ydlY3iPfeOAvu8gVqrxPoMvzNCn.jpg", airDate: "2008-01-20", voteAverage: 8.3, runtime: 59),
+                TMDBEpisode(id: 102, name: "Cat's in the Bag...", overview: "Walt and Jesse attempt to dispose of two bodies.", episodeNumber: 2, seasonNumber: 1, stillPath: "/AbMoecO0ZZio0LcgeLxlzdyGs6X.jpg", airDate: "2008-01-27", voteAverage: 8.1, runtime: 49),
+                TMDBEpisode(id: 103, name: "...And the Bag's in the River", overview: "Walt confronts a captive Krazy-8.", episodeNumber: 3, seasonNumber: 1, stillPath: "/n8Dah3Tc1vlc4i7bQ9zYPWaFO0e.jpg", airDate: "2008-02-10", voteAverage: 8.4, runtime: 49),
+                TMDBEpisode(id: 104, name: "Cancer Man", overview: "Walt reveals his illness at a family barbecue.", episodeNumber: 4, seasonNumber: 1, stillPath: "/ibisMf9E9XyOhxnowzeqit8VUB4.jpg", airDate: "2008-02-17", voteAverage: 7.9, runtime: 49),
+                TMDBEpisode(id: 105, name: "Gray Matter", overview: "Walt refuses an offer of financial help.", episodeNumber: 5, seasonNumber: 1, stillPath: "/suivM07HVMrmWi5WEvd8fmQfQGt.jpg", airDate: "2008-02-24", voteAverage: 8.1, runtime: 49)
+            ])
+        } else if seasonNumber == 2 {
+            return TMDBSeasonDetail(episodes: [
+                TMDBEpisode(id: 201, name: "Seven Thirty-Seven", overview: "Walt and Jesse worry about Tuco's volatility.", episodeNumber: 1, seasonNumber: 2, stillPath: "/6Uo1z56uKnX60JXvYYFWACHR31u.jpg", airDate: "2009-03-08", voteAverage: 8.4, runtime: 48),
+                TMDBEpisode(id: 202, name: "Grilled", overview: "Tuco takes Walt and Jesse hostage in the desert.", episodeNumber: 2, seasonNumber: 2, stillPath: "/th3SNe0gNgRguv8VveLd4f2JcaH.jpg", airDate: "2009-03-15", voteAverage: 8.9, runtime: 48),
+                TMDBEpisode(id: 203, name: "Bit by a Dead Bee", overview: "Walt stages a fugue state to cover his disappearance.", episodeNumber: 3, seasonNumber: 2, stillPath: "/abgJTOWYPdZGxAWhsg6lmtM8qcU.jpg", airDate: "2009-03-22", voteAverage: 8.0, runtime: 47)
+            ])
+        }
+        return TMDBSeasonDetail(episodes: [
             TMDBEpisode(
                 id: seasonNumber * 100 + 1,
                 name: "S\(seasonNumber) Episode 1",
-                overview: "Preview episode 1 for season \(seasonNumber).",
+                overview: "Episode 1 of season \(seasonNumber).",
                 episodeNumber: 1,
                 seasonNumber: seasonNumber,
-                stillPath: nil,
-                airDate: "2008-01-20",
+                stillPath: "/6Uo1z56uKnX60JXvYYFWACHR31u.jpg",
+                airDate: "2009-03-08",
                 voteAverage: 8.5,
                 runtime: 47
             ),
             TMDBEpisode(
                 id: seasonNumber * 100 + 2,
                 name: "S\(seasonNumber) Episode 2",
-                overview: "Preview episode 2 for season \(seasonNumber).",
+                overview: "Episode 2 of season \(seasonNumber).",
                 episodeNumber: 2,
                 seasonNumber: seasonNumber,
-                stillPath: nil,
-                airDate: "2008-01-27",
+                stillPath: "/th3SNe0gNgRguv8VveLd4f2JcaH.jpg",
+                airDate: "2009-03-15",
                 voteAverage: 8.6,
                 runtime: 47
             )

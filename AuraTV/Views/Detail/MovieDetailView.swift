@@ -28,7 +28,6 @@ struct MovieDetailView: View {
     @State private var headerBlurProgress: CGFloat = 0
     @State private var detailEntered = false
     @State private var ambientGlowColor: Color? = nil
-    @ScaledMetric(relativeTo: .body) private var overviewFontSize: CGFloat = 22
     @ScaledMetric(relativeTo: .title3) private var sectionHeaderFontSize: CGFloat = 26
 
     // Streaming & Subtitles state
@@ -36,6 +35,8 @@ struct MovieDetailView: View {
     @State private var showPlayer = false
     @State private var pendingPlayerPresentation = false
     @State private var showChangeArtwork = false
+    @State private var activeTrailer: AuraPlayableTrailer?
+    @State private var trailerUnavailableMessage: String?
     @State private var availableStreams: [StremioStream] = []
     @State private var selectedStream: StremioStream?
     @State private var isLoadingStreams = false
@@ -88,25 +89,7 @@ struct MovieDetailView: View {
         )
     }
 
-    enum DetailButton: Hashable {
-        case play
-        case rewatch
-        case watched
-        case artwork
-        case more
-    }
-
-    private static var detailFocusArgument: String? {
-        #if DEBUG
-        let args = ProcessInfo.processInfo.arguments
-        if let idx = args.firstIndex(of: "-detailFocus"), args.indices.contains(idx + 1) {
-            return args[idx + 1].lowercased()
-        }
-        #endif
-        return nil
-    }
-
-    private static var initialDetailFocusFromArguments: DetailButton {
+    private static var initialDetailFocusFromArguments: AuraDetailFocusButton {
         #if DEBUG
         switch detailFocusArgument {
         case "rewatch": return .rewatch
@@ -119,84 +102,82 @@ struct MovieDetailView: View {
         return .play
     }
 
-    @FocusState private var focusedButton: DetailButton?
+    @FocusState private var focusedButton: AuraDetailFocusButton?
     @FocusState private var focusedCastMemberId: Int?
-    @State private var lastActionButton: DetailButton = .play
+    @State private var lastActionButton: AuraDetailFocusButton = .play
+    @State private var lastFocusedCastMemberId: Int?
+    @State private var didApplyInitialFocus: Bool = false
+
+    private var resolvedTitle: String? {
+        viewModel.movieDetail?.title ?? initialTitle
+    }
+
+    private var resolvedYear: String? {
+        viewModel.movieDetail?.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil } ?? initialYear
+    }
+
+    private var resolvedMetadataItems: [String] {
+        guard let detail = viewModel.movieDetail else { return [] }
+        let year = detail.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
+        let cert = viewModel.certification.flatMap { $0.isEmpty ? nil : $0 }
+        let runtime = detail.runtime.flatMap { $0 > 0 ? formatRuntime($0) : nil }
+        let rawGenres = detail.genres?.map(\.name) ?? viewModel.addonMeta?.genres ?? []
+        let joinedGenres = rawGenres.prefix(2).joined(separator: ", ")
+        let genres = joinedGenres.isEmpty ? nil : joinedGenres
+        return [year, cert, runtime, genres].compactMap { $0 }
+    }
+
+    private var resolvedOverview: String? {
+        if let overview = viewModel.movieDetail?.overview, !overview.isEmpty {
+            return overview
+        }
+        if let addonOverview = viewModel.addonMeta?.description, !addonOverview.isEmpty {
+            return addonOverview
+        }
+        return initialOverview
+    }
 
     var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .topLeading) {
-                Color.black.ignoresSafeArea()
+        AuraMediaDetailShell(
+            title: resolvedTitle ?? "Movie",
+            mediaType: "movie",
+            tmdbId: tmdbId,
+            logoPath: effectiveLogoPath,
+            yearText: resolvedYear,
+            rating: preferredMovieRating,
+            backdropPath: effectiveBackdropPath,
+            posterPath: effectivePosterPath,
+            ambientGlowColor: ambientGlowColor,
+            backgroundStyle: backgroundStyle,
+            detailEntered: detailEntered,
+            reduceMotion: reduceMotion
+        ) {
+            VStack(alignment: .leading, spacing: 18) {
+                AuraDetailHeroIdentityBlock(
+                    title: resolvedTitle,
+                    tmdbMediaType: "movie",
+                    tmdbId: viewModel.movieDetail?.id ?? tmdbId,
+                    logoPath: effectiveLogoPath,
+                    metadataItems: resolvedMetadataItems,
+                    fallbackYear: initialYear,
+                    addonMetaSourceName: viewModel.addonMetaSourceName,
+                    preferredRating: preferredMovieRating,
+                    overview: resolvedOverview
+                )
 
-                // Full-bleed dark cinema backdrop fading seamlessly into pure black (#000000)
-                backdropLayer(geometry: geometry)
-
-                // Scrollable foreground content
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        Color.clear
-                            .frame(height: 1)
-                            .background(
-                                GeometryReader { scrollGeo in
-                                    let minY = scrollGeo.frame(in: .named("detailScroll")).minY
-                                    Color.clear
-                                        .onChange(of: minY) { _, newY in
-                                            let progress = min(max((-newY - 260) / 140, 0), 1)
-                                            if abs(progress - headerBlurProgress) > 0.02 {
-                                                headerBlurProgress = progress
-                                            }
-                                        }
-                                }
-                            )
-
-                        // Left hero metadata column (aligned at leading: 80pt)
-                        VStack(alignment: .leading, spacing: 18) {
-                            Spacer().frame(height: 120)
-
-                            titleSection
-
-                            metadataLine
-
-                            technicalBadgesRow
-
-                            overviewSection
-
-                            actionButtons
-                                .padding(.top, 8)
-                        }
-                        .frame(maxWidth: geometry.size.width * 0.60, minHeight: geometry.size.height * 0.85, alignment: .topLeading)
-                        .padding(.leading, 80)
-                        .focusSection()
-
-                        // Cast section pinned near bottom of initial viewport
-                        castSection
-                            .padding(.top, 16)
-                            .focusSection()
-
-                        collectionSection
-                            .padding(.top, 26)
-                            .focusSection()
-
-                        similarMoviesSection
-                            .padding(.top, 26)
-                            .focusSection()
-
-                        Spacer().frame(height: 60)
-                    }
-                }
-                .coordinateSpace(name: "detailScroll")
-
-                if headerBlurProgress > 0.02 {
-                    detailStickyHeaderBar
-                        .opacity(headerBlurProgress)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
+                actionButtons
+                    .padding(.top, 4)
             }
-            .scaleEffect(detailEntered ? 1.0 : 0.97)
-            .opacity(detailEntered ? 1.0 : 0.0)
+        } sectionsContent: {
+            castSection
+                .focusSection()
+
+            collectionSection
+                .focusSection()
+
+            similarMoviesSection
+                .focusSection()
         }
-        .ignoresSafeArea()
         .defaultFocus($focusedButton, Self.initialDetailFocusFromArguments)
         .onAppear {
             AuraNavigationMemory.shared.pushDetail(id: detailToken) { dismiss() }
@@ -207,8 +188,16 @@ struct MovieDetailView: View {
                     detailEntered = true
                 }
             }
-            if focusedButton == nil {
+            if !didApplyInitialFocus, focusedButton == nil {
+                didApplyInitialFocus = true
                 focusedButton = Self.initialDetailFocusFromArguments
+            } else if let castId = lastFocusedCastMemberId, focusedButton == nil {
+                focusedCastMemberId = castId
+            }
+        }
+        .onChange(of: focusedCastMemberId) { _, newValue in
+            if let newValue {
+                lastFocusedCastMemberId = newValue
             }
         }
         .onDisappear {
@@ -349,6 +338,11 @@ struct MovieDetailView: View {
         }) {
             PlayerView(viewModel: playerViewModel)
         }
+        .fullScreenCover(item: $activeTrailer, onDismiss: {
+            restoreFocusAfterPresentationDismiss(target: .more)
+        }) { trailer in
+            AuraTrailerModalView(trailer: trailer)
+        }
         .navigationDestination(item: $recommendedMovieTarget) { target in
             MovieDetailView(
                 tmdbId: target.id,
@@ -388,214 +382,18 @@ struct MovieDetailView: View {
                 restoreFocusAfterPresentationDismiss(target: lastActionButton)
             }
         }
-    }
-
-    // MARK: - Backdrop Layer with Cinematic Vignettes
-
-    @ViewBuilder
-    private func backdropLayer(geometry: GeometryProxy) -> some View {
-        let width = geometry.size.width
-        let fullHeight = geometry.size.height
-        let heroHeight = fullHeight * 0.90
-        ZStack(alignment: .top) {
-            if let path = effectiveBackdropPath,
-               let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
-                AuraCachedImage(
-                    url: url,
-                    targetSize: CGSize(width: 1920, height: 950),
-                    keepPreviousWhileLoading: true,
-                    crossfadeDuration: 0.28
-                ) { image in
-                    image
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: width, height: heroHeight)
-                        .clipped()
-                        .backgroundExtensionEffect()
-                } placeholder: {
-                    backdropPlaceholder(width: width, height: heroHeight)
-                }
-            } else {
-                backdropPlaceholder(width: width, height: heroHeight)
+        .alert("Trailer Unavailable", isPresented: .init(
+            get: { trailerUnavailableMessage != nil },
+            set: { if !$0 { trailerUnavailableMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {
+                restoreFocusAfterPresentationDismiss(target: .more)
             }
-        }
-        .frame(width: width, height: fullHeight, alignment: .top)
-        .overlay {
-            if let ambientGlowColor, backgroundStyle != "OLED Black" {
-                RadialGradient(
-                    stops: [
-                        .init(color: ambientGlowColor.opacity(0.14), location: 0.0),
-                        .init(color: ambientGlowColor.opacity(0.04), location: 0.46),
-                        .init(color: .clear, location: 0.84)
-                    ],
-                    center: UnitPoint(x: 0.68, y: 0.14),
-                    startRadius: 20,
-                    endRadius: 680
-                )
-                .allowsHitTesting(false)
-                .animation(AuraMotion.atmosphericTransition, value: ambientGlowColor)
-            }
-        }
-        .overlay(
-            LinearGradient(
-                stops: [
-                    .init(color: Color.black.opacity(0.84), location: 0.0),
-                    .init(color: Color.black.opacity(0.42), location: 0.44),
-                    .init(color: .clear, location: 0.82)
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            )
-        )
-        .overlay(
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.36),
-                    .init(color: Color.black.opacity(0.58), location: 0.64),
-                    .init(color: Color.black, location: 0.84),
-                    .init(color: Color.black, location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .ignoresSafeArea()
-    }
-
-    @ViewBuilder
-    private func backdropPlaceholder(width: CGFloat, height: CGFloat) -> some View {
-        Rectangle()
-            .fill(Color.auraSurface)
-            .frame(width: width, height: height)
-    }
-
-    // MARK: - Title Logo
-
-    @ViewBuilder
-    private var titleSection: some View {
-        if let detail = viewModel.movieDetail {
-            TitleLogoView(
-                title: detail.title,
-                mediaType: "movie",
-                tmdbId: detail.id,
-                preloadedLogoPath: effectiveLogoPath,
-                maxWidth: 580,
-                maxHeight: 140,
-                fallbackFontSize: 58,
-                alignment: .leading
-            )
-        } else if let initialTitle, !initialTitle.isEmpty {
-            TitleLogoView(
-                title: initialTitle,
-                mediaType: "movie",
-                tmdbId: tmdbId,
-                preloadedLogoPath: effectiveLogoPath,
-                maxWidth: 580,
-                maxHeight: 140,
-                fallbackFontSize: 58,
-                alignment: .leading
-            )
-        } else {
-            ProgressView()
-                .tint(.white)
+        } message: {
+            Text(trailerUnavailableMessage ?? "No playable trailer was found for this title.")
         }
     }
 
-    // MARK: - Metadata Line (Year · Rating · Runtime · Genres)
-
-    @ViewBuilder
-    private var metadataLine: some View {
-        if let detail = viewModel.movieDetail {
-            let year = detail.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
-            let cert = viewModel.certification.flatMap { $0.isEmpty ? nil : $0 }
-            let runtime = detail.runtime.flatMap { $0 > 0 ? formatRuntime($0) : nil }
-            let rawGenres = detail.genres?.map(\.name) ?? viewModel.addonMeta?.genres ?? []
-            let genres: String? = {
-                let joined = rawGenres.prefix(2).joined(separator: ", ")
-                return joined.isEmpty ? nil : joined
-            }()
-            let text = [year, cert, runtime, genres].compactMap { $0 }.joined(separator: " · ")
-
-            if !text.isEmpty {
-                HStack(spacing: 12) {
-                    Text(text)
-                        .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.84))
-                        .lineLimit(1)
-
-                    if let metaSource = viewModel.addonMetaSourceName, !metaSource.isEmpty {
-                        Text(metaSource)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.84))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(AppPalette.badgeFill, in: Capsule())
-                            .overlay(Capsule().stroke(AppPalette.badgeBorder, lineWidth: 1))
-                    }
-                }
-            }
-        } else if let initialYear, !initialYear.isEmpty {
-            Text(initialYear)
-                .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.84))
-                .lineLimit(1)
-        }
-    }
-
-    // MARK: - Solid 4K + Dolby Vision + Outlined Technical Badges + Score
-
-    @ViewBuilder
-    private var detailStickyHeaderBar: some View {
-        HStack(spacing: 18) {
-            TitleLogoView(
-                title: viewModel.movieDetail?.title ?? initialTitle ?? "",
-                mediaType: "movie",
-                tmdbId: tmdbId,
-                preloadedLogoPath: effectiveLogoPath,
-                maxWidth: 260,
-                maxHeight: 54,
-                fallbackFontSize: 28,
-                alignment: .leading
-            )
-
-            Spacer()
-
-            HStack(spacing: 12) {
-                if let year = viewModel.movieDetail?.releaseDate.flatMap({ $0.count >= 4 ? String($0.prefix(4)) : nil }) ?? initialYear, !year.isEmpty {
-                    Text(year)
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.84))
-                }
-                if let rating = preferredMovieRating, rating > 0 {
-                    HStack(spacing: 5) {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 15))
-                            .foregroundStyle(Color.white.opacity(0.72))
-                        Text(String(format: "%.1f", rating))
-                            .font(.system(size: 18, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Color.white.opacity(0.88))
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 80)
-        .frame(maxWidth: .infinity)
-        .frame(height: 102)
-        .background(.ultraThinMaterial)
-        .background(Color.black.opacity(0.45))
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.white.opacity(0.10))
-                .frame(height: 1)
-        }
-    }
-
-    @ViewBuilder
-    private var technicalBadgesRow: some View {
-        TechnicalMetadataBadgeStrip(rating: preferredMovieRating)
-    }
-
-    /// Movies prioritize Letterboxd 5-star score via MDBList, falling back cleanly if unavailable.
     private var preferredMovieRating: Double? {
         if let letterboxd = viewModel.mdblistRatings?.letterboxd, letterboxd > 0 {
             return letterboxd
@@ -613,63 +411,31 @@ struct MovieDetailView: View {
         return nil
     }
 
-    // MARK: - 3-Line Synopsis
-
-    @ViewBuilder
-    private var overviewSection: some View {
-        let effectiveOverview = (viewModel.movieDetail?.overview?.isEmpty == false)
-            ? viewModel.movieDetail?.overview
-            : ((viewModel.addonMeta?.description?.isEmpty == false) ? viewModel.addonMeta?.description : initialOverview)
-        if let overview = effectiveOverview, !overview.isEmpty {
-            Text(overview)
-                .font(.system(size: overviewFontSize, weight: .regular))
-                .foregroundStyle(Color.white.opacity(0.84))
-                .lineLimit(3)
-                .lineSpacing(5)
-                .frame(maxWidth: 740, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    // MARK: - Action Buttons Row (Genuine Native tvOS 27.2 Glass Action Bar)
+    // MARK: - Unified Detail Action Bar
 
     @ViewBuilder
     private var actionButtons: some View {
-        let hasProgress = viewModel.watchProgress.map { $0.progress > 0 && !$0.isCompleted } ?? false
-        let playLabel = hasProgress
-            ? (viewModel.watchProgress?.remainingTimeFormatted.isEmpty == false ? viewModel.watchProgress!.remainingTimeFormatted : "Resume")
-            : "Play"
+        let hasProgress = viewModel.watchProgress.map { $0.progress > 0 && $0.progress < 0.90 && !$0.isCompleted } ?? false
+        let remainingLabel = (viewModel.watchProgress?.remainingTimeFormatted.isEmpty == false)
+            ? viewModel.watchProgress!.remainingTimeFormatted
+            : "Resume"
 
-        AuraNativeGlassActionGroup(spacing: AuraDesignMetrics.detailActionSpacing) {
-            AuraNativePlayCapsuleButton(
-                title: playLabel,
-                progress: hasProgress ? viewModel.watchProgress?.progress : nil,
-                onLongPress: {
-                    lastActionButton = .play
-                    playMovie(forcePicker: true)
-                }
-            ) {
-                lastActionButton = .play
-                playMovie()
-            }
-            .focused($focusedButton, equals: .play)
-            .accessibilityIdentifier("detail-play-button")
-
-            if hasProgress {
-                AuraNativeCapsuleButton(title: "Rewatch", systemImage: AuraSymbols.rewatch) {
-                    lastActionButton = .rewatch
-                    rewatchMovie()
-                }
-                .focused($focusedButton, equals: .rewatch)
-                .accessibilityIdentifier("detail-rewatch-button")
-            }
-
-            AuraNativeCircleButton(
-                systemImage: viewModel.isWatched ? AuraSymbols.watchedFill : AuraSymbols.checkmark,
-                accessibilityTitle: viewModel.isWatched ? "Marked as Watched" : "Mark as Watched",
-                isSelected: viewModel.isWatched
-            ) {
-                lastActionButton = .watched
+        AuraDetailActionBar(
+            playAccessibilityLabel: hasProgress ? "Resume, \(remainingLabel)" : "Play",
+            resumeLabel: remainingLabel,
+            resumeProgress: hasProgress ? viewModel.watchProgress?.progress : nil,
+            showRewatch: hasProgress || ((viewModel.watchProgress?.currentTime ?? 0) > 0),
+            isWatched: viewModel.isWatched,
+            hasCustomArtwork: customArtwork != nil,
+            isInWatchlist: viewModel.isInWatchlist,
+            focusedButton: $focusedButton,
+            onPlay: { forcePicker in
+                playMovie(forcePicker: forcePicker)
+            },
+            onRewatch: {
+                rewatchMovie()
+            },
+            onToggleWatched: {
                 viewModel.toggleWatched(
                     tmdbId: tmdbId,
                     mediaType: "movie",
@@ -678,72 +444,28 @@ struct MovieDetailView: View {
                     backdropPath: effectiveBackdropPath,
                     context: modelContext
                 )
-            }
-            .focused($focusedButton, equals: .watched)
-            .accessibilityIdentifier("detail-watched-button")
-
-            AuraNativeCircleButton(
-                systemImage: AuraSymbols.artwork,
-                accessibilityTitle: "Change Artwork",
-                isSelected: customArtwork != nil
-            ) {
-                lastActionButton = .artwork
+            },
+            onOpenArtwork: {
                 showChangeArtwork = true
+            },
+            onToggleWatchlist: {
+                viewModel.toggleWatchlist(
+                    tmdbId: tmdbId,
+                    mediaType: "movie",
+                    title: viewModel.movieDetail?.title ?? "",
+                    posterPath: effectivePosterPath,
+                    backdropPath: effectiveBackdropPath,
+                    context: modelContext
+                )
+            },
+            onWatchTrailer: {
+                launchMovieTrailer()
+            },
+            onFocusRecorded: { btn in
+                lastActionButton = btn
             }
-            .focused($focusedButton, equals: .artwork)
-            .accessibilityIdentifier("detail-artwork-button")
-
-            AuraNativeMoreMenu {
-                Button {
-                    lastActionButton = .more
-                    playMovie(forcePicker: true)
-                } label: {
-                    Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
-                }
-
-                Button {
-                    lastActionButton = .more
-                    viewModel.toggleWatchlist(
-                        tmdbId: tmdbId,
-                        mediaType: "movie",
-                        title: viewModel.movieDetail?.title ?? "",
-                        posterPath: effectivePosterPath,
-                        backdropPath: effectiveBackdropPath,
-                        context: modelContext
-                    )
-                } label: {
-                    Label(
-                        viewModel.isInWatchlist ? "Remove from Watchlist" : "Add to Watchlist",
-                        systemImage: viewModel.isInWatchlist ? "bookmark.slash" : "bookmark"
-                    )
-                }
-
-                Button {
-                    lastActionButton = .more
-                    showChangeArtwork = true
-                } label: {
-                    Label("Change Artwork...", systemImage: AuraSymbols.artwork)
-                }
-
-                Button {
-                    lastActionButton = .more
-                    viewModel.toggleWatched(
-                        tmdbId: tmdbId,
-                        mediaType: "movie",
-                        title: viewModel.movieDetail?.title ?? "",
-                        posterPath: effectivePosterPath,
-                        backdropPath: effectiveBackdropPath,
-                        context: modelContext
-                    )
-                } label: {
-                    Label(
-                        viewModel.isWatched ? "Mark as Unwatched" : "Mark as Watched",
-                        systemImage: viewModel.isWatched ? "eye.slash" : AuraSymbols.checkmark
-                    )
-                }
-            }
-            .focused($focusedButton, equals: .more)
-            .accessibilityIdentifier("detail-more-menu")
+        ) {
+            EmptyView()
         }
     }
 
@@ -776,8 +498,11 @@ struct MovieDetailView: View {
                                 CastCardView(member: member, imageSize: 150, wrapInButton: false)
                                     .equatable()
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(AuraCastCircleButtonStyle())
+                            .focusEffectDisabled()
                             .focused($focusedCastMemberId, equals: member.id)
+                            .accessibilityIdentifier("card-cast-\(member.id)")
+                            .accessibilityLabel(member.character.map { "\(member.name) as \($0)" } ?? member.name)
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: castURLs,
@@ -816,24 +541,41 @@ struct MovieDetailView: View {
                     .padding(.horizontal, 80)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 32) {
+                    LazyHStack(spacing: AuraDesignMetrics.detailShelfCardSpacing) {
                         ForEach(Array(parts.enumerated()), id: \.element.id) { idx, part in
-                            CollectionMovieCardView(
-                                movie: part,
+                            AuraDetailShelfRecommendationCard(
+                                title: part.title,
+                                year: part.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                                rating: part.voteAverage,
+                                genre: nil,
+                                fallbackSubtitle: part.id == tmdbId ? "Current" : "Movie",
+                                backdropPath: part.backdropPath,
+                                posterPath: part.posterPath,
+                                badgeText: part.id == tmdbId ? "This Film" : nil,
+                                cardSize: AuraDesignMetrics.detailShelfCardSize,
                                 isCurrentTitle: part.id == tmdbId
-                            )
-                            .equatable()
+                            ) {
+                                MovieDetailView(
+                                    tmdbId: part.id,
+                                    initialTitle: part.title,
+                                    initialOverview: part.overview,
+                                    initialPosterPath: part.posterPath,
+                                    initialBackdropPath: part.backdropPath,
+                                    initialYear: part.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                                    initialVoteAverage: part.voteAverage
+                                )
+                            }
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: urls,
                                     currentIndex: idx,
                                     lookahead: 6,
-                                    targetSize: CGSize(width: 415, height: 233)
+                                    targetSize: AuraDesignMetrics.detailShelfCardSize
                                 )
                             }
                         }
                     }
-                    .padding(.horizontal, 80)
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
                     .padding(.vertical, 14)
                 }
                 .scrollClipDisabled()
@@ -855,27 +597,43 @@ struct MovieDetailView: View {
                 Text("More Like This")
                     .font(.system(size: sectionHeaderFontSize, weight: .bold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 80)
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 32) {
+                    LazyHStack(spacing: AuraDesignMetrics.detailShelfCardSpacing) {
                         ForEach(Array(similar.enumerated()), id: \.element.id) { idx, item in
-                            CollectionMovieCardView(
-                                movie: item,
-                                isCurrentTitle: false
-                            )
-                            .equatable()
+                            AuraDetailShelfRecommendationCard(
+                                title: item.title,
+                                year: item.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                                rating: item.voteAverage,
+                                genre: TMDBGenres.movieGenreNames(for: item.genreIds).first,
+                                fallbackSubtitle: "Movie",
+                                backdropPath: item.backdropPath,
+                                posterPath: item.posterPath,
+                                cardSize: AuraDesignMetrics.detailShelfCardSize,
+                                accessibilityId: idx == 0 ? "detail-first-similar-card" : "card-similar-movie-\(item.id)"
+                            ) {
+                                MovieDetailView(
+                                    tmdbId: item.id,
+                                    initialTitle: item.title,
+                                    initialOverview: item.overview,
+                                    initialPosterPath: item.posterPath,
+                                    initialBackdropPath: item.backdropPath,
+                                    initialYear: item.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                                    initialVoteAverage: item.voteAverage
+                                )
+                            }
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
                                     urls: urls,
                                     currentIndex: idx,
                                     lookahead: 6,
-                                    targetSize: CGSize(width: 415, height: 233)
+                                    targetSize: AuraDesignMetrics.detailShelfCardSize
                                 )
                             }
                         }
                     }
-                    .padding(.horizontal, 80)
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
                     .padding(.vertical, 14)
                 }
                 .scrollClipDisabled()
@@ -885,12 +643,24 @@ struct MovieDetailView: View {
 
     // MARK: - Helpers & Playback
 
-    private func restoreFocusAfterPresentationDismiss(target: DetailButton) {
+    private func restoreFocusAfterPresentationDismiss(target: AuraDetailFocusButton) {
         focusRestoreTask?.cancel()
         focusRestoreTask = Task { @MainActor in
             await Task.yield()
-            guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork else { return }
+            guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork, activeTrailer == nil else { return }
             focusedButton = target
+        }
+    }
+
+    private func launchMovieTrailer() {
+        let title = resolvedTitle ?? "Trailer"
+        Task { @MainActor in
+            let trailer = await TrailerPreviewService.shared.fetchTrailer(mediaType: "movie", tmdbId: tmdbId)
+            if let streamURL = trailer?.playableStreamURL {
+                activeTrailer = AuraPlayableTrailer(title: trailer?.videoName ?? title, streamURL: streamURL)
+            } else {
+                trailerUnavailableMessage = "No playable trailer was found for \(title)."
+            }
         }
     }
 
@@ -1100,106 +870,5 @@ struct MovieDetailView: View {
                 showPlayer = true
             }
         }
-    }
-}
-
-// MARK: - Collection / Franchise Movie Card
-
-private struct CollectionMovieCardView: View, Equatable {
-    let movie: TMDBMovie
-    let isCurrentTitle: Bool
-
-    @FocusState private var isFocused: Bool
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
-
-    static func == (lhs: CollectionMovieCardView, rhs: CollectionMovieCardView) -> Bool {
-        lhs.movie == rhs.movie && lhs.isCurrentTitle == rhs.isCurrentTitle
-    }
-
-    private var subtitleLine: String {
-        let year = movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
-        let vote = movie.voteAverage.flatMap { $0 > 0 ? "★ \(String(format: "%.1f", $0))" : nil }
-        let status = isCurrentTitle ? "Current" : nil
-        let parts = [year, vote, status].compactMap { $0 }
-        return parts.isEmpty ? "Movie" : parts.joined(separator: " · ")
-    }
-
-    var body: some View {
-        Group {
-            if isCurrentTitle {
-                Button {} label: {
-                    cardContent
-                }
-            } else {
-                NavigationLink(
-                    destination: MovieDetailView(
-                        tmdbId: movie.id,
-                        initialTitle: movie.title,
-                        initialOverview: movie.overview,
-                        initialPosterPath: movie.posterPath,
-                        initialBackdropPath: movie.backdropPath,
-                        initialYear: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
-                        initialVoteAverage: movie.voteAverage
-                    )
-                ) {
-                    cardContent
-                }
-            }
-        }
-        .buttonStyle(.borderless)
-        .focused($isFocused)
-        .accessibilityLabel("\(movie.title), \(subtitleLine)")
-        .accessibilityHint(isCurrentTitle ? "Current title" : "Opens movie details")
-    }
-
-    private var cardContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ZStack(alignment: .topLeading) {
-                if let path = movie.backdropPath ?? movie.posterPath,
-                   let url = TMDBService.shared.imageURL(path: path, size: "w780") {
-                    AuraCachedImage(url: url, targetSize: CGSize(width: 415, height: 233)) { image in
-                        image
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 415, height: 233)
-                    } placeholder: {
-                        placeholderCard
-                    }
-                } else {
-                    placeholderCard
-                }
-
-                if isCurrentTitle {
-                    Text("This Film")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(Color.black)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.92), in: Capsule())
-                        .padding(12)
-                }
-            }
-            .frame(width: 415, height: 233)
-            .auraNativeArtworkFocusShape(cornerRadius: 18)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(movie.title)
-                    .font(.system(size: titleFontSize, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-
-                Text(subtitleLine)
-                    .font(.system(size: subtitleFontSize, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.55))
-                    .lineLimit(1)
-            }
-            .frame(width: 415, alignment: .leading)
-        }
-    }
-
-    private var placeholderCard: some View {
-        AuraShimmerPlaceholderView(cornerRadius: 18, iconName: "film")
-            .frame(width: 415, height: 233)
     }
 }
