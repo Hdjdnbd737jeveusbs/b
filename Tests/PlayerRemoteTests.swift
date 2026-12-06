@@ -390,6 +390,12 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Watchlist ('")).firstMatch.exists,
             "Approved Collections presentation uses image-only hero without Watchlist title overlay")
         attachScreenshot(named: "Phase71_05b_Collections_CardFocused", in: app)
+        let fourthCollectionCard = app.buttons["card-watchlist-series-100088"]
+        let fifthCollectionCard = app.buttons["card-watchlist-movie-157336"]
+        if fourthCollectionCard.exists && fifthCollectionCard.exists {
+            XCTAssertEqual(firstCollectionCard.frame.minY, fourthCollectionCard.frame.minY, accuracy: 6, "Collections Row 1 must hold 4 cards across")
+            XCTAssertGreaterThan(fifthCollectionCard.frame.minY, firstCollectionCard.frame.maxY, "5th Collections card must wrap to Row 2 (4 columns/row)")
+        }
         XCTAssertEqual(firstCollectionCard.frame.width, 416, accuracy: 20, "Collections catalog card width must match 4-column geometry")
 
         navigateToSidebarDestination(titled: "Settings", via: remote, in: app)
@@ -442,7 +448,7 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected Home card-cw-movie-37724 focus restoration after Detail pop")
         }
 
-        let summary = "Sidebar Navigation — Search, Home, Series, Movies, Collections, Settings verified; focus vs selected distinct; tab return restored focus"
+        let summary = "Sidebar Navigation — Search, Home, Series, Movies, Collections, Settings verified; focus vs selected distinct; tab return restored focus; CardFrames Series=\(firstSeriesCard.frame) Movies=\(firstMovieCard.frame) Collections=\(firstCollectionCard.frame)"
         print(summary)
         XCTContext.runActivity(named: summary) { _ in }
     }

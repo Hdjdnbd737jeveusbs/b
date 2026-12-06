@@ -191,7 +191,8 @@ struct AuraCatalogLayoutView<
         GeometryReader { geometry in
             let horizontalInset = AuraDesignMetrics.screenHorizontalInset
             let spacing = AuraDesignMetrics.catalogGridSpacing
-            let availableWidth = max(geometry.size.width - (horizontalInset * 2), 320)
+            let totalWidth = geometry.size.width + geometry.safeAreaInsets.leading + geometry.safeAreaInsets.trailing
+            let availableWidth = max(totalWidth - (horizontalInset * 2), 320)
             let cardSize = AuraDesignMetrics.catalogGridCardSize(
                 forAvailableWidth: availableWidth,
                 spacing: spacing,
@@ -262,8 +263,8 @@ struct AuraCatalogLayoutView<
                     }
                 }
             }
-            .ignoresSafeArea(.container, edges: [.top, .horizontal])
         }
+        .ignoresSafeArea(.container, edges: [.top, .horizontal])
         .focusScope(catalogFocusNamespace)
         .defaultFocus($focusedItemId, resolvedDefaultFocusId)
         .onAppear {

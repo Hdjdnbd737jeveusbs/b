@@ -1639,14 +1639,22 @@ final class Phase5Tests: XCTestCase {
         coordinator.requestRefresh()
         XCTAssertEqual(coordinator.refreshRequestCount, initialCount + 1)
 
+        actor RefreshRecorder {
+            var seriesCalled = false
+            var moviesCalled = false
+            func markSeries() { seriesCalled = true }
+            func markMovies() { moviesCalled = true }
+        }
+
+        let recorder = RefreshRecorder()
         var refreshedHome = false
-        var refreshedSeries = false
-        var refreshedMovies = false
         await ContentView.performSidebarRefresh(
             home: { refreshedHome = true },
-            series: { refreshedSeries = true },
-            movies: { refreshedMovies = true }
+            series: { await recorder.markSeries() },
+            movies: { await recorder.markMovies() }
         )
+        let refreshedSeries = await recorder.seriesCalled
+        let refreshedMovies = await recorder.moviesCalled
         XCTAssertTrue(refreshedHome && refreshedSeries && refreshedMovies)
         XCTAssertEqual(memory.activeTabKey, ContentView.AppTab.home.rawValue)
     }
