@@ -72,6 +72,10 @@ private struct AuraCatalogCardVisualBody: View, Equatable {
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
     @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
 
+    static func == (lhs: AuraCatalogCardVisualBody, rhs: AuraCatalogCardVisualBody) -> Bool {
+        lhs.model == rhs.model && lhs.cardSize == rhs.cardSize
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack(alignment: .topTrailing) {
@@ -286,9 +290,9 @@ struct AuraCatalogLayoutView<
                 AuraCachedImage(
                     url: heroURL,
                     targetSize: CGSize(width: 1920, height: AuraDesignMetrics.catalogHeroHeaderHeight),
+                    cropToFill: true,
                     keepPreviousWhileLoading: true,
-                    crossfadeDuration: 0.28,
-                    cropToFill: true
+                    crossfadeDuration: 0.28
                 ) { image in
                     image
                         .resizable()
