@@ -368,7 +368,8 @@ final class PlayerRemoteTests: XCTestCase {
             XCTAssertEqual(firstSeriesCard.frame.minY, fourthSeriesCard.frame.minY, accuracy: 6, "Row 1 must hold 4 cards across")
             XCTAssertGreaterThan(fifthSeriesCard.frame.minY, firstSeriesCard.frame.maxY, "5th card must wrap to Row 2 (4 columns/row)")
         }
-        XCTAssertEqual(firstSeriesCard.frame.width, 416, accuracy: 20, "Series catalog card width must match 4-column geometry")
+        let firstSeriesFrame = firstSeriesCard.frame
+        XCTAssertEqual(firstSeriesFrame.width, 416, accuracy: 20, "Series catalog card width must match 4-column geometry")
 
         navigateToSidebarDestination(titled: "Movies", via: remote, in: app)
         let firstMovieCard = app.buttons["card-movie-37724"]
@@ -382,7 +383,8 @@ final class PlayerRemoteTests: XCTestCase {
             XCTAssertEqual(firstMovieCard.frame.minY, fourthMovieCard.frame.minY, accuracy: 6, "Movies Row 1 must hold 4 cards across")
             XCTAssertGreaterThan(fifthMovieCard.frame.minY, firstMovieCard.frame.maxY, "5th Movie card must wrap to Row 2 (4 columns/row)")
         }
-        XCTAssertEqual(firstMovieCard.frame.width, 416, accuracy: 20, "Movies catalog card width must match 4-column geometry")
+        let firstMovieFrame = firstMovieCard.frame
+        XCTAssertEqual(firstMovieFrame.width, 416, accuracy: 20, "Movies catalog card width must match 4-column geometry")
 
         navigateToSidebarDestination(titled: "Collections", via: remote, in: app)
         let firstCollectionCard = app.buttons["card-watchlist-movie-37724"]
@@ -396,7 +398,8 @@ final class PlayerRemoteTests: XCTestCase {
             XCTAssertEqual(firstCollectionCard.frame.minY, fourthCollectionCard.frame.minY, accuracy: 6, "Collections Row 1 must hold 4 cards across")
             XCTAssertGreaterThan(fifthCollectionCard.frame.minY, firstCollectionCard.frame.maxY, "5th Collections card must wrap to Row 2 (4 columns/row)")
         }
-        XCTAssertEqual(firstCollectionCard.frame.width, 416, accuracy: 20, "Collections catalog card width must match 4-column geometry")
+        let firstCollectionFrame = firstCollectionCard.frame
+        XCTAssertEqual(firstCollectionFrame.width, 416, accuracy: 20, "Collections catalog card width must match 4-column geometry")
 
         navigateToSidebarDestination(titled: "Settings", via: remote, in: app)
         let settingsLoaded = app.staticTexts["Settings"].waitForExistence(timeout: 8)
@@ -448,7 +451,7 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected Home card-cw-movie-37724 focus restoration after Detail pop")
         }
 
-        let summary = "Sidebar Navigation — Search, Home, Series, Movies, Collections, Settings verified; focus vs selected distinct; tab return restored focus; CardFrames Series=\(firstSeriesCard.frame) Movies=\(firstMovieCard.frame) Collections=\(firstCollectionCard.frame)"
+        let summary = "Sidebar Navigation — Search, Home, Series, Movies, Collections, Settings verified; focus vs selected distinct; tab return restored focus; CardFrames Series=\(firstSeriesFrame) Movies=\(firstMovieFrame) Collections=\(firstCollectionFrame)"
         print(summary)
         XCTContext.runActivity(named: summary) { _ in }
     }
