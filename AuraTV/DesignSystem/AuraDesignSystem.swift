@@ -1,4 +1,5 @@
 import SwiftUI
+import Observation
 
 // MARK: - Global Monochrome Color System
 
@@ -152,15 +153,42 @@ enum AuraDesignMetrics {
     /// Standard 2:3 portrait poster card geometry.
     static let posterCardSize = CGSize(width: 268, height: 402)
 
+    /// Standard 16:9 Home Continue Watching and shelf card geometry (~5 cards across 1920pt).
+    static let homeShelfCardSize = CGSize(width: 336, height: 189)
+
+    /// Horizontal gap between adjacent Home shelf cards so ~5 cards fit across 1920pt.
+    static let homeShelfCardSpacing: CGFloat = 28
+
     /// Standard 16:9 landscape card geometry.
     static let landscapeCardSize = CGSize(width: 400, height: 225)
 
-    /// Featured 16:9 Continue Watching card geometry.
-    static let continueWatchingCardSize = CGSize(width: 415, height: 233)
+    /// Featured 16:9 Continue Watching card geometry aligned with Home shelves.
+    static let continueWatchingCardSize = CGSize(width: 336, height: 189)
+
+    /// Shared 4-column catalog grid layout constants (Movies, Series, Collections).
+    static let catalogGridColumns: Int = 4
+    static let catalogGridSpacing: CGFloat = 32
+    static let catalogRowVerticalSpacing: CGFloat = 32
+    static let catalogHeroHeaderHeight: CGFloat = 492
+    static let catalogGridTopOffset: CGFloat = 442
+
+    /// Computes exact 16:9 pixel-aligned card size for a fixed column count inside available content width.
+    static func catalogGridCardSize(
+        forAvailableWidth availableWidth: CGFloat,
+        spacing: CGFloat = catalogGridSpacing,
+        columns: Int = catalogGridColumns
+    ) -> CGSize {
+        let safeColumns = max(columns, 1)
+        let totalSpacing = spacing * CGFloat(max(safeColumns - 1, 0))
+        let rawWidth = max(256, floor((availableWidth - totalSpacing) / CGFloat(safeColumns)))
+        let snappedWidth = max(256, floor(rawWidth / 16.0) * 16.0)
+        let exactHeight = snappedWidth * 9.0 / 16.0
+        return CGSize(width: snappedWidth, height: exactHeight)
+    }
 
     /// Corner radii across cards and floating containers.
     static let cardCornerRadius: CGFloat = 14
-    static let wideCardCornerRadius: CGFloat = 18
+    static let wideCardCornerRadius: CGFloat = 16
     static let sidebarCornerRadius: CGFloat = 28
 
     /// Top padding inside native safe-area-aware catalog headers (`Home` Spotlight, `Movies`, `Series`, `Collections`)
@@ -466,5 +494,179 @@ extension View {
             .clipShape(shape)
             .contentShape(.hoverEffect, shape)
             .hoverEffect(.highlight)
+    }
+}
+
+// MARK: - Shared Monochrome Metadata Line (Neutral Gray SF Symbol Star + Year/Genre)
+
+/// Renders compact single-line metadata with a neutral gray SF Symbol star (`star.fill`),
+/// matching both the Home lower-left hero metadata (`Year · Genres · ★ Rating`)
+/// and catalog below-card metadata (`Year · ★ Rating · Genre`).
+struct AuraMediaMetadataLineView: View {
+    enum RatingPlacement {
+        case trailing
+        case afterYear
+    }
+
+    let year: String?
+    let rating: Double?
+    let genre: String?
+    var fallbackText: String? = nil
+    var placement: RatingPlacement = .afterYear
+    var fontSize: CGFloat = 16
+    var starSize: CGFloat? = nil
+    var foregroundColor: Color = AuraColorSystem.metadataGray
+    var starColor: Color = AuraColorSystem.metadataGray
+    var ratingColor: Color? = nil
+
+    @ScaledMetric(relativeTo: .caption) private var scaledTextOffset: CGFloat = 0
+
+    static func accessibleText(
+        year: String?,
+        rating: Double?,
+        genre: String?,
+        fallbackText: String? = nil,
+        placement: RatingPlacement = .afterYear
+    ) -> String {
+        let cleanYear = year?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanGenre = genre?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ratingString = rating.flatMap { $0 > 0 ? String(format: "%.1f", $0) : nil }
+
+        var parts: [String] = []
+        if let cleanYear, !cleanYear.isEmpty {
+            parts.append(cleanYear)
+        }
+        switch placement {
+        case .afterYear:
+            if let ratingString { parts.append("★ \(ratingString)") }
+            if let cleanGenre, !cleanGenre.isEmpty { parts.append(cleanGenre) }
+        case .trailing:
+            if let cleanGenre, !cleanGenre.isEmpty { parts.append(cleanGenre) }
+            if let ratingString { parts.append("★ \(ratingString)") }
+        }
+        if parts.isEmpty, let fallbackText, !fallbackText.isEmpty {
+            return fallbackText
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var cleanYear: String? {
+        guard let trimmed = year?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private var cleanGenre: String? {
+        guard let trimmed = genre?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private var formattedRating: String? {
+        guard let rating, rating > 0 else { return nil }
+        return String(format: "%.1f", rating)
+    }
+
+    private var effectiveFontSize: CGFloat {
+        fontSize + scaledTextOffset * 0.25
+    }
+
+    private var resolvedStarSize: CGFloat {
+        starSize ?? max(11, effectiveFontSize - 2)
+    }
+
+    var body: some View {
+        let hasPrimaryTokens = cleanYear != nil || cleanGenre != nil || formattedRating != nil
+        if !hasPrimaryTokens {
+            if let fallbackText, !fallbackText.isEmpty {
+                Text(fallbackText)
+                    .font(.system(size: effectiveFontSize, weight: .medium))
+                    .foregroundStyle(foregroundColor)
+                    .lineLimit(1)
+            }
+        } else {
+            HStack(spacing: 6) {
+                if let cleanYear {
+                    Text(cleanYear)
+                }
+
+                if placement == .afterYear, let formattedRating {
+                    if cleanYear != nil {
+                        Text("·")
+                    }
+                    ratingCluster(formattedRating)
+                }
+
+                if let cleanGenre {
+                    if cleanYear != nil || (placement == .afterYear && formattedRating != nil) {
+                        Text("·")
+                    }
+                    Text(cleanGenre)
+                }
+
+                if placement == .trailing, let formattedRating {
+                    if cleanYear != nil || cleanGenre != nil {
+                        Text("·")
+                    }
+                    ratingCluster(formattedRating)
+                }
+            }
+            .font(.system(size: effectiveFontSize, weight: .medium))
+            .foregroundStyle(foregroundColor)
+            .lineLimit(1)
+        }
+    }
+
+    private func ratingCluster(_ score: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: AuraSymbols.rating)
+                .font(.system(size: resolvedStarSize, weight: .semibold))
+                .foregroundStyle(starColor)
+            Text(score)
+                .font(.system(size: effectiveFontSize, weight: .semibold).monospacedDigit())
+                .foregroundStyle(ratingColor ?? foregroundColor)
+        }
+    }
+}
+
+// MARK: - Collections Sort Order & Catalog Filter Preferences
+
+enum CollectionsSortOrder: String, CaseIterable, Identifiable {
+    case recentlyAdded = "Recently Added"
+    case titleAZ = "Title (A–Z)"
+    case highestRated = "Highest Rated"
+
+    var id: String { rawValue }
+}
+
+@Observable
+@MainActor
+final class AuraCatalogPreferences {
+    static let shared = AuraCatalogPreferences()
+
+    var moviesCategory: MovieCategory = .popular
+    var seriesCategory: SeriesCategory = .popular
+    var collectionsSortOrder: CollectionsSortOrder = .recentlyAdded
+
+    private init() {}
+}
+
+// MARK: - Native Library Refresh Coordinator (Preserves Sidebar Refresh Without Extra Tab Row)
+
+@Observable
+@MainActor
+final class AuraLibraryRefreshCoordinator {
+    static let shared = AuraLibraryRefreshCoordinator()
+
+    var isRefreshing: Bool = false
+    var statusMessage: String?
+    private(set) var refreshRequestCount: Int = 0
+
+    private init() {}
+
+    func requestRefresh() {
+        refreshRequestCount += 1
     }
 }

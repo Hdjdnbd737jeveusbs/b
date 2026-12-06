@@ -1,7 +1,7 @@
 import SwiftUI
 import SwiftData
 
-// MARK: - Movies View (Ambient Backdrop + Category Grid with Safe-Area Clearance)
+// MARK: - Movies View (Shared Image-Only Hero + 4-Column 16:9 Catalog Layout)
 
 struct MoviesView: View {
     @Query private var historyItems: [WatchHistory]
@@ -9,7 +9,7 @@ struct MoviesView: View {
     @Query private var artworkOverrides: [CustomArtwork]
 
     let viewModel: MoviesViewModel
-    @State private var navMemory = AuraNavigationMemory.shared
+    @State private var catalogPrefs = AuraCatalogPreferences.shared
 
     init(viewModel: MoviesViewModel) {
         self.viewModel = viewModel
@@ -54,116 +54,122 @@ struct MoviesView: View {
         )
     }
 
+    private func cardModels(from movies: [TMDBMovie]) -> [AuraCatalogCardModel] {
+        movies.map { movie in
+            AuraCatalogCardModel(
+                id: "movie_\(movie.id)",
+                tmdbId: movie.id,
+                mediaType: "movie",
+                title: movie.title,
+                year: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                rating: movie.voteAverage,
+                genre: TMDBGenres.movieGenreNames(for: movie.genreIds).first,
+                fallbackSubtitle: "Movie",
+                posterPath: customPosters[movie.id] ?? movie.posterPath,
+                backdropPath: customBackdrops[movie.id] ?? movie.backdropPath,
+                accessibilityId: "card-movie-\(movie.id)",
+                isWatched: watchedMovieIds.contains(movie.id) && showWatchedIndicators,
+                placeholderIcon: "film"
+            )
+        }
+    }
+
     var body: some View {
-        GeometryReader { geometry in
-            let horizontalInset: CGFloat = AuraDesignMetrics.screenHorizontalInset
-            let cardWidth: CGFloat = AuraDesignMetrics.posterCardSize.width
-            let spacing: CGFloat = AuraDesignMetrics.shelfCardSpacing
-            let availableWidth = max(geometry.size.width - (horizontalInset * 2), cardWidth)
-            let columnCount = max(1, Int((availableWidth + spacing) / (cardWidth + spacing)))
-            let gridColumns = Array(repeating: GridItem(.fixed(cardWidth), spacing: spacing), count: columnCount)
-            let currentMovies = viewModel.movies(for: viewModel.selectedCategory)
+        let currentMovies = viewModel.movies(for: viewModel.selectedCategory)
+        let moviesById = Dictionary(currentMovies.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let models = cardModels(from: currentMovies)
 
-            ZStack {
-                ambientBackdropView
-
-                // Content clears the collapsed tvOS .sidebarAdaptable pill cleanly atop the native top safe area
-                VStack(alignment: .leading, spacing: 26) {
-                    categoryBar
-                        .padding(.horizontal, horizontalInset)
-                        .padding(.top, AuraDesignMetrics.catalogHeaderTopPadding)
-                        .focusSection()
-
-                    ScrollViewReader { scrollProxy in
-                        ScrollView(.vertical, showsIndicators: false) {
-                            let currentURLs: [URL] = currentMovies.compactMap {
-                                let path = customPosters[$0.id] ?? $0.posterPath
-                                return TMDBService.shared.imageURL(path: path, size: "w500")
-                            }
-                            if useListLayout {
-                                LazyVStack(spacing: 18) {
-                                    ForEach(Array(currentMovies.enumerated()), id: \.element.id) { index, movie in
-                                        MovieListRowView(
-                                            movie: movie,
-                                            overridePosterPath: customPosters[movie.id],
-                                            overrideBackdropPath: customBackdrops[movie.id],
-                                            isWatched: watchedMovieIds.contains(movie.id),
-                                            showWatchedBadge: showWatchedIndicators
-                                        )
-                                        .equatable()
-                                        .id("movie_\(movie.id)")
-                                        .onAppear {
-                                            AuraImageCache.shared.prefetchWindow(
-                                                urls: currentURLs,
-                                                currentIndex: index,
-                                                lookahead: 6,
-                                                targetSize: CGSize(width: 96, height: 144)
-                                            )
-                                        }
-                                    }
-                                }
-                                .padding(.horizontal, horizontalInset)
-                                .padding(.top, 8)
-                                .padding(.bottom, 60)
-                            } else {
-                                LazyVGrid(columns: gridColumns, spacing: 36) {
-                                    ForEach(Array(currentMovies.enumerated()), id: \.element.id) { index, movie in
-                                        PosterCardView(
-                                            movie: movie,
-                                            overridePosterPath: customPosters[movie.id],
-                                            isWatched: watchedMovieIds.contains(movie.id),
-                                            showWatchedBadge: showWatchedIndicators,
-                                            isFirstInRow: index % columnCount == 0,
-                                            posterWidth: cardWidth,
-                                            memoryTabKey: "Movies"
-                                        )
-                                        .equatable()
-                                        .id("movie_\(movie.id)")
-                                        .onAppear {
-                                            AuraImageCache.shared.prefetchWindow(
-                                                urls: currentURLs,
-                                                currentIndex: index,
-                                                lookahead: 8,
-                                                targetSize: CGSize(width: cardWidth, height: cardWidth * 1.5)
-                                            )
-                                        }
-                                    }
-                                }
-                                .padding(.horizontal, horizontalInset)
-                                .padding(.top, 8)
-                                .padding(.bottom, 60)
-                            }
-                            if !viewModel.addonMovieCatalogs.isEmpty {
-                                VStack(alignment: .leading, spacing: 26) {
-                                    ForEach(viewModel.addonMovieCatalogs) { catalog in
-                                        AddonCatalogShelfView(
-                                            catalog: catalog,
-                                            memoryTabKey: "Movies"
-                                        )
-                                    }
-                                }
-                                .padding(.bottom, 60)
-                            }
+        AuraCatalogLayoutView(
+            tabKey: "Movies",
+            accessibilityId: "movies-catalog-grid",
+            items: models,
+            backgroundStyle: backgroundStyle,
+            useListMode: useListLayout,
+            onAppearPrefetch: { allModels, index, cardSize in
+                let urls: [URL] = allModels.compactMap {
+                    TMDBService.shared.imageURL(path: $0.heroImagePath, size: "w780")
+                }
+                AuraImageCache.shared.prefetchWindow(
+                    urls: urls,
+                    currentIndex: index,
+                    lookahead: 8,
+                    targetSize: cardSize
+                )
+                if index >= max(0, allModels.count - 4),
+                   viewModel.hasMorePages(for: viewModel.selectedCategory) {
+                    Task {
+                        await viewModel.loadCategory(category: viewModel.selectedCategory)
+                    }
+                }
+            },
+            cardBuilder: { model, _, cardSize, focusedBinding in
+                let movie = moviesById[model.tmdbId]
+                AuraLandscapeMediaCard(
+                    model: model,
+                    cardSize: cardSize,
+                    focusedItem: focusedBinding
+                ) {
+                    MovieDetailView(
+                        tmdbId: model.tmdbId,
+                        initialTitle: model.title,
+                        initialOverview: movie?.overview,
+                        initialPosterPath: model.posterPath,
+                        initialBackdropPath: model.backdropPath,
+                        initialYear: model.year,
+                        initialVoteAverage: model.rating
+                    )
+                } extraMenuContent: {
+                    movieSecondaryMenuContent
+                }
+                .id(model.id)
+            },
+            listBuilder: { focusedBinding in
+                LazyVStack(spacing: 18) {
+                    ForEach(Array(currentMovies.enumerated()), id: \.element.id) { index, movie in
+                        let currentURLs: [URL] = currentMovies.compactMap {
+                            let path = customPosters[$0.id] ?? $0.posterPath
+                            return TMDBService.shared.imageURL(path: path, size: "w500")
                         }
-                        .scrollClipDisabled()
-                        .focusSection()
-                        .onChange(of: navMemory.restoreTick(for: "Movies")) { _, _ in
-                            if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Movies") {
-                                scrollProxy.scrollTo(scrollTarget, anchor: .center)
-                            }
+                        MovieListRowView(
+                            movie: movie,
+                            overridePosterPath: customPosters[movie.id],
+                            overrideBackdropPath: customBackdrops[movie.id],
+                            isWatched: watchedMovieIds.contains(movie.id),
+                            showWatchedBadge: showWatchedIndicators,
+                            focusedItem: focusedBinding,
+                            extraMenuContent: { movieSecondaryMenuContent }
+                        )
+                        .id("movie_\(movie.id)")
+                        .onAppear {
+                            AuraImageCache.shared.prefetchWindow(
+                                urls: currentURLs,
+                                currentIndex: index,
+                                lookahead: 6,
+                                targetSize: CGSize(width: 96, height: 144)
+                            )
                         }
                     }
                 }
+            },
+            extraSectionsBuilder: {
+                if !viewModel.addonMovieCatalogs.isEmpty {
+                    VStack(alignment: .leading, spacing: 26) {
+                        ForEach(viewModel.addonMovieCatalogs) { catalog in
+                            AddonCatalogShelfView(
+                                catalog: catalog,
+                                memoryTabKey: "Movies"
+                            )
+                        }
+                    }
+                    .padding(.bottom, 60)
+                }
+            },
+            emptyStateBuilder: {
+                EmptyView()
             }
-        }
+        )
         .task {
             await viewModel.loadMovies()
-            if let first = viewModel.movies(for: viewModel.selectedCategory).first ?? viewModel.popularMovies.first {
-                AppThemeCoordinator.shared.updateFocusedArtwork(
-                    posterPath: customPosters[first.id] ?? first.posterPath,
-                    backdropPath: customBackdrops[first.id] ?? first.backdropPath
-                )
-            }
         }
         .onChange(of: AIOStreamsService.shared.addonsRevision) { _, _ in
             Task {
@@ -171,68 +177,60 @@ struct MoviesView: View {
             }
         }
         .onChange(of: viewModel.selectedCategory) { _, newCategory in
+            if catalogPrefs.moviesCategory != newCategory {
+                catalogPrefs.moviesCategory = newCategory
+            }
             viewModel.prefetchMovies(Array(viewModel.movies(for: newCategory).prefix(20)))
+        }
+        .onChange(of: catalogPrefs.moviesCategory) { _, prefCategory in
+            if viewModel.selectedCategory != prefCategory {
+                viewModel.selectedCategory = prefCategory
+            }
         }
         .onDisappear {
             viewModel.stopPrefetchingCurrent()
         }
     }
 
-    // MARK: - Ambient Backdrop
-
     @ViewBuilder
-    private var ambientBackdropView: some View {
-        let targetMovie = viewModel.movies(for: viewModel.selectedCategory).first ?? viewModel.popularMovies.first
-        let fallbackPath = targetMovie.flatMap { customBackdrops[$0.id] ?? $0.backdropPath ?? $0.posterPath }
-        AuraDynamicBackgroundView(
-            styleSetting: backgroundStyle,
-            fallbackBackdropURL: TMDBService.shared.imageURL(path: fallbackPath, size: "w780")
-        )
-    }
-
-    // MARK: - Scaled 56pt Category Bar (Isolated Leaf Focus)
-
-    @ViewBuilder
-    private var categoryBar: some View {
-        Picker("Category", selection: Binding(
-            get: { viewModel.selectedCategory },
-            set: { newCategory in
-                withAnimation(AuraMotion.quickSpring) {
-                    viewModel.selectedCategory = newCategory
+    private var movieSecondaryMenuContent: some View {
+        Menu {
+            ForEach(MovieCategory.allCases) { category in
+                Button {
+                    viewModel.selectedCategory = category
+                    catalogPrefs.moviesCategory = category
+                } label: {
+                    if viewModel.selectedCategory == category {
+                        Label(category.rawValue, systemImage: "checkmark")
+                    } else {
+                        Text(category.rawValue)
+                    }
                 }
             }
-        )) {
-            ForEach(MovieCategory.allCases) { category in
-                Text(category.rawValue).tag(category)
-            }
+        } label: {
+            Label("Category: \(viewModel.selectedCategory.rawValue)", systemImage: "line.3.horizontal.decrease.circle")
         }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .frame(maxWidth: 820)
-        .accessibilityIdentifier("movies-category-picker")
+
+        Button {
+            AuraLibraryRefreshCoordinator.shared.requestRefresh()
+        } label: {
+            Label("Refresh Library", systemImage: "arrow.clockwise")
+        }
     }
 }
 
-private struct MovieListRowView: View, Equatable {
+private struct MovieListRowView<ExtraMenu: View>: View {
     let movie: TMDBMovie
     var overridePosterPath: String?
     var overrideBackdropPath: String? = nil
     let isWatched: Bool
     let showWatchedBadge: Bool
+    var focusedItem: FocusState<String?>.Binding
+    @ViewBuilder var extraMenuContent: () -> ExtraMenu
 
-    @FocusState private var isFocused: Bool
-    @State private var navMemory = AuraNavigationMemory.shared
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
 
     private var focusId: String { "movie_\(movie.id)" }
-
-    static func == (lhs: MovieListRowView, rhs: MovieListRowView) -> Bool {
-        lhs.movie == rhs.movie &&
-        lhs.overridePosterPath == rhs.overridePosterPath &&
-        lhs.overrideBackdropPath == rhs.overrideBackdropPath &&
-        lhs.isWatched == rhs.isWatched &&
-        lhs.showWatchedBadge == rhs.showWatchedBadge
-    }
 
     var body: some View {
         NavigationLink(
@@ -280,17 +278,16 @@ private struct MovieListRowView: View, Equatable {
                         }
                     }
 
-                    HStack(spacing: 12) {
-                        if let date = movie.releaseDate, date.count >= 4 {
-                            Text(String(date.prefix(4)))
-                        }
-                        if let vote = movie.voteAverage, vote > 0 {
-                            Label(String(format: "%.1f", vote), systemImage: "star.fill")
-                                .foregroundStyle(Color.white.opacity(0.76))
-                        }
-                    }
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(Color.auraSecondaryText)
+                    AuraMediaMetadataLineView(
+                        year: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                        rating: movie.voteAverage,
+                        genre: TMDBGenres.movieGenreNames(for: movie.genreIds).first,
+                        fallbackText: "Movie",
+                        placement: .afterYear,
+                        fontSize: 16,
+                        foregroundColor: AuraColorSystem.metadataGray,
+                        starColor: AuraColorSystem.metadataGray
+                    )
 
                     if let overview = movie.overview, !overview.isEmpty {
                         Text(overview)
@@ -311,32 +308,20 @@ private struct MovieListRowView: View, Equatable {
         }
         .buttonStyle(.card)
         .buttonBorderShape(.roundedRectangle(radius: 18))
-        .focused($isFocused)
+        .focused(focusedItem, equals: focusId)
+        .accessibilityIdentifier("card-movie-\(movie.id)")
         .accessibilityLabel(movie.title)
         .accessibilityHint("Opens movie details")
-        .onChange(of: isFocused) { _, focused in
-            if focused {
-                AuraNavigationMemory.shared.recordFocus(tab: "Movies", itemId: focusId)
-                AppThemeCoordinator.shared.updateFocusedArtwork(
-                    posterPath: overridePosterPath ?? movie.posterPath,
-                    backdropPath: overrideBackdropPath ?? movie.backdropPath
-                )
-            }
-        }
-        .onChange(of: navMemory.restoreTick(for: "Movies")) { _, _ in
-            if AuraNavigationMemory.shared.lastFocusedId(for: "Movies") == focusId {
-                DispatchQueue.main.async {
-                    isFocused = true
-                }
-            }
-        }
-        .modifier(MediaPosterContextMenuModifier(
-            tmdbId: movie.id,
-            mediaType: "movie",
-            title: movie.title,
-            posterPath: overridePosterPath ?? movie.posterPath,
-            backdropPath: overrideBackdropPath ?? movie.backdropPath,
-            initialWatched: isWatched
-        ))
+        .modifier(
+            MediaPosterContextMenuModifier(
+                tmdbId: movie.id,
+                mediaType: "movie",
+                title: movie.title,
+                posterPath: overridePosterPath ?? movie.posterPath,
+                backdropPath: overrideBackdropPath ?? movie.backdropPath,
+                initialWatched: isWatched,
+                extraMenuContent: extraMenuContent
+            )
+        )
     }
 }

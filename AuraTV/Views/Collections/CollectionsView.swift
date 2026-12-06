@@ -1,119 +1,7 @@
 import SwiftUI
 import SwiftData
 
-// MARK: - Collections View (User Watchlist)
-
-struct CollectionsView: View {
-    @Query(sort: \WatchlistItem.addedDate, order: .reverse) private var watchlist: [WatchlistItem]
-    @Query private var settingsList: [AppSettings]
-    @Query private var artworkOverrides: [CustomArtwork]
-    @Environment(\.modelContext) private var modelContext
-    @State private var navMemory = AuraNavigationMemory.shared
-    @ScaledMetric(relativeTo: .largeTitle) private var headerTitleFontSize: CGFloat = 46
-    @ScaledMetric(relativeTo: .title3) private var headerSubtitleFontSize: CGFloat = 22
-
-    private var posterOverrideMap: [String: String] {
-        Dictionary(
-            artworkOverrides.compactMap { item in
-                item.customPosterPath.map { (item.key, $0) }
-            },
-            uniquingKeysWith: { first, _ in first }
-        )
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            let horizontalInset: CGFloat = AuraDesignMetrics.screenHorizontalInset
-            let cardWidth: CGFloat = 260
-            let spacing: CGFloat = AuraDesignMetrics.shelfCardSpacing
-            let availableWidth = max(geometry.size.width - (horizontalInset * 2), cardWidth)
-            let columnCount = max(1, Int((availableWidth + spacing) / (cardWidth + spacing)))
-            let gridColumns = Array(repeating: GridItem(.fixed(cardWidth), spacing: spacing), count: columnCount)
-
-            ZStack {
-                AuraDynamicBackgroundView(styleSetting: settingsList.first?.backgroundStyle ?? "Soft Glow")
-
-                VStack(alignment: .leading, spacing: 26) {
-                    // Header
-                    HStack {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Collections")
-                                .font(.system(size: headerTitleFontSize, weight: .bold))
-                                .foregroundStyle(.white)
-
-                            Text("Watchlist (\(watchlist.count) items)")
-                                .font(.system(size: headerSubtitleFontSize))
-                                .foregroundStyle(Color.auraSecondaryText)
-                        }
-                        Spacer()
-                    }
-                    .padding(.horizontal, horizontalInset)
-                    .padding(.top, AuraDesignMetrics.catalogHeaderTopPadding)
-
-                    // Content
-                    if watchlist.isEmpty {
-                        emptyWatchlistView
-                            .focusSection()
-                    } else {
-                        ScrollViewReader { scrollProxy in
-                            ScrollView(.vertical, showsIndicators: false) {
-                                LazyVGrid(columns: gridColumns, spacing: 36) {
-                                    ForEach(Array(watchlist.enumerated()), id: \.element.persistentModelID) { index, item in
-                                        let key = CustomArtwork.makeKey(tmdbId: item.tmdbId, mediaType: item.mediaType)
-                                        WatchlistCard(
-                                            item: WatchlistCardSnapshot(item: item),
-                                            overridePosterPath: posterOverrideMap[key],
-                                            isFirstInRow: index % columnCount == 0
-                                        )
-                                        .equatable()
-                                        .id("collection_\(key)")
-                                    }
-                                }
-                                .padding(.horizontal, horizontalInset)
-                                .padding(.bottom, 60)
-                            }
-                            .scrollClipDisabled()
-                            .focusSection()
-                            .onChange(of: navMemory.restoreTick(for: "Collections")) { _, _ in
-                                if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Collections") {
-                                    scrollProxy.scrollTo(scrollTarget, anchor: .center)
-                                }
-                            }
-                            .onChange(of: watchlist.map { "collection_\(CustomArtwork.makeKey(tmdbId: $0.tmdbId, mediaType: $0.mediaType))" }) { _, validIds in
-                                if AuraNavigationMemory.shared.reconcileFocusedItem(tab: "Collections", prefix: "collection_", validIds: validIds) {
-                                    AuraNavigationMemory.shared.requestRestoreFocus(for: "Collections")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private var emptyWatchlistView: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            Image(systemName: "square.stack.3d.up.slash")
-                .font(.system(size: 64))
-                .foregroundStyle(Color.auraSecondaryText.opacity(0.5))
-
-            Text("Your Watchlist is Empty")
-                .font(.system(size: 26, weight: .bold))
-                .foregroundStyle(.white)
-
-            Text("Browse movies and series, then click the + button to save them here.")
-                .font(.system(size: 17))
-                .foregroundStyle(Color.auraSecondaryText)
-                .multilineTextAlignment(.center)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .focusable()
-    }
-}
-
-// MARK: - Watchlist Card Snapshot & View
+// MARK: - Collections View (Shared Image-Only Hero + 4-Column 16:9 Catalog Layout)
 
 struct WatchlistCardSnapshot: Equatable, Sendable {
     let tmdbId: Int
@@ -147,119 +35,268 @@ struct WatchlistCardSnapshot: Equatable, Sendable {
     }
 }
 
-private struct WatchlistCard: View, Equatable {
-    let item: WatchlistCardSnapshot
-    var overridePosterPath: String? = nil
-    var isFirstInRow: Bool = false
+private struct WatchlistDisplayMetadata: Equatable, Sendable {
+    let year: String?
+    let rating: Double?
+    let genre: String?
+    let backdropPath: String?
+}
 
-    @FocusState private var isFocused: Bool
-    @State private var navMemory = AuraNavigationMemory.shared
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
+struct CollectionsView: View {
+    @Query(sort: \WatchlistItem.addedDate, order: .reverse) private var watchlist: [WatchlistItem]
+    @Query private var historyItems: [WatchHistory]
+    @Query private var settingsList: [AppSettings]
+    @Query private var artworkOverrides: [CustomArtwork]
 
-    private var focusId: String {
-        "collection_\(CustomArtwork.makeKey(tmdbId: item.tmdbId, mediaType: item.mediaType))"
+    var referenceMovies: [TMDBMovie] = []
+    var referenceSeries: [TMDBSeries] = []
+
+    @State private var catalogPrefs = AuraCatalogPreferences.shared
+    @State private var metadataCache: [String: WatchlistDisplayMetadata] = [:]
+
+    private var watchedKeys: Set<String> {
+        Set(historyItems.filter(\.isCompleted).map { CustomArtwork.makeKey(tmdbId: $0.tmdbId, mediaType: $0.mediaType) })
     }
 
-    static func == (lhs: WatchlistCard, rhs: WatchlistCard) -> Bool {
-        lhs.item == rhs.item &&
-        lhs.overridePosterPath == rhs.overridePosterPath &&
-        lhs.isFirstInRow == rhs.isFirstInRow
+    private var showWatchedIndicators: Bool {
+        settingsList.first?.showWatchedIndicators ?? true
+    }
+
+    private var backgroundStyle: String {
+        settingsList.first?.backgroundStyle ?? "Soft Glow"
+    }
+
+    private var customBackdrops: [String: String] {
+        Dictionary(
+            artworkOverrides.compactMap { item in
+                item.customBackdropPath.map { (item.key, $0) }
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    private var customPosters: [String: String] {
+        Dictionary(
+            artworkOverrides.compactMap { item in
+                item.customPosterPath.map { (item.key, $0) }
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    private var inMemoryMetadataByKey: [String: WatchlistDisplayMetadata] {
+        var map: [String: WatchlistDisplayMetadata] = [:]
+        for movie in referenceMovies {
+            let key = CustomArtwork.makeKey(tmdbId: movie.id, mediaType: "movie")
+            map[key] = WatchlistDisplayMetadata(
+                year: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                rating: movie.voteAverage,
+                genre: TMDBGenres.movieGenreNames(for: movie.genreIds).first,
+                backdropPath: movie.backdropPath
+            )
+        }
+        for series in referenceSeries {
+            let key = CustomArtwork.makeKey(tmdbId: series.id, mediaType: "series")
+            map[key] = WatchlistDisplayMetadata(
+                year: series.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                rating: series.voteAverage,
+                genre: TMDBGenres.tvGenreNames(for: series.genreIds).first,
+                backdropPath: series.backdropPath
+            )
+        }
+        return map
+    }
+
+    private func metadata(for key: String) -> WatchlistDisplayMetadata? {
+        metadataCache[key] ?? inMemoryMetadataByKey[key]
+    }
+
+    private var sortedWatchlist: [WatchlistItem] {
+        let items = watchlist
+        switch catalogPrefs.collectionsSortOrder {
+        case .recentlyAdded:
+            return items
+        case .titleAZ:
+            return items.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        case .highestRated:
+            let snapshotMeta = inMemoryMetadataByKey.merging(metadataCache) { _, cached in cached }
+            return items.sorted { lhs, rhs in
+                let lhsKey = CustomArtwork.makeKey(tmdbId: lhs.tmdbId, mediaType: lhs.mediaType)
+                let rhsKey = CustomArtwork.makeKey(tmdbId: rhs.tmdbId, mediaType: rhs.mediaType)
+                let lhsScore = snapshotMeta[lhsKey]?.rating ?? -1
+                let rhsScore = snapshotMeta[rhsKey]?.rating ?? -1
+                if lhsScore != rhsScore {
+                    return lhsScore > rhsScore
+                }
+                return lhs.addedDate > rhs.addedDate
+            }
+        }
+    }
+
+    private func cardModels(from items: [WatchlistItem]) -> [AuraCatalogCardModel] {
+        items.map { item in
+            let key = CustomArtwork.makeKey(tmdbId: item.tmdbId, mediaType: item.mediaType)
+            let meta = metadata(for: key)
+            let isSeries = item.mediaType == "series"
+            return AuraCatalogCardModel(
+                id: "collection_\(key)",
+                tmdbId: item.tmdbId,
+                mediaType: item.mediaType,
+                title: item.title,
+                year: meta?.year,
+                rating: meta?.rating,
+                genre: meta?.genre,
+                fallbackSubtitle: isSeries ? "TV Series" : "Movie",
+                posterPath: customPosters[key] ?? item.posterPath,
+                backdropPath: customBackdrops[key] ?? item.backdropPath ?? meta?.backdropPath,
+                accessibilityId: "card-watchlist-\(item.mediaType)-\(item.tmdbId)",
+                isWatched: watchedKeys.contains(key) && showWatchedIndicators,
+                placeholderIcon: isSeries ? "tv" : "film"
+            )
+        }
     }
 
     var body: some View {
-        NavigationLink(destination: destinationView) {
-            VStack(alignment: .leading, spacing: 10) {
-                // Poster
-                ZStack(alignment: .topTrailing) {
-                    if let path = overridePosterPath ?? item.posterPath ?? item.backdropPath,
-                       let url = TMDBService.shared.imageURL(path: path, size: "w500") {
-                        AuraCachedImage(url: url, targetSize: CGSize(width: 260, height: 390)) { image in
-                            image
-                                .resizable()
-                                .aspectRatio(2/3, contentMode: .fill)
-                                .frame(width: 260, height: 390)
-                                .clipShape(RoundedRectangle(cornerRadius: 14))
-                        } placeholder: {
-                            placeholder
-                        }
+        let orderedItems = sortedWatchlist
+        let models = cardModels(from: orderedItems)
+
+        AuraCatalogLayoutView(
+            tabKey: "Collections",
+            accessibilityId: "collections-catalog-grid",
+            items: models,
+            backgroundStyle: backgroundStyle,
+            onAppearPrefetch: { allModels, index, cardSize in
+                let urls: [URL] = allModels.compactMap {
+                    TMDBService.shared.imageURL(path: $0.heroImagePath, size: "w780")
+                }
+                AuraImageCache.shared.prefetchWindow(
+                    urls: urls,
+                    currentIndex: index,
+                    lookahead: 6,
+                    targetSize: cardSize
+                )
+            },
+            cardBuilder: { model, _, cardSize, focusedBinding in
+                AuraLandscapeMediaCard(
+                    model: model,
+                    cardSize: cardSize,
+                    focusedItem: focusedBinding
+                ) {
+                    if model.mediaType == "series" {
+                        SeriesDetailView(
+                            tmdbId: model.tmdbId,
+                            initialTitle: model.title,
+                            initialPosterPath: model.posterPath,
+                            initialBackdropPath: model.backdropPath,
+                            initialYear: model.year,
+                            initialVoteAverage: model.rating
+                        )
                     } else {
-                        placeholder
+                        MovieDetailView(
+                            tmdbId: model.tmdbId,
+                            initialTitle: model.title,
+                            initialPosterPath: model.posterPath,
+                            initialBackdropPath: model.backdropPath,
+                            initialYear: model.year,
+                            initialVoteAverage: model.rating
+                        )
                     }
-
-                    // Media badge
-                    Text(item.mediaType == "series" ? "SERIES" : item.mediaType.uppercased())
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 5))
-                        .padding(10)
+                } extraMenuContent: {
+                    collectionsSecondaryMenuContent
                 }
-                .frame(width: 260, height: 390)
-                .auraNativeArtworkFocusShape(cornerRadius: 14)
-
-                // Title
-                Text(item.title)
-                    .font(.system(size: titleFontSize, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .frame(width: 260, alignment: .leading)
+                .id(model.id)
+            },
+            listBuilder: { _ in EmptyView() },
+            extraSectionsBuilder: { EmptyView() },
+            emptyStateBuilder: {
+                emptyWatchlistView
+            }
+        )
+        .onChange(of: watchlist.map { "collection_\(CustomArtwork.makeKey(tmdbId: $0.tmdbId, mediaType: $0.mediaType))" }) { _, validIds in
+            if AuraNavigationMemory.shared.reconcileFocusedItem(tab: "Collections", prefix: "collection_", validIds: validIds) {
+                AuraNavigationMemory.shared.requestRestoreFocus(for: "Collections")
             }
         }
-        .buttonStyle(.borderless)
-        .focused($isFocused)
-        .accessibilityIdentifier("card-watchlist-\(item.mediaType)-\(item.tmdbId)")
-        .accessibilityLabel(item.title)
-        .accessibilityHint("Opens details")
-        .onChange(of: isFocused) { _, focused in
-            if focused {
-                AuraNavigationMemory.shared.recordFocus(tab: "Collections", itemId: focusId)
-            }
+        .task(id: watchlist.map { "\($0.mediaType)_\($0.tmdbId)" }.joined(separator: ",")) {
+            await hydrateMissingMetadata()
         }
-        .onChange(of: navMemory.restoreTick(for: "Collections")) { _, _ in
-            if AuraNavigationMemory.shared.lastFocusedId(for: "Collections") == focusId {
-                DispatchQueue.main.async {
-                    isFocused = true
-                }
-            }
-        }
-        .modifier(MediaPosterContextMenuModifier(
-            tmdbId: item.tmdbId,
-            mediaType: item.mediaType,
-            title: item.title,
-            posterPath: overridePosterPath ?? item.posterPath,
-            backdropPath: item.backdropPath,
-            initialWatched: false
-        ))
     }
 
     @ViewBuilder
-    private var destinationView: some View {
-        if item.mediaType == "series" {
-            SeriesDetailView(
-                tmdbId: item.tmdbId,
-                initialTitle: item.title,
-                initialPosterPath: overridePosterPath ?? item.posterPath,
-                initialBackdropPath: item.backdropPath
-            )
-        } else {
-            MovieDetailView(
-                tmdbId: item.tmdbId,
-                initialTitle: item.title,
-                initialPosterPath: overridePosterPath ?? item.posterPath,
-                initialBackdropPath: item.backdropPath
-            )
+    private var collectionsSecondaryMenuContent: some View {
+        Menu {
+            ForEach(CollectionsSortOrder.allCases) { sort in
+                Button {
+                    catalogPrefs.collectionsSortOrder = sort
+                } label: {
+                    if catalogPrefs.collectionsSortOrder == sort {
+                        Label(sort.rawValue, systemImage: "checkmark")
+                    } else {
+                        Text(sort.rawValue)
+                    }
+                }
+            }
+        } label: {
+            Label("Sort: \(catalogPrefs.collectionsSortOrder.rawValue)", systemImage: "arrow.up.arrow.down")
+        }
+
+        Button {
+            AuraLibraryRefreshCoordinator.shared.requestRefresh()
+        } label: {
+            Label("Refresh Library", systemImage: "arrow.clockwise")
         }
     }
 
-    private var placeholder: some View {
-        RoundedRectangle(cornerRadius: 14)
-            .fill(Color.auraCardSurface)
-            .frame(width: 260, height: 390)
-            .overlay {
-                Image(systemName: item.mediaType == "series" ? "tv" : "film")
-                    .font(.system(size: 40))
-                    .foregroundStyle(.white.opacity(0.25))
+    private var emptyWatchlistView: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "square.stack.3d.up.slash")
+                .font(.system(size: 64))
+                .foregroundStyle(AuraColorSystem.metadataGray.opacity(0.6))
+
+            Text("Your Watchlist is Empty")
+                .font(.system(size: 26, weight: .bold))
+                .foregroundStyle(.white)
+
+            Text("Browse movies and series, then add items to save them here.")
+                .font(.system(size: 17))
+                .foregroundStyle(AuraColorSystem.metadataGray)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .focusable()
+    }
+
+    @MainActor
+    private func hydrateMissingMetadata() async {
+        let localMap = inMemoryMetadataByKey
+        let snapshots: [(key: String, tmdbId: Int, mediaType: String)] = watchlist.compactMap { item in
+            let key = CustomArtwork.makeKey(tmdbId: item.tmdbId, mediaType: item.mediaType)
+            guard metadataCache[key] == nil, localMap[key] == nil else { return nil }
+            return (key: key, tmdbId: item.tmdbId, mediaType: item.mediaType)
+        }
+        guard !snapshots.isEmpty else { return }
+
+        for entry in snapshots.prefix(24) {
+            if Task.isCancelled { return }
+            if entry.mediaType == "series" {
+                if let detail = try? await TMDBService.shared.fetchSeriesDetails(id: entry.tmdbId) {
+                    metadataCache[entry.key] = WatchlistDisplayMetadata(
+                        year: detail.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                        rating: detail.voteAverage,
+                        genre: detail.genres?.first?.name,
+                        backdropPath: detail.backdropPath
+                    )
+                }
+            } else {
+                if let detail = try? await TMDBService.shared.fetchMovieDetails(id: entry.tmdbId) {
+                    metadataCache[entry.key] = WatchlistDisplayMetadata(
+                        year: detail.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                        rating: detail.voteAverage,
+                        genre: detail.genres?.first?.name,
+                        backdropPath: detail.backdropPath
+                    )
+                }
             }
+        }
     }
 }

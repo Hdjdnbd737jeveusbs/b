@@ -1441,7 +1441,8 @@ final class Phase5Tests: XCTestCase {
         XCTAssertEqual(AuraDesignMetrics.screenHorizontalInset, 80)
         XCTAssertEqual(AuraDesignMetrics.posterCardSize, CGSize(width: 268, height: 402))
         XCTAssertEqual(AuraDesignMetrics.landscapeCardSize, CGSize(width: 400, height: 225))
-        XCTAssertEqual(AuraDesignMetrics.continueWatchingCardSize, CGSize(width: 415, height: 233))
+        XCTAssertEqual(AuraDesignMetrics.continueWatchingCardSize, CGSize(width: 336, height: 189))
+        XCTAssertEqual(AuraDesignMetrics.homeShelfCardSize, CGSize(width: 336, height: 189))
         XCTAssertEqual(AuraDesignMetrics.legacyFloatingHeaderTopOffset, 114)
         XCTAssertFalse(AuraSymbols.play.isEmpty)
         XCTAssertFalse(AuraSymbols.rewatch.isEmpty)
@@ -1613,14 +1614,14 @@ final class Phase5Tests: XCTestCase {
     }
 
     @MainActor
-    func testPhase7NativeSidebarMetricsAndRefreshTabPreservation() {
+    func testPhase7NativeSidebarMetricsAndRefreshTabPreservation() async {
         XCTAssertEqual(AuraDesignMetrics.catalogHeaderTopPadding, 28)
         XCTAssertEqual(AuraDesignMetrics.homeSectionSpacing, 26)
         XCTAssertEqual(AuraDesignMetrics.homeBottomMargin, 72)
 
         XCTAssertEqual(
             ContentView.AppTab.allCases.map(\.rawValue),
-            ["Search", "Home", "Series", "Movies", "Collections", "Settings", "Refresh"]
+            ["Search", "Home", "Series", "Movies", "Collections", "Settings"]
         )
 
         // Programmatic focus restoration memory preserves Home target across navigation transitions.
@@ -1631,5 +1632,74 @@ final class Phase5Tests: XCTestCase {
         XCTAssertEqual(memory.lastScrollId(for: ContentView.AppTab.home.rawValue), "home_row_movies")
         memory.recordFocus(tab: ContentView.AppTab.home.rawValue, itemId: "home_movie_37724", scrollId: "home_row_movies")
         XCTAssertNil(memory.pendingFocusTarget(for: ContentView.AppTab.home.rawValue))
+
+        // Refresh coordinator & concurrent task-group refresh preserve active tab without needing a 7th sidebar row.
+        let coordinator = AuraLibraryRefreshCoordinator.shared
+        let initialCount = coordinator.refreshRequestCount
+        coordinator.requestRefresh()
+        XCTAssertEqual(coordinator.refreshRequestCount, initialCount + 1)
+
+        var refreshedHome = false
+        var refreshedSeries = false
+        var refreshedMovies = false
+        await ContentView.performSidebarRefresh(
+            home: { refreshedHome = true },
+            series: { refreshedSeries = true },
+            movies: { refreshedMovies = true }
+        )
+        XCTAssertTrue(refreshedHome && refreshedSeries && refreshedMovies)
+        XCTAssertEqual(memory.activeTabKey, ContentView.AppTab.home.rawValue)
+    }
+
+    @MainActor
+    func testPhase71ApprovedCatalogGeometryExact16By9AndSecondaryPreferences() {
+        let exact16x9 = 16.0 / 9.0
+
+        // 1. All Home & Catalog landscape card sizes maintain exact 16:9 ratio.
+        let homeSize = AuraDesignMetrics.homeShelfCardSize
+        XCTAssertEqual(homeSize.width / homeSize.height, exact16x9, accuracy: 0.001)
+        let cwSize = AuraDesignMetrics.continueWatchingCardSize
+        XCTAssertEqual(cwSize.width / cwSize.height, exact16x9, accuracy: 0.001)
+        let landscapeSize = AuraDesignMetrics.landscapeCardSize
+        XCTAssertEqual(landscapeSize.width / landscapeSize.height, exact16x9, accuracy: 0.001)
+
+        // 2. Shared 4-column Catalog grid geometry at 1920pt standard Apple TV width.
+        let availableWidth: CGFloat = 1920 - (AuraDesignMetrics.screenHorizontalInset * 2)
+        let gridSize = AuraDesignMetrics.catalogGridCardSize(forAvailableWidth: availableWidth)
+        XCTAssertEqual(AuraDesignMetrics.catalogGridColumns, 4)
+        XCTAssertEqual(gridSize, CGSize(width: 416, height: 234))
+        XCTAssertEqual(gridSize.width / gridSize.height, exact16x9, accuracy: 0.001)
+        let occupiedGridWidth = (gridSize.width * 4) + (AuraDesignMetrics.catalogGridSpacing * 3) + (AuraDesignMetrics.screenHorizontalInset * 2)
+        XCTAssertEqual(occupiedGridWidth, 1920, accuracy: 1)
+
+        // 3. Home horizontal row fits 5 visible cards cleanly across 1920pt viewport.
+        let fiveCardsWidth = AuraDesignMetrics.screenHorizontalInset + (homeSize.width * 5) + (AuraDesignMetrics.homeShelfCardSpacing * 4)
+        XCTAssertLessThanOrEqual(fiveCardsWidth, 1920)
+        XCTAssertGreaterThanOrEqual(fiveCardsWidth, 1800)
+
+        // 4. Neutral metadata formatting matches approved Home lower-left hero and Catalog below-card order.
+        XCTAssertEqual(
+            AuraMediaMetadataLineView.accessibleText(year: "2026", rating: 7.3, genre: "Sci-Fi, Drama", placement: .trailing),
+            "2026 · Sci-Fi, Drama · ★ 7.3"
+        )
+        XCTAssertEqual(
+            AuraMediaMetadataLineView.accessibleText(year: "2008", rating: 9.0, genre: "Drama", placement: .afterYear),
+            "2008 · ★ 9.0 · Drama"
+        )
+
+        // 5. Secondary catalog category & Collections sort preferences remain intact without visible chip bars.
+        let prefs = AuraCatalogPreferences.shared
+        let prevMovies = prefs.moviesCategory
+        let prevSeries = prefs.seriesCategory
+        let prevSort = prefs.collectionsSortOrder
+        prefs.moviesCategory = .topRated
+        prefs.seriesCategory = .onTheAir
+        prefs.collectionsSortOrder = .highestRated
+        XCTAssertEqual(prefs.moviesCategory, .topRated)
+        XCTAssertEqual(prefs.seriesCategory, .onTheAir)
+        XCTAssertEqual(prefs.collectionsSortOrder, .highestRated)
+        prefs.moviesCategory = prevMovies
+        prefs.seriesCategory = prevSeries
+        prefs.collectionsSortOrder = prevSort
     }
 }

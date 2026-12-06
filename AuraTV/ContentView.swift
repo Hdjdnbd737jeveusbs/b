@@ -88,12 +88,7 @@ struct ContentView: View {
     @SceneStorage("auratv.seriesCategoryRaw") private var storedSeriesCategoryRaw: String = SeriesCategory.popular.rawValue
 
     @State private var selectedTab: AppTab = ContentView.initialTabFromArguments()
-    @State private var lastContentTab: AppTab = {
-        let initial = ContentView.initialTabFromArguments()
-        return initial == .refresh ? .home : initial
-    }()
-    @State private var isSidebarRefreshing: Bool = false
-    @State private var sidebarRefreshTask: Task<Void, Never>?
+    @State private var libraryRefreshTask: Task<Void, Never>?
     @State private var tabFocusRestoreTask: Task<Void, Never>?
     @State private var launchMode: ScreenshotLaunchMode = ContentView.screenshotLaunchModeFromArguments()
     @State private var deepLinkDestination: DeepLinkDestination?
@@ -106,6 +101,8 @@ struct ContentView: View {
     @State private var moviesViewModel = MoviesViewModel()
     @State private var searchViewModel = SearchViewModel()
     @State private var navMemory = AuraNavigationMemory.shared
+    @State private var refreshCoordinator = AuraLibraryRefreshCoordinator.shared
+    @State private var catalogPrefs = AuraCatalogPreferences.shared
 
     private struct DeepLinkDestination: Identifiable, Hashable {
         let mediaType: String
@@ -120,7 +117,6 @@ struct ContentView: View {
         case movies = "Movies"
         case collections = "Collections"
         case settings = "Settings"
-        case refresh = "Refresh"
 
         var iconName: String {
             switch self {
@@ -130,7 +126,6 @@ struct ContentView: View {
             case .movies: return "film"
             case .collections: return "square.stack.fill"
             case .settings: return "gearshape.fill"
-            case .refresh: return "arrow.clockwise"
             }
         }
     }
@@ -197,7 +192,10 @@ struct ContentView: View {
 
                         Tab(AppTab.collections.rawValue, systemImage: AppTab.collections.iconName, value: AppTab.collections) {
                             NavigationStack {
-                                CollectionsView()
+                                CollectionsView(
+                                    referenceMovies: moviesViewModel.popularMovies + homeViewModel.trendingMovies,
+                                    referenceSeries: seriesViewModel.popularSeries + homeViewModel.trendingSeries
+                                )
                                     .auraTabRootNavigationDestinations(tabKey: AppTab.collections.rawValue, navMemory: navMemory)
                             }
                             .background(Color.black.ignoresSafeArea())
@@ -206,14 +204,6 @@ struct ContentView: View {
                         Tab(AppTab.settings.rawValue, systemImage: AppTab.settings.iconName, value: AppTab.settings) {
                             SettingsView()
                                 .background(Color.black.ignoresSafeArea())
-                        }
-
-                        Tab(AppTab.refresh.rawValue, systemImage: AppTab.refresh.iconName, value: AppTab.refresh) {
-                            SidebarRefreshView(
-                                returnTabTitle: lastContentTab.rawValue,
-                                isRefreshing: isSidebarRefreshing,
-                                onReturn: { selectedTab = lastContentTab }
-                            )
                         }
                     }
                     .tabViewStyle(.sidebarAdaptable)
@@ -230,9 +220,11 @@ struct ContentView: View {
                     }
                     if let savedMoviesCat = MovieCategory(rawValue: storedMoviesCategoryRaw) {
                         moviesViewModel.selectedCategory = savedMoviesCat
+                        catalogPrefs.moviesCategory = savedMoviesCat
                     }
                     if let savedSeriesCat = SeriesCategory(rawValue: storedSeriesCategoryRaw) {
                         seriesViewModel.selectedCategory = savedSeriesCat
+                        catalogPrefs.seriesCategory = savedSeriesCat
                     }
                 }
                 if !Self.hasScreenshotLaunchArgument && !didRestoreSceneTab,
@@ -265,11 +257,6 @@ struct ContentView: View {
             #endif
         }
         .onChange(of: selectedTab) { _, newTab in
-            if newTab == .refresh {
-                triggerSidebarRefresh()
-                return
-            }
-            lastContentTab = newTab
             storedTabRaw = newTab.rawValue
             AuraNavigationMemory.shared.activeTabKey = newTab.rawValue
             if newTab != .home {
@@ -284,34 +271,51 @@ struct ContentView: View {
                 AuraNavigationMemory.shared.requestRestoreFocus(for: newTab.rawValue)
             }
         }
+        .onChange(of: refreshCoordinator.refreshRequestCount) { _, _ in
+            triggerLibraryRefresh()
+        }
+        .onChange(of: catalogPrefs.moviesCategory) { _, newCategory in
+            if moviesViewModel.selectedCategory != newCategory {
+                moviesViewModel.selectedCategory = newCategory
+            }
+        }
+        .onChange(of: catalogPrefs.seriesCategory) { _, newCategory in
+            if seriesViewModel.selectedCategory != newCategory {
+                seriesViewModel.selectedCategory = newCategory
+            }
+        }
         .onDisappear {
             tabFocusRestoreTask?.cancel()
-            sidebarRefreshTask?.cancel()
+            libraryRefreshTask?.cancel()
         }
         .onChange(of: searchViewModel.query) { _, newQuery in
             storedSearchQuery = newQuery
         }
         .onChange(of: moviesViewModel.selectedCategory) { _, newCategory in
             storedMoviesCategoryRaw = newCategory.rawValue
+            if catalogPrefs.moviesCategory != newCategory {
+                catalogPrefs.moviesCategory = newCategory
+            }
         }
         .onChange(of: seriesViewModel.selectedCategory) { _, newCategory in
             storedSeriesCategoryRaw = newCategory.rawValue
+            if catalogPrefs.seriesCategory != newCategory {
+                catalogPrefs.seriesCategory = newCategory
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             guard launchMode.isStandard else { return }
             switch phase {
             case .active:
-                let activeTab = selectedTab == .refresh ? lastContentTab : selectedTab
-                AuraNavigationMemory.shared.activeTabKey = activeTab.rawValue
+                AuraNavigationMemory.shared.activeTabKey = selectedTab.rawValue
                 tabFocusRestoreTask?.cancel()
                 tabFocusRestoreTask = Task { @MainActor in
                     await Task.yield()
                     guard !Task.isCancelled else { return }
-                    AuraNavigationMemory.shared.requestRestoreFocus(for: activeTab.rawValue)
+                    AuraNavigationMemory.shared.requestRestoreFocus(for: selectedTab.rawValue)
                 }
             case .background:
-                let persistedTab = selectedTab == .refresh ? lastContentTab : selectedTab
-                storedTabRaw = persistedTab.rawValue
+                storedTabRaw = selectedTab.rawValue
                 storedSearchQuery = searchViewModel.query
                 storedMoviesCategoryRaw = moviesViewModel.selectedCategory.rawValue
                 storedSeriesCategoryRaw = seriesViewModel.selectedCategory.rawValue
@@ -341,39 +345,26 @@ struct ContentView: View {
         }
     }
 
-    private func triggerSidebarRefresh() {
-        let returnTab = lastContentTab == .refresh ? .home : lastContentTab
-        AuraNavigationMemory.shared.activeTabKey = returnTab.rawValue
+    private func triggerLibraryRefresh() {
+        let coordinator = refreshCoordinator
+        guard !coordinator.isRefreshing else { return }
 
-        if isSidebarRefreshing {
-            sidebarRefreshTask?.cancel()
-            sidebarRefreshTask = Task { @MainActor in
-                await Task.yield()
-                guard !Task.isCancelled else { return }
-                if selectedTab == .refresh {
-                    selectedTab = returnTab
-                }
-            }
-            return
-        }
-
-        isSidebarRefreshing = true
-        sidebarRefreshTask?.cancel()
+        coordinator.isRefreshing = true
+        coordinator.statusMessage = nil
+        libraryRefreshTask?.cancel()
         let homeVM = homeViewModel
         let seriesVM = seriesViewModel
         let moviesVM = moviesViewModel
         let context = modelContext
-        sidebarRefreshTask = Task { @MainActor in
+        libraryRefreshTask = Task { @MainActor in
             await Self.performSidebarRefresh(
                 home: { await homeVM.refresh(context: context) },
                 series: { await seriesVM.loadSeries(force: true) },
                 movies: { await moviesVM.loadMovies(force: true) }
             )
-            isSidebarRefreshing = false
+            coordinator.isRefreshing = false
             guard !Task.isCancelled else { return }
-            if selectedTab == .refresh {
-                selectedTab = returnTab
-            }
+            coordinator.statusMessage = "Library & catalogs updated"
         }
     }
 
@@ -450,23 +441,8 @@ struct ContentView: View {
             default:
                 break
             }
-        } else if wantsCatalogSeed, case .standard(let activeTab) = launchMode {
-            let focusTarget: String?
-            switch activeTab {
-            case .movies:
-                focusTarget = moviesViewModel.popularMovies.first.map { "movie_\($0.id)" } ?? "movie_37724"
-            case .series:
-                focusTarget = seriesViewModel.popularSeries.first.map { "series_\($0.id)" } ?? "series_1396"
-            case .collections:
-                focusTarget = "collection_movie_37724"
-            case .search:
-                focusTarget = "search_m_37724"
-            default:
-                focusTarget = nil
-            }
-            if let focusTarget {
-                navMemory.requestProgrammaticFocus(tab: activeTab.rawValue, itemId: focusTarget)
-            }
+        } else if wantsSearchQuery != nil, case .standard(let activeTab) = launchMode, activeTab == .search {
+            navMemory.requestProgrammaticFocus(tab: AppTab.search.rawValue, itemId: "search_m_37724")
         }
     }
     #endif
@@ -529,34 +505,6 @@ private extension View {
     }
 }
 
-private struct SidebarRefreshView: View {
-    let returnTabTitle: String
-    let isRefreshing: Bool
-    let onReturn: () -> Void
-
-    @FocusState private var isButtonFocused: Bool
-    @ScaledMetric(relativeTo: .title3) private var statusFontSize: CGFloat = 24
-
-    var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            VStack(spacing: 22) {
-                ProgressView()
-                    .controlSize(.large)
-                Text(isRefreshing ? "Refreshing Library…" : "Library Updated")
-                    .font(.system(size: statusFontSize, weight: .semibold))
-                    .foregroundStyle(.white)
-                AuraNativeCapsuleButton(title: "Back to \(returnTabTitle)", action: onReturn)
-                    .controlSize(.small)
-                    .focused($isButtonFocused)
-                    .accessibilityHint("Returns to the \(returnTabTitle) tab")
-            }
-        }
-        .defaultFocus($isButtonFocused, true)
-        .preferredColorScheme(.dark)
-    }
-}
-
 #if DEBUG
 enum ScreenshotPreviewStoreFactory {
     /// Sample stream options shared between StreamPickerSheet previews and deterministic DEBUG UI tests.
@@ -613,6 +561,48 @@ enum ScreenshotPreviewStoreFactory {
                     isCompleted: false
                 )
             )
+            context.insert(
+                WatchHistory(
+                    tmdbId: 335984,
+                    mediaType: "movie",
+                    title: "Blade Runner 2049",
+                    posterPath: "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg",
+                    backdropPath: "/ilRyazdMJwN05exqhwK4tMKBYZs.jpg",
+                    currentTime: 3600,
+                    totalDuration: 9780,
+                    lastWatched: Date().addingTimeInterval(-7200),
+                    isCompleted: false
+                )
+            )
+            context.insert(
+                WatchHistory(
+                    tmdbId: 95396,
+                    mediaType: "series",
+                    title: "Severance",
+                    posterPath: "/lFf6LLrQjYldcZItzOkGmMMigP7.jpg",
+                    backdropPath: "/n5FPNMJ0eRoiQrKGfUQQRAZeaxg.jpg",
+                    currentTime: 1440,
+                    totalDuration: 3000,
+                    seasonNumber: 2,
+                    episodeNumber: 4,
+                    episodeTitle: "Woe's Hollow",
+                    lastWatched: Date().addingTimeInterval(-10800),
+                    isCompleted: false
+                )
+            )
+            context.insert(
+                WatchHistory(
+                    tmdbId: 157336,
+                    mediaType: "movie",
+                    title: "Interstellar",
+                    posterPath: "/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg",
+                    backdropPath: "/xJHokMbljvjADYdit5fK5VQsXEG.jpg",
+                    currentTime: 4800,
+                    totalDuration: 10140,
+                    lastWatched: Date().addingTimeInterval(-14400),
+                    isCompleted: false
+                )
+            )
         }
         try? context.save()
     }
@@ -629,9 +619,15 @@ enum ScreenshotPreviewStoreFactory {
 
         let watchlistDescriptor = FetchDescriptor<WatchlistItem>()
         if (try? context.fetch(watchlistDescriptor).isEmpty) ?? true {
-            context.insert(WatchlistItem(tmdbId: 37724, mediaType: "movie", title: "Skyfall", posterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg", backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg"))
-            context.insert(WatchlistItem(tmdbId: 1396, mediaType: "series", title: "Breaking Bad", posterPath: "/ggFHVNu6YYI5L9pCfOacjizRGt.jpg", backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg"))
-            context.insert(WatchlistItem(tmdbId: 335984, mediaType: "movie", title: "Blade Runner 2049", posterPath: "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg", backdropPath: "/ilRyazdMJwN05exqhwK4tMKBYZs.jpg"))
+            let now = Date()
+            context.insert(WatchlistItem(tmdbId: 37724, mediaType: "movie", title: "Skyfall", posterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg", backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg", addedDate: now))
+            context.insert(WatchlistItem(tmdbId: 1396, mediaType: "series", title: "Breaking Bad", posterPath: "/ggFHVNu6YYI5L9pCfOacjizRGt.jpg", backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg", addedDate: now.addingTimeInterval(-60)))
+            context.insert(WatchlistItem(tmdbId: 335984, mediaType: "movie", title: "Blade Runner 2049", posterPath: "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg", backdropPath: "/ilRyazdMJwN05exqhwK4tMKBYZs.jpg", addedDate: now.addingTimeInterval(-120)))
+            context.insert(WatchlistItem(tmdbId: 100088, mediaType: "series", title: "The Last of Us", posterPath: "/uKvVjHNqB5VmOrdxqAt2F7J78ED.jpg", backdropPath: "/uDgy6hyPd82kOHh6I95FLtLnj6p.jpg", addedDate: now.addingTimeInterval(-180)))
+            context.insert(WatchlistItem(tmdbId: 157336, mediaType: "movie", title: "Interstellar", posterPath: "/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg", backdropPath: "/xJHokMbljvjADYdit5fK5VQsXEG.jpg", addedDate: now.addingTimeInterval(-240)))
+            context.insert(WatchlistItem(tmdbId: 95396, mediaType: "series", title: "Severance", posterPath: "/lFf6LLrQjYldcZItzOkGmMMigP7.jpg", backdropPath: "/n5FPNMJ0eRoiQrKGfUQQRAZeaxg.jpg", addedDate: now.addingTimeInterval(-300)))
+            context.insert(WatchlistItem(tmdbId: 438631, mediaType: "movie", title: "Dune", posterPath: "/d5NXSklXo0qyIYkgV94XAgMIckC.jpg", backdropPath: "/jYEW5xZkZk2WTrdbMGAPFuByiFd.jpg", addedDate: now.addingTimeInterval(-360)))
+            context.insert(WatchlistItem(tmdbId: 60059, mediaType: "series", title: "Better Call Saul", posterPath: "/fC2HDm5t0kHl7mTm7jxMR31b7by.jpg", backdropPath: "/hPea3Qy5Gd6z4kJLUruBbwAH8Rm.jpg", addedDate: now.addingTimeInterval(-420)))
         }
         try? context.save()
 

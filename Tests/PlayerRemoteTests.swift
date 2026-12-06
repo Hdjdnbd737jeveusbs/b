@@ -257,6 +257,13 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected card-cw-movie-37724 to receive initial focus")
         }
         let initialCardFrame = firstCWCard.frame
+        XCTAssertEqual(initialCardFrame.width, 336, accuracy: 24, "Continue Watching cards must fit ~5 across 1920pt Home shelf")
+
+        let heroElement = app.buttons["home-ambient-hero"]
+        if heroElement.exists {
+            XCTAssertFalse(heroElement.label.contains("Play"), "Approved Home Hero must not expose a hero Play button label")
+            XCTAssertFalse(app.buttons["detail-play-button"].exists, "Approved Home Hero must not display detail Play controls")
+        }
 
         let remote = XCUIRemote.shared
         // Horizontal card navigation
@@ -318,7 +325,7 @@ final class PlayerRemoteTests: XCTestCase {
         if !waitForSidebarRowFocus(titled: "Home", in: app, context: "Phase7->SidebarHomeFocused") {
             XCTFail("Expected Home sidebar row to receive focus when opening sidebar")
         }
-        attachScreenshot(named: "Phase7_02_Sidebar_HomeSelectedAndFocused", in: app)
+        attachScreenshot(named: "Phase71_01d_Home_SidebarExpanded", in: app)
 
         // Focus Search row while Home destination remains selected underneath.
         remote.press(.up)
@@ -344,25 +351,67 @@ final class PlayerRemoteTests: XCTestCase {
         }
 
         // Switch through Series, Movies, Collections, Settings, Search, and back to Home.
+        XCTAssertFalse(app.buttons["Refresh"].exists, "Approved 6-row sidebar must not show a 7th Refresh row")
+
         navigateToSidebarDestination(titled: "Series", via: remote, in: app)
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "series-category-picker").firstMatch.waitForExistence(timeout: 8),
-            "Expected Series category picker after selecting Series")
-        attachScreenshot(named: "Phase7_05_SeriesTab", in: app)
+        let firstSeriesCard = app.buttons["card-series-1396"]
+        XCTAssertTrue(firstSeriesCard.waitForExistence(timeout: 8), "Expected 4-column Series card after selecting Series")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "series-category-picker").firstMatch.exists,
+            "Approved Series presentation must not render a visible category chip bar")
+        attachScreenshot(named: "Phase71_03b_Series_CardFocused", in: app)
+        if !waitForFocusResult(firstSeriesCard, in: app, context: "Phase71->SeriesCardFocus") {
+            logAccessibilitySnapshot(in: app, context: "Phase71_SeriesGrid")
+        }
+        let fourthSeriesCard = app.buttons["card-series-100088"]
+        let fifthSeriesCard = app.buttons["card-series-60059"]
+        if fourthSeriesCard.exists && fifthSeriesCard.exists {
+            XCTAssertEqual(firstSeriesCard.frame.minY, fourthSeriesCard.frame.minY, accuracy: 6, "Row 1 must hold 4 cards across")
+            XCTAssertGreaterThan(fifthSeriesCard.frame.minY, firstSeriesCard.frame.maxY, "5th card must wrap to Row 2 (4 columns/row)")
+        }
+        XCTAssertEqual(firstSeriesCard.frame.width, 416, accuracy: 20, "Series catalog card width must match 4-column geometry")
 
         navigateToSidebarDestination(titled: "Movies", via: remote, in: app)
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "movies-category-picker").firstMatch.waitForExistence(timeout: 8),
-            "Expected Movies category picker after selecting Movies")
-        attachScreenshot(named: "Phase7_06_MoviesTab", in: app)
+        let firstMovieCard = app.buttons["card-movie-37724"]
+        XCTAssertTrue(firstMovieCard.waitForExistence(timeout: 8), "Expected 4-column Movie card after selecting Movies")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "movies-category-picker").firstMatch.exists,
+            "Approved Movies presentation must not render a visible category chip bar")
+        attachScreenshot(named: "Phase71_04b_Movies_CardFocused", in: app)
+        let fourthMovieCard = app.buttons["card-movie-438631"]
+        let fifthMovieCard = app.buttons["card-movie-693134"]
+        if fourthMovieCard.exists && fifthMovieCard.exists {
+            XCTAssertEqual(firstMovieCard.frame.minY, fourthMovieCard.frame.minY, accuracy: 6, "Movies Row 1 must hold 4 cards across")
+            XCTAssertGreaterThan(fifthMovieCard.frame.minY, firstMovieCard.frame.maxY, "5th Movie card must wrap to Row 2 (4 columns/row)")
+        }
+        XCTAssertEqual(firstMovieCard.frame.width, 416, accuracy: 20, "Movies catalog card width must match 4-column geometry")
 
         navigateToSidebarDestination(titled: "Collections", via: remote, in: app)
-        XCTAssertTrue(app.staticTexts["Collections"].waitForExistence(timeout: 8),
-            "Expected Collections header after selecting Collections")
-        attachScreenshot(named: "Phase7_07_CollectionsTab", in: app)
+        let firstCollectionCard = app.buttons["card-watchlist-movie-37724"]
+        XCTAssertTrue(firstCollectionCard.waitForExistence(timeout: 8), "Expected 4-column Collections card after selecting Collections")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Watchlist ('")).firstMatch.exists,
+            "Approved Collections presentation uses image-only hero without Watchlist title overlay")
+        attachScreenshot(named: "Phase71_05b_Collections_CardFocused", in: app)
+        XCTAssertEqual(firstCollectionCard.frame.width, 416, accuracy: 20, "Collections catalog card width must match 4-column geometry")
 
         navigateToSidebarDestination(titled: "Settings", via: remote, in: app)
-        XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 8)
-            || app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Playback'")).firstMatch.waitForExistence(timeout: 8),
-            "Expected Settings screen after selecting Settings")
+        let settingsLoaded = app.staticTexts["Settings"].waitForExistence(timeout: 8)
+            || app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Playback'")).firstMatch.waitForExistence(timeout: 8)
+        XCTAssertTrue(settingsLoaded, "Expected Settings screen after selecting Settings")
+        let libraryRow = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Library'")).firstMatch
+        if libraryRow.waitForExistence(timeout: 5) {
+            if isSidebarExpanded(in: app) {
+                remote.press(.right)
+            }
+            for _ in 0..<5 {
+                if elementOrDescendantHasFocus(libraryRow) { break }
+                remote.press(.down)
+            }
+            if elementOrDescendantHasFocus(libraryRow) {
+                remote.press(.select)
+                let refreshBtn = app.buttons["settings-refresh-library"]
+                XCTAssertTrue(refreshBtn.waitForExistence(timeout: 6), "Expected Refresh Library & Catalogs control inside Settings > Library")
+                remote.press(.menu)
+            }
+        }
         attachScreenshot(named: "Phase7_08_SettingsTab", in: app)
 
         navigateToSidebarDestination(titled: "Search", via: remote, in: app)
@@ -439,7 +488,7 @@ final class PlayerRemoteTests: XCTestCase {
     }
 
     private func navigateToSidebarDestination(titled target: String, via remote: XCUIRemote, in app: XCUIApplication) {
-        let ordered = ["Search", "Home", "Series", "Movies", "Collections", "Settings", "Refresh"]
+        let ordered = ["Search", "Home", "Series", "Movies", "Collections", "Settings"]
         guard let targetIdx = ordered.firstIndex(of: target) else { return }
 
         ensureSidebarExpanded(via: remote, in: app)

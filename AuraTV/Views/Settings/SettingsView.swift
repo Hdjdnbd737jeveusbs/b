@@ -74,6 +74,8 @@ struct SettingsView: View {
     @State private var showPhoneQRSetup: Bool = false
     @State private var layoutStore = HomeCatalogLayoutStore.shared
     @State private var cacheService = CacheMaintenanceService.shared
+    @State private var refreshCoordinator = AuraLibraryRefreshCoordinator.shared
+    @State private var catalogPrefs = AuraCatalogPreferences.shared
 
     // Native Confirmation Dialogs
     @State private var showClearCacheConfirmation: Bool = false
@@ -615,6 +617,24 @@ struct SettingsView: View {
                     }
                 }
 
+                Picker("Movies Category", selection: $catalogPrefs.moviesCategory) {
+                    ForEach(MovieCategory.allCases) { category in
+                        Text(category.rawValue).tag(category)
+                    }
+                }
+
+                Picker("Series Category", selection: $catalogPrefs.seriesCategory) {
+                    ForEach(SeriesCategory.allCases) { category in
+                        Text(category.rawValue).tag(category)
+                    }
+                }
+
+                Picker("Collections Sort Order", selection: $catalogPrefs.collectionsSortOrder) {
+                    ForEach(CollectionsSortOrder.allCases) { sort in
+                        Text(sort.rawValue).tag(sort)
+                    }
+                }
+
                 Picker("Interface Language", selection: persistedBinding(\.preferredLanguage)) {
                     ForEach(SettingsViewModel.languageOptions, id: \.code) { lang in
                         Text(lang.name).tag(lang.code)
@@ -635,6 +655,36 @@ struct SettingsView: View {
             }
 
         case .library:
+            Section {
+                Button {
+                    refreshCoordinator.requestRefresh()
+                } label: {
+                    HStack {
+                        Label(
+                            refreshCoordinator.isRefreshing ? "Refreshing Library…" : "Refresh Library & Catalogs",
+                            systemImage: "arrow.clockwise"
+                        )
+                        Spacer()
+                        if refreshCoordinator.isRefreshing {
+                            ProgressView()
+                                .tint(.white)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("settings-refresh-library")
+                .disabled(refreshCoordinator.isRefreshing)
+
+                if let refreshStatus = refreshCoordinator.statusMessage, !refreshStatus.isEmpty {
+                    Text(refreshStatus)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Catalogs & Home")
+            } footer: {
+                Text("Reloads Home shelves, Continue Watching, Movies, and Series catalogs.")
+            }
+
             jsonAddonFormSections
 
             Section("Backup & Data") {

@@ -25,18 +25,22 @@ struct SeriesCardView: View, Equatable {
         lhs.memoryTabKey == rhs.memoryTabKey
     }
 
+    private var cardYear: String? {
+        series.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
+    }
+
+    private var cardGenre: String? {
+        TMDBGenres.tvGenreNames(for: series.genreIds).first
+    }
+
     private var subtitleLine: String {
-        var parts: [String] = []
-        if let date = series.firstAirDate, date.count >= 4 {
-            parts.append(String(date.prefix(4)))
-        }
-        if let vote = series.voteAverage, vote > 0 {
-            parts.append("★ \(String(format: "%.1f", vote))")
-        }
-        if let genre = TMDBGenres.tvGenreNames(for: series.genreIds).first {
-            parts.append(genre)
-        }
-        return parts.isEmpty ? "TV Series" : parts.joined(separator: " · ")
+        AuraMediaMetadataLineView.accessibleText(
+            year: cardYear,
+            rating: series.voteAverage,
+            genre: cardGenre,
+            fallbackText: "TV Series",
+            placement: .afterYear
+        )
     }
 
     var body: some View {
@@ -76,10 +80,16 @@ struct SeriesCardView: View, Equatable {
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
-                    Text(subtitleLine)
-                        .font(.system(size: subtitleFontSize, weight: .medium))
-                        .foregroundStyle(Color.auraSecondaryText)
-                        .lineLimit(1)
+                    AuraMediaMetadataLineView(
+                        year: cardYear,
+                        rating: series.voteAverage,
+                        genre: cardGenre,
+                        fallbackText: "TV Series",
+                        placement: .afterYear,
+                        fontSize: subtitleFontSize,
+                        foregroundColor: AuraColorSystem.metadataGray,
+                        starColor: AuraColorSystem.metadataGray
+                    )
                 }
                 .frame(width: cardWidth, alignment: .leading)
             }

@@ -1,13 +1,15 @@
 import SwiftUI
 import SwiftData
 
-// MARK: - Series View (16:9 Title Cards Grid with Safe-Area Clearance)
+// MARK: - Series View (Shared Image-Only Hero + 4-Column 16:9 Catalog Layout)
 
 struct SeriesView: View {
+    @Query private var historyItems: [WatchHistory]
     @Query private var settingsList: [AppSettings]
     @Query private var artworkOverrides: [CustomArtwork]
+
     let viewModel: SeriesViewModel
-    @State private var navMemory = AuraNavigationMemory.shared
+    @State private var catalogPrefs = AuraCatalogPreferences.shared
 
     init(viewModel: SeriesViewModel) {
         self.viewModel = viewModel
@@ -16,6 +18,14 @@ struct SeriesView: View {
     @MainActor
     init() {
         self.viewModel = SeriesViewModel()
+    }
+
+    private var watchedSeriesIds: Set<Int> {
+        Set(historyItems.filter { $0.mediaType == "series" && $0.isCompleted }.map(\.tmdbId))
+    }
+
+    private var showWatchedIndicators: Bool {
+        settingsList.first?.showWatchedIndicators ?? true
     }
 
     private var backgroundStyle: String {
@@ -31,88 +41,94 @@ struct SeriesView: View {
         )
     }
 
+    private func cardModels(from items: [TMDBSeries]) -> [AuraCatalogCardModel] {
+        items.map { series in
+            AuraCatalogCardModel(
+                id: "series_\(series.id)",
+                tmdbId: series.id,
+                mediaType: "series",
+                title: series.name,
+                year: series.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                rating: series.voteAverage,
+                genre: TMDBGenres.tvGenreNames(for: series.genreIds).first,
+                fallbackSubtitle: "TV Series",
+                posterPath: series.posterPath,
+                backdropPath: customBackdrops[series.id] ?? series.backdropPath,
+                accessibilityId: "card-series-\(series.id)",
+                isWatched: watchedSeriesIds.contains(series.id) && showWatchedIndicators,
+                placeholderIcon: "tv"
+            )
+        }
+    }
+
     var body: some View {
-        GeometryReader { geometry in
-            let horizontalInset: CGFloat = AuraDesignMetrics.screenHorizontalInset
-            let cardWidth: CGFloat = AuraDesignMetrics.landscapeCardSize.width
-            let spacing: CGFloat = AuraDesignMetrics.shelfCardSpacing
-            let availableWidth = max(geometry.size.width - (horizontalInset * 2), cardWidth)
-            let columnCount = max(1, Int((availableWidth + spacing) / (cardWidth + spacing)))
-            let gridColumns = Array(repeating: GridItem(.fixed(cardWidth), spacing: spacing), count: columnCount)
-            let currentSeries = viewModel.series(for: viewModel.selectedCategory)
+        let currentSeries = viewModel.series(for: viewModel.selectedCategory)
+        let seriesById = Dictionary(currentSeries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let models = cardModels(from: currentSeries)
 
-            ZStack {
-                ambientBackdropView
-
-                // Content clears the collapsed tvOS .sidebarAdaptable pill cleanly atop the native top safe area
-                VStack(alignment: .leading, spacing: 26) {
-                    categoryBar
-                        .padding(.horizontal, horizontalInset)
-                        .padding(.top, AuraDesignMetrics.catalogHeaderTopPadding)
-                        .focusSection()
-
-                    ScrollViewReader { scrollProxy in
-                        let seriesURLs: [URL] = currentSeries.compactMap {
-                            let path = customBackdrops[$0.id] ?? $0.backdropPath ?? $0.posterPath
-                            return TMDBService.shared.imageURL(path: path, size: "w780")
-                        }
-                        ScrollView(.vertical, showsIndicators: false) {
-                            LazyVGrid(columns: gridColumns, spacing: 36) {
-                                ForEach(Array(currentSeries.enumerated()), id: \.element.id) { index, series in
-                                    SeriesCardView(
-                                        series: series,
-                                        overrideBackdropPath: customBackdrops[series.id],
-                                        cardWidth: cardWidth,
-                                        isFirstInRow: index % columnCount == 0,
-                                        memoryTabKey: "Series"
-                                    )
-                                    .equatable()
-                                    .id("series_\(series.id)")
-                                    .onAppear {
-                                        AuraImageCache.shared.prefetchWindow(
-                                            urls: seriesURLs,
-                                            currentIndex: index,
-                                            lookahead: 6,
-                                            targetSize: CGSize(width: cardWidth, height: (cardWidth * 9.0 / 16.0).rounded())
-                                        )
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, horizontalInset)
-                            .padding(.top, 8)
-                            .padding(.bottom, 60)
-
-                            if !viewModel.addonSeriesCatalogs.isEmpty {
-                                VStack(alignment: .leading, spacing: 26) {
-                                    ForEach(viewModel.addonSeriesCatalogs) { catalog in
-                                        AddonCatalogShelfView(
-                                            catalog: catalog,
-                                            memoryTabKey: "Series"
-                                        )
-                                    }
-                                }
-                                .padding(.bottom, 60)
-                            }
-                        }
-                        .scrollClipDisabled()
-                        .focusSection()
-                        .onChange(of: navMemory.restoreTick(for: "Series")) { _, _ in
-                            if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Series") {
-                                scrollProxy.scrollTo(scrollTarget, anchor: .center)
-                            }
-                        }
+        AuraCatalogLayoutView(
+            tabKey: "Series",
+            accessibilityId: "series-catalog-grid",
+            items: models,
+            backgroundStyle: backgroundStyle,
+            onAppearPrefetch: { allModels, index, cardSize in
+                let urls: [URL] = allModels.compactMap {
+                    TMDBService.shared.imageURL(path: $0.heroImagePath, size: "w780")
+                }
+                AuraImageCache.shared.prefetchWindow(
+                    urls: urls,
+                    currentIndex: index,
+                    lookahead: 8,
+                    targetSize: cardSize
+                )
+                if index >= max(0, allModels.count - 4),
+                   viewModel.hasMorePages(for: viewModel.selectedCategory) {
+                    Task {
+                        await viewModel.loadCategory(category: viewModel.selectedCategory)
                     }
                 }
+            },
+            cardBuilder: { model, _, cardSize, focusedBinding in
+                let series = seriesById[model.tmdbId]
+                AuraLandscapeMediaCard(
+                    model: model,
+                    cardSize: cardSize,
+                    focusedItem: focusedBinding
+                ) {
+                    SeriesDetailView(
+                        tmdbId: model.tmdbId,
+                        initialTitle: model.title,
+                        initialOverview: series?.overview,
+                        initialPosterPath: model.posterPath,
+                        initialBackdropPath: model.backdropPath,
+                        initialYear: model.year,
+                        initialVoteAverage: model.rating
+                    )
+                } extraMenuContent: {
+                    seriesSecondaryMenuContent
+                }
+                .id(model.id)
+            },
+            listBuilder: { _ in EmptyView() },
+            extraSectionsBuilder: {
+                if !viewModel.addonSeriesCatalogs.isEmpty {
+                    VStack(alignment: .leading, spacing: 26) {
+                        ForEach(viewModel.addonSeriesCatalogs) { catalog in
+                            AddonCatalogShelfView(
+                                catalog: catalog,
+                                memoryTabKey: "Series"
+                            )
+                        }
+                    }
+                    .padding(.bottom, 60)
+                }
+            },
+            emptyStateBuilder: {
+                EmptyView()
             }
-        }
+        )
         .task {
             await viewModel.loadSeries()
-            if let first = viewModel.series(for: viewModel.selectedCategory).first ?? viewModel.popularSeries.first {
-                AppThemeCoordinator.shared.updateFocusedArtwork(
-                    posterPath: first.posterPath,
-                    backdropPath: customBackdrops[first.id] ?? first.backdropPath
-                )
-            }
         }
         .onChange(of: AIOStreamsService.shared.addonsRevision) { _, _ in
             Task {
@@ -120,44 +136,44 @@ struct SeriesView: View {
             }
         }
         .onChange(of: viewModel.selectedCategory) { _, newCategory in
+            if catalogPrefs.seriesCategory != newCategory {
+                catalogPrefs.seriesCategory = newCategory
+            }
             viewModel.prefetchSeries(Array(viewModel.series(for: newCategory).prefix(20)))
+        }
+        .onChange(of: catalogPrefs.seriesCategory) { _, prefCategory in
+            if viewModel.selectedCategory != prefCategory {
+                viewModel.selectedCategory = prefCategory
+            }
         }
         .onDisappear {
             viewModel.stopPrefetchingCurrent()
         }
     }
 
-    // MARK: - Ambient Backdrop
-
     @ViewBuilder
-    private var ambientBackdropView: some View {
-        let targetSeries = viewModel.series(for: viewModel.selectedCategory).first ?? viewModel.popularSeries.first
-        let fallbackPath = targetSeries.flatMap { customBackdrops[$0.id] ?? $0.backdropPath ?? $0.posterPath }
-        AuraDynamicBackgroundView(
-            styleSetting: backgroundStyle,
-            fallbackBackdropURL: TMDBService.shared.imageURL(path: fallbackPath, size: "w780")
-        )
-    }
-
-    // MARK: - Scaled 56pt Category Bar (Isolated Leaf Focus)
-
-    @ViewBuilder
-    private var categoryBar: some View {
-        Picker("Category", selection: Binding(
-            get: { viewModel.selectedCategory },
-            set: { newCategory in
-                withAnimation(AuraMotion.quickSpring) {
-                    viewModel.selectedCategory = newCategory
+    private var seriesSecondaryMenuContent: some View {
+        Menu {
+            ForEach(SeriesCategory.allCases) { category in
+                Button {
+                    viewModel.selectedCategory = category
+                    catalogPrefs.seriesCategory = category
+                } label: {
+                    if viewModel.selectedCategory == category {
+                        Label(category.rawValue, systemImage: "checkmark")
+                    } else {
+                        Text(category.rawValue)
+                    }
                 }
             }
-        )) {
-            ForEach(SeriesCategory.allCases) { category in
-                Text(category.rawValue).tag(category)
-            }
+        } label: {
+            Label("Category: \(viewModel.selectedCategory.rawValue)", systemImage: "line.3.horizontal.decrease.circle")
         }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .frame(maxWidth: 820)
-        .accessibilityIdentifier("series-category-picker")
+
+        Button {
+            AuraLibraryRefreshCoordinator.shared.requestRefresh()
+        } label: {
+            Label("Refresh Library", systemImage: "arrow.clockwise")
+        }
     }
 }

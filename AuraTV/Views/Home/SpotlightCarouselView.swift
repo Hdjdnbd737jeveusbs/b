@@ -180,23 +180,23 @@ struct SpotlightCarouselView: View {
         items[(currentIndex + 1) % items.count]
     }
 
-    // MARK: - Style A: Full-Bleed Ambient Hero (Default)
+    // MARK: - Style A: Full-Bleed Ambient Hero (Approved Clean Hero: ClearLogo + Compact Metadata)
 
     private var ambientHero: some View {
         Button {
             heroNavigationTarget = makeHeroNavDestination()
         } label: {
             ZStack(alignment: .bottomLeading) {
-                // Full-bleed edge-to-edge hero backdrop (~64% of 1080pt = 690pt) dissolving cleanly into pure black canvas
+                // Full-bleed edge-to-edge hero backdrop dissolving cleanly into pure black canvas
                 heroBackdropLayer(width: nil, height: 690)
                     .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
                     .clipped()
                     .overlay(
                         LinearGradient(
                             stops: [
-                                .init(color: Color.black.opacity(0.84), location: 0.0),
-                                .init(color: Color.black.opacity(0.42), location: 0.44),
-                                .init(color: Color.black.opacity(0.0), location: 0.80)
+                                .init(color: Color.black.opacity(0.62), location: 0.0),
+                                .init(color: Color.black.opacity(0.26), location: 0.44),
+                                .init(color: Color.black.opacity(0.0), location: 0.78)
                             ],
                             startPoint: .leading,
                             endPoint: .trailing
@@ -205,10 +205,11 @@ struct SpotlightCarouselView: View {
                     .overlay(
                         LinearGradient(
                             stops: [
-                                .init(color: .clear, location: 0.35),
-                                .init(color: Color.black.opacity(0.32), location: 0.62),
-                                .init(color: Color.black.opacity(0.66), location: 0.82),
-                                .init(color: Color.black.opacity(0.88), location: 1.0)
+                                .init(color: Color.black.opacity(0.28), location: 0.0),
+                                .init(color: .clear, location: 0.22),
+                                .init(color: Color.black.opacity(0.36), location: 0.62),
+                                .init(color: Color.black.opacity(0.72), location: 0.84),
+                                .init(color: Color.black.opacity(0.92), location: 1.0)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
@@ -219,9 +220,9 @@ struct SpotlightCarouselView: View {
                             stops: [
                                 .init(color: .white, location: 0.0),
                                 .init(color: .white, location: 0.54),
-                                .init(color: .white.opacity(0.82), location: 0.68),
-                                .init(color: .white.opacity(0.44), location: 0.82),
-                                .init(color: .white.opacity(0.14), location: 0.93),
+                                .init(color: .white.opacity(0.84), location: 0.70),
+                                .init(color: .white.opacity(0.46), location: 0.84),
+                                .init(color: .white.opacity(0.14), location: 0.94),
                                 .init(color: .clear, location: 1.0)
                             ],
                             startPoint: .top,
@@ -229,39 +230,30 @@ struct SpotlightCarouselView: View {
                         )
                     )
 
-                // Hero Metadata Block (leading: 80pt) + Right-aligned horizontal thin bars
-                HStack(alignment: .bottom, spacing: 40) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if let preview = trailerPreview {
-                            HStack(spacing: 8) {
-                                Image(systemName: preview.trailerStreamURL != nil ? "speaker.slash.fill" : "play.tv.fill")
-                                    .font(.system(size: 12, weight: .bold))
-                                Text(preview.trailerName.map { "TRAILER PREVIEW · \($0.uppercased())" } ?? "TRAILER PREVIEW")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .tracking(2.4)
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(Color.auraAccent)
+                // Lower-Left Hero Identity Block (ClearLogo + Compact Metadata with Gray Star)
+                VStack(alignment: .leading, spacing: 12) {
+                    if let preview = trailerPreview {
+                        HStack(spacing: 8) {
+                            Image(systemName: preview.trailerStreamURL != nil ? "speaker.slash.fill" : "play.tv.fill")
+                                .font(.system(size: 12, weight: .bold))
+                            Text(preview.trailerName.map { "TRAILER PREVIEW · \($0.uppercased())" } ?? "TRAILER PREVIEW")
+                                .font(.system(size: 13, weight: .bold))
+                                .tracking(2.4)
+                                .lineLimit(1)
                         }
-
-                        activeTitleView(maxWidth: 680, maxHeight: 150, fallbackSize: 58)
-                            .opacity(metadataVisible ? 1.0 : 0.0)
-                            .offset(y: metadataVisible ? 0 : 8)
-
-                        activeMetadataRow
-                            .opacity(metadataVisible ? 1.0 : 0.0)
-                            .offset(y: metadataVisible ? 0 : 10)
+                        .foregroundStyle(AuraColorSystem.metadataGray)
                     }
 
-                    Spacer()
+                    activeTitleView(maxWidth: 540, maxHeight: 112, fallbackSize: 54)
+                        .opacity(metadataVisible ? 1.0 : 0.0)
+                        .offset(y: metadataVisible ? 0 : 8)
 
-                    if trailerPreview == nil {
-                        paginationDots(activeWidth: 52, dotWidth: 24, height: 4, spacing: 10, maxDots: 6)
-                            .padding(.bottom, 12)
-                    }
+                    activeMetadataRow
+                        .opacity(metadataVisible ? 1.0 : 0.0)
+                        .offset(y: metadataVisible ? 0 : 10)
                 }
                 .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
-                .padding(.bottom, 54)
+                .padding(.bottom, 44)
             }
             .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
             .contentShape(Rectangle())
@@ -281,7 +273,13 @@ struct SpotlightCarouselView: View {
             title: trailerPreview?.title ?? currentItem.title,
             posterPath: trailerPreview?.posterPath ?? currentItem.posterPath,
             backdropPath: trailerPreview?.backdropPath ?? currentItem.backdropPath
-        ))
+        ) {
+            Button {
+                AuraLibraryRefreshCoordinator.shared.requestRefresh()
+            } label: {
+                Label("Refresh Library", systemImage: "arrow.clockwise")
+            }
+        })
     }
 
     // MARK: - Style B: Spotlight Rounded Carousel (With Peeking Next Card)
@@ -476,31 +474,18 @@ struct SpotlightCarouselView: View {
     @ViewBuilder
     private var activeMetadataRow: some View {
         if let preview = trailerPreview {
-            HStack(spacing: 10) {
-                BadgeView(text: preview.mediaType == "series" ? "SERIES" : "MOVIE", style: .outlined, fontSize: 12)
-
-                if let year = preview.releaseYear, !year.isEmpty {
-                    Text("•")
-                        .foregroundStyle(.white.opacity(0.5))
-                    Text(year)
-                }
-
-                let displayVote = (preview.mediaType == "movie" ? ratings[preview.tmdbId] : nil) ?? preview.voteAverage
-                if let vote = displayVote, vote > 0 {
-                    Text("•")
-                        .foregroundStyle(.white.opacity(0.5))
-                    HStack(spacing: 4) {
-                        Image(systemName: "star.fill")
-                            .foregroundStyle(Color.white.opacity(0.76))
-                            .font(.system(size: 14, weight: .semibold))
-                        Text(String(format: "%.1f", vote))
-                            .font(.system(size: 16, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Color.white.opacity(0.92))
-                    }
-                }
-            }
-            .font(.system(size: 20, weight: .medium))
-            .foregroundStyle(.white.opacity(0.88))
+            let displayVote = (preview.mediaType == "movie" ? ratings[preview.tmdbId] : nil) ?? preview.voteAverage
+            AuraMediaMetadataLineView(
+                year: preview.releaseYear,
+                rating: displayVote,
+                genre: preview.mediaType == "series" ? "Series" : "Movie",
+                placement: .trailing,
+                fontSize: metadataFontSize,
+                starSize: 15,
+                foregroundColor: Color.white.opacity(0.76),
+                starColor: AuraColorSystem.metadataGray,
+                ratingColor: Color.white.opacity(0.86)
+            )
         } else {
             metadataRow(for: currentItem)
         }
@@ -539,38 +524,24 @@ struct SpotlightCarouselView: View {
 
     @ViewBuilder
     private func metadataRow(for item: TMDBMovie) -> some View {
-        let cert = certifications[item.id] ?? (item.adult == true ? "R" : "PG-13")
         let year = item.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
-        let runtime = runtimes[item.id].flatMap { $0 > 0 ? formatRuntime($0) : nil }
         let genres = item.genreIds.flatMap {
             let names = TMDBGenres.movieGenreNames(for: $0).prefix(2).joined(separator: ", ")
             return names.isEmpty ? nil : names
         }
-        let metaText = [year, runtime, genres].compactMap { $0 }.joined(separator: " · ")
+        let vote = ratings[item.id] ?? item.voteAverage
 
-        HStack(spacing: 12) {
-            BadgeView(text: cert, style: .outlined, fontSize: 14)
-
-            if !metaText.isEmpty {
-                Text(metaText)
-            }
-
-            if let vote = (ratings[item.id] ?? item.voteAverage), vote > 0 {
-                if !metaText.isEmpty {
-                    Text("·")
-                }
-                HStack(spacing: 5) {
-                    Image(systemName: "star.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.76))
-                    Text(String(format: "%.1f", vote))
-                        .font(.system(size: metadataFontSize - 2, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(Color.white.opacity(0.92))
-                }
-            }
-        }
-        .font(.system(size: metadataFontSize, weight: .medium))
-        .foregroundStyle(Color.white.opacity(0.88))
+        AuraMediaMetadataLineView(
+            year: year,
+            rating: vote,
+            genre: genres,
+            placement: .trailing,
+            fontSize: metadataFontSize,
+            starSize: 15,
+            foregroundColor: Color.white.opacity(0.76),
+            starColor: AuraColorSystem.metadataGray,
+            ratingColor: Color.white.opacity(0.86)
+        )
     }
 
     @ViewBuilder
@@ -636,16 +607,5 @@ struct SpotlightCarouselView: View {
                 ProgressView()
                     .tint(.white.opacity(0.5))
             }
-    }
-
-    private func formatRuntime(_ minutes: Int) -> String {
-        let hours = minutes / 60
-        let mins = minutes % 60
-        if hours > 0 && mins > 0 {
-            return "\(hours)h \(mins)m"
-        } else if hours > 0 {
-            return "\(hours)h"
-        }
-        return "\(mins)m"
     }
 }

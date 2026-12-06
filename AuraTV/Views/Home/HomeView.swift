@@ -1015,7 +1015,7 @@ struct HomeView: View {
                         urls: seriesURLs,
                         currentIndex: idx,
                         lookahead: 6,
-                        targetSize: CGSize(width: 415, height: 233)
+                        targetSize: AuraDesignMetrics.homeShelfCardSize
                     )
                 }
             }
@@ -1068,7 +1068,7 @@ struct HomeView: View {
                         urls: movieURLs,
                         currentIndex: idx,
                         lookahead: 6,
-                        targetSize: CGSize(width: 415, height: 233)
+                        targetSize: AuraDesignMetrics.homeShelfCardSize
                     )
                 }
             }
@@ -1076,7 +1076,7 @@ struct HomeView: View {
     }
 }
 
-// MARK: - Home 16:9 Landscape Shelf Cards (400x225pt, CornerRadius 14pt)
+// MARK: - Home 16:9 Landscape Shelf Cards (336x189pt exact 16:9, CornerRadius 14pt)
 
 private struct HomeLandscapeMovieCard: View, Equatable {
     let movie: TMDBMovie
@@ -1103,12 +1103,22 @@ private struct HomeLandscapeMovieCard: View, Equatable {
         lhs.isFirstInRow == rhs.isFirstInRow
     }
 
+    private var cardYear: String? {
+        movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
+    }
+
+    private var cardGenre: String? {
+        TMDBGenres.movieGenreNames(for: movie.genreIds).first
+    }
+
     private var subtitleLine: String {
-        let year = movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
-        let vote = movie.voteAverage.flatMap { $0 > 0 ? "★ \(String(format: "%.1f", $0))" : nil }
-        let genre = TMDBGenres.movieGenreNames(for: movie.genreIds).first
-        let joined = [year, vote, genre].compactMap { $0 }.joined(separator: " · ")
-        return joined.isEmpty ? "Movie" : joined
+        AuraMediaMetadataLineView.accessibleText(
+            year: cardYear,
+            rating: movie.voteAverage,
+            genre: cardGenre,
+            fallbackText: "Movie",
+            placement: .afterYear
+        )
     }
 
     var body: some View {
@@ -1120,15 +1130,17 @@ private struct HomeLandscapeMovieCard: View, Equatable {
                 initialPosterPath: movie.posterPath,
                 initialBackdropPath: overrideBackdropPath ?? movie.backdropPath,
                 initialLogoPath: includeLogo ? overrideLogoPath : nil,
-                initialYear: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                initialYear: cardYear,
                 initialVoteAverage: movie.voteAverage
             )
         ) {
             HomeLandscapeCardContent(
                 title: movie.title,
-                subtitle: subtitleLine,
+                year: cardYear,
+                rating: movie.voteAverage,
+                genre: cardGenre,
+                fallbackSubtitle: "Movie",
                 backdropPath: overrideBackdropPath ?? movie.backdropPath ?? movie.posterPath,
-                logoPath: includeLogo ? overrideLogoPath : nil,
                 isWatched: isWatched && showWatchedBadge,
                 placeholderIcon: "film"
             )
@@ -1148,7 +1160,13 @@ private struct HomeLandscapeMovieCard: View, Equatable {
             posterPath: movie.posterPath,
             backdropPath: overrideBackdropPath ?? movie.backdropPath,
             initialWatched: isWatched
-        ))
+        ) {
+            Button {
+                AuraLibraryRefreshCoordinator.shared.requestRefresh()
+            } label: {
+                Label("Refresh Library", systemImage: "arrow.clockwise")
+            }
+        })
     }
 }
 
@@ -1177,12 +1195,22 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
         lhs.isFirstInRow == rhs.isFirstInRow
     }
 
+    private var cardYear: String? {
+        series.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
+    }
+
+    private var cardGenre: String? {
+        TMDBGenres.tvGenreNames(for: series.genreIds).first
+    }
+
     private var subtitleLine: String {
-        let year = series.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
-        let vote = series.voteAverage.flatMap { $0 > 0 ? "★ \(String(format: "%.1f", $0))" : nil }
-        let genre = TMDBGenres.tvGenreNames(for: series.genreIds).first
-        let joined = [year, vote, genre].compactMap { $0 }.joined(separator: " · ")
-        return joined.isEmpty ? "TV Series" : joined
+        AuraMediaMetadataLineView.accessibleText(
+            year: cardYear,
+            rating: series.voteAverage,
+            genre: cardGenre,
+            fallbackText: "TV Series",
+            placement: .afterYear
+        )
     }
 
     var body: some View {
@@ -1194,15 +1222,17 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
                 initialPosterPath: series.posterPath,
                 initialBackdropPath: overrideBackdropPath ?? series.backdropPath,
                 initialLogoPath: includeLogo ? overrideLogoPath : nil,
-                initialYear: series.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                initialYear: cardYear,
                 initialVoteAverage: series.voteAverage
             )
         ) {
             HomeLandscapeCardContent(
                 title: series.name,
-                subtitle: subtitleLine,
+                year: cardYear,
+                rating: series.voteAverage,
+                genre: cardGenre,
+                fallbackSubtitle: "TV Series",
                 backdropPath: overrideBackdropPath ?? series.backdropPath ?? series.posterPath,
-                logoPath: includeLogo ? overrideLogoPath : nil,
                 isWatched: isWatched && showWatchedBadge,
                 placeholderIcon: "tv"
             )
@@ -1222,31 +1252,42 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
             posterPath: series.posterPath,
             backdropPath: overrideBackdropPath ?? series.backdropPath,
             initialWatched: isWatched
-        ))
+        ) {
+            Button {
+                AuraLibraryRefreshCoordinator.shared.requestRefresh()
+            } label: {
+                Label("Refresh Library", systemImage: "arrow.clockwise")
+            }
+        })
     }
 }
 
 private struct HomeLandscapeCardContent: View {
     let title: String
-    let subtitle: String
+    let year: String?
+    let rating: Double?
+    let genre: String?
+    let fallbackSubtitle: String
     let backdropPath: String?
-    let logoPath: String?
     let isWatched: Bool
     let placeholderIcon: String
 
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
+
+    private let cardSize = AuraDesignMetrics.homeShelfCardSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ZStack(alignment: .bottomLeading) {
+        VStack(alignment: .leading, spacing: 10) {
+            ZStack(alignment: .topTrailing) {
                 if let backdropPath,
                    let url = TMDBService.shared.imageURL(path: backdropPath, size: "w780") {
-                    AuraCachedImage(url: url, targetSize: CGSize(width: 415, height: 233)) { image in
+                    AuraCachedImage(url: url, targetSize: cardSize, cropToFill: true) { image in
                         image
                             .resizable()
-                            .scaledToFill()
-                            .frame(width: 415, height: 233)
+                            .aspectRatio(16.0 / 9.0, contentMode: .fill)
+                            .frame(width: cardSize.width, height: cardSize.height)
+                            .clipped()
                     } placeholder: {
                         cardPlaceholder
                     }
@@ -1254,62 +1295,42 @@ private struct HomeLandscapeCardContent: View {
                     cardPlaceholder
                 }
 
-                // Subtle bottom scrim + PNG logo overlay when available
-                if let logoPath,
-                   let logoURL = TMDBService.shared.imageURL(path: logoPath, size: "w500") {
-                    LinearGradient(
-                        colors: [Color.black.opacity(0.65), .clear],
-                        startPoint: .bottom,
-                        endPoint: .center
-                    )
-
-                    AuraCachedImage(url: logoURL, targetSize: CGSize(width: 220, height: 58), cropToFill: false) { image in
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(maxWidth: 220, maxHeight: 58, alignment: .bottomLeading)
-                    } placeholder: {
-                        EmptyView()
-                    }
-                    .padding(16)
-                }
-
                 if isWatched {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 28, height: 28)
-                                .background(Color.black.opacity(0.65), in: Circle())
-                                .padding(10)
-                        }
-                        Spacer()
-                    }
+                    Image(systemName: AuraSymbols.checkmark)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 26, height: 26)
+                        .background(Color.black.opacity(0.65), in: Circle())
+                        .padding(10)
                 }
             }
-            .frame(width: 415, height: 233)
-            .auraNativeArtworkFocusShape(cornerRadius: 18)
+            .frame(width: cardSize.width, height: cardSize.height)
+            .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.system(size: titleFontSize, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
 
-                Text(subtitle)
-                    .font(.system(size: subtitleFontSize, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.55))
-                    .lineLimit(1)
+                AuraMediaMetadataLineView(
+                    year: year,
+                    rating: rating,
+                    genre: genre,
+                    fallbackText: fallbackSubtitle,
+                    placement: .afterYear,
+                    fontSize: subtitleFontSize,
+                    foregroundColor: AuraColorSystem.metadataGray,
+                    starColor: AuraColorSystem.metadataGray
+                )
             }
-            .frame(width: 415, alignment: .leading)
+            .frame(width: cardSize.width, alignment: .leading)
         }
     }
 
     private var cardPlaceholder: some View {
-        AuraShimmerPlaceholderView(cornerRadius: 18, iconName: placeholderIcon)
-            .frame(width: 415, height: 233)
+        AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: placeholderIcon)
+            .frame(width: cardSize.width, height: cardSize.height)
     }
 }
 
@@ -1322,9 +1343,14 @@ struct AddonCatalogShelfView: View {
     var memoryTabKey: String = "Home"
     var focusedItem: FocusState<String?>.Binding? = nil
 
+    private var shelfCardSize: CGSize {
+        memoryTabKey == "Home" ? AuraDesignMetrics.homeShelfCardSize : AuraDesignMetrics.landscapeCardSize
+    }
+
     var body: some View {
         let firstItemId = catalog.items.first?.id
         let itemURLs: [URL] = catalog.items.compactMap { URL(string: $0.background ?? $0.poster ?? "") }
+        let targetCardSize = shelfCardSize
         MediaRowView(title: titleOverride ?? catalog.catalogName) {
             ForEach(Array(catalog.items.enumerated()), id: \.element.id) { idx, item in
                 AddonCatalogMediaCard(
@@ -1332,6 +1358,7 @@ struct AddonCatalogShelfView: View {
                     catalogKey: catalog.id,
                     memoryTabKey: memoryTabKey,
                     isFirstInRow: item.id == firstItemId,
+                    cardSize: targetCardSize,
                     focusedItem: focusedItem
                 )
                 .equatable()
@@ -1341,7 +1368,7 @@ struct AddonCatalogShelfView: View {
                         urls: itemURLs,
                         currentIndex: idx,
                         lookahead: 6,
-                        targetSize: CGSize(width: 415, height: 233)
+                        targetSize: targetCardSize
                     )
                 }
             }
@@ -1354,9 +1381,10 @@ struct AddonCatalogMediaCard: View, Equatable {
     let catalogKey: String
     var memoryTabKey: String = "Home"
     var isFirstInRow: Bool = false
+    var cardSize: CGSize = AuraDesignMetrics.homeShelfCardSize
     var focusedItem: FocusState<String?>.Binding? = nil
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
 
     private var focusId: String { "addon_\(catalogKey)_\(item.id)" }
 
@@ -1364,70 +1392,76 @@ struct AddonCatalogMediaCard: View, Equatable {
         lhs.item == rhs.item &&
         lhs.catalogKey == rhs.catalogKey &&
         lhs.memoryTabKey == rhs.memoryTabKey &&
-        lhs.isFirstInRow == rhs.isFirstInRow
+        lhs.isFirstInRow == rhs.isFirstInRow &&
+        lhs.cardSize == rhs.cardSize
+    }
+
+    private var cardYear: String? {
+        item.releaseInfo ?? item.year
+    }
+
+    private var cardRating: Double? {
+        item.imdbRating.flatMap(Double.init)
+    }
+
+    private var cardGenre: String? {
+        item.genres?.first
+    }
+
+    private var typeLabel: String {
+        item.normalizedMediaType == "series" ? "Series" : "Movie"
     }
 
     private var subtitleLine: String {
-        let year = item.releaseInfo ?? item.year
-        let rating = item.imdbRating.flatMap { !$0.isEmpty ? "★ \($0)" : nil }
-        let genre = item.genres?.first
-        let typeLabel = item.normalizedMediaType == "series" ? "Series" : "Movie"
-        let parts = [year, rating, genre].compactMap { $0?.isEmpty == false ? $0 : nil }
-        return parts.isEmpty ? typeLabel : parts.joined(separator: " · ")
+        AuraMediaMetadataLineView.accessibleText(
+            year: cardYear,
+            rating: cardRating,
+            genre: cardGenre,
+            fallbackText: typeLabel,
+            placement: .afterYear
+        )
     }
 
     var body: some View {
         NavigationLink(destination: CatalogItemDestinationView(item: item)) {
-            VStack(alignment: .leading, spacing: 12) {
-                ZStack(alignment: .bottomLeading) {
+            VStack(alignment: .leading, spacing: 10) {
+                ZStack {
                     if let imageString = item.background ?? item.poster,
                        let imageURL = URL(string: imageString) {
-                        AuraCachedImage(url: imageURL, targetSize: CGSize(width: 415, height: 233)) { image in
+                        AuraCachedImage(url: imageURL, targetSize: cardSize, cropToFill: true) { image in
                             image
                                 .resizable()
-                                .scaledToFill()
-                                .frame(width: 415, height: 233)
+                                .aspectRatio(16.0 / 9.0, contentMode: .fill)
+                                .frame(width: cardSize.width, height: cardSize.height)
+                                .clipped()
                         } placeholder: {
                             cardPlaceholder
                         }
                     } else {
                         cardPlaceholder
                     }
-
-                    if let logoString = item.logo,
-                       let logoURL = URL(string: logoString) {
-                        LinearGradient(
-                            colors: [Color.black.opacity(0.65), .clear],
-                            startPoint: .bottom,
-                            endPoint: .center
-                        )
-
-                        AuraCachedImage(url: logoURL, targetSize: CGSize(width: 220, height: 58), cropToFill: false) { image in
-                            image
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(maxWidth: 220, maxHeight: 58, alignment: .bottomLeading)
-                        } placeholder: {
-                            EmptyView()
-                        }
-                        .padding(16)
-                    }
                 }
-                .frame(width: 415, height: 233)
-                .auraNativeArtworkFocusShape(cornerRadius: 18)
+                .frame(width: cardSize.width, height: cardSize.height)
+                .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(item.displayName)
                         .font(.system(size: titleFontSize, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
-                    Text(subtitleLine)
-                        .font(.system(size: subtitleFontSize, weight: .medium))
-                        .foregroundStyle(Color.auraSecondaryText)
-                        .lineLimit(1)
+                    AuraMediaMetadataLineView(
+                        year: cardYear,
+                        rating: cardRating,
+                        genre: cardGenre,
+                        fallbackText: typeLabel,
+                        placement: .afterYear,
+                        fontSize: subtitleFontSize,
+                        foregroundColor: AuraColorSystem.metadataGray,
+                        starColor: AuraColorSystem.metadataGray
+                    )
                 }
-                .frame(width: 415, alignment: .leading)
+                .frame(width: cardSize.width, alignment: .leading)
             }
         }
         .buttonStyle(.borderless)
@@ -1438,8 +1472,8 @@ struct AddonCatalogMediaCard: View, Equatable {
     }
 
     private var cardPlaceholder: some View {
-        AuraShimmerPlaceholderView(cornerRadius: 18, iconName: item.normalizedMediaType == "series" ? "tv" : "film")
-            .frame(width: 415, height: 233)
+        AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: item.normalizedMediaType == "series" ? "tv" : "film")
+            .frame(width: cardSize.width, height: cardSize.height)
     }
 }
 

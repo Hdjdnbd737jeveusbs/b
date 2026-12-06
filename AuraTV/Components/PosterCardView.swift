@@ -159,7 +159,7 @@ struct PosterCardView: View, Equatable {
 
 // MARK: - Shared Poster Long-Press Context Menu Modifier
 
-struct MediaPosterContextMenuModifier: ViewModifier {
+struct MediaPosterContextMenuModifier<ExtraMenu: View>: ViewModifier {
     let tmdbId: Int
     let mediaType: String // "movie" or "series"
     let title: String
@@ -171,6 +171,7 @@ struct MediaPosterContextMenuModifier: ViewModifier {
     var episodeTitle: String? = nil
     var episodeStillPath: String? = nil
     var resumeTime: Double = 0
+    @ViewBuilder var extraMenuContent: () -> ExtraMenu
 
     @Environment(\.modelContext) private var modelContext
     @State private var showChangeArtwork = false
@@ -265,6 +266,8 @@ struct MediaPosterContextMenuModifier: ViewModifier {
                 } label: {
                     Label("Refresh Metadata", systemImage: "arrow.clockwise")
                 }
+
+                extraMenuContent()
             }
             .fullScreenCover(isPresented: $showChangeArtwork) {
                 ChangeArtworkView(
@@ -367,5 +370,36 @@ struct MediaPosterContextMenuModifier: ViewModifier {
             _ = try? await TMDBService.shared.fetchMovieDetails(id: tmdbId)
         }
         _ = await TMDBService.shared.fetchBestLogoPath(mediaType: mediaType, id: tmdbId)
+    }
+}
+
+extension MediaPosterContextMenuModifier where ExtraMenu == EmptyView {
+    init(
+        tmdbId: Int,
+        mediaType: String,
+        title: String,
+        posterPath: String?,
+        backdropPath: String?,
+        initialWatched: Bool = false,
+        seasonNumber: Int? = nil,
+        episodeNumber: Int? = nil,
+        episodeTitle: String? = nil,
+        episodeStillPath: String? = nil,
+        resumeTime: Double = 0
+    ) {
+        self.init(
+            tmdbId: tmdbId,
+            mediaType: mediaType,
+            title: title,
+            posterPath: posterPath,
+            backdropPath: backdropPath,
+            initialWatched: initialWatched,
+            seasonNumber: seasonNumber,
+            episodeNumber: episodeNumber,
+            episodeTitle: episodeTitle,
+            episodeStillPath: episodeStillPath,
+            resumeTime: resumeTime,
+            extraMenuContent: { EmptyView() }
+        )
     }
 }
