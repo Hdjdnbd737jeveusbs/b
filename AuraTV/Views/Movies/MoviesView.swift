@@ -56,7 +56,7 @@ struct MoviesView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let horizontalInset: CGFloat = AuraDesignMetrics.screenHorizontalMargin
+            let horizontalInset: CGFloat = AuraDesignMetrics.screenHorizontalInset
             let cardWidth: CGFloat = AuraDesignMetrics.posterCardSize.width
             let spacing: CGFloat = AuraDesignMetrics.shelfCardSpacing
             let availableWidth = max(geometry.size.width - (horizontalInset * 2), cardWidth)

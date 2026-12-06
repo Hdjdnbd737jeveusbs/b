@@ -260,7 +260,7 @@ struct SpotlightCarouselView: View {
                             .padding(.bottom, 12)
                     }
                 }
-                .padding(.horizontal, AuraDesignMetrics.screenHorizontalMargin)
+                .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
                 .padding(.bottom, 54)
             }
             .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
