@@ -481,9 +481,13 @@ jobs:
             grep -E "Gallery Frames|Production MovieDetail|Series Season|Media Card|MovieDetail Sheet|Sidebar Navigation|\[UI-DEBUG\]" "$PWD/ui_test.log" | tail -n 50 | while IFS= read -r line; do
               echo "::warning title=PlayerRemoteTestsDebug::$line"
             done || true
-            grep -nE "([0-9]+:[0-9]+: (error|fatal error):|Test Case .* failed|XCTAssert|\*\* TEST FAILED \*\*)" "$PWD/ui_test.log" | tail -n 30 | while IFS= read -r line; do
+            grep -nE "(:[0-9]+: (error|fatal error):|Test Case .* failed|XCTAssert|XCTFail|failed -|unexpected exit|crash|\*\* TEST FAILED \*\*)" "$PWD/ui_test.log" | tail -n 8 | while IFS= read -r line; do
               echo "::error::$line"
             done || true
+            CTX_LINE=$(awk '/Test Case .* failed/{for(i=NR-15;i<NR;i++) if(i>0 && i in buf) printf "%d:%s || ", i, buf[i]; printf "\n"} {buf[NR]=$0}' "$PWD/ui_test.log" | tail -n 1)
+            if [ -n "$CTX_LINE" ]; then
+              echo "::error title=FailureContext::$CTX_LINE"
+            fi
             exit 1
           fi
           grep -E "Gallery Frames|Production MovieDetail|Series Season|Media Card|MovieDetail Sheet|Sidebar Navigation|Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/ui_test.log" | tail -n 30 | while IFS= read -r line; do
