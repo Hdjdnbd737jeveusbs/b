@@ -21,6 +21,17 @@ struct AuraCatalogCardModel: Identifiable, Equatable, Sendable {
         backdropPath ?? posterPath
     }
 
+    var orderedBackdropCandidatePaths: [String] {
+        var paths: [String] = []
+        if let backdropPath, !backdropPath.isEmpty {
+            paths.append(backdropPath)
+        }
+        if let posterPath, !posterPath.isEmpty, posterPath != backdropPath {
+            paths.append(posterPath)
+        }
+        return paths
+    }
+
     var accessibleSubtitle: String {
         AuraMediaMetadataLineView.accessibleText(
             year: year,
@@ -79,12 +90,19 @@ private struct AuraCatalogCardVisualBody: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack(alignment: .topTrailing) {
-                if let path = model.heroImagePath,
-                   let url = TMDBService.shared.imageURL(path: path, size: "w780") {
-                    AuraCachedImage(url: url, targetSize: cardSize, cropToFill: true) { image in
+                let candidateURLs = model.orderedBackdropCandidatePaths.compactMap {
+                    TMDBService.shared.imageURL(path: $0, size: "w780")
+                }
+                if let primaryURL = candidateURLs.first {
+                    AuraCachedImage(
+                        url: primaryURL,
+                        targetSize: cardSize,
+                        cropToFill: true,
+                        fallbackURLs: Array(candidateURLs.dropFirst())
+                    ) { image in
                         image
                             .resizable()
-                            .aspectRatio(16.0 / 9.0, contentMode: .fill)
+                            .aspectRatio(contentMode: .fill)
                             .frame(width: cardSize.width, height: cardSize.height)
                             .clipped()
                     } placeholder: {
@@ -133,6 +151,46 @@ private struct AuraCatalogCardVisualBody: View, Equatable {
     }
 }
 
+// MARK: - Ordered Hero Artwork Fallback Resolver
+
+enum AuraCatalogHeroFallback {
+    static func orderedURLs(
+        activeItem: AuraCatalogCardModel?,
+        displayedBackdropPath: String?,
+        items: [AuraCatalogCardModel],
+        lastValidHeroURL: URL?,
+        imageURLBuilder: (String, String) -> URL?
+    ) -> [URL] {
+        var paths: [String] = []
+        if let displayedBackdropPath, !displayedBackdropPath.isEmpty {
+            paths.append(displayedBackdropPath)
+        }
+        if let activeItem {
+            paths.append(contentsOf: activeItem.orderedBackdropCandidatePaths)
+        }
+        for item in items {
+            paths.append(contentsOf: item.orderedBackdropCandidatePaths)
+        }
+
+        var seenPaths: Set<String> = []
+        var urls: [URL] = []
+        for path in paths where seenPaths.insert(path).inserted {
+            if let url = imageURLBuilder(path, "w780") {
+                urls.append(url)
+            }
+        }
+
+        if let lastValidHeroURL, !urls.contains(lastValidHeroURL) {
+            if urls.isEmpty {
+                urls.append(lastValidHeroURL)
+            } else {
+                urls.insert(lastValidHeroURL, at: min(2, urls.count))
+            }
+        }
+        return urls
+    }
+}
+
 // MARK: - Unified Catalog Layout View (Image-Only Hero + 4-Column 16:9 Landscape Grid)
 
 struct AuraCatalogLayoutView<
@@ -156,6 +214,7 @@ struct AuraCatalogLayoutView<
     @Namespace private var catalogFocusNamespace
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var displayedBackdropPath: String?
+    @State private var lastValidHeroURL: URL?
     @State private var heroUpdateTask: Task<Void, Never>?
     @State private var didApplyInitialFocus: Bool = false
 
@@ -182,9 +241,30 @@ struct AuraCatalogLayoutView<
         return items.first?.id
     }
 
+    private var activeFocusedCatalogItem: AuraCatalogCardModel? {
+        if let focusedItemId, let matched = items.first(where: { $0.id == focusedItemId }) {
+            return matched
+        }
+        #if DEBUG
+        if Self.debugCatalogFocusArgument == "second", items.indices.contains(1) {
+            return items[1]
+        }
+        #endif
+        return items.first
+    }
+
+    private var activeHeroCandidateURLs: [URL] {
+        AuraCatalogHeroFallback.orderedURLs(
+            activeItem: activeFocusedCatalogItem,
+            displayedBackdropPath: displayedBackdropPath,
+            items: items,
+            lastValidHeroURL: lastValidHeroURL,
+            imageURLBuilder: { TMDBService.shared.imageURL(path: $0, size: $1) }
+        )
+    }
+
     private var activeHeroBackdropURL: URL? {
-        let path = displayedBackdropPath ?? items.first?.heroImagePath
-        return TMDBService.shared.imageURL(path: path, size: "w780")
+        activeHeroCandidateURLs.first ?? lastValidHeroURL
     }
 
     var body: some View {
@@ -287,22 +367,29 @@ struct AuraCatalogLayoutView<
 
     private var heroImageOnlyHeader: some View {
         Group {
-            if let heroURL = activeHeroBackdropURL {
+            let candidateURLs = activeHeroCandidateURLs
+            if let heroURL = candidateURLs.first {
                 AuraCachedImage(
                     url: heroURL,
                     targetSize: CGSize(width: 1920, height: AuraDesignMetrics.catalogHeroHeaderHeight),
                     cropToFill: true,
                     keepPreviousWhileLoading: true,
-                    crossfadeDuration: 0.28
+                    crossfadeDuration: 0.28,
+                    fallbackURLs: Array(candidateURLs.dropFirst()),
+                    onImageURLResolved: { resolvedURL in
+                        if lastValidHeroURL != resolvedURL {
+                            lastValidHeroURL = resolvedURL
+                        }
+                    }
                 ) { image in
                     image
                         .resizable()
-                        .scaledToFill()
+                        .aspectRatio(contentMode: .fill)
                 } placeholder: {
                     Rectangle().fill(Color.black)
                 }
             } else {
-                Rectangle().fill(AuraColorSystem.playerSurface)
+                Rectangle().fill(Color.black)
             }
         }
         .frame(maxWidth: .infinity, minHeight: AuraDesignMetrics.catalogHeroHeaderHeight, maxHeight: AuraDesignMetrics.catalogHeroHeaderHeight)

@@ -373,13 +373,53 @@ final class AuraImageCache {
 
 // MARK: - Nuke-Backed Cached SwiftUI Image View
 
+// MARK: - Ordered Image Fallback Resolver
+
+enum AuraImageLoadResolver {
+    static func uniqueCandidates(primary: URL?, fallbacks: [URL]) -> [URL] {
+        var result: [URL] = []
+        var seen: Set<String> = []
+        if let primary, seen.insert(primary.absoluteString).inserted {
+            result.append(primary)
+        }
+        for candidate in fallbacks where seen.insert(candidate.absoluteString).inserted {
+            result.append(candidate)
+        }
+        return result
+    }
+
+    static func resolveFirstAvailable<ImageResult>(
+        candidates: [URL],
+        loader: (URL) async -> ImageResult?
+    ) async -> (url: URL, image: ImageResult)? {
+        for candidate in candidates {
+            guard !Task.isCancelled else { return nil }
+            if let image = await loader(candidate) {
+                guard !Task.isCancelled else { return nil }
+                return (candidate, image)
+            }
+        }
+        return nil
+    }
+
+    static func shouldApplyAsyncResult(
+        activeKey: String?,
+        expectedKey: String,
+        isCancelled: Bool
+    ) -> Bool {
+        !isCancelled && activeKey == expectedKey
+    }
+}
+
 struct AuraCachedImage<Content: View, Placeholder: View>: View {
     let url: URL?
     var targetSize: CGSize? = nil
     var cropToFill: Bool = true
     var keepPreviousWhileLoading: Bool = false
     var crossfadeDuration: Double = 0.22
+    var fallbackURLs: [URL] = []
     var onImageLoaded: ((UIImage) -> Void)? = nil
+    var onImageURLResolved: ((URL) -> Void)? = nil
     @ViewBuilder let content: (Image) -> Content
     @ViewBuilder let placeholder: () -> Placeholder
 
@@ -388,13 +428,19 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
     @State private var previousImage: UIImage?
     @State private var imageOpacity: Double = 1.0
 
+    private var candidateURLs: [URL] {
+        AuraImageLoadResolver.uniqueCandidates(primary: url, fallbacks: fallbackURLs)
+    }
+
     private var requestKey: String? {
-        guard let url else { return nil }
+        let candidates = candidateURLs
+        guard !candidates.isEmpty else { return nil }
         let modeTag = cropToFill ? "fill" : "fit"
+        let urlsTag = candidates.map(\.absoluteString).joined(separator: ",")
         if let targetSize {
-            return "\(url.absoluteString)|\(Int(targetSize.width))x\(Int(targetSize.height))|\(modeTag)"
+            return "\(urlsTag)|\(Int(targetSize.width))x\(Int(targetSize.height))|\(modeTag)"
         }
-        return "\(url.absoluteString)|\(modeTag)"
+        return "\(urlsTag)|\(modeTag)"
     }
 
     private var activeImage: UIImage? {
@@ -404,8 +450,10 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
         if keepPreviousWhileLoading, loadedKey != nil, let loadedImage {
             return loadedImage
         }
-        if let url, let cached = AuraImageCache.shared.cachedUIImage(for: url, targetSize: targetSize, cropToFill: cropToFill) {
-            return cached
+        for candidate in candidateURLs {
+            if let cached = AuraImageCache.shared.cachedUIImage(for: candidate, targetSize: targetSize, cropToFill: cropToFill) {
+                return cached
+            }
         }
         return nil
     }
@@ -425,10 +473,11 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
         }
         .task(id: requestKey) {
             let oldImage = loadedImage ?? previousImage
-            guard let targetURL = url, let currentKey = requestKey else {
-                loadedImage = nil
-                loadedKey = nil
+            let candidates = candidateURLs
+            guard !candidates.isEmpty, let currentKey = requestKey else {
                 if !keepPreviousWhileLoading {
+                    loadedImage = nil
+                    loadedKey = nil
                     previousImage = nil
                 }
                 return
@@ -438,48 +487,57 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
                 previousImage = oldImage
             }
 
-            if let hit = AuraImageCache.shared.cachedUIImage(for: targetURL, targetSize: targetSize, cropToFill: cropToFill) {
-                if crossfadeDuration > 0, keepPreviousWhileLoading, loadedKey != nil, loadedKey != currentKey {
-                    imageOpacity = 0.0
-                    loadedImage = hit
-                    loadedKey = currentKey
-                    withAnimation(.easeInOut(duration: crossfadeDuration)) {
-                        imageOpacity = 1.0
-                    }
-                    try? await Task.sleep(for: .seconds(crossfadeDuration))
-                    if !Task.isCancelled && loadedKey == currentKey {
-                        previousImage = nil
-                    }
-                } else {
-                    loadedImage = hit
-                    loadedKey = currentKey
-                    imageOpacity = 1.0
-                    previousImage = nil
+            for candidate in candidates {
+                if let hit = AuraImageCache.shared.cachedUIImage(for: candidate, targetSize: targetSize, cropToFill: cropToFill) {
+                    guard AuraImageLoadResolver.shouldApplyAsyncResult(
+                        activeKey: requestKey,
+                        expectedKey: currentKey,
+                        isCancelled: Task.isCancelled
+                    ) else { return }
+                    await applyResolvedImage(hit, resolvedURL: candidate, forKey: currentKey)
+                    return
                 }
-                onImageLoaded?(hit)
-                return
             }
 
-            if let fetched = await AuraImageCache.shared.loadUIImage(for: targetURL, targetSize: targetSize, cropToFill: cropToFill), !Task.isCancelled {
-                if crossfadeDuration > 0 {
-                    imageOpacity = 0.0
-                    loadedImage = fetched
-                    loadedKey = currentKey
-                    withAnimation(.easeInOut(duration: crossfadeDuration)) {
-                        imageOpacity = 1.0
-                    }
-                    try? await Task.sleep(for: .seconds(crossfadeDuration))
-                    if !Task.isCancelled && loadedKey == currentKey {
-                        previousImage = nil
-                    }
-                } else {
-                    loadedImage = fetched
-                    loadedKey = currentKey
-                    imageOpacity = 1.0
-                    previousImage = nil
-                }
-                onImageLoaded?(fetched)
+            if let resolved = await AuraImageLoadResolver.resolveFirstAvailable(candidates: candidates, loader: { candidate in
+                await AuraImageCache.shared.loadUIImage(for: candidate, targetSize: targetSize, cropToFill: cropToFill)
+            }) {
+                guard AuraImageLoadResolver.shouldApplyAsyncResult(
+                    activeKey: requestKey,
+                    expectedKey: currentKey,
+                    isCancelled: Task.isCancelled
+                ) else { return }
+                await applyResolvedImage(resolved.image, resolvedURL: resolved.url, forKey: currentKey)
             }
+        }
+    }
+
+    @MainActor
+    private func applyResolvedImage(_ image: UIImage, resolvedURL: URL, forKey currentKey: String) async {
+        if crossfadeDuration > 0, (!keepPreviousWhileLoading || (loadedKey != nil && loadedKey != currentKey) || previousImage != nil) {
+            imageOpacity = 0.0
+            loadedImage = image
+            loadedKey = currentKey
+            withAnimation(.easeInOut(duration: crossfadeDuration)) {
+                imageOpacity = 1.0
+            }
+            onImageLoaded?(image)
+            onImageURLResolved?(resolvedURL)
+            try? await Task.sleep(for: .seconds(crossfadeDuration))
+            if AuraImageLoadResolver.shouldApplyAsyncResult(
+                activeKey: requestKey,
+                expectedKey: currentKey,
+                isCancelled: Task.isCancelled
+            ) && loadedKey == currentKey {
+                previousImage = nil
+            }
+        } else {
+            loadedImage = image
+            loadedKey = currentKey
+            imageOpacity = 1.0
+            previousImage = nil
+            onImageLoaded?(image)
+            onImageURLResolved?(resolvedURL)
         }
     }
 }

@@ -2729,12 +2729,19 @@ private struct FloatingEndOfEpisodeCard: View {
             Button(action: onPrimaryAction) {
                 HStack(spacing: 16) {
                     ZStack(alignment: .center) {
-                        if let path = episode.stillPath ?? fallbackBackdropPath,
-                           let url = TMDBService.shared.imageURL(path: path, size: "w500") {
-                            AuraCachedImage(url: url, targetSize: CGSize(width: 176, height: 99), crossfadeDuration: 0.22) { image in
+                        let candidateURLs = [episode.stillPath, fallbackBackdropPath]
+                            .compactMap { $0 }
+                            .compactMap { TMDBService.shared.imageURL(path: $0, size: "w500") }
+                        if let url = candidateURLs.first {
+                            AuraCachedImage(
+                                url: url,
+                                targetSize: CGSize(width: 176, height: 99),
+                                crossfadeDuration: 0.22,
+                                fallbackURLs: Array(candidateURLs.dropFirst())
+                            ) { image in
                                 image
                                     .resizable()
-                                    .aspectRatio(16/9, contentMode: .fill)
+                                    .aspectRatio(contentMode: .fill)
                                     .frame(width: 176, height: 99)
                                     .clipped()
                             } placeholder: {

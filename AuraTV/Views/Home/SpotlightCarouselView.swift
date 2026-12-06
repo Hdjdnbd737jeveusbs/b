@@ -187,7 +187,9 @@ struct SpotlightCarouselView: View {
             heroNavigationTarget = makeHeroNavDestination()
         } label: {
             ZStack(alignment: .bottomLeading) {
-                // Full-bleed edge-to-edge hero backdrop dissolving cleanly into pure black canvas
+                Color.black
+
+                // Full-bleed edge-to-edge hero backdrop dissolving smoothly into pure black canvas
                 heroBackdropLayer(width: nil, height: 690)
                     .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
                     .clipped()
@@ -205,25 +207,12 @@ struct SpotlightCarouselView: View {
                     .overlay(
                         LinearGradient(
                             stops: [
-                                .init(color: Color.black.opacity(0.28), location: 0.0),
-                                .init(color: .clear, location: 0.22),
-                                .init(color: Color.black.opacity(0.36), location: 0.62),
-                                .init(color: Color.black.opacity(0.72), location: 0.84),
-                                .init(color: Color.black.opacity(0.92), location: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .mask(
-                        LinearGradient(
-                            stops: [
-                                .init(color: .white, location: 0.0),
-                                .init(color: .white, location: 0.54),
-                                .init(color: .white.opacity(0.84), location: 0.70),
-                                .init(color: .white.opacity(0.46), location: 0.84),
-                                .init(color: .white.opacity(0.14), location: 0.94),
-                                .init(color: .clear, location: 1.0)
+                                .init(color: Color.black.opacity(0.24), location: 0.0),
+                                .init(color: .clear, location: 0.24),
+                                .init(color: Color.black.opacity(0.28), location: 0.54),
+                                .init(color: Color.black.opacity(0.68), location: 0.78),
+                                .init(color: Color.black.opacity(0.94), location: 0.92),
+                                .init(color: .black, location: 1.0)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
@@ -259,8 +248,8 @@ struct SpotlightCarouselView: View {
             .contentShape(Rectangle())
             .clipped()
         }
-        // Intentionally retains .plain + .focusEffectDisabled on full-bleed masked hero via Button (avoiding NavigationLink's focus slab).
-        .buttonStyle(.plain)
+        // Platter-free custom ButtonStyle prevents tvOS .plain white focus highlight behind the ambient hero.
+        .buttonStyle(AuraHeroClearButtonStyle())
         .focusEffectDisabled()
         .focused(focusedItem, equals: "home_hero")
         .accessibilityIdentifier("home-ambient-hero")
@@ -495,7 +484,12 @@ struct SpotlightCarouselView: View {
     private func heroBackdropLayer(width: CGFloat?, height: CGFloat) -> some View {
         if let preview = trailerPreview {
             ZStack {
-                backdropPathImage(path: preview.backdropPath ?? preview.posterPath, width: width, height: height)
+                backdropPathImage(
+                    path: preview.backdropPath ?? preview.posterPath,
+                    fallbackPaths: [preview.posterPath, currentItem.backdropPath, currentItem.posterPath].compactMap { $0 },
+                    width: width,
+                    height: height
+                )
 
                 if let streamURL = preview.trailerStreamURL {
                     AuraMutedTrailerVideoView(url: streamURL)
@@ -546,19 +540,29 @@ struct SpotlightCarouselView: View {
 
     @ViewBuilder
     private func backdropImage(for item: TMDBMovie, width: CGFloat?, height: CGFloat) -> some View {
-        backdropPathImage(path: customBackdrops[item.id] ?? item.backdropPath ?? item.posterPath, width: width, height: height)
+        let primaryPath = customBackdrops[item.id] ?? item.backdropPath ?? item.posterPath
+        let alternates = [item.posterPath] + items.compactMap { $0.backdropPath }
+        backdropPathImage(
+            path: primaryPath,
+            fallbackPaths: alternates.compactMap { $0 },
+            width: width,
+            height: height
+        )
     }
 
     @ViewBuilder
-    private func backdropPathImage(path: String?, width: CGFloat?, height: CGFloat) -> some View {
+    private func backdropPathImage(path: String?, fallbackPaths: [String] = [], width: CGFloat?, height: CGFloat) -> some View {
         let shouldKenBurns = trailerPreview?.trailerStreamURL == nil
-        if let path,
-           let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
+        let candidateURLs = ([path].compactMap { $0 } + fallbackPaths).compactMap {
+            TMDBService.shared.imageURL(path: $0, size: "w1280")
+        }
+        if let url = candidateURLs.first {
             AuraCachedImage(
                 url: url,
                 targetSize: CGSize(width: width ?? 1920, height: height),
                 keepPreviousWhileLoading: true,
-                crossfadeDuration: 0.28
+                crossfadeDuration: 0.28,
+                fallbackURLs: Array(candidateURLs.dropFirst())
             ) { image in
                 image
                     .resizable()
@@ -607,5 +611,11 @@ struct SpotlightCarouselView: View {
                 ProgressView()
                     .tint(.white.opacity(0.5))
             }
+    }
+}
+
+private struct AuraHeroClearButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
     }
 }

@@ -316,7 +316,6 @@ final class PlayerRemoteTests: XCTestCase {
         if !waitForFocusResult(firstCWCard, in: app, context: "Phase7->InitialHomeCW") {
             XCTFail("Expected initial Home Continue Watching card focus before opening sidebar")
         }
-        attachScreenshot(named: "Phase7_01_Home_SidebarDismissed", in: app)
 
         let remote = XCUIRemote.shared
         ensureSidebarExpanded(via: remote, in: app)
@@ -325,7 +324,7 @@ final class PlayerRemoteTests: XCTestCase {
         if !waitForSidebarRowFocus(titled: "Home", in: app, context: "Phase7->SidebarHomeFocused") {
             XCTFail("Expected Home sidebar row to receive focus when opening sidebar")
         }
-        attachScreenshot(named: "Phase71_01d_Home_SidebarExpanded", in: app)
+        attachScreenshot(named: "Phase72_01d_Home_SidebarExpanded", in: app)
 
         // Focus Search row while Home destination remains selected underneath.
         remote.press(.up)
@@ -354,14 +353,29 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertFalse(app.buttons["Refresh"].exists, "Approved 6-row sidebar must not show a 7th Refresh row")
 
         navigateToSidebarDestination(titled: "Series", via: remote, in: app)
+        ensureSidebarCollapsed(via: remote, in: app)
+        XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must be collapsed before capturing Series")
         let firstSeriesCard = app.buttons["card-series-1396"]
+        let secondSeriesCard = app.buttons["card-series-84773"]
         XCTAssertTrue(firstSeriesCard.waitForExistence(timeout: 8), "Expected 4-column Series card after selecting Series")
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "series-category-picker").firstMatch.exists,
             "Approved Series presentation must not render a visible category chip bar")
-        attachScreenshot(named: "Phase71_03b_Series_CardFocused", in: app)
-        if !waitForFocusResult(firstSeriesCard, in: app, context: "Phase71->SeriesCardFocus") {
-            logAccessibilitySnapshot(in: app, context: "Phase71_SeriesGrid")
+        if !waitForFocusResult(firstSeriesCard, in: app, context: "Phase72->SeriesFirstCardFocus") {
+            logAccessibilitySnapshot(in: app, context: "Phase72_SeriesGrid_First")
+            XCTFail("Expected first Series card (card-series-1396) to receive focus after collapsing sidebar")
         }
+        settleArtwork(seconds: 2.0)
+        XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when snapping Series")
+        attachScreenshot(named: "Phase72_03_Series", in: app)
+
+        remote.press(.right)
+        if !waitForFocusResult(secondSeriesCard, in: app, context: "Phase72->SeriesSecondCardFocus") {
+            logAccessibilitySnapshot(in: app, context: "Phase72_SeriesGrid_Second")
+            XCTFail("Expected second Series card (Rings of Power, card-series-84773) to receive focus")
+        }
+        XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when Series card #2 is focused")
+        settleArtwork(seconds: 2.4)
+        attachScreenshot(named: "Phase72_03b_Series_CardFocused", in: app)
         let fourthSeriesCard = app.buttons["card-series-100088"]
         let fifthSeriesCard = app.buttons["card-series-60059"]
         if fourthSeriesCard.exists && fifthSeriesCard.exists {
@@ -372,11 +386,29 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertEqual(firstSeriesFrame.width, 416, accuracy: 20, "Series catalog card width must match 4-column geometry")
 
         navigateToSidebarDestination(titled: "Movies", via: remote, in: app)
+        ensureSidebarCollapsed(via: remote, in: app)
+        XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must be collapsed before capturing Movies")
         let firstMovieCard = app.buttons["card-movie-37724"]
+        let secondMovieCard = app.buttons["card-movie-335984"]
         XCTAssertTrue(firstMovieCard.waitForExistence(timeout: 8), "Expected 4-column Movie card after selecting Movies")
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "movies-category-picker").firstMatch.exists,
             "Approved Movies presentation must not render a visible category chip bar")
-        attachScreenshot(named: "Phase71_04b_Movies_CardFocused", in: app)
+        if !waitForFocusResult(firstMovieCard, in: app, context: "Phase72->MoviesFirstCardFocus") {
+            logAccessibilitySnapshot(in: app, context: "Phase72_MoviesGrid_First")
+            XCTFail("Expected first Movies card (card-movie-37724) to receive focus after collapsing sidebar")
+        }
+        settleArtwork(seconds: 2.0)
+        XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when snapping Movies")
+        attachScreenshot(named: "Phase72_04_Movies", in: app)
+
+        remote.press(.right)
+        if !waitForFocusResult(secondMovieCard, in: app, context: "Phase72->MoviesSecondCardFocus") {
+            logAccessibilitySnapshot(in: app, context: "Phase72_MoviesGrid_Second")
+            XCTFail("Expected second Movies card (card-movie-335984) to receive focus")
+        }
+        XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when Movies card #2 is focused")
+        settleArtwork(seconds: 2.4)
+        attachScreenshot(named: "Phase72_04b_Movies_CardFocused", in: app)
         let fourthMovieCard = app.buttons["card-movie-438631"]
         let fifthMovieCard = app.buttons["card-movie-693134"]
         if fourthMovieCard.exists && fifthMovieCard.exists {
@@ -387,11 +419,29 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertEqual(firstMovieFrame.width, 416, accuracy: 20, "Movies catalog card width must match 4-column geometry")
 
         navigateToSidebarDestination(titled: "Collections", via: remote, in: app)
+        ensureSidebarCollapsed(via: remote, in: app)
+        XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must be collapsed before capturing Collections")
         let firstCollectionCard = app.buttons["card-watchlist-movie-37724"]
+        let secondCollectionCard = app.buttons["card-watchlist-series-1396"]
         XCTAssertTrue(firstCollectionCard.waitForExistence(timeout: 8), "Expected 4-column Collections card after selecting Collections")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Watchlist ('")).firstMatch.exists,
             "Approved Collections presentation uses image-only hero without Watchlist title overlay")
-        attachScreenshot(named: "Phase71_05b_Collections_CardFocused", in: app)
+        if !waitForFocusResult(firstCollectionCard, in: app, context: "Phase72->CollectionsFirstCardFocus") {
+            logAccessibilitySnapshot(in: app, context: "Phase72_CollectionsGrid_First")
+            XCTFail("Expected first Collections card (card-watchlist-movie-37724) to receive focus after collapsing sidebar")
+        }
+        settleArtwork(seconds: 2.0)
+        XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when snapping Collections")
+        attachScreenshot(named: "Phase72_05_Collections", in: app)
+
+        remote.press(.right)
+        if !waitForFocusResult(secondCollectionCard, in: app, context: "Phase72->CollectionsSecondCardFocus") {
+            logAccessibilitySnapshot(in: app, context: "Phase72_CollectionsGrid_Second")
+            XCTFail("Expected second Collections card (card-watchlist-series-1396) to receive focus")
+        }
+        XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when Collections card #2 is focused")
+        settleArtwork(seconds: 2.4)
+        attachScreenshot(named: "Phase72_05b_Collections_CardFocused", in: app)
         let fourthCollectionCard = app.buttons["card-watchlist-series-100088"]
         let fifthCollectionCard = app.buttons["card-watchlist-movie-157336"]
         if fourthCollectionCard.exists && fifthCollectionCard.exists {
@@ -456,6 +506,89 @@ final class PlayerRemoteTests: XCTestCase {
         XCTContext.runActivity(named: summary) { _ in }
     }
 
+    func testHomeHeroFocusContinueWatchingAndCatalogArtworkFallback() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-screenshotTab", "Home", "-previewCatalogSeed"]
+        app.launch()
+
+        let heroElement = app.buttons["home-ambient-hero"]
+        let firstCWCard = app.buttons["card-cw-movie-37724"]
+        let fifthCWCard = app.buttons["card-cw-movie-157336"]
+        XCTAssertTrue(heroElement.waitForExistence(timeout: 12), "Expected Home ambient hero")
+        XCTAssertTrue(firstCWCard.waitForExistence(timeout: 12), "Expected Continue Watching row immediately beneath Home hero")
+        XCTAssertTrue(fifthCWCard.waitForExistence(timeout: 12), "Expected 5 Continue Watching cards visible across Home shelf")
+
+        let remote = XCUIRemote.shared
+        ensureSidebarCollapsed(via: remote, in: app)
+        if !elementOrDescendantHasFocus(heroElement) {
+            remote.press(.up)
+            _ = waitForFocusResult(heroElement, in: app, context: "Phase72->FocusHomeHero")
+        }
+        XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must be collapsed before capturing Home hero focused")
+        XCTAssertTrue(elementOrDescendantHasFocus(heroElement), "Home ambient hero must hold focus in focused capture")
+        XCTAssertLessThanOrEqual(heroElement.frame.minY, 8)
+        XCTAssertEqual(heroElement.frame.height, 690, accuracy: 20)
+        XCTAssertGreaterThan(firstCWCard.frame.minY, heroElement.frame.maxY, "Continue Watching row must sit cleanly below hero")
+        settleArtwork(seconds: 2.5)
+        attachScreenshot(named: "Phase72_01_Home_HeroFocused", in: app)
+
+        remote.press(.down)
+        let focusedCWPredicate = NSPredicate(format: "identifier BEGINSWITH 'card-cw-' AND hasFocus == true")
+        let focusedCWCard = app.buttons.matching(focusedCWPredicate).firstMatch
+        XCTAssertTrue(focusedCWCard.waitForExistence(timeout: 12), "Expected D-Pad down from Home hero to focus a Continue Watching card")
+        XCTAssertFalse(elementOrDescendantHasFocus(heroElement), "Home hero must be unfocused after moving down to Continue Watching")
+        XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when Continue Watching is focused")
+        XCTAssertGreaterThan(heroElement.frame.maxY, 450, "Hero must stay visible above Continue Watching without jumping off-screen")
+        settleArtwork(seconds: 2.2)
+        attachScreenshot(named: "Phase72_01b_Home_ContinueWatchingFocused", in: app)
+
+        remote.press(.down)
+        let lowerShelfCard = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'card-home-' AND hasFocus == true")).firstMatch
+        XCTAssertTrue(lowerShelfCard.waitForExistence(timeout: 8), "Expected D-Pad down to focus Home shelf card below Continue Watching")
+        XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when landscape shelf card is focused")
+        settleArtwork(seconds: 1.8)
+        attachScreenshot(named: "Phase72_01c_Home_LandscapeFocused", in: app)
+
+        app.terminate()
+
+        // Verify broken backdrop falls back gracefully on catalog card #2 without black hero or crash.
+        app.launchArguments = ["-screenshotTab", "Series", "-previewCatalogSeed", "-catalogFocus", "second", "-catalogFallback"]
+        app.launch()
+
+        let fallbackSeriesCard = app.buttons["card-series-84773"]
+        XCTAssertTrue(fallbackSeriesCard.waitForExistence(timeout: 12), "Expected card-series-84773 under -catalogFallback")
+        ensureSidebarCollapsed(via: remote, in: app)
+        if !elementOrDescendantHasFocus(fallbackSeriesCard) {
+            if waitForFocusResult(app.buttons["card-series-1396"], in: app, context: "Phase72->FallbackFirstCard") {
+                remote.press(.right)
+            }
+        }
+        if !waitForFocusResult(fallbackSeriesCard, in: app, context: "Phase72->FallbackSecondCard") {
+            XCTFail("Expected card-series-84773 to receive focus during artwork fallback validation")
+        }
+        XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must be collapsed during fallback verification")
+        settleArtwork(seconds: 2.6)
+        attachScreenshot(named: "Phase72_05c_Catalog_ArtworkFallback", in: app)
+    }
+
+    private func ensureSidebarCollapsed(via remote: XCUIRemote, in app: XCUIApplication) {
+        let collapsed = NSPredicate { _, _ in !self.isSidebarExpanded(in: app) }
+        for _ in 0..<2 where isSidebarExpanded(in: app) {
+            remote.press(.right)
+            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: collapsed, object: nil)], timeout: 3.5) == .completed {
+                return
+            }
+        }
+        if isSidebarExpanded(in: app) {
+            remote.press(.menu)
+            _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: collapsed, object: nil)], timeout: 3.5)
+        }
+    }
+
+    private func settleArtwork(seconds: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+    }
+
     private func isSidebarExpanded(in app: XCUIApplication) -> Bool {
         let homeButton = app.buttons["Home"]
         return homeButton.exists && homeButton.frame.width > 200
@@ -481,19 +614,26 @@ final class PlayerRemoteTests: XCTestCase {
             return
         }
 
-        remote.press(.left)
         let expandedAndFocused = NSPredicate { _, _ in
             self.isSidebarExpanded(in: app) && self.hasAnyFocusedSidebarRow(in: app)
         }
-        let exp = XCTNSPredicateExpectation(predicate: expandedAndFocused, object: nil)
-        if XCTWaiter.wait(for: [exp], timeout: 4.5) == .completed {
+
+        remote.press(.left)
+        if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expandedAndFocused, object: nil)], timeout: 2.5) == .completed {
             return
+        }
+
+        // Pressing .left from column 2+ shifts one card left; press once more before .menu fallback.
+        if !isSidebarExpanded(in: app) {
+            remote.press(.left)
+            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expandedAndFocused, object: nil)], timeout: 2.5) == .completed {
+                return
+            }
         }
 
         if !isSidebarExpanded(in: app) {
             remote.press(.menu)
-            let exp2 = XCTNSPredicateExpectation(predicate: expandedAndFocused, object: nil)
-            if XCTWaiter.wait(for: [exp2], timeout: 4.5) == .completed {
+            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: expandedAndFocused, object: nil)], timeout: 3.5) == .completed {
                 return
             }
         }

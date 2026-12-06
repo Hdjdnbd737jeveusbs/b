@@ -319,13 +319,24 @@ private struct ContinueWatchingCard: View, Equatable {
 
     @ViewBuilder
     private var imageContent: some View {
-        let imagePath = item.episodeStillPath ?? overrideBackdropPath ?? item.backdropPath ?? item.posterPath
-        if let path = imagePath,
-           let url = TMDBService.shared.imageURL(path: path, size: "w780") {
-            AuraCachedImage(url: url, targetSize: cardSize, cropToFill: true) { image in
+        let candidateURLs: [URL] = [
+            item.episodeStillPath,
+            overrideBackdropPath,
+            item.backdropPath,
+            item.posterPath
+        ].compactMap { $0 }.compactMap { path in
+            TMDBService.shared.imageURL(path: path, size: "w780")
+        }
+        if let url = candidateURLs.first {
+            AuraCachedImage(
+                url: url,
+                targetSize: cardSize,
+                cropToFill: true,
+                fallbackURLs: Array(candidateURLs.dropFirst())
+            ) { image in
                 image
                     .resizable()
-                    .aspectRatio(16.0 / 9.0, contentMode: .fill)
+                    .aspectRatio(contentMode: .fill)
                     .frame(width: cardSize.width, height: cardSize.height)
                     .clipped()
             } placeholder: {

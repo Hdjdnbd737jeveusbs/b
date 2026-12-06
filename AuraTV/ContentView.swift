@@ -550,7 +550,7 @@ enum ScreenshotPreviewStoreFactory {
                     tmdbId: 1396,
                     mediaType: "series",
                     title: "Breaking Bad",
-                    posterPath: "/ggFHVNu6YYI5L9pCfOacjizRGt.jpg",
+                    posterPath: "/anFx9aTOOYqgS3v7x3R84Kz67ly.jpg",
                     backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg",
                     currentTime: 900,
                     totalDuration: 2820,
@@ -567,7 +567,7 @@ enum ScreenshotPreviewStoreFactory {
                     mediaType: "movie",
                     title: "Blade Runner 2049",
                     posterPath: "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg",
-                    backdropPath: "/ilRyazdMJwN05exqhwK4tMKBYZs.jpg",
+                    backdropPath: "/gNdLJU9TxrpGx4dkZidjys3fyy0.jpg",
                     currentTime: 3600,
                     totalDuration: 9780,
                     lastWatched: Date().addingTimeInterval(-7200),
@@ -579,8 +579,8 @@ enum ScreenshotPreviewStoreFactory {
                     tmdbId: 95396,
                     mediaType: "series",
                     title: "Severance",
-                    posterPath: "/lFf6LLrQjYldcZItzOkGmMMigP7.jpg",
-                    backdropPath: "/n5FPNMJ0eRoiQrKGfUQQRAZeaxg.jpg",
+                    posterPath: "/pPHpeI2X1qEd1CS1SeyrdhZ4qnT.jpg",
+                    backdropPath: "/ixgFmf1X59PUZam2qbAfskx2gQr.jpg",
                     currentTime: 1440,
                     totalDuration: 3000,
                     seasonNumber: 2,
@@ -595,8 +595,8 @@ enum ScreenshotPreviewStoreFactory {
                     tmdbId: 157336,
                     mediaType: "movie",
                     title: "Interstellar",
-                    posterPath: "/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg",
-                    backdropPath: "/xJHokMbljvjADYdit5fK5VQsXEG.jpg",
+                    posterPath: "/yQvGrMoipbRoddT0ZR8tPoR7NfX.jpg",
+                    backdropPath: "/8sNiAPPYU14PUepFNeSNGUTiHW.jpg",
                     currentTime: 4800,
                     totalDuration: 10140,
                     lastWatched: Date().addingTimeInterval(-14400),
@@ -621,13 +621,13 @@ enum ScreenshotPreviewStoreFactory {
         if (try? context.fetch(watchlistDescriptor).isEmpty) ?? true {
             let now = Date()
             context.insert(WatchlistItem(tmdbId: 37724, mediaType: "movie", title: "Skyfall", posterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg", backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg", addedDate: now))
-            context.insert(WatchlistItem(tmdbId: 1396, mediaType: "series", title: "Breaking Bad", posterPath: "/ggFHVNu6YYI5L9pCfOacjizRGt.jpg", backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg", addedDate: now.addingTimeInterval(-60)))
-            context.insert(WatchlistItem(tmdbId: 335984, mediaType: "movie", title: "Blade Runner 2049", posterPath: "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg", backdropPath: "/ilRyazdMJwN05exqhwK4tMKBYZs.jpg", addedDate: now.addingTimeInterval(-120)))
-            context.insert(WatchlistItem(tmdbId: 100088, mediaType: "series", title: "The Last of Us", posterPath: "/uKvVjHNqB5VmOrdxqAt2F7J78ED.jpg", backdropPath: "/uDgy6hyPd82kOHh6I95FLtLnj6p.jpg", addedDate: now.addingTimeInterval(-180)))
-            context.insert(WatchlistItem(tmdbId: 157336, mediaType: "movie", title: "Interstellar", posterPath: "/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg", backdropPath: "/xJHokMbljvjADYdit5fK5VQsXEG.jpg", addedDate: now.addingTimeInterval(-240)))
-            context.insert(WatchlistItem(tmdbId: 95396, mediaType: "series", title: "Severance", posterPath: "/lFf6LLrQjYldcZItzOkGmMMigP7.jpg", backdropPath: "/n5FPNMJ0eRoiQrKGfUQQRAZeaxg.jpg", addedDate: now.addingTimeInterval(-300)))
-            context.insert(WatchlistItem(tmdbId: 438631, mediaType: "movie", title: "Dune", posterPath: "/d5NXSklXo0qyIYkgV94XAgMIckC.jpg", backdropPath: "/jYEW5xZkZk2WTrdbMGAPFuByiFd.jpg", addedDate: now.addingTimeInterval(-360)))
-            context.insert(WatchlistItem(tmdbId: 60059, mediaType: "series", title: "Better Call Saul", posterPath: "/fC2HDm5t0kHl7mTm7jxMR31b7by.jpg", backdropPath: "/hPea3Qy5Gd6z4kJLUruBbwAH8Rm.jpg", addedDate: now.addingTimeInterval(-420)))
+            context.insert(WatchlistItem(tmdbId: 1396, mediaType: "series", title: "Breaking Bad", posterPath: "/anFx9aTOOYqgS3v7x3R84Kz67ly.jpg", backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg", addedDate: now.addingTimeInterval(-60)))
+            context.insert(WatchlistItem(tmdbId: 335984, mediaType: "movie", title: "Blade Runner 2049", posterPath: "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg", backdropPath: "/gNdLJU9TxrpGx4dkZidjys3fyy0.jpg", addedDate: now.addingTimeInterval(-120)))
+            context.insert(WatchlistItem(tmdbId: 100088, mediaType: "series", title: "The Last of Us", posterPath: "/dmo6TYuuJgaYinXBPjrgG9mB5od.jpg", backdropPath: "/lY2DhbA7Hy44fAKddr06UrXWWaQ.jpg", addedDate: now.addingTimeInterval(-180)))
+            context.insert(WatchlistItem(tmdbId: 157336, mediaType: "movie", title: "Interstellar", posterPath: "/yQvGrMoipbRoddT0ZR8tPoR7NfX.jpg", backdropPath: "/8sNiAPPYU14PUepFNeSNGUTiHW.jpg", addedDate: now.addingTimeInterval(-240)))
+            context.insert(WatchlistItem(tmdbId: 95396, mediaType: "series", title: "Severance", posterPath: "/pPHpeI2X1qEd1CS1SeyrdhZ4qnT.jpg", backdropPath: "/ixgFmf1X59PUZam2qbAfskx2gQr.jpg", addedDate: now.addingTimeInterval(-300)))
+            context.insert(WatchlistItem(tmdbId: 438631, mediaType: "movie", title: "Dune", posterPath: "/v1tRXZ4JtD2Iv6fjkPvT4GiwslV.jpg", backdropPath: "/xS0g3s4blsiPmtpjjb7chFjI1ip.jpg", addedDate: now.addingTimeInterval(-360)))
+            context.insert(WatchlistItem(tmdbId: 60059, mediaType: "series", title: "Better Call Saul", posterPath: "/fC2HDm5t0kHl7mTm7jxMR31b7by.jpg", backdropPath: "/rfxryDIv8huejujg4JueDJx8zCz.jpg", addedDate: now.addingTimeInterval(-420)))
         }
         try? context.save()
 

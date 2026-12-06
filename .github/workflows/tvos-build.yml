@@ -323,7 +323,7 @@ jobs:
           retention-days: 30
 
   screenshots:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes'
     name: Simulator Screenshots (tvOS)
     runs-on: xcode-27
     timeout-minutes: 45
@@ -560,8 +560,8 @@ jobs:
             echo "--- end log tail ---"
           }
 
-          # Capture all 6 tabs + sidebar expanded + card-focused catalog states + detail, HUD, menus, sync, loading, Change Artwork, Phase 05 controls, and Phase 06 focus states
-          capture_tab "Home"            screenshots/01_Home.png            12
+          # Capture all 6 tabs + sidebar expanded + card-focused catalog states + fallback, detail, HUD, menus, sync, loading, Change Artwork, Phase 05 controls, and Phase 06/07 focus states
+          capture_tab "Home"            screenshots/01_Home.png            12 -previewCatalogSeed
           capture_tab "Home"            screenshots/01b_Home_ContinueWatchingFocused.png 10 -previewCatalogSeed -homeFocus cw
           capture_tab "Home"            screenshots/01c_Home_LandscapeFocused.png        10 -previewCatalogSeed -homeFocus landscape
           capture_tab "Search"          screenshots/02_Search.png          8 -previewCatalogSeed -searchQuery Skyfall
@@ -571,34 +571,61 @@ jobs:
           capture_tab "Movies"          screenshots/04b_Movies_CardFocused.png 10 -previewCatalogSeed -catalogFocus second
           capture_tab "Collections"     screenshots/05_Collections.png     8 -previewCatalogSeed
           capture_tab "Collections"     screenshots/05b_Collections_CardFocused.png 8 -previewCatalogSeed -catalogFocus second
+          capture_tab "Series"          screenshots/05c_Catalog_ArtworkFallback.png 10 -previewCatalogSeed -catalogFocus second -catalogFallback
           capture_tab "Settings"        screenshots/06_Settings.png        6
 
-          # Export Siri-Remote-verified Sidebar Expanded capture from PlayerRemoteTests.xcresult at native 3840x2160
+          # Export Siri-Remote-verified Phase 07.2 visual state captures from PlayerRemoteTests.xcresult at native 3840x2160
           rm -rf build/exported_ui_attachments
           if xcrun xcresulttool export attachments --path "$PWD/build/PlayerRemoteTests.xcresult" --output-path "$PWD/build/exported_ui_attachments" 2>/dev/null; then
             python3 -c '
-          import glob, json, os, shutil
+          import json, os, shutil, sys
           manifest = os.path.join("build/exported_ui_attachments", "manifest.json")
-          copied = False
+          mapping = {
+              "Phase72_01_Home_HeroFocused": ["screenshots/01_Home.png", "screenshots/01_Home_HeroFocused.png"],
+              "Phase72_01b_Home_ContinueWatchingFocused": ["screenshots/01b_Home_ContinueWatchingFocused.png", "screenshots/01b_Home_HeroUnfocused.png"],
+              "Phase72_01c_Home_LandscapeFocused": ["screenshots/01c_Home_LandscapeFocused.png"],
+              "Phase72_01d_Home_SidebarExpanded": ["screenshots/01d_Home_SidebarExpanded.png"],
+              "Phase72_03_Series": ["screenshots/03_Series.png"],
+              "Phase72_03b_Series_CardFocused": ["screenshots/03b_Series_CardFocused.png"],
+              "Phase72_04_Movies": ["screenshots/04_Movies.png"],
+              "Phase72_04b_Movies_CardFocused": ["screenshots/04b_Movies_CardFocused.png"],
+              "Phase72_05_Collections": ["screenshots/05_Collections.png"],
+              "Phase72_05b_Collections_CardFocused": ["screenshots/05b_Collections_CardFocused.png"],
+              "Phase72_05c_Catalog_ArtworkFallback": ["screenshots/05c_Catalog_ArtworkFallback.png"],
+          }
+          exported = []
+          missing = []
           if os.path.exists(manifest):
               data = json.load(open(manifest))
+              found = {}
               for entry in data:
                   for att in entry.get("attachments", []):
                       human = att.get("suggestedHumanReadableName", "")
                       exp = att.get("exportedFileName", "")
-                      if "Phase71_01d_Home_SidebarExpanded" in human and exp:
-                          src = os.path.join("build/exported_ui_attachments", exp)
-                          if os.path.exists(src):
-                              shutil.copy2(src, "screenshots/01d_Home_SidebarExpanded.png")
-                              copied = True
-                              break
-                  if copied:
-                      break
-          if not copied:
-              for p in sorted(glob.glob("build/exported_ui_attachments/*SidebarExpanded*.png")):
-                  shutil.copy2(p, "screenshots/01d_Home_SidebarExpanded.png")
-                  break
-          ' || true
+                      if not human or not exp:
+                          continue
+                      for key in mapping:
+                          if key in human:
+                              src = os.path.join("build/exported_ui_attachments", exp)
+                              if os.path.exists(src):
+                                  found[key] = src
+              for key, targets in mapping.items():
+                  src = found.get(key)
+                  if src:
+                      for dst in targets:
+                          shutil.copy2(src, dst)
+                      exported.append(f"{key}->({len(targets)})")
+                  else:
+                      missing.append(key)
+          else:
+              missing = sorted(mapping.keys())
+          print(f"::notice title=Phase72 Verified Screenshots::exported={len(exported)} ({chr(44).join(exported)}), missing={missing}")
+          if missing:
+              sys.exit(f"Missing required Phase 07.2 verified attachments: {missing}")
+          '
+          else
+            echo "::error::Failed to export attachments from PlayerRemoteTests.xcresult"
+            exit 1
           fi
           capture_tab "MovieDetail"     screenshots/07_MovieDetail.png     10
           capture_tab "MovieDetail"     screenshots/07b_MovieDetail_RewatchFocused.png 8 -detailFocus rewatch

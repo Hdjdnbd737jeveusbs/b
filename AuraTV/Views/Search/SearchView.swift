@@ -320,12 +320,18 @@ private struct SearchResultCard: View, Equatable {
         NavigationLink(destination: destinationView) {
             VStack(alignment: .leading, spacing: 10) {
                 ZStack {
-                    if let path = result.backdropPath ?? result.posterPath,
-                       let url = TMDBService.shared.imageURL(path: path, size: "w780") {
-                        AuraCachedImage(url: url, targetSize: CGSize(width: cardWidth, height: cardHeight)) { image in
+                    let candidateURLs = [result.backdropPath, result.posterPath]
+                        .compactMap { $0 }
+                        .compactMap { TMDBService.shared.imageURL(path: $0, size: "w780") }
+                    if let url = candidateURLs.first {
+                        AuraCachedImage(
+                            url: url,
+                            targetSize: CGSize(width: cardWidth, height: cardHeight),
+                            fallbackURLs: Array(candidateURLs.dropFirst())
+                        ) { image in
                             image
                                 .resizable()
-                                .aspectRatio(16/9, contentMode: .fill)
+                                .aspectRatio(contentMode: .fill)
                                 .frame(width: cardWidth, height: cardHeight)
                                 .clipped()
                         } placeholder: {

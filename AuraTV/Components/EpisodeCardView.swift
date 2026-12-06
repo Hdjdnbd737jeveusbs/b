@@ -74,8 +74,9 @@ struct EpisodeCardView: View, Equatable {
                             AuraCachedImage(url: url, targetSize: CGSize(width: 400, height: 225)) { image in
                                 image
                                     .resizable()
-                                    .aspectRatio(16/9, contentMode: .fill)
+                                    .aspectRatio(contentMode: .fill)
                                     .frame(width: 400, height: 225)
+                                    .clipped()
                             } placeholder: {
                                 episodePlaceholder
                             }

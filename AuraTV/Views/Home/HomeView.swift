@@ -326,7 +326,7 @@ struct HomeView: View {
                         guard !didApplyInitialDebugFocus,
                               Self.debugHomeFocusArgument == "cw",
                               !viewModel.continueWatching.isEmpty else { return }
-                        scrollProxy.scrollTo("home_row_cw", anchor: .center)
+                        scrollProxy.scrollTo("home_top_anchor", anchor: .top)
                         try? await Task.sleep(for: .milliseconds(160))
                         guard !Task.isCancelled else { return }
                         didApplyInitialDebugFocus = true
@@ -1141,6 +1141,7 @@ private struct HomeLandscapeMovieCard: View, Equatable {
                 genre: cardGenre,
                 fallbackSubtitle: "Movie",
                 backdropPath: overrideBackdropPath ?? movie.backdropPath ?? movie.posterPath,
+                fallbackPath: movie.posterPath,
                 isWatched: isWatched && showWatchedBadge,
                 placeholderIcon: "film"
             )
@@ -1233,6 +1234,7 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
                 genre: cardGenre,
                 fallbackSubtitle: "TV Series",
                 backdropPath: overrideBackdropPath ?? series.backdropPath ?? series.posterPath,
+                fallbackPath: series.posterPath,
                 isWatched: isWatched && showWatchedBadge,
                 placeholderIcon: "tv"
             )
@@ -1269,6 +1271,7 @@ private struct HomeLandscapeCardContent: View {
     let genre: String?
     let fallbackSubtitle: String
     let backdropPath: String?
+    var fallbackPath: String? = nil
     let isWatched: Bool
     let placeholderIcon: String
 
@@ -1280,12 +1283,19 @@ private struct HomeLandscapeCardContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack(alignment: .topTrailing) {
-                if let backdropPath,
-                   let url = TMDBService.shared.imageURL(path: backdropPath, size: "w780") {
-                    AuraCachedImage(url: url, targetSize: cardSize, cropToFill: true) { image in
+                let candidateURLs = [backdropPath, fallbackPath]
+                    .compactMap { $0 }
+                    .compactMap { TMDBService.shared.imageURL(path: $0, size: "w780") }
+                if let url = candidateURLs.first {
+                    AuraCachedImage(
+                        url: url,
+                        targetSize: cardSize,
+                        cropToFill: true,
+                        fallbackURLs: Array(candidateURLs.dropFirst())
+                    ) { image in
                         image
                             .resizable()
-                            .aspectRatio(16.0 / 9.0, contentMode: .fill)
+                            .aspectRatio(contentMode: .fill)
                             .frame(width: cardSize.width, height: cardSize.height)
                             .clipped()
                     } placeholder: {
@@ -1426,12 +1436,17 @@ struct AddonCatalogMediaCard: View, Equatable {
         NavigationLink(destination: CatalogItemDestinationView(item: item)) {
             VStack(alignment: .leading, spacing: 10) {
                 ZStack {
-                    if let imageString = item.background ?? item.poster,
-                       let imageURL = URL(string: imageString) {
-                        AuraCachedImage(url: imageURL, targetSize: cardSize, cropToFill: true) { image in
+                    let addonURLs = [item.background, item.poster].compactMap { $0.flatMap { URL(string: $0) } }
+                    if let imageURL = addonURLs.first {
+                        AuraCachedImage(
+                            url: imageURL,
+                            targetSize: cardSize,
+                            cropToFill: true,
+                            fallbackURLs: Array(addonURLs.dropFirst())
+                        ) { image in
                             image
                                 .resizable()
-                                .aspectRatio(16.0 / 9.0, contentMode: .fill)
+                                .aspectRatio(contentMode: .fill)
                                 .frame(width: cardSize.width, height: cardSize.height)
                                 .clipped()
                         } placeholder: {

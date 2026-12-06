@@ -1710,4 +1710,90 @@ final class Phase5Tests: XCTestCase {
         prefs.seriesCategory = prevSeries
         prefs.collectionsSortOrder = prevSort
     }
+
+    @MainActor
+    func testPhase72ImageFallbackStaleGuardAndVerifiedPreviewFixtures() async {
+        // 1. Ordered unique image candidates deduplicate while retaining primary-then-fallback priority.
+        let primaryURL = URL(string: "https://image.tmdb.org/t/p/w780/broken_backdrop.jpg")!
+        let posterFallbackURL = URL(string: "https://image.tmdb.org/t/p/w780/valid_poster.jpg")!
+        let catalogFallbackURL = URL(string: "https://image.tmdb.org/t/p/w780/catalog_backup.jpg")!
+
+        let ordered = AuraImageLoadResolver.uniqueCandidates(
+            primary: primaryURL,
+            fallbacks: [primaryURL, posterFallbackURL, catalogFallbackURL, posterFallbackURL]
+        )
+        XCTAssertEqual(ordered, [primaryURL, posterFallbackURL, catalogFallbackURL])
+
+        // 2. Async image resolver falls through failing primary URL and resolves first valid fallback.
+        let syntheticImage = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 9)).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 16, height: 9))
+        }
+        let resolved = await AuraImageLoadResolver.resolveFirstAvailable(candidates: ordered) { url in
+            url == posterFallbackURL ? syntheticImage : nil
+        }
+        XCTAssertEqual(resolved?.url, posterFallbackURL)
+        XCTAssertNotNil(resolved?.image)
+
+        // 3. Stale response guard prevents obsolete task results from overwriting active state.
+        XCTAssertTrue(AuraImageLoadResolver.shouldApplyAsyncResult(activeKey: "keyB", expectedKey: "keyB", isCancelled: false))
+        XCTAssertFalse(AuraImageLoadResolver.shouldApplyAsyncResult(activeKey: "keyC", expectedKey: "keyB", isCancelled: false))
+        XCTAssertFalse(AuraImageLoadResolver.shouldApplyAsyncResult(activeKey: "keyB", expectedKey: "keyB", isCancelled: true))
+
+        // 4. Shared catalog hero fallback retains valid poster / last valid hero / alternate item backdrops.
+        let brokenCard = AuraCatalogCardModel(
+            id: "series_84773",
+            tmdbId: 84773,
+            mediaType: "series",
+            title: "The Rings of Power",
+            year: "2022",
+            rating: 7.2,
+            genre: "Sci-Fi",
+            fallbackSubtitle: "TV Series",
+            posterPath: "/bMXWXKM9ydUmMTNvDnYo9QtCBRt.jpg",
+            backdropPath: "/nonexistent.jpg",
+            accessibilityId: "card-series-84773",
+            isWatched: false,
+            placeholderIcon: "tv"
+        )
+        let healthyCard = AuraCatalogCardModel(
+            id: "series_1396",
+            tmdbId: 1396,
+            mediaType: "series",
+            title: "Breaking Bad",
+            year: "2008",
+            rating: 9.0,
+            genre: "Drama",
+            fallbackSubtitle: "TV Series",
+            posterPath: "/anFx9aTOOYqgS3v7x3R84Kz67ly.jpg",
+            backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg",
+            accessibilityId: "card-series-1396",
+            isWatched: false,
+            placeholderIcon: "tv"
+        )
+        let heroCandidates = AuraCatalogHeroFallback.orderedURLs(
+            activeItem: brokenCard,
+            displayedBackdropPath: brokenCard.backdropPath,
+            items: [healthyCard, brokenCard],
+            lastValidHeroURL: catalogFallbackURL,
+            imageURLBuilder: { path, size in URL(string: "https://image.tmdb.org/t/p/\(size)\(path)") }
+        )
+        XCTAssertEqual(heroCandidates.first?.absoluteString, "https://image.tmdb.org/t/p/w780/nonexistent.jpg")
+        XCTAssertTrue(heroCandidates.contains { $0.absoluteString.hasSuffix("/bMXWXKM9ydUmMTNvDnYo9QtCBRt.jpg") })
+        XCTAssertTrue(heroCandidates.contains(catalogFallbackURL))
+        XCTAssertTrue(heroCandidates.contains { $0.absoluteString.hasSuffix("/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg") })
+
+        // 5. Verified DEBUG fixture artwork paths are populated with live-verified TMDB paths.
+        let seriesVM = SeriesViewModel()
+        seriesVM.applyDebugCatalogPreviewIfEmpty()
+        let rings = seriesVM.popularSeries.first(where: { $0.id == 84773 })
+        XCTAssertEqual(rings?.backdropPath, "/uVOcz7JBOuZxsx9IYpx6Ah174LX.jpg")
+        XCTAssertTrue(seriesVM.popularSeries.allSatisfy { ($0.backdropPath ?? "").hasSuffix(".jpg") })
+
+        let moviesVM = MoviesViewModel()
+        moviesVM.applyDebugCatalogPreviewIfEmpty()
+        let dune = moviesVM.popularMovies.first(where: { $0.id == 438631 })
+        XCTAssertEqual(dune?.backdropPath, "/xS0g3s4blsiPmtpjjb7chFjI1ip.jpg")
+        XCTAssertTrue(moviesVM.popularMovies.allSatisfy { ($0.backdropPath ?? "").hasSuffix(".jpg") })
+    }
 }
