@@ -489,32 +489,43 @@ private struct AuraSeasonTabButton: View {
         focusedSeasonNumber.wrappedValue == seasonNumber
     }
 
+    private var labelFontWeight: Font.Weight {
+        (isFocused || isSelected) ? .semibold : .medium
+    }
+
+    private var labelForeground: Color {
+        if isFocused {
+            return .black
+        }
+        return isSelected ? .white : .white.opacity(0.62)
+    }
+
+    @ViewBuilder
+    private var pillLabel: some View {
+        VStack(spacing: 4) {
+            Text(title)
+                .font(.system(size: labelFontSize, weight: labelFontWeight))
+                .foregroundStyle(labelForeground)
+                .lineLimit(1)
+
+            Capsule(style: .continuous)
+                .fill(isSelected && !isFocused ? Color.white.opacity(0.92) : Color.clear)
+                .frame(width: 24, height: 3)
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 9)
+        .padding(.bottom, 6)
+        .background(
+            Capsule(style: .continuous)
+                .fill(isFocused ? Color.white : Color.clear)
+        )
+        .scaleEffect(isFocused && !reduceMotion ? 1.05 : 1.0)
+        .animation(AuraAccessibility.effectiveAnimation(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
+    }
+
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                Text(title)
-                    .font(.system(size: labelFontSize, weight: (isFocused || isSelected) ? .semibold : .medium))
-                    .foregroundStyle(isFocused ? Color.black : (isSelected ? Color.white : Color.white.opacity(0.62)))
-                    .lineLimit(1)
-
-                if isSelected && !isFocused {
-                    Capsule(style: .continuous)
-                        .fill(Color.white.opacity(0.92))
-                        .frame(width: 24, height: 3)
-                } else {
-                    Color.clear
-                        .frame(width: 24, height: 3)
-                }
-            }
-            .padding(.horizontal, 22)
-            .padding(.top, 9)
-            .padding(.bottom, 6)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(isFocused ? Color.white : Color.clear)
-            )
-            .scaleEffect(isFocused && !reduceMotion ? 1.05 : 1.0)
-            .animation(AuraMotion.nativeFocusCurve(reduceMotion: reduceMotion), value: isFocused)
+            pillLabel
         }
         .buttonStyle(AuraSeasonClearButtonStyle())
         .focusEffectDisabled()

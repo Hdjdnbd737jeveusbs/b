@@ -66,7 +66,7 @@ struct CastCardView: View, Equatable {
             }
             .scaleEffect(isFocused && !reduceMotion ? 1.09 : 1.0)
             .shadow(color: Color.black.opacity(isFocused ? 0.55 : 0.0), radius: 18, y: 8)
-            .animation(AuraMotion.nativeFocusCurve(reduceMotion: reduceMotion), value: isFocused)
+            .animation(AuraAccessibility.effectiveAnimation(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
 
             // Actor Name
             Text(member.name)

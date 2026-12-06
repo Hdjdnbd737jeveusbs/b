@@ -246,6 +246,7 @@ struct ContentView: View {
             #if DEBUG
             case .movieDetail: activeMode = "MovieDetail"
             case .seriesDetail: activeMode = "SeriesDetail"
+            case .personDetail: activeMode = "PersonDetail"
             case .streamPicker: activeMode = "StreamPicker"
             case .playerHUD: activeMode = "PlayerHUD"
             case .subtitlesMenu: activeMode = "SubtitlesMenu"
