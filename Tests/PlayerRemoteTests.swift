@@ -156,6 +156,9 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertEqual(season1Pill.frame.minY, season2Pill.frame.minY, accuracy: 6, "Season pills must sit horizontally on the same row")
         XCTAssertLessThan(season1Pill.frame.maxX, season2Pill.frame.minX)
 
+        // Ensure initial Play/Resume button still holds focus after async season load completes
+        waitForFocus(playButton)
+
         let remote = XCUIRemote.shared
         remote.press(.down)
         if !waitForFocusResult(season1Pill, in: app, context: "SeriesDetail->Season1PillFocus") {

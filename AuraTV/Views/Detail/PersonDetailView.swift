@@ -18,6 +18,8 @@ struct PersonDetailView: View {
     @State private var isLoading: Bool = true
     @State private var bioExpanded: Bool = false
     @State private var ambientGlowColor: Color? = nil
+    @State private var lastFocusedCreditKey: String? = nil
+    @State private var didApplyInitialFocus: Bool = false
     @FocusState private var focusedCreditKey: String?
     @FocusState private var isBioFocused: Bool
     @FocusState private var isCloseFocused: Bool
@@ -146,6 +148,17 @@ struct PersonDetailView: View {
                 AuraNavigationMemory.shared.pushDetail(id: detailToken) {
                     dismiss()
                 }
+            }
+            if let saved = lastFocusedCreditKey {
+                Task { @MainActor in
+                    await Task.yield()
+                    focusedCreditKey = saved
+                }
+            }
+        }
+        .onChange(of: focusedCreditKey) { _, newValue in
+            if let newValue {
+                lastFocusedCreditKey = newValue
             }
         }
         .onDisappear {
@@ -528,12 +541,13 @@ struct PersonDetailView: View {
             #endif
         }
         isLoading = false
-        #if DEBUG
-        if Self.debugFocusCredit, let firstCredit = personSections.knownFor.first ?? works.first {
+        if !isPresentedOverPlayer,
+           !didApplyInitialFocus,
+           let firstCredit = personSections.knownFor.first ?? works.first {
+            didApplyInitialFocus = true
             await Task.yield()
             focusedCreditKey = "knownfor_\(firstCredit.uniqueCreditKey)"
         }
-        #endif
     }
 
     #if DEBUG

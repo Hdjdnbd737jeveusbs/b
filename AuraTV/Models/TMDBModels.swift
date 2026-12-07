@@ -502,6 +502,7 @@ struct TMDBPersonCredit: Codable, Identifiable, Hashable, Sendable {
 
 enum TMDBPersonCreditMapper {
     private static let excludedGenreIds: Set<Int> = [10767, 10763] // Talk Show, News
+    private static let unscriptedGenreIds: Set<Int> = [99, 10764] // Documentary, Reality
 
     static func sortedUniqueWorks(
         from response: TMDBPersonCombinedCreditsResponse?,
@@ -510,6 +511,33 @@ enum TMDBPersonCreditMapper {
         guard let response else { return [] }
         let combined = (response.cast ?? []) + (response.crew ?? [])
         return sortedUniqueWorks(from: combined, limit: limit)
+    }
+
+    private static func isSelfOrUnscriptedCredit(_ credit: TMDBPersonCredit) -> Bool {
+        if let genreIds = credit.genreIds,
+           genreIds.contains(where: { unscriptedGenreIds.contains($0) }) {
+            return true
+        }
+        if let rawCharacter = credit.character?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !rawCharacter.isEmpty {
+            if rawCharacter == "self"
+                || rawCharacter.hasPrefix("self ")
+                || rawCharacter.hasPrefix("self-")
+                || rawCharacter.contains("himself")
+                || rawCharacter.contains("herself")
+                || rawCharacter.contains("(archive footage)") {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func relevanceScore(for credit: TMDBPersonCredit) -> Double {
+        let pop = credit.popularity ?? 0
+        let votes = Double(max(credit.voteCount ?? 0, 0))
+        let voteBoost = log10(votes + 1.0) * 18.0
+        let unscriptedPenalty = isSelfOrUnscriptedCredit(credit) ? -120.0 : 0.0
+        return pop + voteBoost + unscriptedPenalty
     }
 
     static func sortedUniqueWorks(
@@ -533,9 +561,7 @@ enum TMDBPersonCreditMapper {
 
             let key = credit.uniqueCreditKey
             if let existing = bestByKey[key] {
-                let existingPop = existing.popularity ?? 0
-                let nextPop = credit.popularity ?? 0
-                if nextPop > existingPop {
+                if relevanceScore(for: credit) > relevanceScore(for: existing) {
                     bestByKey[key] = credit
                 }
             } else {
@@ -544,10 +570,10 @@ enum TMDBPersonCreditMapper {
         }
 
         let sorted = bestByKey.values.sorted { lhs, rhs in
-            let lhsPop = lhs.popularity ?? 0
-            let rhsPop = rhs.popularity ?? 0
-            if abs(lhsPop - rhsPop) > 0.5 {
-                return lhsPop > rhsPop
+            let lhsScore = relevanceScore(for: lhs)
+            let rhsScore = relevanceScore(for: rhs)
+            if abs(lhsScore - rhsScore) > 0.25 {
+                return lhsScore > rhsScore
             }
             return (lhs.voteCount ?? 0) > (rhs.voteCount ?? 0)
         }

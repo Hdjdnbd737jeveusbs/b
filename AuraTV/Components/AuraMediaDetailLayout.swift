@@ -451,28 +451,25 @@ struct AuraHorizontalSeasonSelector: View {
     let onSelectSeason: (Int) -> Void
     var onToggleSpoilers: (() -> Void)? = nil
 
-    var body: some View {
-        HStack(alignment: .center, spacing: 18) {
+    @ViewBuilder
+    private var seasonScrollBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
             ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(seasons) { season in
-                            AuraSeasonTabButton(
-                                title: AuraSeasonDisplayOrdering.label(for: season),
-                                seasonNumber: season.seasonNumber,
-                                isSelected: season.seasonNumber == selectedSeasonNumber,
-                                focusedSeasonNumber: focusedSeasonNumber
-                            ) {
-                                onSelectSeason(season.seasonNumber)
-                            }
-                            .id(season.seasonNumber)
+                HStack(spacing: 14) {
+                    ForEach(seasons) { season in
+                        AuraSeasonTabButton(
+                            title: AuraSeasonDisplayOrdering.label(for: season),
+                            seasonNumber: season.seasonNumber,
+                            isSelected: season.seasonNumber == selectedSeasonNumber,
+                            focusedSeasonNumber: focusedSeasonNumber
+                        ) {
+                            onSelectSeason(season.seasonNumber)
                         }
+                        .id(season.seasonNumber)
                     }
-                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
-                    .padding(.vertical, AuraDesignMetrics.detailActionFocusClearancePadding)
                 }
-                .frame(height: 68)
-                .scrollClipDisabled()
+                .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+                .padding(.vertical, AuraDesignMetrics.detailActionFocusClearancePadding)
                 .onChange(of: focusedSeasonNumber.wrappedValue) { _, newValue in
                     guard let newValue else { return }
                     withAnimation(.easeInOut(duration: 0.18)) {
@@ -480,9 +477,17 @@ struct AuraHorizontalSeasonSelector: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity)
+        }
+        .scrollClipDisabled()
+        .focusSection()
+    }
 
-            if showSpoilerToggle, let onToggleSpoilers {
+    var body: some View {
+        if showSpoilerToggle, let onToggleSpoilers {
+            HStack(alignment: .center, spacing: 18) {
+                seasonScrollBar
+                    .frame(maxWidth: .infinity)
+
                 AuraNativeCapsuleButton(
                     title: showAllSpoilers ? "Hide Spoilers" : "Reveal Spoilers",
                     systemImage: showAllSpoilers ? "eye.fill" : "eye.slash.fill",
@@ -495,8 +500,9 @@ struct AuraHorizontalSeasonSelector: View {
                 .accessibilityIdentifier("series-spoiler-toggle")
                 .accessibilityHint("Toggles visibility of unwatched episode artwork and descriptions")
             }
+        } else {
+            seasonScrollBar
         }
-        .focusSection()
     }
 }
 
@@ -507,7 +513,6 @@ private struct AuraSeasonTabButton: View {
     var focusedSeasonNumber: FocusState<Int?>.Binding
     let action: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .callout) private var labelFontSize: CGFloat = 20
 
     private var isFocused: Bool {
@@ -518,48 +523,25 @@ private struct AuraSeasonTabButton: View {
         (isFocused || isSelected) ? .semibold : .medium
     }
 
-    private var labelForeground: Color {
-        if isFocused {
-            return .black
-        }
-        return isSelected ? .white : .white.opacity(0.62)
-    }
-
-    @ViewBuilder
-    private var pillLabel: some View {
-        let capsule = Capsule(style: .continuous)
-        VStack(spacing: 4) {
-            Text(title)
-                .font(.system(size: labelFontSize, weight: labelFontWeight))
-                .foregroundStyle(labelForeground)
-                .lineLimit(1)
-
-            Capsule(style: .continuous)
-                .fill(isSelected && !isFocused ? Color.white.opacity(0.92) : Color.clear)
-                .frame(width: 24, height: 3)
-        }
-        .padding(.horizontal, 22)
-        .padding(.top, 9)
-        .padding(.bottom, 6)
-        .frame(minWidth: 112, minHeight: 46)
-        .background(
-            capsule
-                .fill(isFocused ? Color.white : Color.white.opacity(0.001))
-        )
-        .clipShape(capsule)
-        .contentShape(capsule)
-        .contentShape(.hoverEffect, capsule)
-        .hoverEffect(.highlight)
-        .scaleEffect(isFocused && !reduceMotion ? 1.05 : 1.0)
-        .animation(AuraAccessibility.effectiveAnimation(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
-    }
-
     var body: some View {
         Button(action: action) {
-            pillLabel
+            VStack(spacing: 3) {
+                Text(title)
+                    .font(.system(size: labelFontSize, weight: labelFontWeight))
+                    .lineLimit(1)
+
+                Capsule(style: .continuous)
+                    .fill(isSelected ? Color.white.opacity(isFocused ? 0.0 : 0.92) : Color.clear)
+                    .frame(width: 24, height: 3)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 2)
+            .frame(minHeight: 34)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
+        .controlSize(.small)
+        .tint(isSelected && !isFocused ? Color.white.opacity(0.24) : nil)
         .focused(focusedSeasonNumber, equals: seasonNumber)
         .accessibilityIdentifier("series-season-pill-\(seasonNumber)")
         .accessibilityLabel(title)
