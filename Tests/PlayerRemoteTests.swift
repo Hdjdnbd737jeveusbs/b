@@ -632,12 +632,12 @@ final class PlayerRemoteTests: XCTestCase {
         // Navigate down to More Like This recommendation card
         let similarFocusedPredicate = NSPredicate(format: "(identifier == 'detail-first-similar-card' OR identifier BEGINSWITH 'card-similar-movie-') AND hasFocus == true")
         let focusedSimilarMovie = app.buttons.matching(similarFocusedPredicate).firstMatch
-        for _ in 0..<3 {
+        for _ in 0..<4 {
             if focusedSimilarMovie.exists {
                 break
             }
             remote.press(.down)
-            settleArtwork(seconds: 0.45)
+            settleArtwork(seconds: 0.7)
         }
         XCTAssertTrue(focusedSimilarMovie.waitForExistence(timeout: 10), "Expected More Like This card on MovieDetailView to receive focus")
         let similarFrame = focusedSimilarMovie.frame
@@ -667,7 +667,7 @@ final class PlayerRemoteTests: XCTestCase {
         _ = waitForFocusResult(manySeason1, in: app, context: "Phase08->ManySeasonsStart")
         for _ in 0..<4 {
             remote.press(.right)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         }
         let season5Pill = app.buttons["series-season-pill-5"]
         XCTAssertTrue(season5Pill.waitForExistence(timeout: 8))

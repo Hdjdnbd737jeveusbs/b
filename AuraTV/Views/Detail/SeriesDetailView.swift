@@ -191,7 +191,10 @@ struct SeriesDetailView: View {
             similarSeriesSection
                 .focusSection()
         }
-        .defaultFocus($focusedButton, Self.initialDetailFocusFromArguments ?? .play)
+        .defaultFocus(
+            $focusedButton,
+            (didApplyInitialFocus || lastFocusedCastMemberId != nil) ? nil : (Self.initialDetailFocusFromArguments ?? .play)
+        )
         .onAppear {
             AuraNavigationMemory.shared.pushDetail(id: detailToken) { dismiss() }
             if reduceMotion {
@@ -201,11 +204,36 @@ struct SeriesDetailView: View {
                     detailEntered = true
                 }
             }
-            if !didApplyInitialFocus, focusedButton == nil, let initial = Self.initialDetailFocusFromArguments {
+            if !didApplyInitialFocus, let initial = Self.initialDetailFocusFromArguments {
                 didApplyInitialFocus = true
-                focusedButton = initial
-            } else if let castId = lastFocusedCastMemberId, focusedButton == nil, focusedSeasonNumber == nil {
+                if focusedButton == nil {
+                    focusedButton = initial
+                }
+            } else if let castId = lastFocusedCastMemberId, focusedSeasonNumber == nil {
+                didApplyInitialFocus = true
+                focusedButton = nil
                 focusedCastMemberId = castId
+                focusRestoreTask?.cancel()
+                focusRestoreTask = Task { @MainActor in
+                    await Task.yield()
+                    guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork, activeTrailer == nil else { return }
+                    focusedButton = nil
+                    focusedCastMemberId = castId
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork, activeTrailer == nil else { return }
+                    focusedButton = nil
+                    focusedCastMemberId = castId
+                }
+            }
+        }
+        .onChange(of: focusedButton) { _, newValue in
+            if newValue != nil && didApplyInitialFocus {
+                lastFocusedCastMemberId = nil
+            }
+        }
+        .onChange(of: focusedSeasonNumber) { _, newValue in
+            if newValue != nil && didApplyInitialFocus {
+                lastFocusedCastMemberId = nil
             }
         }
         .onChange(of: focusedCastMemberId) { _, newValue in

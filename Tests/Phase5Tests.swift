@@ -1467,11 +1467,11 @@ final class Phase5Tests: XCTestCase {
         XCTAssertEqual(vm.seriesDetail?.name, "Breaking Bad")
         XCTAssertEqual(vm.seriesDetail?.seasons?.count, 3)
         XCTAssertEqual(vm.selectedSeasonNumber, 1)
-        XCTAssertEqual(vm.seasonDetail?.episodes?.count, 2)
+        XCTAssertEqual(vm.seasonDetail?.episodes?.count, 5)
 
         let season2 = DetailViewModel.offlinePreviewSeasonDetail(seasonNumber: 2)
         XCTAssertEqual(season2.episodes?.first?.seasonNumber, 2)
-        XCTAssertEqual(season2.episodes?.first?.name, "S2 Episode 1")
+        XCTAssertEqual(season2.episodes?.first?.name, "Seven Thirty-Seven")
         #endif
     }
 

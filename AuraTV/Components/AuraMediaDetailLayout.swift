@@ -455,7 +455,7 @@ struct AuraHorizontalSeasonSelector: View {
         HStack(alignment: .center, spacing: 18) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 12) {
+                    HStack(spacing: 12) {
                         ForEach(seasons) { season in
                             AuraSeasonTabButton(
                                 title: AuraSeasonDisplayOrdering.label(for: season),
@@ -471,6 +471,7 @@ struct AuraHorizontalSeasonSelector: View {
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
                     .padding(.vertical, AuraDesignMetrics.detailActionFocusClearancePadding)
                 }
+                .frame(height: 68)
                 .scrollClipDisabled()
                 .onChange(of: focusedSeasonNumber.wrappedValue) { _, newValue in
                     guard let newValue else { return }
@@ -526,6 +527,7 @@ private struct AuraSeasonTabButton: View {
 
     @ViewBuilder
     private var pillLabel: some View {
+        let capsule = Capsule(style: .continuous)
         VStack(spacing: 4) {
             Text(title)
                 .font(.system(size: labelFontSize, weight: labelFontWeight))
@@ -539,10 +541,15 @@ private struct AuraSeasonTabButton: View {
         .padding(.horizontal, 22)
         .padding(.top, 9)
         .padding(.bottom, 6)
+        .frame(minWidth: 112, minHeight: 46)
         .background(
-            Capsule(style: .continuous)
-                .fill(isFocused ? Color.white : Color.clear)
+            capsule
+                .fill(isFocused ? Color.white : Color.white.opacity(0.001))
         )
+        .clipShape(capsule)
+        .contentShape(capsule)
+        .contentShape(.hoverEffect, capsule)
+        .hoverEffect(.highlight)
         .scaleEffect(isFocused && !reduceMotion ? 1.05 : 1.0)
         .animation(AuraAccessibility.effectiveAnimation(AuraMotion.quickSpring, reduceMotion: reduceMotion), value: isFocused)
     }
@@ -551,20 +558,14 @@ private struct AuraSeasonTabButton: View {
         Button(action: action) {
             pillLabel
         }
-        .buttonStyle(AuraSeasonClearButtonStyle())
-        .focusEffectDisabled()
+        .buttonStyle(.borderless)
+        .buttonBorderShape(.capsule)
         .focused(focusedSeasonNumber, equals: seasonNumber)
         .accessibilityIdentifier("series-season-pill-\(seasonNumber)")
         .accessibilityLabel(title)
         .accessibilityValue(isSelected ? "Selected" : "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityHint("Selects \(title)")
-    }
-}
-
-private struct AuraSeasonClearButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
     }
 }
 

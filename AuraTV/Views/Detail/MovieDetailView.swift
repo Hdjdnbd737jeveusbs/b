@@ -170,7 +170,10 @@ struct MovieDetailView: View {
             similarMoviesSection
                 .focusSection()
         }
-        .defaultFocus($focusedButton, Self.initialDetailFocusFromArguments)
+        .defaultFocus(
+            $focusedButton,
+            (didApplyInitialFocus || lastFocusedCastMemberId != nil) ? nil : Self.initialDetailFocusFromArguments
+        )
     }
 
     @ViewBuilder
@@ -185,11 +188,19 @@ struct MovieDetailView: View {
                         detailEntered = true
                     }
                 }
-                if !didApplyInitialFocus, focusedButton == nil, let initial = AuraDetailFocusButton.initialButtonFromLaunchArguments {
+                if !didApplyInitialFocus, let initial = AuraDetailFocusButton.initialButtonFromLaunchArguments {
                     didApplyInitialFocus = true
-                    focusedButton = initial
-                } else if let castId = lastFocusedCastMemberId, focusedButton == nil {
+                    if focusedButton == nil {
+                        focusedButton = initial
+                    }
+                } else if let castId = lastFocusedCastMemberId {
+                    didApplyInitialFocus = true
                     restoreCastFocusAfterNavigationPop(castId: castId)
+                }
+            }
+            .onChange(of: focusedButton) { _, newValue in
+                if newValue != nil && didApplyInitialFocus {
+                    lastFocusedCastMemberId = nil
                 }
             }
             .onChange(of: focusedCastMemberId) { _, newValue in
@@ -554,7 +565,8 @@ struct MovieDetailView: View {
                                 posterPath: part.posterPath,
                                 badgeText: part.id == tmdbId ? "This Film" : nil,
                                 cardSize: AuraDesignMetrics.detailShelfCardSize,
-                                isCurrentTitle: part.id == tmdbId
+                                isCurrentTitle: part.id == tmdbId,
+                                accessibilityId: "card-collection-movie-\(part.id)"
                             ) {
                                 MovieDetailView(
                                     tmdbId: part.id,
@@ -654,11 +666,17 @@ struct MovieDetailView: View {
     }
 
     private func restoreCastFocusAfterNavigationPop(castId: Int) {
+        focusedButton = nil
         focusedCastMemberId = castId
         focusRestoreTask?.cancel()
         focusRestoreTask = Task { @MainActor in
             await Task.yield()
             guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork, activeTrailer == nil else { return }
+            focusedButton = nil
+            focusedCastMemberId = castId
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork, activeTrailer == nil else { return }
+            focusedButton = nil
             focusedCastMemberId = castId
         }
     }
