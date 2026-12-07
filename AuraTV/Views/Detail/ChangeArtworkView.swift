@@ -1,7 +1,75 @@
 import SwiftUI
 import SwiftData
 
-// MARK: - Change Artwork View (Full-Width 7-Column Grid + Toolbar + Floating Live Mini-Preview)
+// MARK: - Testable Preview / Staged / Committed State Helper
+
+struct AuraArtworkSelectionDraft: Equatable, Sendable {
+    var committedBackdropPath: String?
+    var committedPosterPath: String?
+    var committedLogoPath: String?
+
+    var previewedBackdropPath: String?
+    var previewedPosterPath: String?
+    var previewedLogoPath: String?
+
+    mutating func syncCommitted(backdrop: String?, poster: String?, logo: String?) {
+        committedBackdropPath = backdrop
+        committedPosterPath = poster
+        committedLogoPath = logo
+        if previewedBackdropPath == nil { previewedBackdropPath = backdrop }
+        if previewedPosterPath == nil { previewedPosterPath = poster }
+        if previewedLogoPath == nil { previewedLogoPath = logo }
+    }
+
+    mutating func preview(_ path: String, category: ChangeArtworkView.ArtworkTab) {
+        switch category {
+        case .backdrops:
+            previewedBackdropPath = path
+        case .posters, .seasonPosters:
+            previewedPosterPath = path
+        case .logos:
+            previewedLogoPath = path
+        }
+    }
+
+    func activePreviewPath(for category: ChangeArtworkView.ArtworkTab) -> String? {
+        switch category {
+        case .backdrops: return previewedBackdropPath ?? committedBackdropPath
+        case .posters, .seasonPosters: return previewedPosterPath ?? committedPosterPath
+        case .logos: return previewedLogoPath ?? committedLogoPath
+        }
+    }
+
+    func committedPath(for category: ChangeArtworkView.ArtworkTab) -> String? {
+        switch category {
+        case .backdrops: return committedBackdropPath
+        case .posters, .seasonPosters: return committedPosterPath
+        case .logos: return committedLogoPath
+        }
+    }
+
+    func hasUncommittedChange(for category: ChangeArtworkView.ArtworkTab) -> Bool {
+        guard let preview = activePreviewPath(for: category) else { return false }
+        return preview != committedPath(for: category)
+    }
+
+    mutating func markCommitted(_ path: String, category: ChangeArtworkView.ArtworkTab) {
+        preview(path, category: category)
+        switch category {
+        case .backdrops: committedBackdropPath = path
+        case .posters, .seasonPosters: committedPosterPath = path
+        case .logos: committedLogoPath = path
+        }
+    }
+
+    mutating func discardUncommitted() {
+        previewedBackdropPath = committedBackdropPath
+        previewedPosterPath = committedPosterPath
+        previewedLogoPath = committedLogoPath
+    }
+}
+
+// MARK: - Change Artwork View (Approved Fullscreen Live Preview + Upper-Right Apply + Floating Dock)
 
 struct ChangeArtworkView: View {
     let tmdbId: Int
@@ -13,9 +81,12 @@ struct ChangeArtworkView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Query private var allCustomArtwork: [CustomArtwork]
 
-    @State private var selectedTab: ArtworkTab = .posters
+    @State private var selectedTab: ArtworkTab = .backdrops
+    @State private var draft = AuraArtworkSelectionDraft()
     @State private var isMultipleArtworkEnabled: Bool = false
     @State private var selectedMultiPosters: Set<String> = []
     @State private var selectedMultiBackdrops: Set<String> = []
@@ -30,22 +101,28 @@ struct ChangeArtworkView: View {
     @State private var showFromLinkAlert: Bool = false
     @State private var customLinkInput: String = ""
 
-    @FocusState private var focusedToolbarItem: ToolbarControl?
-    @FocusState private var focusedAssetPath: String?
+    @FocusState private var focusTarget: ArtworkFocus?
 
-    enum ArtworkTab: String, CaseIterable, Identifiable {
+    enum ArtworkTab: String, CaseIterable, Identifiable, Sendable {
+        case backdrops = "Backdrops"
         case posters = "Posters"
         case seasonPosters = "Season Posters"
-        case backdrops = "Backdrops"
         case logos = "Logos"
         var id: String { rawValue }
     }
 
-    enum ToolbarControl: Hashable {
-        case fromLink
-        case addLogo
-        case restoreDefault
-        case multipleArtwork
+    enum ArtworkFocus: Hashable {
+        case back
+        case more
+        case apply
+        case asset(String)
+    }
+
+    private var focusedAssetPath: String? {
+        if case .asset(let path) = focusTarget {
+            return path
+        }
+        return nil
     }
 
     private var recordKey: String {
@@ -56,25 +133,37 @@ struct ChangeArtworkView: View {
         allCustomArtwork.first(where: { $0.key == recordKey })
     }
 
-    private var activePosterPath: String? {
+    private var committedPosterPath: String? {
         currentRecord?.customPosterPath ?? defaultPosterPath
     }
 
-    private var activeBackdropPath: String? {
+    private var committedBackdropPath: String? {
         currentRecord?.customBackdropPath ?? defaultBackdropPath
     }
 
-    private var activeLogoPath: String? {
+    private var committedLogoPath: String? {
         currentRecord?.customLogoPath ?? defaultLogoPath
     }
 
     private var currentAssets: [TMDBImageAsset] {
         switch selectedTab {
+        case .backdrops: return backdrops
         case .posters: return posters
         case .seasonPosters: return seasonPosters
-        case .backdrops: return backdrops
         case .logos: return logos
         }
+    }
+
+    private var previewedBackdropPath: String? {
+        draft.previewedBackdropPath ?? committedBackdropPath
+    }
+
+    private var previewedPosterPath: String? {
+        draft.previewedPosterPath ?? committedPosterPath
+    }
+
+    private var previewedLogoPath: String? {
+        draft.previewedLogoPath ?? committedLogoPath
     }
 
     private var focusedAsset: TMDBImageAsset? {
@@ -82,69 +171,45 @@ struct ChangeArtworkView: View {
         return currentAssets.first(where: { $0.filePath == focusedAssetPath })
     }
 
-    private var previewPosterPath: String? {
-        if (selectedTab == .posters || selectedTab == .seasonPosters), let focusedAsset {
-            return focusedAsset.filePath
-        }
-        return activePosterPath
+    private var activeStagedOrFirstPath: String? {
+        focusedAssetPath ?? draft.activePreviewPath(for: selectedTab) ?? currentAssets.first?.filePath
     }
 
-    private var previewBackdropPath: String? {
-        if selectedTab == .backdrops, let focusedAsset {
-            return focusedAsset.filePath
-        }
-        return activeBackdropPath
-    }
-
-    private var previewLogoPath: String? {
-        if selectedTab == .logos, let focusedAsset {
-            return focusedAsset.filePath
-        }
-        return activeLogoPath
+    private var hasAnyUncommittedChange: Bool {
+        draft.hasUncommittedChange(for: .backdrops)
+            || draft.hasUncommittedChange(for: .posters)
+            || draft.hasUncommittedChange(for: .logos)
     }
 
     var body: some View {
         ZStack {
-            Color.auraBackground.ignoresSafeArea()
-            if mediaType == "movie" {
-                HStack(alignment: .top, spacing: 50) {
-                    VStack(alignment: .leading, spacing: 18) {
-                        Text("CHANGE ARTWORK").font(.system(size: 19, weight: .medium)).tracking(2)
-                        Text(title).font(.system(size: 36, weight: .semibold))
-                        floatingMiniPreviewCard
-                        actionButtons
-                        Spacer()
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            Color.black.ignoresSafeArea()
 
-                    VStack(alignment: .leading, spacing: 26) {
-                        artworkTabs
-                        assetsGrid
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .padding(.horizontal, 80)
-                .padding(.vertical, 60)
-            } else {
-                ZStack(alignment: previewOnLeadingEdge ? .bottomLeading : .bottomTrailing) {
-                    VStack(alignment: .leading, spacing: 20) {
-                        headerBar
-                        toolbarRow
-                        multipleArtworkRow
-                        assetsGrid
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    .padding(.horizontal, 80)
-                    .padding(.top, 44)
-                    floatingMiniPreviewCard
-                        .padding(.horizontal, 54)
-                        .padding(.bottom, 34)
-                        .allowsHitTesting(false)
-                }
+            fullscreenHeroPreviewLayer
+
+            VStack(spacing: 0) {
+                topBarHeader
+                    .padding(.top, 52)
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+
+                Spacer()
+
+                lowerLeftLogoAndStatus
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+                    .padding(.bottom, 22)
+
+                bottomFloatingDock
+                    .padding(.horizontal, 48)
+                    .padding(.bottom, 40)
             }
         }
         .ignoresSafeArea()
         .task {
+            draft.syncCommitted(
+                backdrop: committedBackdropPath,
+                poster: committedPosterPath,
+                logo: committedLogoPath
+            )
             if let record = currentRecord {
                 isMultipleArtworkEnabled = record.multipleArtworkEnabled
                 selectedMultiPosters = Set(record.rotationPosters)
@@ -152,15 +217,23 @@ struct ChangeArtworkView: View {
             }
             await loadArtwork()
         }
+        .onChange(of: focusTarget) { _, newTarget in
+            guard case .asset(let newPath) = newTarget else { return }
+            draft.preview(newPath, category: selectedTab)
+        }
+        .onChange(of: selectedTab) { _, _ in
+            focusInitialAssetForCurrentTab()
+        }
         .onExitCommand {
-            dismiss()
+            dismissWithoutCommitting()
         }
         .alert("Custom Artwork URL", isPresented: $showFromLinkAlert) {
             TextField("https://image.tmdb.org/t/p/original/...", text: $customLinkInput)
             Button("Apply") {
                 let trimmed = customLinkInput.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
-                    applyArtwork(trimmed)
+                    draft.preview(trimmed, category: selectedTab)
+                    applyAndCommitPath(trimmed, dismissAfter: false)
                 }
                 customLinkInput = ""
             }
@@ -168,42 +241,167 @@ struct ChangeArtworkView: View {
                 customLinkInput = ""
             }
         } message: {
-            Text("Paste an image URL for the active artwork category (\(selectedTab.rawValue)).")
+            Text("Paste an image URL for \(selectedTab.rawValue).")
         }
     }
 
-    // MARK: - Header Bar
+    // MARK: - Fullscreen Live Artwork Hero Layer
 
-    private var headerBar: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "paintpalette")
-                    .font(.system(size: 16, weight: .semibold))
-                Text("Change Artwork")
-                    .font(.system(size: 18, weight: .semibold))
+    private var fullscreenHeroPreviewLayer: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let height = geometry.size.height
+
+            ZStack(alignment: .trailing) {
+                if let backdrop = previewedBackdropPath,
+                   let url = AuraStreamPresentationHelper.resolveArtworkURL(pathOrURL: backdrop, size: "w1280") {
+                    AuraCachedImage(
+                        url: url,
+                        targetSize: CGSize(width: 1920, height: 1080),
+                        cropToFill: true,
+                        keepPreviousWhileLoading: true,
+                        crossfadeDuration: reduceMotion ? 0.0 : 0.25
+                    ) { image in
+                        image
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: width, height: height)
+                            .clipped()
+                    } placeholder: {
+                        Color.auraSurface.frame(width: width, height: height)
+                    }
+                    .animation(AuraAccessibility.effectiveAnimation(AuraMotion.atmosphericTransition, reduceMotion: reduceMotion), value: previewedBackdropPath)
+                } else {
+                    LinearGradient(
+                        colors: [Color.auraSurface, Color.black],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(width: width, height: height)
+                }
+
+                // When browsing 2:3 Posters / Season Posters, float a crisp proportional poster card on the right without stretching
+                if (selectedTab == .posters || selectedTab == .seasonPosters),
+                   let poster = previewedPosterPath,
+                   let posterURL = AuraStreamPresentationHelper.resolveArtworkURL(pathOrURL: poster, size: "w780") {
+                    AuraCachedImage(
+                        url: posterURL,
+                        targetSize: CGSize(width: 340, height: 510),
+                        cropToFill: true,
+                        keepPreviousWhileLoading: true,
+                        crossfadeDuration: reduceMotion ? 0.0 : 0.22
+                    ) { image in
+                        image
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 320, height: 480)
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.24), lineWidth: 1.5)
+                            )
+                            .shadow(color: .black.opacity(0.55), radius: 24, y: 12)
+                    } placeholder: {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(Color.auraSurface)
+                            .frame(width: 320, height: 480)
+                    }
+                    .padding(.trailing, 96)
+                    .padding(.bottom, 160)
+                    .allowsHitTesting(false)
+                }
+
+                // Top & bottom scrims preserving header legibility and dock contrast
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.black.opacity(0.58), location: 0.0),
+                        .init(color: .clear, location: 0.24),
+                        .init(color: .clear, location: 0.50),
+                        .init(color: Color.black.opacity(0.76), location: 0.80),
+                        .init(color: Color.black.opacity(0.94), location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .allowsHitTesting(false)
+
+                AuraCinematicScrim.detailLeftScrim
+                    .allowsHitTesting(false)
             }
-            .foregroundStyle(.white.opacity(0.62))
-
-            Text(title)
-                .font(.system(size: 26, weight: .bold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-
-            Spacer()
+            .frame(width: width, height: height)
         }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 
-    // MARK: - Toolbar Row
+    // MARK: - Top Navigation & Upper-Right Apply Action
 
-    private var toolbarRow: some View {
-        HStack(spacing: 14) {
-            artworkTabs
+    private var topBarHeader: some View {
+        HStack(alignment: .center, spacing: 20) {
+            Button(action: dismissWithoutCommitting) {
+                HStack(spacing: 10) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .semibold))
+                    Text("Change Artwork")
+                        .font(.system(size: 24, weight: .medium))
+                }
+                .foregroundStyle(.white.opacity(0.92))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .contentShape(Capsule(style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .buttonBorderShape(.capsule)
+            .focused($focusTarget, equals: .back)
+            .accessibilityIdentifier("artwork-back-button")
+            .accessibilityLabel("Back without saving")
+
+            artworkCategoryPicker
+
             Spacer()
-            actionButtons
+
+            AuraNativeGlassActionGroup(spacing: 12) {
+                AuraNativeMoreMenu(accessibilityTitle: "Artwork Options") {
+                    Button {
+                        showFromLinkAlert = true
+                    } label: {
+                        Label("Add from URL...", systemImage: "link")
+                    }
+
+                    Button {
+                        isMultipleArtworkEnabled.toggle()
+                        saveRotation()
+                    } label: {
+                        Label(
+                            isMultipleArtworkEnabled ? "Disable Artwork Rotation" : "Enable Artwork Rotation",
+                            systemImage: "square.stack"
+                        )
+                    }
+
+                    Button(role: .destructive) {
+                        restoreDefaultArtwork()
+                    } label: {
+                        Label("Restore Default Artwork", systemImage: AuraSymbols.rewatch)
+                    }
+                }
+                .focused($focusTarget, equals: .more)
+                .accessibilityIdentifier("artwork-more-menu")
+
+                AuraNativeCapsuleButton(
+                    title: "Apply",
+                    prominent: true,
+                    action: commitPendingAndDismiss
+                )
+                .focused($focusTarget, equals: .apply)
+                .accessibilityIdentifier("artwork-apply-button")
+                .accessibilityLabel("Apply Artwork")
+                .accessibilityValue(hasAnyUncommittedChange ? "Uncommitted Preview" : "Applied")
+            }
         }
+        .focusSection()
     }
 
-    private var artworkTabs: some View {
+    private var artworkCategoryPicker: some View {
         let tabs = ArtworkTab.allCases.filter { mediaType != "movie" || $0 != .seasonPosters }
         return Picker("Artwork Category", selection: $selectedTab) {
             ForEach(tabs) { tab in
@@ -212,386 +410,143 @@ struct ChangeArtworkView: View {
         }
         .labelsHidden()
         .pickerStyle(.segmented)
+        .frame(maxWidth: mediaType == "movie" ? 420 : 560)
         .accessibilityIdentifier("artwork-category-picker")
     }
 
-    private var actionButtons: some View {
-        AuraNativeGlassActionGroup(spacing: 12) {
-            AuraNativeCapsuleButton(title: "From Link", systemImage: "link") {
-                showFromLinkAlert = true
+    // MARK: - Lower-Left Live Logo & Preview/Committed Status
+
+    private var lowerLeftLogoAndStatus: some View {
+        HStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                TitleLogoView(
+                    title: title,
+                    mediaType: mediaType == "series" ? "tv" : "movie",
+                    tmdbId: tmdbId,
+                    preloadedLogoPath: previewedLogoPath,
+                    maxWidth: 500,
+                    maxHeight: 112,
+                    fallbackFontSize: 50,
+                    alignment: .leading
+                )
+                .id(previewedLogoPath ?? defaultLogoPath ?? title)
+
+                Text(statusCaptionText)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.76))
+                    .lineLimit(1)
+                    .accessibilityIdentifier("artwork-preview-status")
             }
-            .focused($focusedToolbarItem, equals: .fromLink)
-
-            if mediaType != "movie" {
-                AuraNativeCapsuleButton(title: "Aa Add Logo") {
-                    selectedTab = .logos
-                }
-                .focused($focusedToolbarItem, equals: .addLogo)
-            }
-
-            AuraNativeCapsuleButton(title: "Restore Default", systemImage: AuraSymbols.rewatch) {
-                restoreDefaultArtwork()
-            }
-            .focused($focusedToolbarItem, equals: .restoreDefault)
-        }
-    }
-
-    private var previewOnLeadingEdge: Bool {
-        guard let focusedAssetPath,
-              let index = currentAssets.firstIndex(where: { $0.filePath == focusedAssetPath }) else { return false }
-        let columns = selectedTab == .posters || selectedTab == .seasonPosters ? 7 : 4
-        return index % columns >= (columns + 1) / 2
-    }
-
-    // MARK: - Sub-Row (Multiple Artwork)
-
-    private var multipleArtworkRow: some View {
-        HStack(spacing: 14) {
-            AuraNativeCapsuleButton(
-                title: "Multiple Artwork",
-                systemImage: "square.stack",
-                prominent: isMultipleArtworkEnabled,
-                isSelected: isMultipleArtworkEnabled
-            ) {
-                isMultipleArtworkEnabled.toggle()
-                saveRotation()
-            }
-            .controlSize(.small)
-            .focused($focusedToolbarItem, equals: .multipleArtwork)
-
-            if isMultipleArtworkEnabled {
-                Text("Posters: \(selectedMultiPosters.count) · Backdrops: \(selectedMultiBackdrops.count) · Every 5 Minutes")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.55))
-            } else {
-                Text("Show several posters and backdrops in turn")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.45))
-            }
-
             Spacer()
         }
+        .allowsHitTesting(false)
     }
 
-    // MARK: - Full-Width Assets Grid (7 Columns for Posters)
-
-    @ViewBuilder
-    private var assetsGrid: some View {
-        if isLoading {
-            VStack {
-                Spacer()
-                ProgressView().scaleEffect(1.5).tint(.white)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity)
-        } else if let errorMessage {
-            VStack(spacing: 12) {
-                Spacer()
-                Text("Could not load artwork")
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(.white)
-                Text(errorMessage)
-                    .font(.system(size: 15))
-                    .foregroundStyle(Color.auraSecondaryText)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity)
-        } else if currentAssets.isEmpty {
-            VStack(spacing: 12) {
-                Spacer()
-                Image(systemName: "photo.on.rectangle.angled")
-                    .font(.system(size: 46))
-                    .foregroundStyle(.white.opacity(0.28))
-                Text("No \(selectedTab.rawValue) Available")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.68))
-                Spacer()
-            }
-            .frame(maxWidth: .infinity)
-        } else {
-            let isPortrait = selectedTab == .posters || selectedTab == .seasonPosters
-            let columns = isPortrait
-                ? Array(repeating: GridItem(.flexible(), spacing: 14), count: mediaType == "movie" ? 3 : 7)
-                : Array(repeating: GridItem(.flexible(), spacing: 16), count: mediaType == "movie" ? 2 : 4)
-
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVGrid(columns: columns, spacing: 16) {
-                    ForEach(currentAssets, id: \.filePath) { asset in
-                        artworkCard(for: asset, isPortrait: isPortrait)
-                    }
+    private var statusCaptionText: String {
+        let asset = focusedAsset ?? currentAssets.first(where: { $0.filePath == draft.activePreviewPath(for: selectedTab) })
+        let stateTag: String = {
+            if let path = asset?.filePath {
+                if path == draft.committedPath(for: selectedTab) {
+                    return "Committed Artwork"
                 }
-                .padding(.horizontal, 4)
-                .padding(.top, 8)
-                .padding(.bottom, mediaType == "movie" ? 30 : 370)
+                if path == draft.activePreviewPath(for: selectedTab) {
+                    return "Previewing — Press Apply to Save"
+                }
             }
+            return hasAnyUncommittedChange ? "Previewing — Press Apply to Save" : title
+        }()
+
+        if let w = asset?.width, let h = asset?.height {
+            return "\(stateTag) · \(w) × \(h)"
         }
+        return stateTag
     }
 
-    @ViewBuilder
-    private func artworkCard(for asset: TMDBImageAsset, isPortrait: Bool) -> some View {
-        let isCurrent = isAssetActive(asset.filePath)
-        let isMultiSelected = isAssetMultiSelected(asset.filePath)
-        let ratio: CGFloat = isPortrait ? (2.0 / 3.0) : (16.0 / 9.0)
-        let sizeParam = selectedTab == .backdrops ? "w780" : "w500"
+    // MARK: - Floating Bottom Liquid Glass Thumbnail Strip Dock
 
-        Button {
-            if isMultipleArtworkEnabled {
-                toggleMultiArtwork(asset.filePath)
+    private var bottomFloatingDock: some View {
+        Group {
+            if isLoading {
+                HStack(spacing: 16) {
+                    ProgressView().tint(.white)
+                    Text("Loading \(selectedTab.rawValue)...")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.84))
+                }
+                .frame(maxWidth: .infinity, minHeight: 224)
+            } else if let errorMessage, currentAssets.isEmpty {
+                VStack(spacing: 8) {
+                    Text("Unable to Load Artwork")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text(errorMessage)
+                        .font(.system(size: 16))
+                        .foregroundStyle(AuraColorSystem.metadataGray)
+                }
+                .frame(maxWidth: .infinity, minHeight: 224)
+            } else if currentAssets.isEmpty {
+                HStack(spacing: 12) {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.system(size: 24))
+                        .foregroundStyle(.white.opacity(0.45))
+                    Text("No \(selectedTab.rawValue) Available")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+                .frame(maxWidth: .infinity, minHeight: 224)
             } else {
-                applyArtwork(asset.filePath)
-            }
-        } label: {
-            ZStack {
-                Group {
-                    if let url = TMDBService.shared.imageURL(path: asset.filePath, size: sizeParam) {
-                        AuraCachedImage(
-                            url: url,
-                            targetSize: selectedTab == .posters || selectedTab == .seasonPosters
-                                ? CGSize(width: 240, height: 360)
-                                : CGSize(width: 420, height: 236)
-                        ) { image in
-                            image
-                                .resizable()
-                                .aspectRatio(contentMode: selectedTab == .logos ? .fit : .fill)
-                                .padding(selectedTab == .logos ? 16 : 0)
-                        } placeholder: {
-                            Color.auraSurface
-                        }
-                    } else {
-                        Color.auraSurface
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .aspectRatio(ratio, contentMode: .fit)
-                .background(selectedTab == .logos ? Color.auraSurface : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-
-                // Bottom-left "✓ Current" badge
-                if isCurrent {
-                    VStack {
-                        Spacer()
-                        HStack {
-                            HStack(spacing: 4) {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 10, weight: .bold))
-                                Text("Current")
-                                    .font(.system(size: 11, weight: .bold))
-                            }
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Color.white, in: Capsule())
-                            .padding(8)
-
-                            Spacer()
-                        }
-                    }
-                }
-
-                // Multi-artwork top-right selection circle
-                if isMultipleArtworkEnabled {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            Image(systemName: isMultiSelected ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 20))
-                                .foregroundStyle(.white)
-                                .padding(8)
-                        }
-                        Spacer()
-                    }
-                }
-            }
-            .auraNativeArtworkFocusShape(cornerRadius: 10)
-        }
-        .buttonStyle(.borderless)
-        .focused($focusedAssetPath, equals: asset.filePath)
-        .accessibilityLabel("\(selectedTab.rawValue) artwork option")
-    }
-
-    // MARK: - Floating Bottom-Right Live Mini-Preview Card
-
-    private var previewWidth: CGFloat { mediaType == "movie" ? 792 : 550 }
-
-    private var floatingMiniPreviewCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Miniature Detail Screen Preview
-            ZStack(alignment: .bottomLeading) {
-                if let backdrop = previewBackdropPath,
-                   let url = TMDBService.shared.imageURL(path: backdrop, size: "w780") {
-                    AuraCachedImage(url: url, targetSize: CGSize(width: 376, height: 190)) { image in
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: previewWidth, height: previewWidth * 9 / 16)
-                            .clipped()
-                    } placeholder: {
-                        Color.auraSurface.frame(width: previewWidth, height: previewWidth * 9 / 16)
-                    }
-                } else {
-                    Color.auraSurface.frame(width: previewWidth, height: previewWidth * 9 / 16)
-                }
-
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.auraBackground.opacity(0.95), location: 0.0),
-                        .init(color: Color.auraBackground.opacity(0.55), location: 0.55),
-                        .init(color: .clear, location: 1.0)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-
-                LinearGradient(
-                    colors: [Color.auraBackground.opacity(0.95), .clear],
-                    startPoint: .bottom,
-                    endPoint: .top
-                )
-
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 7) {
-                        TitleLogoView(
-                            title: title,
-                            mediaType: mediaType,
-                            tmdbId: tmdbId,
-                            preloadedLogoPath: previewLogoPath,
-                            maxWidth: mediaType == "movie" ? 320 : 200,
-                            maxHeight: 42,
-                            fallbackFontSize: 16,
-                            alignment: .leading
-                        )
-
-                        Text("4K • Dolby Vision • \(mediaType == "series" ? "Series" : "Movie")")
-                            .font(.system(size: 7.5, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.65))
-
-                        HStack(spacing: 4) {
-                            HStack(spacing: 3) {
-                                Image(systemName: "play.fill")
-                                    .font(.system(size: 6))
-                                Text("Play")
-                                    .font(.system(size: 7.5, weight: .bold))
-                            }
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Color.white, in: Capsule())
-
-                            ForEach(["checkmark", "bookmark", "ellipsis"], id: \.self) { icon in
-                                Image(systemName: icon)
-                                    .font(.system(size: 6, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 14, height: 14)
-                                    .background(Color.white.opacity(0.18), in: Circle())
+                ScrollView(.horizontal, showsIndicators: false) {
+                    ScrollViewReader { proxy in
+                        LazyHStack(spacing: 20) {
+                            ForEach(Array(currentAssets.enumerated()), id: \.element.filePath) { idx, asset in
+                                ArtworkThumbnailCardView(
+                                    index: idx,
+                                    asset: asset,
+                                    tab: selectedTab,
+                                    isFocused: focusedAssetPath == asset.filePath,
+                                    isPreviewed: draft.activePreviewPath(for: selectedTab) == asset.filePath,
+                                    isCommitted: draft.committedPath(for: selectedTab) == asset.filePath,
+                                    isMultiEnabled: isMultipleArtworkEnabled,
+                                    isMultiSelected: isAssetMultiSelected(asset.filePath),
+                                    onActivate: {
+                                        if isMultipleArtworkEnabled && selectedTab != .logos {
+                                            toggleMultiArtwork(asset.filePath)
+                                        } else {
+                                            draft.preview(asset.filePath, category: selectedTab)
+                                            focusTarget = .apply
+                                        }
+                                    }
+                                )
+                                .equatable()
+                                .focused($focusTarget, equals: .asset(asset.filePath))
+                                .id(asset.filePath)
                             }
                         }
-
-                        if mediaType == "series" {
-                            Text("Episodes")
-                                .font(.system(size: 7, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.7))
-                                .padding(.top, 4)
-
-                            HStack(spacing: 6) {
-                                RoundedRectangle(cornerRadius: 3)
-                                    .fill(Color.white.opacity(0.08))
-                                    .frame(width: 58, height: 28)
-                                RoundedRectangle(cornerRadius: 3)
-                                    .fill(Color.white.opacity(0.08))
-                                    .frame(width: 58, height: 28)
+                        .padding(.horizontal, 26)
+                        .padding(.vertical, 18)
+                        .onChange(of: focusTarget) { _, newTarget in
+                            guard case .asset(let newPath) = newTarget else { return }
+                            withAnimation(AuraAccessibility.effectiveAnimation(.easeInOut(duration: 0.18), reduceMotion: reduceMotion)) {
+                                proxy.scrollTo(newPath, anchor: .center)
                             }
                         }
                     }
-
-                    Spacer()
-
-                    // Mini Poster card on right of preview
-                    VStack(spacing: 4) {
-                        if let poster = previewPosterPath,
-                           let posterURL = TMDBService.shared.imageURL(path: poster, size: "w342") {
-                            AuraCachedImage(url: posterURL, targetSize: CGSize(width: 68, height: 102)) { image in
-                                image
-                                    .resizable()
-                                    .aspectRatio(2 / 3, contentMode: .fill)
-                                    .frame(width: 68, height: 102)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                            } placeholder: {
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(Color.auraSurface)
-                                    .frame(width: 68, height: 102)
-                            }
-                        }
-                        Text(title)
-                            .font(.system(size: 7, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.7))
-                            .lineLimit(1)
-                            .frame(width: 72)
-                    }
                 }
-                .padding(14)
+                .scrollClipDisabled()
+                .frame(height: 238)
+                .focusSection()
             }
-            .frame(width: previewWidth, height: previewWidth * 9 / 16)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.white.opacity(0.1), lineWidth: 0.8)
-            )
-
-            // Action instruction & metadata caption
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Image(systemName: "hand.point.up.left")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(previewActionLabel)
-                        .font(.system(size: 14, weight: .semibold))
-                }
-                .foregroundStyle(.white)
-
-                Text(previewDimensionCaption)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.45))
-            }
-            .padding(.horizontal, 4)
         }
-        .padding(14)
-        .auraNativeGlassContainerSurface(cornerRadius: 16)
+        .auraNativeGlassContainerSurface(cornerRadius: 28)
     }
 
-    private var previewActionLabel: String {
-        if let asset = focusedAsset {
-            if isMultipleArtworkEnabled {
-                return isAssetMultiSelected(asset.filePath) ? "Press to take it out" : "Press to add it"
-            }
-            return isAssetActive(asset.filePath) ? "Current artwork" : "Press to apply"
-        }
-        return "Press to apply"
-    }
-
-    private var previewDimensionCaption: String {
-        if let asset = focusedAsset ?? currentAssets.first,
-           let w = asset.width, let h = asset.height {
-            let ext = asset.filePath.lowercased().hasSuffix(".png") ? "PNG" : "JPG"
-            return "\(w) × \(h) · \(ext) · TMDB"
-        }
-        return "\(posters.count) posters · \(backdrops.count) backdrops · TMDB"
-    }
-
-    // MARK: - Logic & Persistence
-
-    private func isAssetActive(_ path: String) -> Bool {
-        switch selectedTab {
-        case .posters: return activePosterPath == path
-        case .seasonPosters: return activePosterPath == path
-        case .backdrops: return activeBackdropPath == path
-        case .logos: return activeLogoPath == path
-        }
-    }
+    // MARK: - Persistence & Data Loading
 
     private func isAssetMultiSelected(_ path: String) -> Bool {
         switch selectedTab {
         case .posters, .seasonPosters: return selectedMultiPosters.contains(path)
         case .backdrops: return selectedMultiBackdrops.contains(path)
-        case .logos: return activeLogoPath == path
+        case .logos: return committedLogoPath == path
         }
     }
 
@@ -610,7 +565,7 @@ struct ChangeArtworkView: View {
                 selectedMultiBackdrops.insert(path)
             }
         case .logos:
-            applyArtwork(path)
+            draft.preview(path, category: .logos)
         }
         saveRotation()
     }
@@ -622,7 +577,21 @@ struct ChangeArtworkView: View {
         do {
             let response = try await TMDBService.shared.fetchAllArtwork(mediaType: mediaType, id: tmdbId)
             posters = response.posters ?? []
-            backdrops = response.backdrops ?? []
+            var loadedBackdrops = response.backdrops ?? []
+            if let defaultBackdrop = defaultBackdropPath, !defaultBackdrop.isEmpty {
+                if let defaultIdx = loadedBackdrops.firstIndex(where: { $0.filePath == defaultBackdrop }) {
+                    if defaultIdx != 0 {
+                        let asset = loadedBackdrops.remove(at: defaultIdx)
+                        loadedBackdrops.insert(asset, at: 0)
+                    }
+                } else {
+                    loadedBackdrops.insert(
+                        TMDBImageAsset(filePath: defaultBackdrop, iso6391: "en", aspectRatio: 1.778, width: 1920, height: 1080),
+                        at: 0
+                    )
+                }
+            }
+            backdrops = loadedBackdrops
             logos = (response.logos ?? []).filter { !$0.filePath.lowercased().hasSuffix(".svg") }
 
             if mediaType == "series",
@@ -632,21 +601,114 @@ struct ChangeArtworkView: View {
                     return TMDBImageAsset(filePath: poster, iso6391: nil, aspectRatio: 0.667, width: 1000, height: 1500)
                 }
             }
-
-            if focusedAssetPath == nil {
-                let targetPath = activePosterPath ?? posters.first?.filePath
-                isLoading = false
-                await Task.yield()
-                if focusedAssetPath == nil {
-                    focusedAssetPath = targetPath
-                }
-            } else {
-                isLoading = false
-            }
+            ensureFallbackArtworkIfNeeded()
         } catch {
-            errorMessage = error.localizedDescription
-            isLoading = false
+            ensureFallbackArtworkIfNeeded()
+            if currentAssets.isEmpty {
+                errorMessage = error.localizedDescription
+            }
         }
+        isLoading = false
+        await Task.yield()
+        focusInitialAssetForCurrentTab()
+    }
+
+    private func ensureFallbackArtworkIfNeeded() {
+        #if DEBUG
+        if backdrops.isEmpty {
+            let fallbackBackdropPaths: [String] = [
+                defaultBackdropPath,
+                "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
+                "/gNdLJU9TxrpGx4dkZidjys3fyy0.jpg",
+                "/8sNiAPPYU14PUepFNeSNGUTiHW.jpg",
+                "/xS0g3s4blsiPmtpjjb7chFjI1ip.jpg"
+            ]
+            .compactMap { $0 }
+            .reduce(into: [String]()) { acc, path in
+                if !acc.contains(path) { acc.append(path) }
+            }
+            backdrops = fallbackBackdropPaths.map {
+                TMDBImageAsset(filePath: $0, iso6391: "en", aspectRatio: 1.778, width: 1920, height: 1080)
+            }
+        }
+        if posters.isEmpty, let poster = defaultPosterPath {
+            posters = [TMDBImageAsset(filePath: poster, iso6391: "en", aspectRatio: 0.667, width: 1000, height: 1500)]
+        }
+        if logos.isEmpty, let logo = defaultLogoPath {
+            logos = [TMDBImageAsset(filePath: logo, iso6391: "en", aspectRatio: 2.5, width: 800, height: 320)]
+        }
+        #endif
+    }
+
+    private func focusInitialAssetForCurrentTab() {
+        let candidates = [
+            draft.activePreviewPath(for: selectedTab),
+            draft.committedPath(for: selectedTab)
+        ].compactMap { $0 }
+        let targetPath = candidates.first(where: { candidate in
+            currentAssets.contains(where: { $0.filePath == candidate })
+        }) ?? currentAssets.first?.filePath
+        guard let targetPath else { return }
+        focusTarget = .asset(targetPath)
+    }
+
+    @MainActor
+    private func commitPendingAndDismiss() {
+        var didPersist = false
+        let record = editableRecord()
+
+        if let nextBackdrop = draft.previewedBackdropPath, nextBackdrop != committedBackdropPath {
+            record.customBackdropPath = nextBackdrop
+            draft.markCommitted(nextBackdrop, category: .backdrops)
+            didPersist = true
+        }
+        if let nextPoster = draft.previewedPosterPath, nextPoster != committedPosterPath {
+            record.customPosterPath = nextPoster
+            draft.markCommitted(nextPoster, category: .posters)
+            didPersist = true
+        }
+        if let nextLogo = draft.previewedLogoPath, nextLogo != committedLogoPath {
+            record.customLogoPath = nextLogo
+            draft.markCommitted(nextLogo, category: .logos)
+            didPersist = true
+        }
+        if !didPersist, let activePath = activeStagedOrFirstPath {
+            applyPathToRecord(record, path: activePath, category: selectedTab)
+            draft.markCommitted(activePath, category: selectedTab)
+        }
+
+        record.updatedAt = Date()
+        try? modelContext.save()
+        dismiss()
+    }
+
+    @MainActor
+    private func applyAndCommitPath(_ path: String, dismissAfter: Bool) {
+        let record = editableRecord()
+        applyPathToRecord(record, path: path, category: selectedTab)
+        draft.markCommitted(path, category: selectedTab)
+        record.updatedAt = Date()
+        try? modelContext.save()
+        if dismissAfter {
+            dismiss()
+        }
+    }
+
+    private func applyPathToRecord(_ record: CustomArtwork, path: String, category: ArtworkTab) {
+        switch category {
+        case .backdrops:
+            record.customBackdropPath = path
+        case .posters, .seasonPosters:
+            record.customPosterPath = path
+        case .logos:
+            record.customLogoPath = path
+        }
+    }
+
+    @MainActor
+    private func dismissWithoutCommitting() {
+        draft.discardUncommitted()
+        dismiss()
     }
 
     @MainActor
@@ -668,21 +730,6 @@ struct ChangeArtworkView: View {
     }
 
     @MainActor
-    private func applyArtwork(_ path: String) {
-        let record = editableRecord()
-        switch selectedTab {
-        case .posters, .seasonPosters:
-            record.customPosterPath = path
-        case .backdrops:
-            record.customBackdropPath = path
-        case .logos:
-            record.customLogoPath = path
-        }
-        record.updatedAt = Date()
-        try? modelContext.save()
-    }
-
-    @MainActor
     private func restoreDefaultArtwork() {
         if let existing = currentRecord {
             isMultipleArtworkEnabled = false
@@ -691,5 +738,150 @@ struct ChangeArtworkView: View {
             modelContext.delete(existing)
             try? modelContext.save()
         }
+        draft = AuraArtworkSelectionDraft(
+            committedBackdropPath: defaultBackdropPath,
+            committedPosterPath: defaultPosterPath,
+            committedLogoPath: defaultLogoPath,
+            previewedBackdropPath: defaultBackdropPath,
+            previewedPosterPath: defaultPosterPath,
+            previewedLogoPath: defaultLogoPath
+        )
+        focusInitialAssetForCurrentTab()
+    }
+}
+
+// MARK: - Thumbnail Card (Low-Res Decode + Focused / Previewed / Committed Distinction)
+
+private struct ArtworkThumbnailCardView: View, Equatable {
+    let index: Int
+    let asset: TMDBImageAsset
+    let tab: ChangeArtworkView.ArtworkTab
+    let isFocused: Bool
+    let isPreviewed: Bool
+    let isCommitted: Bool
+    let isMultiEnabled: Bool
+    let isMultiSelected: Bool
+    let onActivate: () -> Void
+
+    static func == (lhs: ArtworkThumbnailCardView, rhs: ArtworkThumbnailCardView) -> Bool {
+        lhs.index == rhs.index &&
+        lhs.asset == rhs.asset &&
+        lhs.tab == rhs.tab &&
+        lhs.isFocused == rhs.isFocused &&
+        lhs.isPreviewed == rhs.isPreviewed &&
+        lhs.isCommitted == rhs.isCommitted &&
+        lhs.isMultiEnabled == rhs.isMultiEnabled &&
+        lhs.isMultiSelected == rhs.isMultiSelected
+    }
+
+    private var cardSize: CGSize {
+        switch tab {
+        case .posters, .seasonPosters:
+            return CGSize(width: 135, height: 202)
+        case .backdrops:
+            return CGSize(width: 360, height: 202)
+        case .logos:
+            return CGSize(width: 300, height: 170)
+        }
+    }
+
+    private var thumbnailTMDBSize: String {
+        switch tab {
+        case .backdrops: return "w500"
+        case .posters, .seasonPosters: return "w342"
+        case .logos: return "w500"
+        }
+    }
+
+    private var stateBadgeText: String? {
+        if isCommitted {
+            return "Current"
+        }
+        if isPreviewed && !isFocused {
+            return "Preview"
+        }
+        return nil
+    }
+
+    var body: some View {
+        Button(action: onActivate) {
+            ZStack {
+                Group {
+                    if let url = AuraStreamPresentationHelper.resolveArtworkURL(pathOrURL: asset.filePath, size: thumbnailTMDBSize) {
+                        AuraCachedImage(
+                            url: url,
+                            targetSize: cardSize,
+                            cropToFill: tab != .logos
+                        ) { image in
+                            image
+                                .resizable()
+                                .aspectRatio(contentMode: tab == .logos ? .fit : .fill)
+                                .padding(tab == .logos ? 18 : 0)
+                                .frame(width: cardSize.width, height: cardSize.height)
+                                .clipped()
+                        } placeholder: {
+                            Color.auraSurface
+                                .frame(width: cardSize.width, height: cardSize.height)
+                        }
+                    } else {
+                        Color.auraSurface
+                            .frame(width: cardSize.width, height: cardSize.height)
+                    }
+                }
+                .background(tab == .logos ? Color.auraSurface : Color.clear)
+
+                if let stateBadgeText {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            HStack(spacing: 4) {
+                                if isCommitted {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 10, weight: .bold))
+                                }
+                                Text(stateBadgeText)
+                                    .font(.system(size: 11, weight: .bold))
+                            }
+                            .foregroundStyle(isCommitted ? .black : .white)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                isCommitted ? Color.white : Color.black.opacity(0.74),
+                                in: Capsule(style: .continuous)
+                            )
+                            .padding(8)
+
+                            Spacer()
+                        }
+                    }
+                }
+
+                if isMultiEnabled {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            Image(systemName: isMultiSelected ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 20))
+                                .foregroundStyle(.white)
+                                .padding(8)
+                        }
+                        Spacer()
+                    }
+                }
+            }
+            .frame(width: cardSize.width, height: cardSize.height)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        isFocused ? Color.white : (isPreviewed ? Color.white.opacity(0.65) : Color.white.opacity(0.14)),
+                        lineWidth: isFocused ? 3.0 : (isPreviewed ? 2.0 : 1.0)
+                    )
+            )
+            .auraNativeArtworkFocusShape(cornerRadius: 12)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("artwork-option-\(index)")
+        .accessibilityLabel("\(tab.rawValue) option \(index + 1)")
+        .accessibilityValue(isCommitted ? "Committed" : (isPreviewed ? "Previewing" : ""))
     }
 }

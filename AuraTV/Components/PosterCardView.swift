@@ -278,6 +278,7 @@ struct MediaPosterContextMenuModifier<ExtraMenu: View>: ViewModifier {
                     defaultBackdropPath: backdropPath,
                     defaultLogoPath: nil
                 )
+                .preferredColorScheme(.dark)
             }
             .onAppear {
                 refreshLocalFlags()

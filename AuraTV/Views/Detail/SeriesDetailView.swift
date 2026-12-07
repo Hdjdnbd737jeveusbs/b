@@ -43,6 +43,7 @@ struct SeriesDetailView: View {
     @State private var isLoadingMoreStreams = false
     @State private var activeStreamFetchTask: Task<Void, Never>?
     @State private var streamError: String?
+    @State private var streamPickerError: String?
     @State private var playerViewModel = PlayerViewModel()
     @State private var pendingEpisodeSeason: Int?
     @State private var pendingEpisodeNumber: Int?
@@ -342,13 +343,34 @@ struct SeriesDetailView: View {
             }
         }) {
             StreamPickerSheet(
-                title: streamPickerTitle,
+                title: resolvedTitle ?? "Series",
                 streams: StreamAutoSelector.rankedCandidates(from: availableStreams, includeIncompatibleDVFallback: true),
                 selectedStream: selectedStream,
                 isLoadingMore: isLoadingMoreStreams || isLoadingStreams,
+                subtitle: streamPickerTitle,
+                mediaType: "series",
+                tmdbId: tmdbId,
+                backdropPath: effectiveBackdropPath ?? pendingEpisodeStillPath,
+                posterPath: effectivePosterPath,
+                logoPath: effectiveLogoPath,
+                metadataText: resolvedMetadataItems.isEmpty ? nil : resolvedMetadataItems.joined(separator: " · "),
+                contextBadgeText: (pendingEpisodeSeason != nil && pendingEpisodeNumber != nil)
+                    ? "S\(pendingEpisodeSeason!) · E\(pendingEpisodeNumber!)"
+                    : nil,
+                errorMessage: streamPickerError,
+                onRetry: {
+                    fetchAndPlayEpisode(
+                        season: pendingEpisodeSeason ?? 1,
+                        episode: pendingEpisodeNumber ?? 1,
+                        title: pendingEpisodeTitle,
+                        stillPath: pendingEpisodeStillPath,
+                        forcePicker: true
+                    )
+                },
                 onSelect: { stream in
                     activeStreamFetchTask?.cancel()
                     isLoadingMoreStreams = false
+                    streamPickerError = nil
                     selectedStream = stream
                     SeriesPlaybackPreferencesStore.recordStreamChoice(
                         seriesId: tmdbId,
@@ -374,10 +396,12 @@ struct SeriesDetailView: View {
                     activeStreamFetchTask?.cancel()
                     isLoadingStreams = false
                     isLoadingMoreStreams = false
+                    streamPickerError = nil
                     pendingPlayerPresentation = false
                     showStreamPicker = false
                 }
             )
+            .presentationBackground(Color.black)
         }
         .fullScreenCover(isPresented: $showChangeArtwork, onDismiss: {
             restoreFocusToButton(.artwork)
@@ -385,11 +409,12 @@ struct SeriesDetailView: View {
             ChangeArtworkView(
                 tmdbId: tmdbId,
                 mediaType: "series",
-                title: viewModel.seriesDetail?.name ?? "Series",
-                defaultPosterPath: viewModel.seriesDetail?.posterPath,
-                defaultBackdropPath: viewModel.seriesDetail?.backdropPath,
-                defaultLogoPath: viewModel.logoPath
+                title: resolvedTitle ?? "Series",
+                defaultPosterPath: viewModel.seriesDetail?.posterPath ?? initialPosterPath,
+                defaultBackdropPath: viewModel.seriesDetail?.backdropPath ?? initialBackdropPath,
+                defaultLogoPath: viewModel.logoPath ?? initialLogoPath
             )
+            .preferredColorScheme(.dark)
         }
         .fullScreenCover(isPresented: $showPlayer, onDismiss: {
             restoreSeriesDetailFocus()
@@ -799,7 +824,7 @@ struct SeriesDetailView: View {
     }
 
     private var streamPickerTitle: String {
-        let name = viewModel.seriesDetail?.name ?? "Series"
+        let name = resolvedTitle ?? "Series"
         if let s = pendingEpisodeSeason, let e = pendingEpisodeNumber {
             return "\(name) · S\(s):E\(e)"
         }
@@ -949,6 +974,7 @@ struct SeriesDetailView: View {
             isLoadingStreams = !forcePicker
             isLoadingMoreStreams = true
             streamError = nil
+            streamPickerError = nil
             availableStreams = []
 
             if forcePicker {
@@ -1031,17 +1057,17 @@ struct SeriesDetailView: View {
                         showStreamPicker = true
                     }
                 } else if forcePicker && streams.isEmpty {
-                    showStreamPicker = false
-                    streamError = "No playable streams found for S\(season):E\(episode)."
+                    streamPickerError = nil
                 }
             } catch {
                 isLoadingStreams = false
                 isLoadingMoreStreams = false
                 guard !DetailViewModel.isCancellationError(error), !Task.isCancelled else { return }
                 if forcePicker {
-                    showStreamPicker = false
+                    streamPickerError = error.localizedDescription
+                } else {
+                    streamError = error.localizedDescription
                 }
-                streamError = error.localizedDescription
             }
         }
     }

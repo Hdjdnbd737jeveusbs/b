@@ -521,14 +521,19 @@ enum ScreenshotPreviewStoreFactory {
             url: "https://cdn.example/preview-4k.mkv"
         ),
         StremioStream(
-            name: "[PM+] MediaFusion\n1080p HDR",
-            title: "Skyfall.2012.1080p.BluRay.HDR10.DTS-HD.MA.5.1\n💾 16.4 GB · ⚡ Cached",
+            name: "[PM+] MediaFusion\n4K HDR10",
+            title: "Skyfall.2012.2160p.WEB-DL.HDR10.DDP5.1.Atmos.HEVC-FLUX\n💾 24.6 GB · ⚡ Cached",
+            url: "https://cdn.example/preview-4k-hdr.mkv"
+        ),
+        StremioStream(
+            name: "Comet\n1080p BluRay",
+            title: "Skyfall.2012.1080p.BluRay.Atmos.x264-ETHEL\n💾 14.2 GB",
             url: "https://cdn.example/preview-1080p.mkv"
         ),
         StremioStream(
-            name: "Comet\n720p WEB-DL",
-            title: "Skyfall.2012.720p.WEB-DL.AAC.2.0\n💾 3.1 GB",
-            url: "https://cdn.example/preview-720p.mkv"
+            name: "Peerflix\n1080p WEB-DL",
+            title: "Skyfall.2012.1080p.WEB-DL.AAC.5.1.H264-playWEB\n💾 6.8 GB",
+            url: "https://cdn.example/preview-webdl.mkv"
         )
     ]
 
@@ -748,8 +753,25 @@ private struct SeriesDetailPreviewHostView: View {
 private struct StreamPickerPreviewHostView: View {
     @State private var selectedStreamId: String? = "https://cdn.example/preview-4k.mkv"
 
+    private var isLoadingPreview: Bool {
+        ProcessInfo.processInfo.arguments.contains("-previewStreamLoading")
+    }
+
+    private var isEmptyPreview: Bool {
+        ProcessInfo.processInfo.arguments.contains("-previewStreamEmpty")
+    }
+
+    private var previewErrorMessage: String? {
+        ProcessInfo.processInfo.arguments.contains("-previewStreamError")
+            ? "Unable to reach configured stream providers."
+            : nil
+    }
+
     private var previewStreams: [StremioStream] {
-        ScreenshotPreviewStoreFactory.samplePreviewStreams
+        if isLoadingPreview || isEmptyPreview || previewErrorMessage != nil {
+            return []
+        }
+        return ScreenshotPreviewStoreFactory.samplePreviewStreams
     }
 
     var body: some View {
@@ -757,7 +779,16 @@ private struct StreamPickerPreviewHostView: View {
             title: "Skyfall",
             streams: previewStreams,
             selectedStream: previewStreams.first(where: { $0.id == selectedStreamId }),
-            isLoadingMore: false,
+            isLoadingMore: isLoadingPreview,
+            subtitle: "Skyfall",
+            mediaType: "movie",
+            tmdbId: 37724,
+            backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
+            posterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg",
+            logoPath: "/3FJMB018u5gvnDl7dv0IMVSWym9.png",
+            metadataText: "2012 · PG-13 · 2h 23m · Action, Adventure",
+            errorMessage: previewErrorMessage,
+            onRetry: {},
             onSelect: { stream in
                 selectedStreamId = stream.id
             },

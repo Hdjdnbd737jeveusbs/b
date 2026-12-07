@@ -323,7 +323,7 @@ jobs:
           retention-days: 30
 
   screenshots:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections' || github.ref_name == 'phase09-native-menus-stream-picker-artwork'
     name: Simulator Screenshots (tvOS)
     runs-on: xcode-27
     timeout-minutes: 45
@@ -490,7 +490,7 @@ jobs:
             fi
             exit 1
           fi
-          grep -E "Gallery Frames|Production MovieDetail|Series Season|Media Card|MovieDetail Sheet|Sidebar Navigation|Phase08 Details|Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/ui_test.log" | tail -n 30 | while IFS= read -r line; do
+          grep -E "Gallery Frames|Production MovieDetail|Series Season|Media Card|MovieDetail Sheet|Sidebar Navigation|Phase08 Details|Phase09 Checks|Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/ui_test.log" | tail -n 30 | while IFS= read -r line; do
             echo "::notice title=PlayerRemoteTests::$line"
           done || true
 
@@ -591,6 +591,8 @@ jobs:
           capture_tab "SeriesDetail"    screenshots/17_SeriesDetail_SeasonSelector.png 8 -detailFocus season
           capture_tab "SeriesDetail"    screenshots/17c_SeriesDetail_ManySeasons.png 8 -noResumeProgress -manySeasons
           capture_tab "StreamPicker"    screenshots/18_StreamPicker.png    6
+          capture_tab "StreamPicker"    screenshots/18e_StreamPicker_Loading.png 6 -previewStreamLoading
+          capture_tab "StreamPicker"    screenshots/18f_StreamPicker_Failure.png 6 -previewStreamError
           capture_tab "PersonDetail"    screenshots/19_PersonDetail.png    8
           capture_tab "PersonDetail"    screenshots/19b_PersonDetail_CardFocused.png 8 -detailFocus credit
           capture_tab "PersonDetail"    screenshots/19c_PersonDetail_Fallback.png 8 -personFallback
@@ -626,6 +628,17 @@ jobs:
               "Phase08_11_PersonDetail_Default": ["screenshots/19_PersonDetail.png"],
               "Phase08_12_PersonDetail_CardFocused": ["screenshots/19b_PersonDetail_CardFocused.png"],
               "Phase08_13_PersonDetail_Fallback": ["screenshots/19c_PersonDetail_Fallback.png"],
+              "Phase09_01_StreamPicker_Initial": ["screenshots/18_StreamPicker.png"],
+              "Phase09_02_StreamPicker_FirstFocused": ["screenshots/18b_StreamPicker_FirstFocused.png"],
+              "Phase09_03_StreamPicker_AnotherFocused": ["screenshots/18c_StreamPicker_AnotherFocused.png"],
+              "Phase09_04_StreamPicker_PlayBestFocused": ["screenshots/18d_StreamPicker_PlayBestFocused.png"],
+              "Phase09_05_StreamPicker_Loading": ["screenshots/18e_StreamPicker_Loading.png"],
+              "Phase09_06_StreamPicker_EmptyOrFailure": ["screenshots/18f_StreamPicker_Failure.png"],
+              "Phase09_07_ContextualMenu_Opened": ["screenshots/20_ContextualMenu_Opened.png"],
+              "Phase09_08_ChangeArtwork_Initial": ["screenshots/12_ChangeArtwork.png"],
+              "Phase09_09_ChangeArtwork_AltPreview": ["screenshots/12b_ChangeArtwork_AltPreview.png"],
+              "Phase09_10_ChangeArtwork_ApplyFocused": ["screenshots/12c_ChangeArtwork_ApplyFocused.png"],
+              "Phase09_11_DismissFocusRestored": ["screenshots/21_DismissFocusRestored.png"],
           }
           exported = []
           missing = []
@@ -653,7 +666,7 @@ jobs:
                       missing.append(key)
           else:
               missing = sorted(mapping.keys())
-          print(f"::notice title=Phase08 Verified Screenshots::exported={len(exported)}/{len(mapping)}, missing={missing}")
+          print(f"::notice title=Phase08+09 Verified Screenshots::exported={len(exported)}/{len(mapping)}, missing={missing}")
           if missing:
               sys.exit(f"Missing required verified attachments: {missing}")
           '

@@ -684,11 +684,37 @@ private struct PlayerChromeHostView: View {
         }
         .animation(.easeInOut(duration: 0.22), value: viewModel.isHUDVisible)
         .sheet(isPresented: $viewModel.showStreamPicker) {
+            let episodeBadge = (viewModel.mediaType == "series" && viewModel.seasonNumber != nil && viewModel.episodeNumber != nil)
+                ? "S\(viewModel.seasonNumber!) · E\(viewModel.episodeNumber!)"
+                : nil
+            let subtitleText: String = {
+                if viewModel.mediaType == "series",
+                   let s = viewModel.seasonNumber,
+                   let e = viewModel.episodeNumber {
+                    return "\(viewModel.title) · S\(s):E\(e)"
+                }
+                return viewModel.title
+            }()
+            let metadataItems = [viewModel.releaseYear, viewModel.genresSummary].compactMap { value -> String? in
+                guard let value, !value.isEmpty else { return nil }
+                return value
+            }
             StreamPickerSheet(
                 title: viewModel.title,
                 streams: viewModel.availableStreams,
                 selectedStream: viewModel.selectedStream,
                 isLoadingMore: viewModel.isResolvingStreams,
+                subtitle: subtitleText,
+                mediaType: viewModel.mediaType,
+                tmdbId: viewModel.tmdbId > 0 ? viewModel.tmdbId : nil,
+                backdropPath: viewModel.backdropPath ?? viewModel.episodeStillPath,
+                posterPath: viewModel.posterPath,
+                logoPath: viewModel.logoPath,
+                metadataText: metadataItems.isEmpty ? nil : metadataItems.joined(separator: " · "),
+                contextBadgeText: episodeBadge,
+                onRetry: {
+                    viewModel.refreshStreamsForManualPicker()
+                },
                 onSelect: { stream in
                     viewModel.switchStream(stream)
                     restoreFocusAfterModalDismiss(defaultControl: .chapters)
@@ -702,6 +728,7 @@ private struct PlayerChromeHostView: View {
                     }
                 }
             )
+            .presentationBackground(Color.black)
             .onAppear {
                 if viewModel.availableStreams.isEmpty && !viewModel.isResolvingStreams {
                     viewModel.refreshStreamsForManualPicker()

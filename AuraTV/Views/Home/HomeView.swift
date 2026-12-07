@@ -78,6 +78,7 @@ struct HomeView: View {
     @State private var isLoadingHomeStreams = false
     @State private var isLoadingMoreHomeStreams = false
     @State private var homeStreamError: String?
+    @State private var homeStreamPickerError: String?
     @State private var homeStreamFetchTask: Task<Void, Never>?
 
     private var heroStyle: HomeHeroStyle {
@@ -450,13 +451,38 @@ struct HomeView: View {
                 }
             }
         }) {
+            let req = pendingHomePlaybackRequest
+            let episodeBadge = (req?.mediaType == "series" && req?.seasonNumber != nil && req?.episodeNumber != nil)
+                ? "S\(req!.seasonNumber!) · E\(req!.episodeNumber!)"
+                : nil
+            let subtitleText: String? = {
+                guard let req else { return nil }
+                if req.mediaType == "series", let s = req.seasonNumber, let e = req.episodeNumber {
+                    return "\(req.title) · S\(s):E\(e)"
+                }
+                return req.title
+            }()
             StreamPickerSheet(
-                title: pendingHomePlaybackRequest?.title ?? "Streams",
+                title: req?.title ?? "Streams",
                 streams: StreamAutoSelector.rankedCandidates(from: homeAvailableStreams, includeIncompatibleDVFallback: true),
                 selectedStream: homeSelectedStream,
                 isLoadingMore: isLoadingMoreHomeStreams || isLoadingHomeStreams,
+                subtitle: subtitleText,
+                mediaType: req?.mediaType ?? "movie",
+                tmdbId: req?.tmdbId,
+                backdropPath: req?.backdropPath ?? req?.episodeStillPath,
+                posterPath: req?.posterPath,
+                logoPath: req?.logoPath,
+                contextBadgeText: episodeBadge,
+                errorMessage: homeStreamPickerError,
+                onRetry: {
+                    if let req {
+                        launchPlayback(req, forcePicker: true)
+                    }
+                },
                 onSelect: { stream in
                     homeStreamFetchTask?.cancel()
+                    homeStreamPickerError = nil
                     homeSelectedStream = stream
                     guard let request = pendingHomePlaybackRequest,
                           let urlString = stream.url,
@@ -465,10 +491,12 @@ struct HomeView: View {
                 },
                 onDismiss: {
                     homeStreamFetchTask?.cancel()
+                    homeStreamPickerError = nil
                     pendingHomePlayerPresentation = false
                     showHomeStreamPicker = false
                 }
             )
+            .presentationBackground(Color.black)
         }
         .alert("Stream Unavailable", isPresented: .init(
             get: { homeStreamError != nil },
@@ -793,6 +821,7 @@ struct HomeView: View {
         homeSelectedStream = nil
         homeResolvedImdbId = ""
         homeStreamError = nil
+        homeStreamPickerError = nil
         isLoadingHomeStreams = true
         isLoadingMoreHomeStreams = true
 
@@ -831,8 +860,12 @@ struct HomeView: View {
                        let url = URL(string: urlString) {
                         startHomePlayerWithResolvedStream(request: normalizedRequest, stream: winner, url: url)
                     } else if streams.isEmpty {
-                        showHomeStreamPicker = false
-                        homeStreamError = "No playable streams found for \(normalizedRequest.title)."
+                        if forcePicker {
+                            homeStreamPickerError = nil
+                        } else {
+                            showHomeStreamPicker = false
+                            homeStreamError = "No playable streams found for \(normalizedRequest.title)."
+                        }
                     }
                 } else {
                     let ext = try? await TMDBService.shared.fetchMovieExternalIds(id: normalizedRequest.tmdbId)
@@ -856,8 +889,12 @@ struct HomeView: View {
                        let url = URL(string: urlString) {
                         startHomePlayerWithResolvedStream(request: normalizedRequest, stream: winner, url: url)
                     } else if streams.isEmpty {
-                        showHomeStreamPicker = false
-                        homeStreamError = "No playable streams found for \(normalizedRequest.title)."
+                        if forcePicker {
+                            homeStreamPickerError = nil
+                        } else {
+                            showHomeStreamPicker = false
+                            homeStreamError = "No playable streams found for \(normalizedRequest.title)."
+                        }
                     }
                 }
             } catch is CancellationError {
@@ -866,7 +903,11 @@ struct HomeView: View {
             } catch {
                 isLoadingHomeStreams = false
                 isLoadingMoreHomeStreams = false
-                homeStreamError = error.localizedDescription
+                if forcePicker && showHomeStreamPicker {
+                    homeStreamPickerError = error.localizedDescription
+                } else {
+                    homeStreamError = error.localizedDescription
+                }
             }
         }
     }
@@ -1814,6 +1855,14 @@ struct AddonCustomMetaDetailView: View {
             streams: availableStreams,
             selectedStream: selectedStream,
             isLoadingMore: isLoadingMoreStreams,
+            mediaType: item.normalizedMediaType,
+            backdropPath: effectiveBackdrop,
+            posterPath: meta?.poster ?? item.poster,
+            logoPath: meta?.logo,
+            metadataText: metadataLineText.isEmpty ? nil : metadataLineText,
+            onRetry: {
+                fetchStreams(forcePicker: true)
+            },
             onSelect: { stream in
                 isLoadingMoreStreams = false
                 selectedStream = stream
@@ -1828,6 +1877,7 @@ struct AddonCustomMetaDetailView: View {
                 showStreamPicker = false
             }
         )
+        .presentationBackground(Color.black)
     }
 
     @ViewBuilder

@@ -962,4 +962,213 @@ final class PlayerRemoteTests: XCTestCase {
         let cells = app.cells.allElementsBoundByIndex.prefix(10).map { "\($0.identifier)|\($0.label)" }.joined(separator: "; ")
         print("[UI-DEBUG] \(context) cells=[\(cells)]")
     }
+
+    func testPhase09StreamPickerChangeArtworkAndMenus() {
+        let app = XCUIApplication()
+        let remote = XCUIRemote.shared
+
+        // 1. StreamPicker: 4 horizontal cards across dock, initial focus, bidirectional card nav, and Play Best
+        app.launchArguments = ["-screenshotTab", "StreamPicker"]
+        app.launch()
+
+        let card0 = app.buttons["stream-card-0"]
+        let card1 = app.buttons["stream-card-1"]
+        let card3 = app.buttons["stream-card-3"]
+        let playBest = app.buttons["stream-picker-play-first"]
+        let closeBtn = app.buttons["stream-picker-close"]
+
+        XCTAssertTrue(card0.waitForExistence(timeout: 12))
+        XCTAssertTrue(card1.waitForExistence(timeout: 8))
+        XCTAssertTrue(card3.waitForExistence(timeout: 8))
+        XCTAssertTrue(playBest.waitForExistence(timeout: 8))
+        XCTAssertTrue(closeBtn.waitForExistence(timeout: 8))
+
+        XCTAssertEqual(card0.frame.width, 412, accuracy: 16, "Stream card must match compact 412pt 4-card width")
+        XCTAssertEqual(card0.frame.height, 132, accuracy: 12, "Stream card must match compact 132pt height")
+        XCTAssertEqual(card0.frame.minY, card3.frame.minY, accuracy: 8, "4 stream cards must sit horizontally on row 1")
+        XCTAssertLessThan(card0.frame.maxX, card3.frame.minX)
+        XCTAssertEqual(playBest.label, "Play Best")
+        XCTAssertFalse(app.buttons["Play First Stream"].exists)
+        XCTAssertGreaterThan(playBest.frame.minX, 1000, "Play Best pill must remain right-aligned inside dock header")
+
+        waitForFocus(card0)
+        settleArtwork(seconds: 2.0)
+        attachScreenshot(named: "Phase09_01_StreamPicker_Initial", in: app)
+
+        remote.press(.right)
+        if !waitForFocusResult(card1, in: app, context: "Phase09->StreamCard1") {
+            XCTFail("Expected focus to move right to stream-card-1")
+        }
+        settleArtwork(seconds: 0.6)
+        attachScreenshot(named: "Phase09_03_StreamPicker_AnotherFocused", in: app)
+
+        remote.press(.left)
+        if !waitForFocusResult(card0, in: app, context: "Phase09->StreamCard0Return") {
+            XCTFail("Expected focus to return left to stream-card-0")
+        }
+        settleArtwork(seconds: 0.6)
+        attachScreenshot(named: "Phase09_02_StreamPicker_FirstFocused", in: app)
+
+        remote.press(.up)
+        if !elementOrDescendantHasFocus(playBest) {
+            if elementOrDescendantHasFocus(closeBtn) {
+                remote.press(.left)
+            }
+        }
+        if !waitForFocusResult(playBest, in: app, context: "Phase09->PlayBestFocused") {
+            XCTFail("Expected Up from stream cards to reach Play Best pill")
+        }
+        settleArtwork(seconds: 0.6)
+        attachScreenshot(named: "Phase09_04_StreamPicker_PlayBestFocused", in: app)
+        app.terminate()
+
+        // 2. StreamPicker Loading State
+        app.launchArguments = ["-screenshotTab", "StreamPicker", "-previewStreamLoading"]
+        app.launch()
+        let loadingState = app.descendants(matching: .any).matching(identifier: "stream-picker-loading-state").firstMatch
+        XCTAssertTrue(loadingState.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["stream-card-0"].exists)
+        settleArtwork(seconds: 1.5)
+        attachScreenshot(named: "Phase09_05_StreamPicker_Loading", in: app)
+        app.terminate()
+
+        // 3. StreamPicker Empty & Error States
+        app.launchArguments = ["-screenshotTab", "StreamPicker", "-previewStreamEmpty"]
+        app.launch()
+        let emptyState = app.descendants(matching: .any).matching(identifier: "stream-picker-empty-state").firstMatch
+        XCTAssertTrue(emptyState.waitForExistence(timeout: 12))
+        app.terminate()
+
+        app.launchArguments = ["-screenshotTab", "StreamPicker", "-previewStreamError"]
+        app.launch()
+        let errorState = app.descendants(matching: .any).matching(identifier: "stream-picker-error-state").firstMatch
+        XCTAssertTrue(errorState.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["stream-picker-retry"].waitForExistence(timeout: 8))
+        settleArtwork(seconds: 1.5)
+        attachScreenshot(named: "Phase09_06_StreamPicker_EmptyOrFailure", in: app)
+        app.terminate()
+
+        // 4. Native Contextual/More Menu, Change Artwork Preview-vs-Commit, & Focus Restoration
+        app.launchArguments = ["-screenshotTab", "MovieDetail"]
+        app.launch()
+        let playButton = app.buttons["detail-play-button"]
+        let rewatchButton = app.buttons["detail-rewatch-button"]
+        let watchedButton = app.buttons["detail-watched-button"]
+        let artworkButton = app.buttons["detail-artwork-button"]
+        let moreMenu = focusableControl(identifier: "detail-more-menu", fallbackLabel: "More Options", in: app)
+
+        waitForFocus(playButton)
+        remote.press(.right)
+        waitForFocus(rewatchButton)
+        remote.press(.right)
+        waitForFocus(watchedButton)
+        remote.press(.right)
+        waitForFocus(artworkButton)
+        remote.press(.right)
+        if !waitForFocusResult(moreMenu, in: app, context: "Phase09->MoreMenu") {
+            XCTFail("Expected More Options menu focus on MovieDetailView")
+        }
+
+        remote.press(.select)
+        guard let streamMenuOption = waitForMenuOption(titled: "Choose Stream Source", exactMatch: false, in: app, timeout: 8) else {
+            logAccessibilitySnapshot(in: app, context: "Phase09_MenuOpened")
+            XCTFail("Expected native contextual menu item 'Choose Stream Source...'")
+            return
+        }
+        XCTAssertTrue(streamMenuOption.exists)
+        settleArtwork(seconds: 0.6)
+        attachScreenshot(named: "Phase09_07_ContextualMenu_Opened", in: app)
+
+        remote.press(.menu)
+        if !waitForFocusResult(moreMenu, in: app, context: "Phase09->DismissMenuRestoresFocus") {
+            XCTFail("Expected contextual menu dismiss to restore focus to More Options")
+        }
+
+        remote.press(.left)
+        if !waitForFocusResult(artworkButton, in: app, context: "Phase09->FocusArtworkButton") {
+            XCTFail("Expected left navigation to detail-artwork-button")
+        }
+        remote.press(.select)
+
+        let option0 = app.buttons["artwork-option-0"]
+        let option1 = app.buttons["artwork-option-1"]
+        let applyButton = app.buttons["artwork-apply-button"]
+        let statusCaption = app.staticTexts["artwork-preview-status"]
+
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "artwork-category-picker").firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(applyButton.waitForExistence(timeout: 12))
+        XCTAssertTrue(option0.waitForExistence(timeout: 15))
+        XCTAssertTrue(option1.waitForExistence(timeout: 15))
+        XCTAssertTrue(statusCaption.waitForExistence(timeout: 8))
+        XCTAssertFalse(statusCaption.label.contains("4K"), "Change Artwork must not show hardcoded '4K' metadata")
+        XCTAssertFalse(statusCaption.label.contains("Dolby Vision"), "Change Artwork must not show hardcoded 'Dolby Vision' metadata")
+
+        if !waitForFocusResult(option0, in: app, context: "Phase09->ChangeArtworkInitialOption0") {
+            XCTFail("Expected Change Artwork to initially focus committed artwork-option-0")
+        }
+        XCTAssertEqual(option0.value as? String, "Committed")
+        settleArtwork(seconds: 2.0)
+        attachScreenshot(named: "Phase09_08_ChangeArtwork_Initial", in: app)
+
+        // Focus updates live preview WITHOUT saving yet
+        remote.press(.right)
+        if !waitForFocusResult(option1, in: app, context: "Phase09->ChangeArtworkOption1Preview") {
+            XCTFail("Expected right move to focus artwork-option-1")
+        }
+        XCTAssertEqual(applyButton.value as? String, "Uncommitted Preview", "Focusing alt artwork must stage uncommitted preview before Apply")
+        settleArtwork(seconds: 1.5)
+        attachScreenshot(named: "Phase09_09_ChangeArtwork_AltPreview", in: app)
+
+        // Menu/Back dismisses WITHOUT saving and restores focus to detail-artwork-button
+        remote.press(.menu)
+        if !waitForFocusResult(artworkButton, in: app, context: "Phase09->DismissArtworkDiscardsToButton") {
+            XCTFail("Expected Menu dismiss from Change Artwork to restore focus to detail-artwork-button")
+        }
+
+        // Reopen to prove Menu discarded uncommitted preview
+        remote.press(.select)
+        XCTAssertTrue(option0.waitForExistence(timeout: 12))
+        XCTAssertTrue(option1.waitForExistence(timeout: 12))
+        if !waitForFocusResult(option0, in: app, context: "Phase09->ReopenAfterDiscardShowsOption0") {
+            XCTFail("Expected reopening after Menu discard to keep option0 committed")
+        }
+        XCTAssertEqual(option0.value as? String, "Committed")
+        XCTAssertNotEqual(option1.value as? String, "Committed")
+
+        // Move to option1, press Select -> stages & focuses Apply button
+        remote.press(.right)
+        if !waitForFocusResult(option1, in: app, context: "Phase09->RefocusOption1") {
+            XCTFail("Expected right move to artwork-option-1")
+        }
+        remote.press(.select)
+        if !waitForFocusResult(applyButton, in: app, context: "Phase09->FocusApplyButton") {
+            XCTFail("Expected selecting thumbnail to stage it and focus Apply button")
+        }
+        settleArtwork(seconds: 0.6)
+        attachScreenshot(named: "Phase09_10_ChangeArtwork_ApplyFocused", in: app)
+
+        // Commit via Apply -> dismisses & restores focus to originating artworkButton
+        remote.press(.select)
+        if !waitForFocusResult(artworkButton, in: app, context: "Phase09->ApplyDismissRestoresFocus") {
+            XCTFail("Expected Apply dismissal to restore focus to detail-artwork-button")
+        }
+        settleArtwork(seconds: 1.5)
+        attachScreenshot(named: "Phase09_11_DismissFocusRestored", in: app)
+
+        // Final reopen check proves Apply persisted to SwiftData
+        remote.press(.select)
+        XCTAssertTrue(option1.waitForExistence(timeout: 12))
+        if !waitForFocusResult(option1, in: app, context: "Phase09->ReopenAfterApplyFocusesOption1") {
+            XCTFail("Expected committed option1 to remain selected upon reopening")
+        }
+        XCTAssertEqual(option1.value as? String, "Committed")
+        remote.press(.menu)
+        if !waitForFocusResult(artworkButton, in: app, context: "Phase09->FinalDismissFocus") {
+            XCTFail("Expected final Menu dismiss to restore focus to detail-artwork-button")
+        }
+
+        let summary = "Phase09 Checks — Card0=\(card0.frame), PlayBest=\(playBest.frame), Status=\(statusCaption.label)"
+        print(summary)
+        XCTContext.runActivity(named: summary) { _ in }
+    }
 }

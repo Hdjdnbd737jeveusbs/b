@@ -1932,4 +1932,90 @@ final class Phase5Tests: XCTestCase {
         }
         #endif
     }
+
+    @MainActor
+    func testPhase9StreamPickerFormattingAndChangeArtworkDraft() {
+        // 1. Verified capability formatting never fabricates unverified badges on plain streams.
+        let plainStream = makeStream(
+            name: "Direct Source",
+            title: "Example.Video.mp4",
+            url: "https://cdn.example/plain.mp4"
+        )
+        let plainPresentation = AuraStreamPresentationHelper.cardPresentation(for: plainStream, index: 0)
+        XCTAssertEqual(plainPresentation.headline, "Example.Video.mp4")
+        XCTAssertFalse(plainPresentation.headline.contains("4K"))
+        XCTAssertFalse(plainPresentation.headline.contains("Dolby"))
+        XCTAssertFalse(plainPresentation.headline.contains("HDR"))
+        XCTAssertNil(plainPresentation.detailLine)
+        XCTAssertFalse(plainPresentation.isCached)
+        XCTAssertFalse(plainPresentation.sourceLine?.contains("Cached") ?? false)
+
+        // 2. Verified 4K DV cached stream displays concise facts accurately without inventing extras.
+        let verifiedStream = makeStream(
+            name: "[RD+] Torrentio\n4K DV",
+            title: "Skyfall.2012.2160p.UHD.BluRay.DoVi.TrueHD.7.1.HEVC\n💾 42.8 GB · ⚡ Cached",
+            url: "https://cdn.example/verified-4k.mkv"
+        )
+        let verifiedPresentation = AuraStreamPresentationHelper.cardPresentation(for: verifiedStream, index: 0)
+        XCTAssertTrue(verifiedPresentation.headline.contains("4K"))
+        XCTAssertTrue(verifiedPresentation.headline.contains("Dolby Vision"))
+        XCTAssertNotNil(verifiedPresentation.detailLine)
+        XCTAssertTrue(verifiedPresentation.isCached)
+        XCTAssertTrue(verifiedPresentation.sourceLine?.contains("Cached") == true)
+
+        // 3. Long provider strings & large stream lists preserve ordering and map safely.
+        let longProvider = String(repeating: "VeryLongAddonProviderName-", count: 6)
+        let largeList = (0..<120).map { idx in
+            makeStream(
+                name: "\(longProvider)\(idx)\n1080p",
+                title: "Movie.2026.1080p.WEB-DL.AAC.2.0.Item.\(idx).mkv",
+                url: "https://cdn.example/stream-\(idx).mkv"
+            )
+        }
+        let presentations = largeList.enumerated().map { idx, stream in
+            AuraStreamPresentationHelper.cardPresentation(for: stream, index: idx)
+        }
+        XCTAssertEqual(presentations.count, 120)
+        XCTAssertTrue(presentations.allSatisfy { !$0.headline.isEmpty })
+
+        // 4. Play Best delegates identically to StreamAutoSelector without reordering input streams.
+        let mixedStreams = [plainStream, verifiedStream]
+        XCTAssertEqual(
+            AuraStreamPresentationHelper.bestStream(in: mixedStreams)?.url,
+            StreamAutoSelector.selectBestStream(from: mixedStreams)?.url
+        )
+        XCTAssertNil(AuraStreamPresentationHelper.bestStream(in: []))
+
+        // 5. Artwork URL resolution preserves absolute HTTPS links and maps relative TMDB paths with requested size.
+        XCTAssertEqual(
+            AuraStreamPresentationHelper.resolveArtworkURL(pathOrURL: "https://image.tmdb.org/t/p/original/abc.jpg")?.absoluteString,
+            "https://image.tmdb.org/t/p/original/abc.jpg"
+        )
+        XCTAssertTrue(
+            AuraStreamPresentationHelper.resolveArtworkURL(pathOrURL: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg", size: "w500")?.absoluteString.contains("/w500/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg") == true
+        )
+        XCTAssertNil(AuraStreamPresentationHelper.resolveArtworkURL(pathOrURL: "   "))
+
+        // 6. ChangeArtwork preview-vs-committed draft never mutates committed selection until Apply.
+        var draft = AuraArtworkSelectionDraft()
+        draft.syncCommitted(backdrop: "/b1.jpg", poster: "/p1.jpg", logo: "/l1.png")
+        XCTAssertEqual(draft.activePreviewPath(for: .backdrops), "/b1.jpg")
+        XCTAssertEqual(draft.committedPath(for: .backdrops), "/b1.jpg")
+        XCTAssertFalse(draft.hasUncommittedChange(for: .backdrops))
+
+        draft.preview("/b2.jpg", category: .backdrops)
+        XCTAssertEqual(draft.activePreviewPath(for: .backdrops), "/b2.jpg")
+        XCTAssertEqual(draft.committedPath(for: .backdrops), "/b1.jpg")
+        XCTAssertTrue(draft.hasUncommittedChange(for: .backdrops))
+
+        draft.discardUncommitted()
+        XCTAssertEqual(draft.activePreviewPath(for: .backdrops), "/b1.jpg")
+        XCTAssertFalse(draft.hasUncommittedChange(for: .backdrops))
+
+        draft.preview("/b3.jpg", category: .backdrops)
+        draft.markCommitted("/b3.jpg", category: .backdrops)
+        XCTAssertEqual(draft.committedPath(for: .backdrops), "/b3.jpg")
+        XCTAssertEqual(draft.activePreviewPath(for: .backdrops), "/b3.jpg")
+        XCTAssertFalse(draft.hasUncommittedChange(for: .backdrops))
+    }
 }

@@ -43,6 +43,7 @@ struct MovieDetailView: View {
     @State private var isLoadingMoreStreams = false
     @State private var activeStreamFetchTask: Task<Void, Never>?
     @State private var streamError: String?
+    @State private var streamPickerError: String?
     @State private var playerViewModel = PlayerViewModel()
     @State private var movieImdbId: String?
     @State private var recommendedMovieTarget: TMDBMovie?
@@ -312,13 +313,24 @@ struct MovieDetailView: View {
                 }
             }) {
                 StreamPickerSheet(
-                    title: viewModel.movieDetail?.title ?? "Movie",
+                    title: resolvedTitle ?? "Movie",
                     streams: StreamAutoSelector.rankedCandidates(from: availableStreams, includeIncompatibleDVFallback: true),
                     selectedStream: selectedStream,
                     isLoadingMore: isLoadingMoreStreams || isLoadingStreams,
+                    mediaType: "movie",
+                    tmdbId: tmdbId,
+                    backdropPath: effectiveBackdropPath,
+                    posterPath: effectivePosterPath,
+                    logoPath: effectiveLogoPath,
+                    metadataText: resolvedMetadataItems.isEmpty ? nil : resolvedMetadataItems.joined(separator: " · "),
+                    errorMessage: streamPickerError,
+                    onRetry: {
+                        playMovie(forcePicker: true)
+                    },
                     onSelect: { stream in
                         activeStreamFetchTask?.cancel()
                         isLoadingMoreStreams = false
+                        streamPickerError = nil
                         selectedStream = stream
                         if let urlString = stream.url, let url = URL(string: urlString) {
                             startPlayback(url: url, stream: stream, resumeFrom: effectiveResumeTime)
@@ -328,10 +340,12 @@ struct MovieDetailView: View {
                         activeStreamFetchTask?.cancel()
                         isLoadingStreams = false
                         isLoadingMoreStreams = false
+                        streamPickerError = nil
                         pendingPlayerPresentation = false
                         showStreamPicker = false
                     }
                 )
+                .presentationBackground(Color.black)
             }
             .fullScreenCover(isPresented: $showChangeArtwork, onDismiss: {
                 restoreFocusAfterPresentationDismiss(target: .artwork)
@@ -339,11 +353,12 @@ struct MovieDetailView: View {
                 ChangeArtworkView(
                     tmdbId: tmdbId,
                     mediaType: "movie",
-                    title: viewModel.movieDetail?.title ?? "Movie",
-                    defaultPosterPath: viewModel.movieDetail?.posterPath,
-                    defaultBackdropPath: viewModel.movieDetail?.backdropPath,
-                    defaultLogoPath: viewModel.logoPath
+                    title: resolvedTitle ?? "Movie",
+                    defaultPosterPath: viewModel.movieDetail?.posterPath ?? initialPosterPath,
+                    defaultBackdropPath: viewModel.movieDetail?.backdropPath ?? initialBackdropPath,
+                    defaultLogoPath: viewModel.logoPath ?? initialLogoPath
                 )
+                .preferredColorScheme(.dark)
             }
             .fullScreenCover(isPresented: $showPlayer, onDismiss: {
                 restoreFocusAfterPresentationDismiss(target: lastActionButton)
@@ -754,6 +769,7 @@ struct MovieDetailView: View {
             isLoadingStreams = false
             isLoadingMoreStreams = false
             streamError = nil
+            streamPickerError = nil
             availableStreams = ScreenshotPreviewStoreFactory.samplePreviewStreams
             selectedStream = availableStreams.first
             showStreamPicker = true
@@ -766,6 +782,7 @@ struct MovieDetailView: View {
             isLoadingStreams = !forcePicker
             isLoadingMoreStreams = true
             streamError = nil
+            streamPickerError = nil
             availableStreams = []
 
             if forcePicker {
@@ -824,17 +841,17 @@ struct MovieDetailView: View {
                         showStreamPicker = true
                     }
                 } else if forcePicker && streams.isEmpty {
-                    showStreamPicker = false
-                    streamError = "No playable streams found for \(movieTitle)."
+                    streamPickerError = nil
                 }
             } catch {
                 isLoadingStreams = false
                 isLoadingMoreStreams = false
                 guard !DetailViewModel.isCancellationError(error), !Task.isCancelled else { return }
                 if forcePicker {
-                    showStreamPicker = false
+                    streamPickerError = error.localizedDescription
+                } else {
+                    streamError = error.localizedDescription
                 }
-                streamError = error.localizedDescription
             }
         }
     }
