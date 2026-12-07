@@ -471,11 +471,13 @@ struct AuraHorizontalSeasonSelector: View {
     let onSelectSeason: (Int) -> Void
     var onToggleSpoilers: (() -> Void)? = nil
 
+    @Namespace private var seasonFocusNamespace
+
     @ViewBuilder
     private var seasonScrollBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             ScrollViewReader { proxy in
-                HStack(spacing: 14) {
+                HStack(spacing: 56) {
                     ForEach(seasons) { season in
                         AuraSeasonTabButton(
                             title: AuraSeasonDisplayOrdering.label(for: season),
@@ -486,6 +488,7 @@ struct AuraHorizontalSeasonSelector: View {
                             onSelectSeason(season.seasonNumber)
                         }
                         .id(season.seasonNumber)
+                        .prefersDefaultFocus(season.seasonNumber == selectedSeasonNumber, in: seasonFocusNamespace)
                     }
                 }
                 .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
@@ -499,6 +502,7 @@ struct AuraHorizontalSeasonSelector: View {
             }
         }
         .scrollClipDisabled()
+        .focusScope(seasonFocusNamespace)
         .focusSection()
     }
 
@@ -566,10 +570,10 @@ private struct AuraSeasonTabButton: View {
                 .fill(isSelected && !isFocused ? Color.white.opacity(0.92) : Color.clear)
                 .frame(width: 24, height: 3)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 24)
         .padding(.top, 8)
         .padding(.bottom, 5)
-        .frame(minWidth: 112, minHeight: 44)
+        .frame(minWidth: 164, minHeight: 44)
         .background(isFocused ? Color.white : Color.white.opacity(0.001), in: backgroundShape)
         .contentShape(backgroundShape)
         .contentShape(.hoverEffect, backgroundShape)
