@@ -9,6 +9,30 @@ enum AuraDetailFocusButton: Hashable {
     case watched
     case artwork
     case more
+
+    static var launchFocusArgument: String? {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let idx = args.firstIndex(of: "-detailFocus"), args.indices.contains(idx + 1) {
+            return args[idx + 1].lowercased()
+        }
+        #endif
+        return nil
+    }
+
+    static var initialButtonFromLaunchArguments: AuraDetailFocusButton? {
+        #if DEBUG
+        switch launchFocusArgument {
+        case "rewatch": return .rewatch
+        case "watched": return .watched
+        case "artwork": return .artwork
+        case "more": return .more
+        case "season", "episode", "cast": return nil
+        default: break
+        }
+        #endif
+        return .play
+    }
 }
 
 // MARK: - Unified Movie & Series Detail Shell (Approved Series Master Reference)

@@ -90,16 +90,7 @@ struct MovieDetailView: View {
     }
 
     private static var initialDetailFocusFromArguments: AuraDetailFocusButton {
-        #if DEBUG
-        switch detailFocusArgument {
-        case "rewatch": return .rewatch
-        case "watched": return .watched
-        case "artwork": return .artwork
-        case "more": return .more
-        default: break
-        }
-        #endif
-        return .play
+        AuraDetailFocusButton.initialButtonFromLaunchArguments ?? .play
     }
 
     @FocusState private var focusedButton: AuraDetailFocusButton?
@@ -137,7 +128,8 @@ struct MovieDetailView: View {
         return initialOverview
     }
 
-    var body: some View {
+    @ViewBuilder
+    private var detailShellView: some View {
         AuraMediaDetailShell(
             title: resolvedTitle ?? "Movie",
             mediaType: "movie",
@@ -179,219 +171,228 @@ struct MovieDetailView: View {
                 .focusSection()
         }
         .defaultFocus($focusedButton, Self.initialDetailFocusFromArguments)
-        .onAppear {
-            AuraNavigationMemory.shared.pushDetail(id: detailToken) { dismiss() }
-            if reduceMotion {
-                detailEntered = true
-            } else {
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                    detailEntered = true
-                }
-            }
-            if !didApplyInitialFocus, focusedButton == nil {
-                didApplyInitialFocus = true
-                focusedButton = Self.initialDetailFocusFromArguments
-            } else if let castId = lastFocusedCastMemberId, focusedButton == nil {
-                focusedCastMemberId = castId
-            }
-        }
-        .onChange(of: focusedCastMemberId) { _, newValue in
-            if let newValue {
-                lastFocusedCastMemberId = newValue
-            }
-        }
-        .onDisappear {
-            AuraNavigationMemory.shared.popDetail(id: detailToken)
-            prefetchTask?.cancel()
-            activeStreamFetchTask?.cancel()
-            focusRestoreTask?.cancel()
-            viewModel.stopPrefetchingDetailAssets(
-                backdropPath: effectiveBackdropPath,
-                cast: viewModel.cast,
-                collectionParts: viewModel.collectionParts
-            )
-        }
-        .onExitCommand {
-            if isLoadingStreams {
-                activeStreamFetchTask?.cancel()
-                isLoadingStreams = false
-                isLoadingMoreStreams = false
-                DispatchQueue.main.async {
-                    focusedButton = lastActionButton
-                }
-            } else if streamError != nil {
-                streamError = nil
-                DispatchQueue.main.async {
-                    focusedButton = lastActionButton
-                }
-            } else if !showPlayer && !showStreamPicker && !showChangeArtwork {
-                dismiss()
-            }
-        }
-        .task(id: effectiveBackdropPath ?? effectivePosterPath) {
-            if let artworkPath = effectiveBackdropPath ?? effectivePosterPath,
-               let url = TMDBService.shared.imageURL(path: artworkPath, size: "w300") {
-                ambientGlowColor = await AuraImageCache.shared.extractGlowColor(for: url)
-            }
-        }
-        .task {
-            let quality = preferredQuality
-            prefetchTask?.cancel()
-            prefetchTask = Task { @MainActor in
-                let streams = await AIOStreamsService.shared.prefetchStreamsForMovie(
-                    tmdbId: tmdbId,
-                    preferredQuality: quality
-                )
-                if !Task.isCancelled && availableStreams.isEmpty && !streams.isEmpty {
-                    availableStreams = streams
-                }
-            }
+    }
 
-            await viewModel.loadMovieDetail(id: tmdbId, context: modelContext)
-            if movieImdbId == nil, let imdb = viewModel.resolvedImdbId {
-                movieImdbId = imdb
-            }
-            AppThemeCoordinator.shared.updateFocusedArtwork(
-                posterPath: effectivePosterPath,
-                backdropPath: effectiveBackdropPath
-            )
-            #if DEBUG
-            if Self.detailFocusArgument == "cast", let firstCast = viewModel.cast.first {
-                await Task.yield()
-                focusedCastMemberId = firstCast.id
-            } else if focusedButton == nil {
-                focusedButton = Self.initialDetailFocusFromArguments
-            }
-            #else
-            if focusedButton == nil {
-                focusedButton = Self.initialDetailFocusFromArguments
-            }
-            #endif
-            if forceStreamPickerOnAppear && !didTriggerAutoPlay {
-                didTriggerAutoPlay = true
-                playMovie(forcePicker: true)
-            } else if autoPlayOnAppear && !didTriggerAutoPlay {
-                didTriggerAutoPlay = true
-                playMovie(forcePicker: false)
-            }
-        }
-        .onChange(of: showPlayer) { _, isPresented in
-            if !isPresented {
-                viewModel.loadWatchProgress(tmdbId: tmdbId, mediaType: "movie", context: modelContext)
-                restoreFocusAfterPresentationDismiss(target: lastActionButton)
-            }
-        }
-        .onChange(of: showStreamPicker) { _, isPresented in
-            if !isPresented && !showPlayer && !pendingPlayerPresentation {
-                restoreFocusAfterPresentationDismiss(target: lastActionButton)
-            }
-        }
-        .onChange(of: showChangeArtwork) { _, isPresented in
-            if !isPresented {
-                restoreFocusAfterPresentationDismiss(target: .artwork)
-            }
-        }
-        .sheet(isPresented: $showStreamPicker, onDismiss: {
-            if pendingPlayerPresentation {
-                pendingPlayerPresentation = false
-                showPlayer = true
-            } else {
-                restoreFocusAfterPresentationDismiss(target: lastActionButton)
-            }
-        }) {
-            StreamPickerSheet(
-                title: viewModel.movieDetail?.title ?? "Movie",
-                streams: StreamAutoSelector.rankedCandidates(from: availableStreams, includeIncompatibleDVFallback: true),
-                selectedStream: selectedStream,
-                isLoadingMore: isLoadingMoreStreams || isLoadingStreams,
-                onSelect: { stream in
-                    activeStreamFetchTask?.cancel()
-                    isLoadingMoreStreams = false
-                    selectedStream = stream
-                    if let urlString = stream.url, let url = URL(string: urlString) {
-                        startPlayback(url: url, stream: stream, resumeFrom: effectiveResumeTime)
+    @ViewBuilder
+    private var detailWithLifecycle: some View {
+        detailShellView
+            .onAppear {
+                AuraNavigationMemory.shared.pushDetail(id: detailToken) { dismiss() }
+                if reduceMotion {
+                    detailEntered = true
+                } else {
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                        detailEntered = true
                     }
-                },
-                onDismiss: {
+                }
+                if !didApplyInitialFocus, focusedButton == nil, let initial = AuraDetailFocusButton.initialButtonFromLaunchArguments {
+                    didApplyInitialFocus = true
+                    focusedButton = initial
+                } else if let castId = lastFocusedCastMemberId, focusedButton == nil {
+                    restoreCastFocusAfterNavigationPop(castId: castId)
+                }
+            }
+            .onChange(of: focusedCastMemberId) { _, newValue in
+                if let newValue {
+                    lastFocusedCastMemberId = newValue
+                }
+            }
+            .onDisappear {
+                AuraNavigationMemory.shared.popDetail(id: detailToken)
+                prefetchTask?.cancel()
+                activeStreamFetchTask?.cancel()
+                focusRestoreTask?.cancel()
+                viewModel.stopPrefetchingDetailAssets(
+                    backdropPath: effectiveBackdropPath,
+                    cast: viewModel.cast,
+                    collectionParts: viewModel.collectionParts
+                )
+            }
+            .onExitCommand {
+                if isLoadingStreams {
                     activeStreamFetchTask?.cancel()
                     isLoadingStreams = false
                     isLoadingMoreStreams = false
-                    pendingPlayerPresentation = false
-                    showStreamPicker = false
+                    DispatchQueue.main.async {
+                        focusedButton = lastActionButton
+                    }
+                } else if streamError != nil {
+                    streamError = nil
+                    DispatchQueue.main.async {
+                        focusedButton = lastActionButton
+                    }
+                } else if !showPlayer && !showStreamPicker && !showChangeArtwork {
+                    dismiss()
                 }
-            )
-        }
-        .fullScreenCover(isPresented: $showChangeArtwork, onDismiss: {
-            restoreFocusAfterPresentationDismiss(target: .artwork)
-        }) {
-            ChangeArtworkView(
-                tmdbId: tmdbId,
-                mediaType: "movie",
-                title: viewModel.movieDetail?.title ?? "Movie",
-                defaultPosterPath: viewModel.movieDetail?.posterPath,
-                defaultBackdropPath: viewModel.movieDetail?.backdropPath,
-                defaultLogoPath: viewModel.logoPath
-            )
-        }
-        .fullScreenCover(isPresented: $showPlayer, onDismiss: {
-            restoreFocusAfterPresentationDismiss(target: lastActionButton)
-        }) {
-            PlayerView(viewModel: playerViewModel)
-        }
-        .fullScreenCover(item: $activeTrailer, onDismiss: {
-            restoreFocusAfterPresentationDismiss(target: .more)
-        }) { trailer in
-            AuraTrailerModalView(trailer: trailer)
-        }
-        .navigationDestination(item: $recommendedMovieTarget) { target in
-            MovieDetailView(
-                tmdbId: target.id,
-                initialTitle: target.title,
-                initialOverview: target.overview,
-                initialPosterPath: target.posterPath,
-                initialBackdropPath: target.backdropPath,
-                initialYear: target.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
-                initialVoteAverage: target.voteAverage
-            )
-        }
-        .overlay {
-            if isLoadingStreams {
-                ZStack {
-                    Color.black.opacity(0.6).ignoresSafeArea()
-                    VStack(spacing: 16) {
-                        ProgressView()
-                            .scaleEffect(1.5)
-                            .tint(.white)
-                        Text("Finding streams...")
-                            .font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(.white)
+            }
+            .task(id: effectiveBackdropPath ?? effectivePosterPath) {
+                if let artworkPath = effectiveBackdropPath ?? effectivePosterPath,
+                   let url = TMDBService.shared.imageURL(path: artworkPath, size: "w300") {
+                    ambientGlowColor = await AuraImageCache.shared.extractGlowColor(for: url)
+                }
+            }
+            .task {
+                let quality = preferredQuality
+                prefetchTask?.cancel()
+                prefetchTask = Task { @MainActor in
+                    let streams = await AIOStreamsService.shared.prefetchStreamsForMovie(
+                        tmdbId: tmdbId,
+                        preferredQuality: quality
+                    )
+                    if !Task.isCancelled && availableStreams.isEmpty && !streams.isEmpty {
+                        availableStreams = streams
+                    }
+                }
+
+                await viewModel.loadMovieDetail(id: tmdbId, context: modelContext)
+                if movieImdbId == nil, let imdb = viewModel.resolvedImdbId {
+                    movieImdbId = imdb
+                }
+                AppThemeCoordinator.shared.updateFocusedArtwork(
+                    posterPath: effectivePosterPath,
+                    backdropPath: effectiveBackdropPath
+                )
+                #if DEBUG
+                if AuraDetailFocusButton.launchFocusArgument == "cast", let firstCast = viewModel.cast.first {
+                    await Task.yield()
+                    focusedCastMemberId = firstCast.id
+                } else if focusedButton == nil {
+                    focusedButton = Self.initialDetailFocusFromArguments
+                }
+                #else
+                if focusedButton == nil {
+                    focusedButton = Self.initialDetailFocusFromArguments
+                }
+                #endif
+                if forceStreamPickerOnAppear && !didTriggerAutoPlay {
+                    didTriggerAutoPlay = true
+                    playMovie(forcePicker: true)
+                } else if autoPlayOnAppear && !didTriggerAutoPlay {
+                    didTriggerAutoPlay = true
+                    playMovie(forcePicker: false)
+                }
+            }
+            .onChange(of: showPlayer) { _, isPresented in
+                if !isPresented {
+                    viewModel.loadWatchProgress(tmdbId: tmdbId, mediaType: "movie", context: modelContext)
+                    restoreFocusAfterPresentationDismiss(target: lastActionButton)
+                }
+            }
+            .onChange(of: showStreamPicker) { _, isPresented in
+                if !isPresented && !showPlayer && !pendingPlayerPresentation {
+                    restoreFocusAfterPresentationDismiss(target: lastActionButton)
+                }
+            }
+            .onChange(of: showChangeArtwork) { _, isPresented in
+                if !isPresented {
+                    restoreFocusAfterPresentationDismiss(target: .artwork)
+                }
+            }
+    }
+
+    var body: some View {
+        detailWithLifecycle
+            .sheet(isPresented: $showStreamPicker, onDismiss: {
+                if pendingPlayerPresentation {
+                    pendingPlayerPresentation = false
+                    showPlayer = true
+                } else {
+                    restoreFocusAfterPresentationDismiss(target: lastActionButton)
+                }
+            }) {
+                StreamPickerSheet(
+                    title: viewModel.movieDetail?.title ?? "Movie",
+                    streams: StreamAutoSelector.rankedCandidates(from: availableStreams, includeIncompatibleDVFallback: true),
+                    selectedStream: selectedStream,
+                    isLoadingMore: isLoadingMoreStreams || isLoadingStreams,
+                    onSelect: { stream in
+                        activeStreamFetchTask?.cancel()
+                        isLoadingMoreStreams = false
+                        selectedStream = stream
+                        if let urlString = stream.url, let url = URL(string: urlString) {
+                            startPlayback(url: url, stream: stream, resumeFrom: effectiveResumeTime)
+                        }
+                    },
+                    onDismiss: {
+                        activeStreamFetchTask?.cancel()
+                        isLoadingStreams = false
+                        isLoadingMoreStreams = false
+                        pendingPlayerPresentation = false
+                        showStreamPicker = false
+                    }
+                )
+            }
+            .fullScreenCover(isPresented: $showChangeArtwork, onDismiss: {
+                restoreFocusAfterPresentationDismiss(target: .artwork)
+            }) {
+                ChangeArtworkView(
+                    tmdbId: tmdbId,
+                    mediaType: "movie",
+                    title: viewModel.movieDetail?.title ?? "Movie",
+                    defaultPosterPath: viewModel.movieDetail?.posterPath,
+                    defaultBackdropPath: viewModel.movieDetail?.backdropPath,
+                    defaultLogoPath: viewModel.logoPath
+                )
+            }
+            .fullScreenCover(isPresented: $showPlayer, onDismiss: {
+                restoreFocusAfterPresentationDismiss(target: lastActionButton)
+            }) {
+                PlayerView(viewModel: playerViewModel)
+            }
+            .fullScreenCover(item: $activeTrailer, onDismiss: {
+                restoreFocusAfterPresentationDismiss(target: .more)
+            }) { trailer in
+                AuraTrailerModalView(trailer: trailer)
+            }
+            .navigationDestination(item: $recommendedMovieTarget) { target in
+                MovieDetailView(
+                    tmdbId: target.id,
+                    initialTitle: target.title,
+                    initialOverview: target.overview,
+                    initialPosterPath: target.posterPath,
+                    initialBackdropPath: target.backdropPath,
+                    initialYear: target.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                    initialVoteAverage: target.voteAverage
+                )
+            }
+            .overlay {
+                if isLoadingStreams {
+                    ZStack {
+                        Color.black.opacity(0.6).ignoresSafeArea()
+                        VStack(spacing: 16) {
+                            ProgressView()
+                                .scaleEffect(1.5)
+                                .tint(.white)
+                            Text("Finding streams...")
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundStyle(.white)
+                        }
                     }
                 }
             }
-        }
-        .alert("Stream Error", isPresented: .init(
-            get: { streamError != nil },
-            set: { if !$0 { streamError = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(streamError ?? "Unknown error")
-        }
-        .onChange(of: streamError) { oldValue, newValue in
-            if oldValue != nil && newValue == nil {
-                restoreFocusAfterPresentationDismiss(target: lastActionButton)
+            .alert("Stream Error", isPresented: .init(
+                get: { streamError != nil },
+                set: { if !$0 { streamError = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(streamError ?? "Unknown error")
             }
-        }
-        .alert("Trailer Unavailable", isPresented: .init(
-            get: { trailerUnavailableMessage != nil },
-            set: { if !$0 { trailerUnavailableMessage = nil } }
-        )) {
-            Button("OK", role: .cancel) {
-                restoreFocusAfterPresentationDismiss(target: .more)
+            .onChange(of: streamError) { oldValue, newValue in
+                if oldValue != nil && newValue == nil {
+                    restoreFocusAfterPresentationDismiss(target: lastActionButton)
+                }
             }
-        } message: {
-            Text(trailerUnavailableMessage ?? "No playable trailer was found for this title.")
-        }
+            .alert("Trailer Unavailable", isPresented: .init(
+                get: { trailerUnavailableMessage != nil },
+                set: { if !$0 { trailerUnavailableMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) {
+                    restoreFocusAfterPresentationDismiss(target: .more)
+                }
+            } message: {
+                Text(trailerUnavailableMessage ?? "No playable trailer was found for this title.")
+            }
     }
 
     private var preferredMovieRating: Double? {
@@ -649,6 +650,16 @@ struct MovieDetailView: View {
             await Task.yield()
             guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork, activeTrailer == nil else { return }
             focusedButton = target
+        }
+    }
+
+    private func restoreCastFocusAfterNavigationPop(castId: Int) {
+        focusedCastMemberId = castId
+        focusRestoreTask?.cancel()
+        focusRestoreTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork, activeTrailer == nil else { return }
+            focusedCastMemberId = castId
         }
     }
 

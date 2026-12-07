@@ -101,28 +101,8 @@ struct SeriesDetailView: View {
         )
     }
 
-    private static var detailFocusArgument: String? {
-        #if DEBUG
-        let args = ProcessInfo.processInfo.arguments
-        if let idx = args.firstIndex(of: "-detailFocus"), args.indices.contains(idx + 1) {
-            return args[idx + 1].lowercased()
-        }
-        #endif
-        return nil
-    }
-
     private static var initialDetailFocusFromArguments: AuraDetailFocusButton? {
-        #if DEBUG
-        switch detailFocusArgument {
-        case "rewatch": return .rewatch
-        case "watched": return .watched
-        case "artwork": return .artwork
-        case "more": return .more
-        case "season", "episode", "cast": return nil
-        default: break
-        }
-        #endif
-        return .play
+        AuraDetailFocusButton.initialButtonFromLaunchArguments
     }
 
     @FocusState private var focusedButton: AuraDetailFocusButton?
@@ -271,7 +251,7 @@ struct SeriesDetailView: View {
             )
             startBackgroundEpisodePrefetch()
             #if DEBUG
-            if let target = Self.detailFocusArgument {
+            if let target = AuraDetailFocusButton.launchFocusArgument {
                 if target == "season" {
                     await Task.yield()
                     focusedSeasonNumber = viewModel.selectedSeasonNumber
