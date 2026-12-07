@@ -644,14 +644,23 @@ final class PlayerRemoteTests: XCTestCase {
         settleArtwork(seconds: 1.8)
         attachScreenshot(named: "Phase08_05_MovieDetail_MoreLikeThis", in: app)
 
+        let firstCastBeforeScroll = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'card-cast-'")).firstMatch
+        if firstCastBeforeScroll.exists {
+            XCTAssertGreaterThan(firstCastBeforeScroll.frame.minY, similarFrame.minY, "Cast section must start below More Like This before scrolling")
+        }
+
         // Move down below More Like This to Cast row & capture circular focus + Person round-trip
         remote.press(.down)
         let focusedCastPredicate = NSPredicate(format: "identifier BEGINSWITH 'card-cast-' AND hasFocus == true")
         let focusedCastCard = app.buttons.matching(focusedCastPredicate).firstMatch
         XCTAssertTrue(focusedCastCard.waitForExistence(timeout: 12), "Expected D-Pad down from More Like This to focus circular Cast card")
-        XCTAssertGreaterThan(focusedCastCard.frame.minY, similarFrame.minY, "Cast section must appear below More Like This")
         let castFocusedId = focusedCastCard.identifier
         let castFocusedFrame = focusedCastCard.frame
+        let similarAfterScroll = app.buttons["detail-first-similar-card"]
+        if similarAfterScroll.exists {
+            XCTAssertLessThan(similarAfterScroll.frame.minY, castFocusedFrame.minY, "More Like This must remain positioned above Cast after scrolling")
+        }
+        XCTAssertEqual(castFocusedFrame.width, castFocusedFrame.height, accuracy: 8, "Native circular Cast focus must wrap the 150x150 circular portrait rather than a tall rectangular slab")
         settleArtwork(seconds: 1.8)
         attachScreenshot(named: "Phase08_04_MovieDetail_CastFocused", in: app)
 
