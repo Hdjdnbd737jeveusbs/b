@@ -323,7 +323,7 @@ jobs:
           retention-days: 30
 
   screenshots:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections'
     name: Simulator Screenshots (tvOS)
     runs-on: xcode-27
     timeout-minutes: 45

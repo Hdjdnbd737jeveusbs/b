@@ -512,6 +512,17 @@ extension View {
             .contentShape(.hoverEffect, shape)
             .hoverEffect(.highlight)
     }
+
+    /// Targets native tvOS `.borderless` depth, specular highlight, and lift strictly at a circular portrait
+    /// while leaving actor and character text underneath un-plattered.
+    func auraNativeCircularArtworkFocusShape() -> some View {
+        let shape = Circle()
+        return self
+            .clipShape(shape)
+            .contentShape(shape)
+            .contentShape(.hoverEffect, shape)
+            .hoverEffect(.highlight)
+    }
 }
 
 // MARK: - Shared Monochrome Metadata Line (Neutral Gray SF Symbol Star + Year/Genre)

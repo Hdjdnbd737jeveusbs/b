@@ -161,13 +161,13 @@ struct MovieDetailView: View {
                     .padding(.top, 4)
             }
         } sectionsContent: {
+            similarMoviesSection
+                .focusSection()
+
             castSection
                 .focusSection()
 
             collectionSection
-                .focusSection()
-
-            similarMoviesSection
                 .focusSection()
         }
         .defaultFocus(
@@ -510,8 +510,8 @@ struct MovieDetailView: View {
                                 CastCardView(member: member, imageSize: 150, wrapInButton: false)
                                     .equatable()
                             }
-                            .buttonStyle(AuraCastCircleButtonStyle())
-                            .focusEffectDisabled()
+                            .buttonStyle(.borderless)
+                            .buttonBorderShape(.circle)
                             .focused($focusedCastMemberId, equals: member.id)
                             .accessibilityIdentifier("card-cast-\(member.id)")
                             .accessibilityLabel(member.character.map { "\(member.name) as \($0)" } ?? member.name)

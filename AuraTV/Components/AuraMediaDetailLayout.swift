@@ -260,12 +260,39 @@ struct AuraDetailHeroIdentityBlock: View {
                     .tint(.white)
             }
 
-            if !metadataItems.isEmpty {
+            let primarySummary: String? = {
+                if !metadataItems.isEmpty {
+                    return metadataItems.joined(separator: " · ")
+                }
+                if let fallbackYear, !fallbackYear.isEmpty {
+                    return fallbackYear
+                }
+                return nil
+            }()
+
+            if primarySummary != nil || (preferredRating ?? 0) > 0 || !(addonMetaSourceName?.isEmpty ?? true) {
                 HStack(spacing: 12) {
-                    Text(metadataItems.joined(separator: " · "))
-                        .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.84))
-                        .lineLimit(1)
+                    AuraMediaMetadataLineView(
+                        year: primarySummary,
+                        rating: preferredRating,
+                        genre: nil,
+                        placement: .trailing,
+                        fontSize: 23,
+                        starSize: 16,
+                        foregroundColor: Color.white.opacity(0.84),
+                        starColor: AuraColorSystem.metadataGray,
+                        ratingColor: Color.white.opacity(0.88)
+                    )
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("detail-metadata-line")
+                    .accessibilityLabel(
+                        AuraMediaMetadataLineView.accessibleText(
+                            year: primarySummary,
+                            rating: preferredRating,
+                            genre: nil,
+                            placement: .trailing
+                        )
+                    )
 
                     if let addonMetaSourceName, !addonMetaSourceName.isEmpty {
                         Text(addonMetaSourceName)
@@ -277,14 +304,7 @@ struct AuraDetailHeroIdentityBlock: View {
                             .overlay(Capsule().stroke(AppPalette.badgeBorder, lineWidth: 1))
                     }
                 }
-            } else if let fallbackYear, !fallbackYear.isEmpty {
-                Text(fallbackYear)
-                    .font(.system(size: 24, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.84))
-                    .lineLimit(1)
             }
-
-            TechnicalMetadataBadgeStrip(rating: preferredRating)
 
             if let overview, !overview.isEmpty {
                 Text(overview)
@@ -523,25 +543,44 @@ private struct AuraSeasonTabButton: View {
         (isFocused || isSelected) ? .semibold : .medium
     }
 
+    private var labelForeground: Color {
+        if isFocused {
+            return .black
+        }
+        return isSelected ? .white : .white.opacity(0.68)
+    }
+
+    private var backgroundShape: Capsule {
+        Capsule(style: .continuous)
+    }
+
+    @ViewBuilder
+    private var pillLabel: some View {
+        VStack(spacing: 3) {
+            Text(title)
+                .font(.system(size: labelFontSize, weight: labelFontWeight))
+                .foregroundStyle(labelForeground)
+                .lineLimit(1)
+
+            Capsule(style: .continuous)
+                .fill(isSelected && !isFocused ? Color.white.opacity(0.92) : Color.clear)
+                .frame(width: 24, height: 3)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 5)
+        .frame(minWidth: 112, minHeight: 44)
+        .background(isFocused ? Color.white : Color.white.opacity(0.001), in: backgroundShape)
+        .contentShape(backgroundShape)
+        .contentShape(.hoverEffect, backgroundShape)
+    }
+
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 3) {
-                Text(title)
-                    .font(.system(size: labelFontSize, weight: labelFontWeight))
-                    .lineLimit(1)
-
-                Capsule(style: .continuous)
-                    .fill(isSelected ? Color.white.opacity(isFocused ? 0.0 : 0.92) : Color.clear)
-                    .frame(width: 24, height: 3)
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 2)
-            .frame(minHeight: 34)
+            pillLabel
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.plain)
         .buttonBorderShape(.capsule)
-        .controlSize(.small)
-        .tint(isSelected && !isFocused ? Color.white.opacity(0.24) : nil)
         .focused(focusedSeasonNumber, equals: seasonNumber)
         .accessibilityIdentifier("series-season-pill-\(seasonNumber)")
         .accessibilityLabel(title)

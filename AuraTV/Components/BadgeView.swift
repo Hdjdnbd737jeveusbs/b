@@ -109,8 +109,10 @@ struct DolbyVisionBadgeView: View {
 
 // MARK: - Shared Apple TV+ Technical Metadata Badge Strip
 
+/// Renders technical capability badges ONLY when explicitly verified by active stream/player metadata.
+/// Detail screens default to empty (`[]`) so unverified 4K/Dolby Vision/audio claims are never fabricated.
 struct TechnicalMetadataBadgeStrip: View {
-    var badges: [String] = ["4K", "DOLBY_VISION", "5.1", "CC", "SDH", "AR"]
+    var badges: [String] = []
     var rating: Double? = nil
 
     var body: some View {

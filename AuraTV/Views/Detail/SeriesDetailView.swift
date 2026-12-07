@@ -683,8 +683,8 @@ struct SeriesDetailView: View {
                                 CastCardView(member: member, imageSize: AuraDesignMetrics.detailCastAvatarSize, wrapInButton: false)
                                     .equatable()
                             }
-                            .buttonStyle(AuraCastCircleButtonStyle())
-                            .focusEffectDisabled()
+                            .buttonStyle(.borderless)
+                            .buttonBorderShape(.circle)
                             .focused($focusedCastMemberId, equals: member.id)
                             .accessibilityIdentifier("card-cast-\(member.id)")
                             .accessibilityLabel(member.character.map { "\(member.name) as \($0)" } ?? member.name)

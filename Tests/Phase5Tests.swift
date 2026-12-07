@@ -948,10 +948,12 @@ final class Phase5Tests: XCTestCase {
         _ = AuraMotion.gentleCrossfade
         _ = AuraMotion.atmosphericTransition
 
-        // Shared slim metadata badge strip & badges render cleanly
+        // Audited technical metadata strip: zero hardcoded 4K/Dolby Vision claims unless verified metadata is passed
         let strip = TechnicalMetadataBadgeStrip(rating: 7.3)
-        XCTAssertEqual(strip.badges.first, "4K")
+        XCTAssertTrue(strip.badges.isEmpty)
         XCTAssertEqual(strip.rating, 7.3)
+        let verifiedStrip = TechnicalMetadataBadgeStrip(badges: ["HDR"], rating: 7.3)
+        XCTAssertEqual(verifiedStrip.badges, ["HDR"])
 
         // Addon context menu fallback navigation target round-trips through AuraNavigationMemory
         let addonPreview = StremioMetaPreview(
@@ -1896,5 +1898,38 @@ final class Phase5Tests: XCTestCase {
         XCTAssertEqual(split.knownFor.count, 4)
         XCTAssertEqual(split.movies.count, 4)
         XCTAssertEqual(split.series.count, 1)
+    }
+
+    @MainActor
+    func testPhase8_1VisualCorrectionsMetadataNativeFocusAndShelfOrder() {
+        // 1. Audited TechnicalMetadataBadgeStrip must not invent unverified capabilities.
+        let defaultStrip = TechnicalMetadataBadgeStrip(rating: 7.3)
+        XCTAssertTrue(defaultStrip.badges.isEmpty)
+        XCTAssertFalse(defaultStrip.badges.contains("4K"))
+        XCTAssertFalse(defaultStrip.badges.contains("DOLBY_VISION"))
+
+        // 2. Detail hero inline metadata combines primary tokens and neutral rating at trailing end without season labels.
+        let movieMetadata = AuraMediaMetadataLineView.accessibleText(
+            year: "2012 · PG-13 · 2h 23m · Action, Adventure",
+            rating: 7.3,
+            genre: nil,
+            placement: .trailing
+        )
+        XCTAssertEqual(movieMetadata, "2012 · PG-13 · 2h 23m · Action, Adventure · ★ 7.3")
+        XCTAssertFalse(movieMetadata.contains("4K"))
+        XCTAssertFalse(movieMetadata.contains("Dolby"))
+        XCTAssertFalse(movieMetadata.contains("Recently Added"))
+        XCTAssertFalse(movieMetadata.contains("Season"))
+
+        // 3. Offline Skyfall fixture seeds real movie recommendations without episode metadata.
+        #if DEBUG
+        let vm = DetailViewModel()
+        vm.applyOfflineMoviePreviewFixture()
+        XCTAssertFalse(vm.similarMovies.isEmpty)
+        for rec in vm.similarMovies {
+            XCTAssertFalse(rec.title.contains("S1, E"))
+            XCTAssertFalse(rec.title.contains("Episode"))
+        }
+        #endif
     }
 }

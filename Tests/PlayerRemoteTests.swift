@@ -156,6 +156,12 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertEqual(season1Pill.frame.minY, season2Pill.frame.minY, accuracy: 6, "Season pills must sit horizontally on the same row")
         XCTAssertLessThan(season1Pill.frame.maxX, season2Pill.frame.minX)
 
+        let metadataLine = app.descendants(matching: .any).matching(identifier: "detail-metadata-line").firstMatch
+        XCTAssertTrue(metadataLine.waitForExistence(timeout: 8), "Expected inline Series detail metadata line")
+        XCTAssertTrue(metadataLine.label.contains("★"), "Series detail metadata line must place neutral rating inline")
+        XCTAssertFalse(app.staticTexts["4K"].exists, "Approved Series Details must not show separate unverified 4K badge strip")
+        XCTAssertFalse(app.staticTexts["Dolby"].exists, "Approved Series Details must not show separate Dolby badge strip")
+
         // Ensure initial Play/Resume button still holds focus after async season load completes
         waitForFocus(playButton)
 
@@ -167,6 +173,8 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertEqual(season1Pill.value as? String, "Selected")
         let s1PillFocusedFrame = season1Pill.frame
         let s2PillUnfocusedFrame = season2Pill.frame
+        settleArtwork(seconds: 0.8)
+        attachScreenshot(named: "Phase08_07_SeriesDetail_SeasonFocused", in: app)
 
         // Moving focus right highlights Season 2 without switching selected season or issuing redundant fetches.
         remote.press(.right)
@@ -175,8 +183,6 @@ final class PlayerRemoteTests: XCTestCase {
         }
         XCTAssertEqual(season1Pill.value as? String, "Selected", "Moving focus must keep Season 1 selected until activated")
         XCTAssertNotEqual(season2Pill.value as? String, "Selected")
-        settleArtwork(seconds: 1.0)
-        attachScreenshot(named: "Phase08_07_SeriesDetail_SeasonFocused", in: app)
 
         // Selecting Season 2 loads Season 2 episodes beneath and preserves focus on Season 2 pill.
         remote.press(.select)
@@ -197,6 +203,7 @@ final class PlayerRemoteTests: XCTestCase {
         if !waitForFocusResult(s2Episode1, in: app, context: "SeriesDetail->Season2Episode1Focus") {
             XCTFail("Expected reloaded Season 2 Episode 1 card to receive Siri Remote focus")
         }
+        XCTAssertEqual(season2Pill.value as? String, "Selected", "Selected season indication must remain active when focus moves down to episodes")
         let epFrame = s2Episode1.frame
         XCTAssertEqual(epFrame.width, 336, accuracy: 20, "Episode card must fit 5-across 336pt 16:9 width")
         settleArtwork(seconds: 1.5)
@@ -586,7 +593,7 @@ final class PlayerRemoteTests: XCTestCase {
         let remote = XCUIRemote.shared
         let app = XCUIApplication()
 
-        // 1. Movie Detail Default (Icon-only Play Pill) -> Circular Action -> Cast -> More Like This + Person Round-Trip
+        // 1. Movie Detail Default (Icon-only Play Pill) -> Inline Metadata -> Circular Action -> More Like This FIRST -> Cast + Person Round-Trip
         app.launchArguments = ["-screenshotTab", "MovieDetail", "-noResumeProgress"]
         app.launch()
 
@@ -597,6 +604,19 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(moviePlay.frame.width, 100)
         XCTAssertLessThanOrEqual(moviePlay.frame.width, 180)
         XCTAssertEqual(movieWatched.frame.width, movieWatched.frame.height, accuracy: 6)
+
+        // Phase 08.1: Verify inline gray rating metadata with ZERO 4K / Dolby Vision / Recently Added / Season claims
+        let movieMetadataLine = app.descendants(matching: .any).matching(identifier: "detail-metadata-line").firstMatch
+        XCTAssertTrue(movieMetadataLine.waitForExistence(timeout: 10), "Expected inline Movie detail metadata line")
+        XCTAssertTrue(movieMetadataLine.label.contains("★"), "Movie detail metadata must place neutral star rating inline")
+        XCTAssertFalse(movieMetadataLine.label.contains("4K"))
+        XCTAssertFalse(movieMetadataLine.label.contains("Dolby"))
+        XCTAssertFalse(movieMetadataLine.label.contains("Recently Added"))
+        XCTAssertFalse(movieMetadataLine.label.contains("Season"))
+        XCTAssertFalse(app.staticTexts["4K"].exists, "Movie Details must not display unverified 4K badge")
+        XCTAssertFalse(app.staticTexts["Dolby"].exists, "Movie Details must not display unverified Dolby Vision badge")
+        XCTAssertFalse(app.staticTexts["Recently Added"].exists, "Movie Details must not display Recently Added label")
+
         let moviePlayFrame = moviePlay.frame
         settleArtwork(seconds: 2.2)
         attachScreenshot(named: "Phase08_01_MovieDetail_Default", in: app)
@@ -611,11 +631,25 @@ final class PlayerRemoteTests: XCTestCase {
         settleArtwork(seconds: 0.8)
         attachScreenshot(named: "Phase08_03_MovieDetail_CircularActionFocused", in: app)
 
-        // Move down to Cast row & capture circular focus containment
+        // Phase 08.1: More Like This MUST be the FIRST shelf immediately below the action bar
+        remote.press(.down)
+        let similarFocusedPredicate = NSPredicate(format: "(identifier == 'detail-first-similar-card' OR identifier BEGINSWITH 'card-similar-movie-') AND hasFocus == true")
+        let focusedSimilarMovie = app.buttons.matching(similarFocusedPredicate).firstMatch
+        XCTAssertTrue(focusedSimilarMovie.waitForExistence(timeout: 12), "Expected first D-Pad down from Movie action bar to focus More Like This")
+        let similarFrame = focusedSimilarMovie.frame
+        XCTAssertEqual(similarFrame.width, 336, accuracy: 20)
+        XCTAssertEqual(similarFrame.width / max(similarFrame.height, 1), 16.0 / 9.0, accuracy: 0.08)
+        XCTAssertFalse(focusedSimilarMovie.label.contains("S1,"), "Movie recommendations must not display episode numbers")
+        XCTAssertFalse(focusedSimilarMovie.label.contains(", E"), "Movie recommendations must not display episode labels")
+        settleArtwork(seconds: 1.8)
+        attachScreenshot(named: "Phase08_05_MovieDetail_MoreLikeThis", in: app)
+
+        // Move down below More Like This to Cast row & capture circular focus + Person round-trip
         remote.press(.down)
         let focusedCastPredicate = NSPredicate(format: "identifier BEGINSWITH 'card-cast-' AND hasFocus == true")
         let focusedCastCard = app.buttons.matching(focusedCastPredicate).firstMatch
-        XCTAssertTrue(focusedCastCard.waitForExistence(timeout: 12), "Expected D-Pad down from Movie action bar to focus circular Cast card")
+        XCTAssertTrue(focusedCastCard.waitForExistence(timeout: 12), "Expected D-Pad down from More Like This to focus circular Cast card")
+        XCTAssertGreaterThan(focusedCastCard.frame.minY, similarFrame.minY, "Cast section must appear below More Like This")
         let castFocusedId = focusedCastCard.identifier
         let castFocusedFrame = focusedCastCard.frame
         settleArtwork(seconds: 1.8)
@@ -631,22 +665,6 @@ final class PlayerRemoteTests: XCTestCase {
         if !waitForFocusResult(restoredCastButton, in: app, context: "Phase08->ReturnFromPersonToCast") {
             XCTFail("Dismissing PersonDetailView must restore focus to originating Cast card")
         }
-
-        // Navigate down to More Like This recommendation card
-        let similarFocusedPredicate = NSPredicate(format: "(identifier == 'detail-first-similar-card' OR identifier BEGINSWITH 'card-similar-movie-') AND hasFocus == true")
-        let focusedSimilarMovie = app.buttons.matching(similarFocusedPredicate).firstMatch
-        for _ in 0..<4 {
-            if focusedSimilarMovie.exists {
-                break
-            }
-            remote.press(.down)
-            settleArtwork(seconds: 0.7)
-        }
-        XCTAssertTrue(focusedSimilarMovie.waitForExistence(timeout: 10), "Expected More Like This card on MovieDetailView to receive focus")
-        let similarFrame = focusedSimilarMovie.frame
-        XCTAssertEqual(similarFrame.width, 336, accuracy: 20)
-        settleArtwork(seconds: 1.8)
-        attachScreenshot(named: "Phase08_05_MovieDetail_MoreLikeThis", in: app)
         app.terminate()
 
         // 2. Series Detail Default (Icon-only Play Pill) + Many Seasons Scrolling
