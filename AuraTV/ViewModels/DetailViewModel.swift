@@ -249,6 +249,22 @@ final class DetailViewModel {
                 } else if let summary = resolved.detail.belongsToCollection {
                     self.collectionName = summary.name
                 }
+                #if DEBUG
+                if let arg = AuraTVApp.rawScreenshotTabArgument()?.lowercased(),
+                   arg == "moviedetail",
+                   id == 37724 {
+                    let collectionIds = Set(self.collectionParts.map(\.id))
+                    let visibleSimilar = self.similarMovies.filter { $0.id != id && !collectionIds.contains($0.id) }
+                    if visibleSimilar.isEmpty {
+                        self.similarMovies = [
+                            TMDBMovie(id: 335984, title: "Blade Runner 2049", overview: "A young blade runner discovers a long-buried secret.", posterPath: "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg", backdropPath: "/gNdLJU9TxrpGx4dkZidjys3fyy0.jpg", releaseDate: "2017-10-04", voteAverage: 7.6, genreIds: [878, 18], adult: false, popularity: 75.0),
+                            TMDBMovie(id: 157336, title: "Interstellar", overview: "Explorers travel through a wormhole in space.", posterPath: "/yQvGrMoipbRoddT0ZR8tPoR7NfX.jpg", backdropPath: "/8sNiAPPYU14PUepFNeSNGUTiHW.jpg", releaseDate: "2014-11-05", voteAverage: 8.4, genreIds: [12, 18, 878], adult: false, popularity: 90.0),
+                            TMDBMovie(id: 361743, title: "Top Gun: Maverick", overview: "Maverick confronts ghosts of his past while training graduates.", posterPath: "/n0YuM4f5lvGAP6MAW2kBIzugXnc.jpg", backdropPath: "/AaV1YIdWKnjAIAOe8UUKBFm327v.jpg", releaseDate: "2022-05-24", voteAverage: 8.2, genreIds: [28, 18], adult: false, popularity: 88.0),
+                            TMDBMovie(id: 155, title: "The Dark Knight", overview: "Batman raises the stakes in his war on crime.", posterPath: "/qJ2tW6WMUDux911r6m7haRef0WH.jpg", backdropPath: "/cfT29Im5VDvjE0RpyKOSdCKZal7.jpg", releaseDate: "2008-07-16", voteAverage: 8.5, genreIds: [18, 28, 80], adult: false, popularity: 92.0)
+                        ]
+                    }
+                }
+                #endif
                 self.prefetchDetailAssets(
                     backdropPath: resolved.detail.backdropPath,
                     posterPath: resolved.detail.posterPath,

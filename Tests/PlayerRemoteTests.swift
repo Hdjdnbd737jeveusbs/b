@@ -544,6 +544,8 @@ final class PlayerRemoteTests: XCTestCase {
         }
         XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must be collapsed before capturing Home hero focused")
         XCTAssertTrue(elementOrDescendantHasFocus(heroElement), "Home ambient hero must hold focus in focused capture")
+        let heroAtTop = NSPredicate { _, _ in heroElement.frame.minY <= 8 }
+        _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: heroAtTop, object: nil)], timeout: 4.5)
         XCTAssertLessThanOrEqual(heroElement.frame.minY, 8)
         XCTAssertEqual(heroElement.frame.height, 690, accuracy: 20)
         XCTAssertGreaterThan(firstCWCard.frame.minY, heroElement.frame.maxY, "Continue Watching row must sit cleanly below hero")
@@ -632,6 +634,7 @@ final class PlayerRemoteTests: XCTestCase {
         attachScreenshot(named: "Phase08_03_MovieDetail_CircularActionFocused", in: app)
 
         // Phase 08.1: More Like This MUST be the FIRST shelf immediately below the action bar
+        XCTAssertTrue(app.buttons["detail-first-similar-card"].waitForExistence(timeout: 12), "Expected More Like This shelf to load below Movie action bar")
         remote.press(.down)
         let similarFocusedPredicate = NSPredicate(format: "(identifier == 'detail-first-similar-card' OR identifier BEGINSWITH 'card-similar-movie-') AND hasFocus == true")
         let focusedSimilarMovie = app.buttons.matching(similarFocusedPredicate).firstMatch
@@ -990,6 +993,8 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertEqual(playBest.label, "Play Best")
         XCTAssertFalse(app.buttons["Play First Stream"].exists)
         XCTAssertGreaterThan(playBest.frame.minX, 1000, "Play Best pill must remain right-aligned inside dock header")
+        let card0Frame = card0.frame
+        let playBestFrame = playBest.frame
 
         waitForFocus(card0)
         settleArtwork(seconds: 2.0)
@@ -1100,8 +1105,9 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertTrue(option0.waitForExistence(timeout: 15))
         XCTAssertTrue(option1.waitForExistence(timeout: 15))
         XCTAssertTrue(statusCaption.waitForExistence(timeout: 8))
-        XCTAssertFalse(statusCaption.label.contains("4K"), "Change Artwork must not show hardcoded '4K' metadata")
-        XCTAssertFalse(statusCaption.label.contains("Dolby Vision"), "Change Artwork must not show hardcoded 'Dolby Vision' metadata")
+        let statusCaptionText = statusCaption.label
+        XCTAssertFalse(statusCaptionText.contains("4K"), "Change Artwork must not show hardcoded '4K' metadata")
+        XCTAssertFalse(statusCaptionText.contains("Dolby Vision"), "Change Artwork must not show hardcoded 'Dolby Vision' metadata")
 
         if !waitForFocusResult(option0, in: app, context: "Phase09->ChangeArtworkInitialOption0") {
             XCTFail("Expected Change Artwork to initially focus committed artwork-option-0")
@@ -1167,7 +1173,7 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected final Menu dismiss to restore focus to detail-artwork-button")
         }
 
-        let summary = "Phase09 Checks — Card0=\(card0.frame), PlayBest=\(playBest.frame), Status=\(statusCaption.label)"
+        let summary = "Phase09 Checks — Card0=\(card0Frame), PlayBest=\(playBestFrame), Status=\(statusCaptionText)"
         print(summary)
         XCTContext.runActivity(named: summary) { _ in }
     }
