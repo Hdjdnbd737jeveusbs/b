@@ -775,7 +775,23 @@ private struct SeriesDetailPreviewHostView: View {
 }
 
 private struct StreamPickerPreviewHostView: View {
-    @State private var selectedStreamId: String? = "https://cdn.example/preview-4k.mkv"
+    @State private var selectedStreamId: String?
+    @State private var progressiveStreams: [StremioStream]
+    @State private var progressiveLoadingMore: Bool
+
+    init() {
+        let isProgressive = ProcessInfo.processInfo.arguments.contains("-previewProgressiveStreams")
+        let all = ScreenshotPreviewStoreFactory.samplePreviewStreams
+        if isProgressive, all.count >= 4 {
+            _selectedStreamId = State(initialValue: nil)
+            _progressiveStreams = State(initialValue: [all[1], all[2]])
+            _progressiveLoadingMore = State(initialValue: true)
+        } else {
+            _selectedStreamId = State(initialValue: "https://cdn.example/preview-4k.mkv")
+            _progressiveStreams = State(initialValue: [])
+            _progressiveLoadingMore = State(initialValue: false)
+        }
+    }
 
     private var isLoadingPreview: Bool {
         ProcessInfo.processInfo.arguments.contains("-previewStreamLoading")
@@ -783,6 +799,10 @@ private struct StreamPickerPreviewHostView: View {
 
     private var isEmptyPreview: Bool {
         ProcessInfo.processInfo.arguments.contains("-previewStreamEmpty")
+    }
+
+    private var isProgressivePreview: Bool {
+        ProcessInfo.processInfo.arguments.contains("-previewProgressiveStreams")
     }
 
     private var previewErrorMessage: String? {
@@ -795,6 +815,9 @@ private struct StreamPickerPreviewHostView: View {
         if isLoadingPreview || isEmptyPreview || previewErrorMessage != nil {
             return []
         }
+        if isProgressivePreview {
+            return progressiveStreams
+        }
         return ScreenshotPreviewStoreFactory.samplePreviewStreams
     }
 
@@ -803,7 +826,7 @@ private struct StreamPickerPreviewHostView: View {
             title: "Skyfall",
             streams: previewStreams,
             selectedStream: previewStreams.first(where: { $0.id == selectedStreamId }),
-            isLoadingMore: isLoadingPreview,
+            isLoadingMore: isLoadingPreview || (isProgressivePreview && progressiveLoadingMore),
             subtitle: "Skyfall",
             mediaType: "movie",
             tmdbId: 37724,
@@ -819,6 +842,16 @@ private struct StreamPickerPreviewHostView: View {
             onDismiss: {}
         )
         .preferredColorScheme(.dark)
+        .task {
+            guard isProgressivePreview else { return }
+            let all = ScreenshotPreviewStoreFactory.samplePreviewStreams
+            guard all.count >= 4 else { return }
+            try? await Task.sleep(for: .milliseconds(5000))
+            guard !Task.isCancelled else { return }
+            // Progressively prepend Torrentio ahead of the focused MediaFusion card and append Peerflix
+            progressiveStreams = all
+            progressiveLoadingMore = false
+        }
     }
 }
 

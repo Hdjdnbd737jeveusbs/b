@@ -14,16 +14,444 @@ enum AspectRatioMode: String, CaseIterable {
 struct PlaybackStats: Equatable, Sendable {
     var videoCodec: String = "—"
     var resolution: String = "—"
-    var dynamicRange: String = "SDR"
+    var dynamicRange: String = "—"
+    var dolbyVisionStatus: String = "—"
+    var sourceFrameRate: String = "—"
     var observedFPS: String = "—"
+    var videoBitrate: String = "—"
     var droppedFrames: Int = 0
     var audioCodec: String = "—"
     var audioChannels: String = "—"
     var audioBitrate: String = "—"
+    var containerFormat: String = "—"
     var forwardBuffer: String = "—"
     var throughput: String = "—"
     var avSyncGap: String = "—"
     var activeEngine: String = "AetherEngine"
+}
+
+// MARK: - Truthful Audio Track Presentation Formatter
+
+enum AuraAudioTrackFormatter: Sendable {
+    private static let iso639Map: [String: String] = [
+        "en": "English", "eng": "English",
+        "ar": "Arabic", "ara": "Arabic",
+        "fr": "French", "fra": "French", "fre": "French",
+        "es": "Spanish", "spa": "Spanish",
+        "de": "German", "deu": "German", "ger": "German",
+        "it": "Italian", "ita": "Italian",
+        "ja": "Japanese", "jpn": "Japanese",
+        "ko": "Korean", "kor": "Korean",
+        "pt": "Portuguese", "por": "Portuguese",
+        "ru": "Russian", "rus": "Russian",
+        "zh": "Chinese", "zho": "Chinese", "chi": "Chinese",
+        "hi": "Hindi", "hin": "Hindi",
+        "tr": "Turkish", "tur": "Turkish",
+        "nl": "Dutch", "nld": "Dutch", "dut": "Dutch",
+        "pl": "Polish", "pol": "Polish",
+        "sv": "Swedish", "swe": "Swedish"
+    ]
+
+    static func localizedLanguageName(for codeOrName: String?) -> String? {
+        guard let raw = codeOrName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let lowered = raw.lowercased()
+        if lowered == "und" || lowered == "unk" || lowered == "unknown" || lowered == "none" {
+            return nil
+        }
+        if let mapped = iso639Map[lowered] {
+            return mapped
+        }
+        let primaryToken = lowered.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? lowered
+        if let mapped = iso639Map[primaryToken] {
+            return mapped
+        }
+        if raw.count <= 3, let localized = Locale(identifier: "en").localizedString(forLanguageCode: primaryToken), !localized.isEmpty {
+            return localized.prefix(1).uppercased() + localized.dropFirst()
+        }
+        return raw
+    }
+
+    static func channelLayoutLabel(for channels: Int) -> String? {
+        switch channels {
+        case ...0: return nil
+        case 1: return "Mono"
+        case 2: return "2.0"
+        case 3: return "2.1"
+        case 6: return "5.1"
+        case 7: return "6.1"
+        case 8: return "7.1"
+        default: return "\(channels)ch"
+        }
+    }
+
+    static func normalizedCodecLabel(for codec: String?, isAtmos: Bool, isDTSX: Bool) -> String? {
+        let trimmed = codec?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let upper = trimmed.uppercased()
+        var base: String?
+        if upper.isEmpty {
+            base = nil
+        } else if upper.contains("TRUEHD") || upper == "MLP" {
+            base = "TrueHD"
+        } else if upper.contains("EAC3") || upper.contains("EC-3") || upper.contains("DD+") || upper.contains("DDP") || upper.contains("DOLBY DIGITAL PLUS") {
+            base = "Dolby Digital Plus"
+        } else if upper.contains("AC3") || upper.contains("AC-3") || upper == "DOLBY DIGITAL" {
+            base = "Dolby Digital"
+        } else if upper.contains("DTS-HD MA") || upper.contains("DTSHDMA") || upper.contains("DTS-HD") {
+            base = "DTS-HD MA"
+        } else if upper.contains("DTS") {
+            base = "DTS"
+        } else if upper.contains("AAC") || upper == "MP4A" {
+            base = "AAC"
+        } else if upper.contains("FLAC") {
+            base = "FLAC"
+        } else if upper.contains("OPUS") {
+            base = "Opus"
+        } else if upper.contains("PCM") || upper.contains("LPCM") {
+            base = "PCM"
+        } else {
+            base = trimmed
+        }
+
+        if isAtmos {
+            if let existing = base {
+                return existing.localizedCaseInsensitiveContains("Atmos") ? existing : "\(existing) Atmos"
+            }
+            return "Dolby Atmos"
+        }
+        if isDTSX {
+            if let existing = base {
+                return existing.localizedCaseInsensitiveContains("DTS:X") ? existing : "\(existing) DTS:X"
+            }
+            return "DTS:X"
+        }
+        return base
+    }
+
+    static func primaryTitle(for track: MediaTrack) -> String {
+        let language = localizedLanguageName(for: track.language)
+        let candidateRaw = (track.rawName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? track.rawName!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : track.name.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let strippedName = stripLeadingLanguagePrefix(from: candidateRaw, languageName: language, languageCode: track.language)
+
+        if let language {
+            if strippedName.isEmpty || strippedName.localizedCaseInsensitiveCompare(language) == .orderedSame {
+                return language
+            }
+            return "\(language) · \(strippedName)"
+        }
+        if !strippedName.isEmpty {
+            return strippedName
+        }
+        return "Audio Track \(track.id)"
+    }
+
+    static func technicalSubtitle(for track: MediaTrack) -> String? {
+        let titleLower = primaryTitle(for: track).lowercased()
+        var parts: [String] = []
+
+        if let codec = normalizedCodecLabel(for: track.codec, isAtmos: track.isAtmos, isDTSX: track.isDTSX) {
+            let codecAlreadyInTitle = titleLower.contains(codec.lowercased())
+                || (codec == "Dolby Digital Plus" && (titleLower.contains("eac3") || titleLower.contains("dd+") || titleLower.contains("ddp")))
+                || (codec == "Dolby Digital" && (titleLower.contains("ac3") || titleLower.contains("ac-3")))
+                || (codec == "TrueHD Atmos" && titleLower.contains("truehd") && titleLower.contains("atmos"))
+            if !codecAlreadyInTitle {
+                parts.append(codec)
+            }
+        }
+
+        if let layout = channelLayoutLabel(for: track.channels),
+           !titleLower.contains(layout.lowercased()) {
+            parts.append(layout)
+        }
+
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static func accessibleLabel(for track: MediaTrack) -> String {
+        let primary = primaryTitle(for: track)
+        if let subtitle = technicalSubtitle(for: track), !subtitle.isEmpty {
+            return "\(primary), \(subtitle)"
+        }
+        return primary
+    }
+
+    private static func stripLeadingLanguagePrefix(from text: String, languageName: String?, languageCode: String?) -> String {
+        guard !text.isEmpty else { return "" }
+        let separators = [" · ", " - ", " — ", ": ", " | "]
+        let prefixes = [languageName, languageCode]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        for prefix in prefixes {
+            if text.localizedCaseInsensitiveCompare(prefix) == .orderedSame {
+                return ""
+            }
+            for sep in separators {
+                let candidate = prefix + sep
+                if text.lowercased().hasPrefix(candidate.lowercased()) {
+                    return String(text.dropFirst(candidate.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+        }
+        return text
+    }
+}
+
+// MARK: - Truthful, Sanitized Source Information Builder (Runtime Media vs Source Metadata)
+
+struct AuraSourceInfoRow: Identifiable, Equatable, Sendable {
+    let id: String
+    let label: String
+    let value: String
+}
+
+struct AuraSourceInfoSnapshot: Equatable, Sendable {
+    let activeEngine: String?
+    let headerBadge: String?
+    let runtimeRows: [AuraSourceInfoRow]
+    let sourceRows: [AuraSourceInfoRow]
+
+    /// True only when at least one verified runtime media property or sanitized source attribute exists.
+    var hasMediaMetadata: Bool {
+        !runtimeRows.isEmpty || !sourceRows.isEmpty
+    }
+}
+
+enum AuraSourceInfoBuilder: Sendable {
+    private static let allowedContainers: [String: String] = [
+        "mkv": "MKV",
+        "mp4": "MP4",
+        "m4v": "MP4",
+        "mov": "MOV",
+        "m3u8": "HLS",
+        "mpd": "DASH",
+        "ts": "MPEG-TS",
+        "m2ts": "M2TS",
+        "webm": "WebM",
+        "avi": "AVI"
+    ]
+
+    private static let urlPattern = try? NSRegularExpression(
+        pattern: #"(?:https?|magnet|rtmps?|rtsp|ftps?|stremio):[^\s,;]+"#,
+        options: .caseInsensitive
+    )
+    private static let userInfoHostPattern = try? NSRegularExpression(
+        pattern: #"\b[^\s/@:]+:[^\s/@]+@[^\s/]+"#,
+        options: .caseInsensitive
+    )
+    private static let jwtPattern = try? NSRegularExpression(
+        pattern: #"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{4,})?\b"#,
+        options: []
+    )
+    private static let credentialQueryPattern = try? NSRegularExpression(
+        pattern: #"(?i)\b(?:token|access_token|apikey|api_key|auth|password|pass|secret|sig|signature|expires|rd_key|debrid_key|key)\s*[:=]\s*[^\s&;,]+"#,
+        options: []
+    )
+    private static let bearerPattern = try? NSRegularExpression(
+        pattern: #"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"#,
+        options: []
+    )
+    private static let longOpaqueTokenPattern = try? NSRegularExpression(
+        pattern: #"\b[A-Fa-f0-9]{24,}\b|\b[A-Za-z0-9_-]{36,}\b"#,
+        options: []
+    )
+
+    static func cleanRuntimeValue(_ value: String?) -> String? {
+        guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        if raw == "—" || raw == "-" || raw == "--" || raw.caseInsensitiveCompare("unknown") == .orderedSame {
+            return nil
+        }
+        return sanitizeForDisplay(raw)
+    }
+
+    static func safeContainerFormat(from rawString: String?) -> String? {
+        guard let raw = rawString?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        if let direct = allowedContainers[raw.lowercased()] {
+            return direct
+        }
+        if let url = URL(string: raw), !url.pathExtension.isEmpty {
+            let ext = url.pathExtension.lowercased()
+            if let mapped = allowedContainers[ext] {
+                return mapped
+            }
+        }
+        let withoutQuery = raw.components(separatedBy: CharacterSet(charactersIn: "?#")).first ?? raw
+        let pathLast = (withoutQuery as NSString).lastPathComponent
+        let ext = (pathLast as NSString).pathExtension.lowercased()
+        if let mapped = allowedContainers[ext] {
+            return mapped
+        }
+        return nil
+    }
+
+    static func sanitizeForDisplay(_ raw: String?) -> String? {
+        guard var text = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            return nil
+        }
+        let patterns = [
+            urlPattern,
+            userInfoHostPattern,
+            jwtPattern,
+            credentialQueryPattern,
+            bearerPattern,
+            longOpaqueTokenPattern
+        ]
+        for regex in patterns {
+            guard let regex else { continue }
+            let range = NSRange(text.startIndex..., in: text)
+            text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: " ")
+        }
+        let collapsed = text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ·-|•,:;"))
+        return collapsed.isEmpty ? nil : collapsed
+    }
+
+    static func sanitizedStreamLabel(from stream: StremioStream) -> String? {
+        let candidates: [String?] = [
+            stream.behaviorHints?.filename,
+            stream.title?.components(separatedBy: "\n").first,
+            stream.description?.components(separatedBy: "\n").first
+        ]
+        for candidate in candidates {
+            if let cleaned = sanitizeForDisplay(candidate) {
+                return cleaned
+            }
+        }
+        return nil
+    }
+
+    static func declaredCacheStatus(for stream: StremioStream) -> String? {
+        let combined = [stream.name, stream.title, stream.description]
+            .compactMap { $0 }
+            .joined(separator: " ")
+            .uppercased()
+        if stream.parsedInfo.isCached {
+            return "Cached (Instant)"
+        }
+        if combined.contains("⏳")
+            || combined.contains("🐢")
+            || combined.contains("UNCACHED")
+            || combined.contains("P2P")
+            || combined.contains("[RD DOWNLOAD]") {
+            return "Uncached / P2P"
+        }
+        return nil
+    }
+
+    static func build(
+        stream: StremioStream?,
+        stats: PlaybackStats,
+        activeEngine: String?,
+        activeAudioTrack: MediaTrack?
+    ) -> AuraSourceInfoSnapshot {
+        let resolvedEngine = cleanRuntimeValue(stats.activeEngine) ?? cleanRuntimeValue(activeEngine)
+
+        var runtimeRows: [AuraSourceInfoRow] = []
+
+        if let res = cleanRuntimeValue(stats.resolution) {
+            runtimeRows.append(AuraSourceInfoRow(id: "rt-resolution", label: "Resolution", value: res))
+        }
+        // Strictly use decoded/media frame rate — NEVER Apple TV display refresh rate.
+        if let fps = cleanRuntimeValue(stats.sourceFrameRate) ?? cleanRuntimeValue(stats.observedFPS) {
+            runtimeRows.append(AuraSourceInfoRow(id: "rt-fps", label: "Frame Rate", value: fps))
+        }
+        if let videoCodec = cleanRuntimeValue(stats.videoCodec) {
+            runtimeRows.append(AuraSourceInfoRow(id: "rt-video-codec", label: "Video Codec", value: videoCodec))
+        }
+        if let hdr = cleanRuntimeValue(stats.dynamicRange) {
+            runtimeRows.append(AuraSourceInfoRow(id: "rt-hdr", label: "HDR Format", value: hdr))
+        }
+        if let dv = cleanRuntimeValue(stats.dolbyVisionStatus) {
+            runtimeRows.append(AuraSourceInfoRow(id: "rt-dv", label: "Dolby Vision", value: dv))
+        }
+
+        let audioCodecValue = cleanRuntimeValue(stats.audioCodec)
+            ?? activeAudioTrack.flatMap { AuraAudioTrackFormatter.normalizedCodecLabel(for: $0.codec, isAtmos: $0.isAtmos, isDTSX: $0.isDTSX) }
+        if let audioCodecValue {
+            runtimeRows.append(AuraSourceInfoRow(id: "rt-audio-codec", label: "Audio Codec", value: audioCodecValue))
+        }
+
+        let audioChannelsValue = cleanRuntimeValue(stats.audioChannels)
+            ?? activeAudioTrack.flatMap { AuraAudioTrackFormatter.channelLayoutLabel(for: $0.channels) }
+        if let audioChannelsValue {
+            runtimeRows.append(AuraSourceInfoRow(id: "rt-audio-channels", label: "Audio Channels", value: audioChannelsValue))
+        }
+
+        if let bitrate = cleanRuntimeValue(stats.videoBitrate) ?? cleanRuntimeValue(stats.throughput) {
+            runtimeRows.append(AuraSourceInfoRow(id: "rt-bitrate", label: "Bitrate", value: bitrate))
+        }
+
+        let runtimeContainer = safeContainerFormat(from: stats.containerFormat)
+        if let runtimeContainer {
+            runtimeRows.append(AuraSourceInfoRow(id: "rt-container", label: "Container", value: runtimeContainer))
+        }
+
+        var sourceRows: [AuraSourceInfoRow] = []
+        if let stream {
+            let parsed = stream.parsedInfo
+            if let provider = sanitizeForDisplay(parsed.providerName) {
+                sourceRows.append(AuraSourceInfoRow(id: "src-provider", label: "Provider", value: provider))
+            }
+            if let activeLabel = sanitizedStreamLabel(from: stream) {
+                sourceRows.append(AuraSourceInfoRow(id: "src-stream", label: "Active Stream", value: activeLabel))
+            }
+            if parsed.resolution != .unknown {
+                let qualityText = [parsed.resolution.displayName, parsed.releaseType]
+                    .compactMap { $0 }
+                    .joined(separator: " · ")
+                sourceRows.append(AuraSourceInfoRow(id: "src-quality", label: "Declared Quality", value: qualityText))
+            }
+            if let declaredHDR = parsed.hdrType?.displayName {
+                sourceRows.append(AuraSourceInfoRow(id: "src-hdr", label: "Declared HDR", value: declaredHDR))
+            }
+            if let declaredAudio = parsed.audioCodec {
+                sourceRows.append(AuraSourceInfoRow(id: "src-audio", label: "Declared Audio", value: declaredAudio))
+            }
+            if let size = sanitizeForDisplay(parsed.fileSize) {
+                sourceRows.append(AuraSourceInfoRow(id: "src-size", label: "File Size", value: size))
+            }
+            if runtimeContainer == nil,
+               let sourceContainer = safeContainerFormat(from: stream.behaviorHints?.filename)
+                    ?? safeContainerFormat(from: stream.title)
+                    ?? safeContainerFormat(from: stream.url) {
+                sourceRows.append(AuraSourceInfoRow(id: "src-container", label: "Container", value: sourceContainer))
+            }
+            if let cacheStatus = declaredCacheStatus(for: stream) {
+                sourceRows.append(AuraSourceInfoRow(id: "src-cache", label: "Cache Status", value: cacheStatus))
+            }
+        }
+
+        let badge: String? = {
+            if let rtRes = cleanRuntimeValue(stats.resolution) {
+                if rtRes.contains("3840") || rtRes.contains("2160") { return "4K" }
+                if rtRes.contains("1920") || rtRes.contains("1080") { return "1080p" }
+                if rtRes.contains("1280") || rtRes.contains("720") { return "720p" }
+                return rtRes
+            }
+            if let stream, stream.parsedInfo.resolution != .unknown {
+                return stream.parsedInfo.resolution.displayName
+            }
+            return nil
+        }()
+
+        return AuraSourceInfoSnapshot(
+            activeEngine: resolvedEngine,
+            headerBadge: badge,
+            runtimeRows: runtimeRows,
+            sourceRows: sourceRows
+        )
+    }
 }
 
 // MARK: - Audio/Subtitle Track Model
@@ -61,25 +489,30 @@ final class TimelineState {
     var seekTargetTime: Double?
     var isScrubbing: Bool = false
     var scrubPreviewTime: Double = 0
+    var isLiveStream: Bool = false
     var skipIntroCountdownRemaining: Int? = nil
     var upNextCountdownRemaining: Int = 10
+
+    var hasKnownDuration: Bool {
+        totalDuration.isFinite && totalDuration > 0 && !isLiveStream
+    }
 
     var displayTime: Double {
         isScrubbing ? scrubPreviewTime : currentTime
     }
 
     var progress: Double {
-        guard totalDuration > 0 else { return 0 }
+        guard hasKnownDuration else { return 0 }
         return min(max(currentTime / totalDuration, 0), 1)
     }
 
     var displayProgress: Double {
-        guard totalDuration > 0 else { return 0 }
+        guard hasKnownDuration else { return 0 }
         return min(max(displayTime / totalDuration, 0), 1)
     }
 
     var bufferedProgress: Double {
-        guard totalDuration > 0 else { return 0 }
+        guard hasKnownDuration else { return 0 }
         return min(max(bufferedTime / totalDuration, 0), 1)
     }
 
@@ -92,15 +525,21 @@ final class TimelineState {
     }
 
     var totalTimeFormatted: String {
-        Self.formatTime(totalDuration)
+        if isLiveStream { return "LIVE" }
+        guard hasKnownDuration else { return "--:--" }
+        return Self.formatTime(totalDuration)
     }
 
     var remainingTimeFormatted: String {
+        if isLiveStream { return "LIVE" }
+        guard hasKnownDuration else { return "--:--" }
         let remaining = max(totalDuration - currentTime, 0)
         return "-\(Self.formatTime(remaining))"
     }
 
     var displayRemainingTimeFormatted: String {
+        if isLiveStream { return "LIVE" }
+        guard hasKnownDuration else { return "--:--" }
         let remaining = max(totalDuration - displayTime, 0)
         return "-\(Self.formatTime(remaining))"
     }
@@ -110,7 +549,8 @@ final class TimelineState {
         totalDuration: Double,
         bufferedTime: Double,
         isSeekingActive: Bool,
-        seekTargetTime: Double?
+        seekTargetTime: Double?,
+        isLiveStream: Bool = false
     ) {
         if abs(self.currentTime - currentTime) >= 0.05 {
             self.currentTime = currentTime
@@ -126,6 +566,9 @@ final class TimelineState {
         }
         if self.seekTargetTime != seekTargetTime {
             self.seekTargetTime = seekTargetTime
+        }
+        if self.isLiveStream != isLiveStream {
+            self.isLiveStream = isLiveStream
         }
     }
 
@@ -146,6 +589,7 @@ final class TimelineState {
         if seekTargetTime != nil { seekTargetTime = nil }
         if isScrubbing { isScrubbing = false }
         if scrubPreviewTime != 0 { scrubPreviewTime = 0 }
+        if isLiveStream { isLiveStream = false }
         if skipIntroCountdownRemaining != nil { skipIntroCountdownRemaining = nil }
         if upNextCountdownRemaining != 10 { upNextCountdownRemaining = 10 }
     }
@@ -229,6 +673,7 @@ final class PlaybackTelemetryState {
 // MARK: - HUD Focus Identifiers (Shared Between PlayerView & PlayerHUDView)
 
 enum HUDFocusTarget: Hashable {
+    case playPause
     case timeline
     case subtitles
     case subtitleStyle
@@ -256,6 +701,7 @@ final class PlayerViewModel {
     @ObservationIgnored private var rawCurrentTime: Double = 0
     @ObservationIgnored private var rawTotalDuration: Double = 0
     @ObservationIgnored private var rawBufferedTime: Double = 0
+    @ObservationIgnored private var rawIsLiveStream: Bool = false
     @ObservationIgnored private var rawIsSeekingActive: Bool = false
     @ObservationIgnored private var rawSeekTargetTime: Double?
     @ObservationIgnored private var lastClockPublishTime: CFAbsoluteTime = 0
@@ -514,8 +960,20 @@ final class PlayerViewModel {
     @ObservationIgnored private var didAutoSkipIntro: Bool = false
     @ObservationIgnored private var upNextTriggered: Bool = false
     @ObservationIgnored private var mediaChapters: [AuraMediaChapter] = []
+    private(set) var availableChapters: [AuraMediaChapter] = []
     @ObservationIgnored private var activeIntroWindow: AuraSkipWindow?
     @ObservationIgnored private var activeCreditsWindow: AuraSkipWindow?
+
+    var activeChapterId: Int? {
+        guard !availableChapters.isEmpty else { return nil }
+        let t = rawCurrentTime
+        return availableChapters.last(where: { t >= $0.startSeconds })?.id
+    }
+
+    @MainActor
+    func seekToChapter(_ chapter: AuraMediaChapter) {
+        seek(to: chapter.startSeconds)
+    }
 
     @MainActor
     func updateMediaChapters(_ chapters: [AuraMediaChapter], duration: Double) {
@@ -525,6 +983,7 @@ final class PlayerViewModel {
         let normalized = PlaybackChapterHelper.normalize(chapters, totalDuration: rawTotalDuration)
         guard normalized != mediaChapters else { return }
         mediaChapters = normalized
+        availableChapters = normalized
         updateDiscreteOverlayStates()
     }
 
@@ -635,7 +1094,8 @@ final class PlayerViewModel {
             totalDuration: rawTotalDuration,
             bufferedTime: rawBufferedTime,
             isSeekingActive: rawIsSeekingActive,
-            seekTargetTime: rawSeekTargetTime
+            seekTargetTime: rawSeekTargetTime,
+            isLiveStream: rawIsLiveStream
         )
     }
 
@@ -751,8 +1211,11 @@ final class PlayerViewModel {
         self.subtitleState.reset()
         self.telemetry.reset(activeEngine: playerEngineName)
         self.streamEngineLabel = playerEngineName
-        self.streamDynamicRangeLabel = "SDR"
+        self.streamDynamicRangeLabel = "—"
         self.streamResolutionLabel = selectedStream?.parsedInfo.resolution.displayName ?? "—"
+        self.rawIsLiveStream = false
+        self.mediaChapters = []
+        self.availableChapters = []
         self.externalASSContent = nil
         self.isActiveEmbeddedASS = false
         self.embeddedPlainCuesForSync = []
@@ -995,6 +1458,7 @@ final class PlayerViewModel {
     /// Configures realistic Skyfall demo playback state for DEBUG CI previews & remote tests.
     @MainActor
     func configurePreviewHUD(mode: PreviewScreenMode = .hud) {
+        let simulateUnavailableSource = ProcessInfo.processInfo.arguments.contains("-playerSourceUnavailable")
         self.isPreviewMode = true
         self.title = "Skyfall"
         self.overview = "When Bond's latest assignment goes gravely wrong and agents around the world are exposed, MI6 itself comes under attack."
@@ -1003,24 +1467,86 @@ final class PlayerViewModel {
         self.backdropPath = "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg"
         self.rawCurrentTime = 2348
         self.rawTotalDuration = 8589
+        self.rawBufferedTime = 2680
+        self.rawIsLiveStream = false
         self.syncClockSnapshot(force: true)
         self.isBuffering = mode == .loading
         self.isPlaying = mode != .loading
         self.isHUDVisible = mode != .loading
-        self.availableStreams = [
-            StremioStream(
-                name: "Torrentio | RD+",
-                title: "Skyfall.2012.2160p.UHD.BluRay.REMUX.DV.HDR10.TrueHD.Atmos.7.1",
-                description: "4K DV HDR10 42.6 GB",
-                url: "https://example.com/skyfall-4k.mkv"
-            )
-        ]
-        self.selectedStream = availableStreams.first
-        self.availableAudioTracks = [
-            MediaTrack(id: 1, name: "English · Dolby TrueHD Atmos 7.1", language: "en", isDefault: true),
-            MediaTrack(id: 2, name: "English · AC3 5.1", language: "en", isDefault: false)
-        ]
-        self.selectedAudioTrackId = 1
+
+        if simulateUnavailableSource {
+            self.availableStreams = []
+            self.selectedStream = nil
+            self.telemetry.reset(activeEngine: self.playerEngineName)
+            self.streamEngineLabel = self.playerEngineName
+            self.streamResolutionLabel = "—"
+            self.streamDynamicRangeLabel = "—"
+            self.availableAudioTracks = [
+                MediaTrack(id: 1, name: "Default Audio", language: nil, isDefault: true)
+            ]
+            self.selectedAudioTrackId = 1
+        } else {
+            self.availableStreams = ScreenshotPreviewStoreFactory.samplePreviewStreams
+            self.selectedStream = availableStreams.first
+            self.availableAudioTracks = [
+                MediaTrack(
+                    id: 1,
+                    name: "Dolby TrueHD Atmos",
+                    language: "en",
+                    isDefault: true,
+                    codec: "truehd",
+                    channels: 8,
+                    isAtmos: true,
+                    rawName: "English · Dolby TrueHD Atmos 7.1"
+                ),
+                MediaTrack(
+                    id: 2,
+                    name: "Dolby Digital Plus",
+                    language: "en",
+                    isDefault: false,
+                    codec: "eac3",
+                    channels: 6,
+                    rawName: "English · Dolby Digital Plus 5.1"
+                ),
+                MediaTrack(
+                    id: 3,
+                    name: "Arabic Stereo",
+                    language: "ar",
+                    isDefault: false,
+                    codec: "aac",
+                    channels: 2,
+                    rawName: "Arabic · AAC 2.0"
+                )
+            ]
+            self.selectedAudioTrackId = 1
+
+            var previewStats = PlaybackStats()
+            previewStats.activeEngine = self.playerEngineName
+            previewStats.videoCodec = "HEVC"
+            previewStats.resolution = "3840x2160"
+            previewStats.dynamicRange = "Dolby Vision"
+            previewStats.dolbyVisionStatus = "Profile 8.1"
+            previewStats.sourceFrameRate = "23.98 fps"
+            previewStats.observedFPS = "23.98 fps"
+            previewStats.videoBitrate = "48.4 Mbps"
+            previewStats.audioCodec = "TrueHD Atmos"
+            previewStats.audioChannels = "7.1"
+            previewStats.audioBitrate = "4.62 Mbps"
+            previewStats.containerFormat = "MKV"
+            previewStats.forwardBuffer = "18.4 s"
+            previewStats.throughput = "64.2 Mbps"
+            previewStats.avSyncGap = "+0.2 ms"
+            self.telemetry.update(previewStats)
+            self.streamEngineLabel = previewStats.activeEngine
+            self.streamResolutionLabel = previewStats.resolution
+            self.streamDynamicRangeLabel = previewStats.dynamicRange
+        }
+
+        self.updateMediaChapters([
+            AuraMediaChapter(id: 0, title: "Istanbul Pursuit", startSeconds: 0, endSeconds: 1420),
+            AuraMediaChapter(id: 1, title: "MI6 Investigation", startSeconds: 1420, endSeconds: 5840),
+            AuraMediaChapter(id: 2, title: "Skyfall Estate", startSeconds: 5840, endSeconds: 8589)
+        ], duration: 8589)
 
         let track1 = SubtitleTrackItem(
             id: "preview_ar_1",
@@ -1109,8 +1635,18 @@ final class PlayerViewModel {
 
     @MainActor
     func seek(to time: Double) {
+        guard !rawIsLiveStream else {
+            showHUD()
+            return
+        }
         let upperBound = rawTotalDuration > 0 ? rawTotalDuration : max(rawCurrentTime, time)
         let target = max(0, min(time, upperBound))
+        if rawIsSeekingActive,
+           let pendingTarget = rawSeekTargetTime,
+           abs(pendingTarget - target) < 0.05 {
+            showHUD()
+            return
+        }
         rawSeekTargetTime = target
         rawIsSeekingActive = true
         rawCurrentTime = target
@@ -1320,6 +1856,8 @@ final class PlayerViewModel {
         startupTimeoutTask?.cancel()
         startupTimeoutTask = nil
         mediaChapters.removeAll()
+        availableChapters.removeAll()
+        rawIsLiveStream = false
         activeIntroWindow = nil
         activeCreditsWindow = nil
         streamURL = url
@@ -1330,19 +1868,30 @@ final class PlayerViewModel {
     }
 
     @MainActor
-    func refreshStreamsForManualPicker() {
-        guard availableStreams.isEmpty, tmdbId > 0, !isResolvingStreams else { return }
+    func cancelManualStreamRefresh() {
+        streamResolutionTask?.cancel()
+        streamResolutionTask = nil
+        isResolvingStreams = false
+    }
+
+    @MainActor
+    func refreshStreamsForManualPicker(force: Bool = false) {
+        guard (force || availableStreams.isEmpty), tmdbId > 0, (force || !isResolvingStreams) else { return }
         let targetId = tmdbId
         let type = mediaType
         let targetSeason = seasonNumber ?? 1
         let targetEpisode = episodeNumber ?? 1
         let quality = preferredQuality
 
-        isResolvingStreams = true
         streamResolutionTask?.cancel()
+        isResolvingStreams = true
         streamResolutionTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.isResolvingStreams = false }
+            defer {
+                if !Task.isCancelled {
+                    self.isResolvingStreams = false
+                }
+            }
             let fetched: [StremioStream]
             if type == "series" {
                 fetched = (try? await AIOStreamsService.shared.fetchStreamsForEpisode(
@@ -1568,6 +2117,8 @@ final class PlayerViewModel {
         startupTimeoutTask?.cancel()
         startupTimeoutTask = nil
         mediaChapters.removeAll()
+        availableChapters.removeAll()
+        rawIsLiveStream = false
         activeIntroWindow = nil
         activeCreditsWindow = nil
         availableAudioTracks = []
@@ -1953,8 +2504,8 @@ final class PlayerViewModel {
     }
 
     @MainActor
-    func hideHUD() {
-        guard !hasActiveModalOverlay && !isPreviewMode else { return }
+    func hideHUD(allowInPreview: Bool = false) {
+        guard !hasActiveModalOverlay && (allowInPreview || !isPreviewMode) else { return }
         pauseHUDTimer()
         if isHUDVisible {
             isHUDVisible = false
@@ -2228,6 +2779,9 @@ final class PlayerViewModel {
         guard current.isFinite, current >= 0, current < Double(Int.max) else { return }
         if total.isFinite, total > 0, total < Double(Int.max) {
             rawTotalDuration = total
+            rawIsLiveStream = false
+        } else if !total.isFinite, current > 0 {
+            rawIsLiveStream = true
         }
         if bufferedTime.isFinite, bufferedTime >= 0, bufferedTime < Double(Int.max) {
             rawBufferedTime = bufferedTime

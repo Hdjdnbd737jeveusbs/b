@@ -2267,4 +2267,300 @@ final class Phase5Tests: XCTestCase {
         XCTAssertEqual(vm5.searchResults.map(\.displayTitle), ["Arrival-call2"], "Late uncooperative response from call #1 must not overwrite newer call #2")
         XCTAssertFalse(vm5.isSearching)
     }
+
+    // MARK: - Phase 10.2 Player HUD, Audio, Source Info & Progressive Stream Focus Tests
+
+    @MainActor
+    func testPhase10_2ProgressiveStreamPickerFocusIdentityReconciliation() {
+        let s1 = StremioStream(
+            name: "[RD+] Torrentio\n4K DV",
+            title: "Skyfall.2012.2160p.REMUX.DV.MKV\n42.8 GB · ⚡ Cached",
+            url: "https://cdn.example/stream-1.mkv"
+        )
+        let s2 = StremioStream(
+            name: "[PM+] MediaFusion\n4K HDR10",
+            title: "Skyfall.2012.2160p.WEB-DL.HDR10.MKV\n24.6 GB · ⚡ Cached",
+            url: "https://cdn.example/stream-2.mkv"
+        )
+        let s3 = StremioStream(
+            name: "Comet\n1080p BluRay",
+            title: "Skyfall.2012.1080p.BluRay.MKV\n14.2 GB",
+            url: "https://cdn.example/stream-3.mkv"
+        )
+        let s4 = StremioStream(
+            name: "Peerflix\n1080p WEB-DL",
+            title: "Skyfall.2012.1080p.WEB-DL.MKV\n6.8 GB",
+            url: "https://cdn.example/stream-4.mkv"
+        )
+
+        // 1. Initial focus prefers selectedStream; otherwise first playable stream.
+        let initialItems = AuraStreamPickerIdentity.identify([s2, s3])
+        XCTAssertEqual(
+            AuraStreamPickerFocusResolver.initialFocus(in: initialItems, selectedStream: s3, hasError: false, canRetry: true),
+            .stream(initialItems[1].stableId)
+        )
+        let focusedMediaFusionId = initialItems[0].stableId
+
+        // 2. Progressive insertion BEFORE focused stream keeps focus strictly on MediaFusion (now index 1).
+        let afterInsert = AuraStreamPickerIdentity.identify([s1, s2, s3, s4])
+        XCTAssertEqual(afterInsert[1].stableId, focusedMediaFusionId)
+        XCTAssertEqual(
+            AuraStreamPickerFocusResolver.reconcileFocus(
+                currentFocusedStreamId: focusedMediaFusionId,
+                previousItems: initialItems,
+                newItems: afterInsert,
+                selectedStream: nil,
+                hasError: false,
+                canRetry: true
+            ),
+            .stream(focusedMediaFusionId)
+        )
+
+        // 3. Reordering streams keeps focus locked on the same stream identity regardless of new index.
+        let reordered = AuraStreamPickerIdentity.identify([s4, s3, s1, s2])
+        XCTAssertEqual(reordered[3].stableId, focusedMediaFusionId)
+        XCTAssertEqual(
+            AuraStreamPickerFocusResolver.reconcileFocus(
+                currentFocusedStreamId: focusedMediaFusionId,
+                previousItems: afterInsert,
+                newItems: reordered,
+                selectedStream: nil,
+                hasError: false,
+                canRetry: true
+            ),
+            .stream(focusedMediaFusionId)
+        )
+
+        // 4. Removal of focused stream falls back safely to nearest surviving neighbor.
+        let withoutFocused = AuraStreamPickerIdentity.identify([s4, s3, s1])
+        XCTAssertEqual(
+            AuraStreamPickerFocusResolver.reconcileFocus(
+                currentFocusedStreamId: focusedMediaFusionId,
+                previousItems: reordered,
+                newItems: withoutFocused,
+                selectedStream: nil,
+                hasError: false,
+                canRetry: true
+            ),
+            .stream(withoutFocused[2].stableId)
+        )
+
+        // 5. Removal of ALL streams falls back cleanly to retry or close.
+        XCTAssertEqual(
+            AuraStreamPickerFocusResolver.reconcileFocus(
+                currentFocusedStreamId: focusedMediaFusionId,
+                previousItems: reordered,
+                newItems: [],
+                selectedStream: nil,
+                hasError: true,
+                canRetry: true
+            ),
+            .retry
+        )
+        XCTAssertEqual(
+            AuraStreamPickerFocusResolver.reconcileFocus(
+                currentFocusedStreamId: focusedMediaFusionId,
+                previousItems: reordered,
+                newItems: [],
+                selectedStream: nil,
+                hasError: false,
+                canRetry: false
+            ),
+            .close
+        )
+
+        // 6. Duplicate URLs get deterministic disambiguated identities without SwiftUI ForEach collisions.
+        let dupes = AuraStreamPickerIdentity.identify([s1, s1])
+        XCTAssertEqual(dupes.count, 2)
+        XCTAssertNotEqual(dupes[0].stableId, dupes[1].stableId)
+        XCTAssertTrue(AuraStreamPickerIdentity.matchesSelected(s2, selected: s2))
+        XCTAssertFalse(AuraStreamPickerIdentity.matchesSelected(s1, selected: s2))
+
+        // 7. First streams arriving from an empty loading list assign initial focus cleanly.
+        XCTAssertEqual(
+            AuraStreamPickerFocusResolver.reconcileFocus(
+                currentFocusedStreamId: nil,
+                previousItems: [],
+                newItems: initialItems,
+                selectedStream: nil,
+                hasError: false,
+                canRetry: false
+            ),
+            .stream(initialItems[0].stableId)
+        )
+    }
+
+    @MainActor
+    func testPhase10_2SourceInfoSanitizationTruthfulFormattingAndAudioTracks() {
+        // 1. Source Information separates runtime media from source metadata and strips secrets/URLs/tokens.
+        let secretStream = StremioStream(
+            name: "[RD+] Torrentio\n4K DV",
+            title: "Skyfall.2012.2160p.UHD.BluRay.REMUX.DV.HEVC https://user:secretpass@rd.private.invalid/dl/file.mkv?apikey=TOPSECRET123&token=eyJhbGciOiJIUzI1NiJ9.payloadpayload.sigvalue\n42.8 GB · ⚡ Cached",
+            url: "https://user:secretpass@rd.private.invalid/dl/abcdef0123456789abcdef0123456789/skyfall.mkv?token=SECRET_TOKEN_999&expires=999999"
+        )
+        var runtimeStats = PlaybackStats()
+        runtimeStats.activeEngine = "AetherEngine"
+        runtimeStats.resolution = "3840x2160"
+        runtimeStats.sourceFrameRate = "23.98 fps"
+        runtimeStats.videoCodec = "HEVC"
+        runtimeStats.dynamicRange = "Dolby Vision"
+        runtimeStats.dolbyVisionStatus = "Profile 8.1"
+        runtimeStats.audioCodec = "TrueHD Atmos"
+        runtimeStats.audioChannels = "7.1"
+        runtimeStats.videoBitrate = "48.4 Mbps"
+        runtimeStats.containerFormat = "MKV"
+
+        let snapshot = AuraSourceInfoBuilder.build(
+            stream: secretStream,
+            stats: runtimeStats,
+            activeEngine: "AetherEngine",
+            activeAudioTrack: nil
+        )
+        XCTAssertTrue(snapshot.hasMediaMetadata)
+        XCTAssertEqual(snapshot.activeEngine, "AetherEngine")
+        XCTAssertEqual(snapshot.headerBadge, "4K")
+        XCTAssertEqual(snapshot.runtimeRows.first(where: { $0.label == "Frame Rate" })?.value, "23.98 fps")
+        XCTAssertEqual(snapshot.runtimeRows.first(where: { $0.label == "Dolby Vision" })?.value, "Profile 8.1")
+        XCTAssertEqual(snapshot.runtimeRows.first(where: { $0.label == "Container" })?.value, "MKV")
+        XCTAssertEqual(snapshot.sourceRows.first(where: { $0.label == "Cache Status" })?.value, "Cached (Instant)")
+
+        let allRenderedValues = (snapshot.runtimeRows + snapshot.sourceRows).map(\.value).joined(separator: " ")
+        XCTAssertFalse(allRenderedValues.contains("https://"))
+        XCTAssertFalse(allRenderedValues.contains("secretpass"))
+        XCTAssertFalse(allRenderedValues.contains("TOPSECRET123"))
+        XCTAssertFalse(allRenderedValues.contains("SECRET_TOKEN_999"))
+        XCTAssertFalse(allRenderedValues.contains("eyJhbGci"))
+        XCTAssertFalse(allRenderedValues.contains("rd.private.invalid"))
+
+        // 2. Unavailable metadata state never invents capabilities or statistics.
+        let emptyStats = PlaybackStats()
+        let unavailable = AuraSourceInfoBuilder.build(
+            stream: nil,
+            stats: emptyStats,
+            activeEngine: "AVPlayer",
+            activeAudioTrack: nil
+        )
+        XCTAssertFalse(unavailable.hasMediaMetadata)
+        XCTAssertTrue(unavailable.runtimeRows.isEmpty)
+        XCTAssertTrue(unavailable.sourceRows.isEmpty)
+        XCTAssertNil(unavailable.headerBadge)
+
+        // 3. Container extraction safely reads allowlisted extensions without exposing query/auth info.
+        XCTAssertEqual(AuraSourceInfoBuilder.safeContainerFormat(from: "https://host.invalid/path/movie.m3u8?token=abc"), "HLS")
+        XCTAssertEqual(AuraSourceInfoBuilder.safeContainerFormat(from: "Skyfall.2012.2160p.mkv"), "MKV")
+        XCTAssertNil(AuraSourceInfoBuilder.safeContainerFormat(from: "https://host.invalid/manifest.json?apikey=123"))
+
+        // 4. Audio track formatter avoids duplicated language prefixes and never fabricates missing codec/channels.
+        let atmosTrack = MediaTrack(
+            id: 1,
+            name: "Dolby TrueHD Atmos",
+            language: "en",
+            isDefault: true,
+            codec: "truehd",
+            channels: 8,
+            isAtmos: true,
+            rawName: "English · Dolby TrueHD Atmos 7.1"
+        )
+        XCTAssertEqual(AuraAudioTrackFormatter.primaryTitle(for: atmosTrack), "English · Dolby TrueHD Atmos 7.1")
+        XCTAssertNil(AuraAudioTrackFormatter.technicalSubtitle(for: atmosTrack), "Should not duplicate codec/channels already present in title")
+
+        let cleanTrack = MediaTrack(
+            id: 2,
+            name: "Original",
+            language: "ar",
+            isDefault: false,
+            codec: "eac3",
+            channels: 6,
+            isAtmos: false,
+            rawName: "Arabic · Original"
+        )
+        XCTAssertEqual(AuraAudioTrackFormatter.primaryTitle(for: cleanTrack), "Arabic · Original")
+        XCTAssertEqual(AuraAudioTrackFormatter.technicalSubtitle(for: cleanTrack), "Dolby Digital Plus · 5.1")
+
+        let minimalTrack = MediaTrack(id: 3, name: "Commentary", language: nil, isDefault: false)
+        XCTAssertEqual(AuraAudioTrackFormatter.primaryTitle(for: minimalTrack), "Commentary")
+        XCTAssertNil(AuraAudioTrackFormatter.technicalSubtitle(for: minimalTrack), "Must never fabricate codec or channels")
+        XCTAssertNil(AuraAudioTrackFormatter.localizedLanguageName(for: "und"))
+    }
+
+    @MainActor
+    func testPhase10_2PlayerControlsTimelineLiveHandlingAndFocusRestoration() {
+        let vm = PlayerViewModel()
+        vm.configure(
+            url: URL(string: "https://example.com/skyfall.mkv")!,
+            title: "Skyfall",
+            backdropPath: nil,
+            posterPath: nil,
+            tmdbId: 37724,
+            mediaType: "movie",
+            resumeFrom: 1200
+        )
+        vm.playerEngineName = "AVPlayer"
+        vm.availableAudioTracks = [
+            MediaTrack(id: 0, name: "English", language: "en", isDefault: true, codec: "eac3", channels: 6),
+            MediaTrack(id: 1, name: "Arabic", language: "ar", isDefault: false, codec: "aac", channels: 2)
+        ]
+        vm.selectedAudioTrackId = 0
+        vm.onTransportPlaying(duration: 8589, hasFirstFrame: true)
+        vm.onTimeUpdate(current: 1200, total: 8589, bufferedTime: 1320)
+
+        // Play / Pause toggle preserves timeline position
+        XCTAssertTrue(vm.isPlaying)
+        vm.togglePlayPause()
+        XCTAssertFalse(vm.isPlaying)
+        XCTAssertEqual(vm.currentTime, 1200, accuracy: 0.5)
+        vm.togglePlayPause()
+        XCTAssertTrue(vm.isPlaying)
+
+        // Seek forward / backward updates timeline deterministically without reset
+        vm.seekForward(seconds: 30)
+        XCTAssertEqual(vm.currentTime, 1230, accuracy: 0.5)
+        vm.seekBackward(seconds: 15)
+        XCTAssertEqual(vm.currentTime, 1215, accuracy: 0.5)
+
+        // Audio track selection preserves currentTime and active playback engine
+        let positionBeforeAudioSwitch = vm.currentTime
+        vm.selectAudioTrack(1)
+        XCTAssertEqual(vm.selectedAudioTrackId, 1)
+        XCTAssertEqual(vm.currentTime, positionBeforeAudioSwitch, accuracy: 0.01)
+        XCTAssertEqual(vm.playerEngineName, "AVPlayer")
+
+        // Chapter navigation updates playback position
+        let ch = AuraMediaChapter(id: 2, title: "Skyfall Estate", startSeconds: 5840, endSeconds: 8589)
+        vm.updateMediaChapters([
+            AuraMediaChapter(id: 0, title: "Istanbul", startSeconds: 0, endSeconds: 1420),
+            AuraMediaChapter(id: 1, title: "MI6", startSeconds: 1420, endSeconds: 5840),
+            ch
+        ], duration: 8589)
+        XCTAssertEqual(vm.availableChapters.count, 3)
+        vm.seekToChapter(ch)
+        XCTAssertEqual(vm.currentTime, 5840, accuracy: 0.5)
+        XCTAssertEqual(vm.activeChapterId, 2)
+
+        // Popover dismissal restores focus strictly to originating HUD control
+        vm.lastOpenedModalControl = .audio
+        vm.showAudioPicker = true
+        vm.dismissHUDPopover(defaultControl: .audio)
+        XCTAssertFalse(vm.showAudioPicker)
+        XCTAssertEqual(vm.requestedHUDFocusControl, .audio)
+
+        vm.lastOpenedModalControl = .info
+        vm.showInfoPanel = true
+        vm.dismissHUDPopover(defaultControl: .info)
+        XCTAssertFalse(vm.showInfoPanel)
+        XCTAssertEqual(vm.requestedHUDFocusControl, .info)
+
+        // Live / indefinite stream duration handled cleanly without fabricated remaining countdown
+        let liveTimeline = TimelineState()
+        liveTimeline.update(currentTime: 420, totalDuration: 0, bufferedTime: 0, isSeekingActive: false, seekTargetTime: nil, isLiveStream: true)
+        XCTAssertTrue(liveTimeline.isLiveStream)
+        XCTAssertFalse(liveTimeline.hasKnownDuration)
+        XCTAssertEqual(liveTimeline.displayRemainingTimeFormatted, "LIVE")
+        XCTAssertEqual(liveTimeline.totalTimeFormatted, "LIVE")
+
+        let unknownTimeline = TimelineState()
+        unknownTimeline.update(currentTime: 0, totalDuration: 0, bufferedTime: 0, isSeekingActive: false, seekTargetTime: nil, isLiveStream: false)
+        XCTAssertFalse(unknownTimeline.hasKnownDuration)
+        XCTAssertEqual(unknownTimeline.displayRemainingTimeFormatted, "--:--")
+    }
 }

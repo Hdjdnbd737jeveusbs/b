@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 import AVKit
 import AVFoundation
+import CoreMedia
 import Combine
 import Observation
 #if canImport(AetherEngine)
@@ -405,8 +406,22 @@ private struct PlayerVideoCommandBridgeView: View {
             }
             .onChange(of: viewModel.selectedAudioTrackId) { _, trackId in
                 #if canImport(AetherEngine)
-                if useAether { session.aetherCoordinator.selectAudioTrack(trackId) }
+                if useAether {
+                    session.aetherCoordinator.selectAudioTrack(trackId)
+                    return
+                }
                 #endif
+                session.avCoordinator.selectAudioTrack(trackId)
+            }
+            .onChange(of: viewModel.showInfoPanel) { _, isOpen in
+                guard isOpen, !viewModel.isPreviewMode else { return }
+                #if canImport(AetherEngine)
+                if useAether {
+                    session.aetherCoordinator.refreshTelemetrySnapshot()
+                    return
+                }
+                #endif
+                session.avCoordinator.refreshTelemetrySnapshot()
             }
             .onChange(of: viewModel.selectedSubtitleTrackId) { _, trackId in
                 #if canImport(AetherEngine)
@@ -713,13 +728,15 @@ private struct PlayerChromeHostView: View {
                 metadataText: metadataItems.isEmpty ? nil : metadataItems.joined(separator: " · "),
                 contextBadgeText: episodeBadge,
                 onRetry: {
-                    viewModel.refreshStreamsForManualPicker()
+                    viewModel.refreshStreamsForManualPicker(force: true)
                 },
                 onSelect: { stream in
+                    viewModel.cancelManualStreamRefresh()
                     viewModel.switchStream(stream)
                     restoreFocusAfterModalDismiss(defaultControl: .chapters)
                 },
                 onDismiss: {
+                    viewModel.cancelManualStreamRefresh()
                     viewModel.showStreamPicker = false
                     if viewModel.streamURL == nil && !viewModel.isResolvingStreams {
                         fadeToBlackAndExit()
@@ -880,8 +897,8 @@ private struct PlayerChromeHostView: View {
             withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .info) }
         } else if viewModel.showUpNextOverlay && !viewModel.isHUDVisible {
             viewModel.dismissUpNext()
-        } else if viewModel.isHUDVisible && !viewModel.isPreviewMode {
-            viewModel.hideHUD()
+        } else if viewModel.isHUDVisible {
+            viewModel.hideHUD(allowInPreview: true)
         } else if viewModel.evaluateFullscreenExitRequest() {
             fadeToBlackAndExit()
         }
@@ -1817,7 +1834,7 @@ final class AetherPlayerCoordinator {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] telemetry in
                 MainActor.assumeIsolated {
-                    guard let self, let vm = self.boundViewModel, vm.showLiveStatsHUD else { return }
+                    guard let self, let vm = self.boundViewModel, (vm.showLiveStatsHUD || vm.showInfoPanel) else { return }
                     let now = CFAbsoluteTimeGetCurrent()
                     guard (now - self.lastStatsRefreshTime) >= 1.0 else { return }
                     self.lastStatsRefreshTime = now
@@ -1825,6 +1842,10 @@ final class AetherPlayerCoordinator {
                 }
             }
             .store(in: &cancellables)
+    }
+
+    func refreshTelemetrySnapshot() {
+        refreshStats(telemetry: engine?.liveTelemetry)
     }
 
     private func finalizeInitialPlaybackNotificationIfStarted(engine: AetherEngine, vm: PlayerViewModel) {
@@ -1855,13 +1876,16 @@ final class AetherPlayerCoordinator {
 
         if engine.videoFormat == .dolbyVision || engine.sourceDVProfile != nil {
             if engine.dolbyVisionConversion == .profile7ToProfile81 {
-                stats.dynamicRange = "Dolby Vision (P7 -> P8.1)"
+                stats.dynamicRange = "Dolby Vision"
+                stats.dolbyVisionStatus = "Profile 7 -> 8.1"
             } else if let profile = engine.sourceDVProfile {
-                stats.dynamicRange = engine.videoFormat == .hdr10
-                    ? "HDR10 (DV P\(profile) Fallback)"
-                    : "Dolby Vision P\(profile)"
+                stats.dynamicRange = engine.videoFormat == .hdr10 ? "HDR10" : "Dolby Vision"
+                stats.dolbyVisionStatus = engine.videoFormat == .hdr10
+                    ? "Profile \(profile) (HDR10 Fallback)"
+                    : "Profile \(profile)"
             } else {
                 stats.dynamicRange = "Dolby Vision"
+                stats.dolbyVisionStatus = "Active"
             }
         } else {
             switch engine.videoFormat {
@@ -1869,14 +1893,29 @@ final class AetherPlayerCoordinator {
             case .hdr10:     stats.dynamicRange = "HDR10"
             case .hlg:       stats.dynamicRange = "HLG"
             case .sdr:       stats.dynamicRange = "SDR"
-            case .dolbyVision: stats.dynamicRange = "Dolby Vision"
+            case .dolbyVision:
+                stats.dynamicRange = "Dolby Vision"
+                stats.dolbyVisionStatus = "Active"
             }
         }
 
+        // Strictly source media frame rate (never Apple TV display refresh rate)
+        if let sourceFps = engine.sourceVideoFrameRate, sourceFps > 0 {
+            stats.sourceFrameRate = String(format: "%.2f fps", sourceFps)
+        }
         if let fps = telemetry?.observedFps ?? engine.sourceVideoFrameRate, fps > 0 {
             stats.observedFPS = String(format: "%.2f fps", fps)
         }
         stats.droppedFrames = telemetry?.droppedFrameCount ?? 0
+
+        if let instant = telemetry?.instantBitrateMbps, instant > 0 {
+            stats.videoBitrate = String(format: "%.1f Mbps", instant)
+        }
+
+        if let container = AuraSourceInfoBuilder.safeContainerFormat(from: currentLoadedURL?.path)
+            ?? AuraSourceInfoBuilder.safeContainerFormat(from: vm.selectedStream?.behaviorHints?.filename) {
+            stats.containerFormat = container
+        }
 
         let activeAudioTrack = engine.audioTracks.first(where: { $0.id == engine.activeAudioTrackIndex })
         if let activeAudioDecoder = engine.activeAudioDecoder, !activeAudioDecoder.isEmpty {
@@ -2274,6 +2313,9 @@ final class AVPlayerCoordinator {
     private var chapterLoadTask: Task<Void, Never>?
     private var dialogueBoostTask: Task<Void, Never>?
     private var accessLogTask: Task<Void, Never>?
+    private var mediaStatsTask: Task<Void, Never>?
+    private var avAudioGroup: AVMediaSelectionGroup?
+    private var avAudioOptions: [AVMediaSelectionOption] = []
     private var chapterLoader: AVChapterLoader?
     private var loadedURL: URL?
     private weak var boundViewModel: PlayerViewModel?
@@ -2308,6 +2350,16 @@ final class AVPlayerCoordinator {
         viewModel.beginStartupTimeoutWatch()
 
         AuraAudioSessionCoordinator.configurePlaybackSession()
+        var initialStats = PlaybackStats()
+        initialStats.activeEngine = "AVPlayer"
+        if let container = AuraSourceInfoBuilder.safeContainerFormat(from: url.path)
+            ?? AuraSourceInfoBuilder.safeContainerFormat(from: viewModel.selectedStream?.behaviorHints?.filename) {
+            initialStats.containerFormat = container
+        }
+        viewModel.telemetry.update(initialStats)
+        if viewModel.streamEngineLabel != "AVPlayer" {
+            viewModel.streamEngineLabel = "AVPlayer"
+        }
         let playerItem = AVPlayerItem(url: url)
         AuraDisplayCriteriaManager.shared.applyForAVAsset(
             playerItem.asset,
@@ -2340,7 +2392,7 @@ final class AVPlayerCoordinator {
 
                 vm.onTimeUpdate(current: current, total: total, bufferedTime: current + max(0, bufferedAhead))
 
-                if vm.showLiveStatsHUD {
+                if vm.showLiveStatsHUD || vm.showInfoPanel {
                     var stats = vm.telemetry.stats
                     stats.activeEngine = "AVPlayer"
                     stats.forwardBuffer = bufferedAhead > 0 ? String(format: "%.1f s", bufferedAhead) : "—"
@@ -2355,7 +2407,7 @@ final class AVPlayerCoordinator {
                                   let self,
                                   let vm,
                                   self.player.currentItem === currentItem,
-                                  vm.showLiveStatsHUD else {
+                                  (vm.showLiveStatsHUD || vm.showInfoPanel) else {
                                 return
                             }
                             let updated = Self.applyingAccessLogMetrics(
@@ -2388,6 +2440,7 @@ final class AVPlayerCoordinator {
                     case .readyToPlay:
                         self.applyPreferredAVTracks(to: playerItem, viewModel: vm)
                         self.applyDialogueBoost(to: playerItem, enabled: vm.dialogueBoostEnabled)
+                        self.inspectAVMediaStats(for: playerItem, viewModel: vm)
                         let durationSeconds = CMTimeGetSeconds(playerItem.duration)
                         vm.onTransportPlaying(duration: durationSeconds, hasFirstFrame: true)
                         self.loadChaptersIfAvailable(durationSeconds: durationSeconds, viewModel: vm)
@@ -2472,6 +2525,148 @@ final class AVPlayerCoordinator {
         applyDialogueBoost(to: item, enabled: enabled)
     }
 
+    /// Selects an AVPlayer audio track in place without recreating AVPlayer or resetting playback position.
+    func selectAudioTrack(_ trackId: Int) {
+        guard let item = player.currentItem,
+              let group = avAudioGroup,
+              avAudioOptions.indices.contains(trackId) else { return }
+        let option = avAudioOptions[trackId]
+        let current = item.currentMediaSelection.selectedMediaOption(in: group)
+        if current != option {
+            item.select(option, in: group)
+        }
+        if let vm = boundViewModel {
+            inspectAVMediaStats(for: item, viewModel: vm)
+        }
+    }
+
+    func refreshTelemetrySnapshot() {
+        guard let item = player.currentItem, let vm = boundViewModel else { return }
+        inspectAVMediaStats(for: item, viewModel: vm)
+    }
+
+    private func inspectAVMediaStats(for item: AVPlayerItem, viewModel: PlayerViewModel) {
+        mediaStatsTask?.cancel()
+        let asset = item.asset
+        let fallbackPath = loadedURL?.path
+        mediaStatsTask = Task { @MainActor [weak self, weak item, weak viewModel] in
+            var stats = viewModel?.telemetry.stats ?? PlaybackStats()
+            stats.activeEngine = "AVPlayer"
+
+            if let container = AuraSourceInfoBuilder.safeContainerFormat(from: fallbackPath)
+                ?? AuraSourceInfoBuilder.safeContainerFormat(from: viewModel?.selectedStream?.behaviorHints?.filename) {
+                stats.containerFormat = container
+            }
+
+            if let videoTrack = try? await asset.loadTracks(withMediaType: .video).first {
+                guard !Task.isCancelled else { return }
+                if let size = try? await videoTrack.load(.naturalSize), size.width > 0, size.height > 0 {
+                    stats.resolution = "\(Int(abs(size.width).rounded()))x\(Int(abs(size.height).rounded()))"
+                }
+                if let nominalRate = try? await videoTrack.load(.nominalFrameRate), nominalRate > 0 {
+                    let fpsString = String(format: "%.2f fps", Double(nominalRate))
+                    stats.sourceFrameRate = fpsString
+                    stats.observedFPS = fpsString
+                }
+                if let dataRate = try? await videoTrack.load(.estimatedDataRate), dataRate > 0 {
+                    stats.videoBitrate = String(format: "%.1f Mbps", Double(dataRate) / 1_000_000.0)
+                }
+                if let formats = try? await videoTrack.load(.formatDescriptions), let desc = formats.first {
+                    let fourCC = Self.fourCCString(CMFormatDescriptionGetMediaSubType(desc))
+                    let mappedVideo = Self.videoCodecDisplayName(for: fourCC)
+                    if let mappedVideo {
+                        stats.videoCodec = mappedVideo.codec
+                        if let dvStatus = mappedVideo.dolbyVisionStatus {
+                            stats.dynamicRange = "Dolby Vision"
+                            stats.dolbyVisionStatus = dvStatus
+                        }
+                    }
+                    if stats.dynamicRange == "—",
+                       let transfer = CMFormatDescriptionGetExtension(
+                        desc,
+                        extensionKey: kCMFormatDescriptionExtension_TransferFunction
+                       ) as? String {
+                        if transfer == (kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String) {
+                            stats.dynamicRange = "HDR10"
+                        } else if transfer == (kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String) {
+                            stats.dynamicRange = "HLG"
+                        } else {
+                            stats.dynamicRange = "SDR"
+                        }
+                    }
+                }
+            }
+
+            if let audioTrack = try? await asset.loadTracks(withMediaType: .audio).first {
+                guard !Task.isCancelled else { return }
+                if let audioRate = try? await audioTrack.load(.estimatedDataRate), audioRate > 0 {
+                    stats.audioBitrate = audioRate >= 1_000_000
+                        ? String(format: "%.2f Mbps", Double(audioRate) / 1_000_000.0)
+                        : "\(Int((Double(audioRate) / 1000.0).rounded())) kbps"
+                }
+                if let formats = try? await audioTrack.load(.formatDescriptions), let desc = formats.first {
+                    let fourCC = Self.fourCCString(CMFormatDescriptionGetMediaSubType(desc))
+                    if let mappedAudio = Self.audioCodecDisplayName(for: fourCC) {
+                        stats.audioCodec = mappedAudio
+                    }
+                    if let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(desc)?.pointee,
+                       asbd.mChannelsPerFrame > 0,
+                       let layout = AuraAudioTrackFormatter.channelLayoutLabel(for: Int(asbd.mChannelsPerFrame)) {
+                        stats.audioChannels = layout
+                    }
+                }
+            }
+
+            guard !Task.isCancelled, let self, let item, let viewModel, self.player.currentItem === item else { return }
+            if viewModel.streamEngineLabel != "AVPlayer" {
+                viewModel.streamEngineLabel = "AVPlayer"
+            }
+            if stats.resolution != "—" && viewModel.streamResolutionLabel != stats.resolution {
+                viewModel.streamResolutionLabel = stats.resolution
+            }
+            if stats.dynamicRange != "—" && viewModel.streamDynamicRangeLabel != stats.dynamicRange {
+                viewModel.streamDynamicRangeLabel = stats.dynamicRange
+            }
+            viewModel.telemetry.update(stats)
+        }
+    }
+
+    private static func fourCCString(_ code: FourCharCode) -> String {
+        let bytes: [UInt8] = [
+            UInt8((code >> 24) & 0xFF),
+            UInt8((code >> 16) & 0xFF),
+            UInt8((code >> 8) & 0xFF),
+            UInt8(code & 0xFF)
+        ]
+        return String(bytes: bytes, encoding: .ascii)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    private static func videoCodecDisplayName(for fourCC: String) -> (codec: String, dolbyVisionStatus: String?)? {
+        switch fourCC.lowercased() {
+        case "hvc1", "hev1": return ("HEVC", nil)
+        case "dvh1", "dvhe": return ("HEVC", "Active")
+        case "dva1", "dvav": return ("H.264", "Active")
+        case "avc1", "avc3": return ("H.264", nil)
+        case "av01": return ("AV1", nil)
+        case "vp09": return ("VP9", nil)
+        default: return fourCC.isEmpty ? nil : (fourCC.uppercased(), nil)
+        }
+    }
+
+    private static func audioCodecDisplayName(for fourCC: String) -> String? {
+        switch fourCC.lowercased() {
+        case "ec-3": return "Dolby Digital Plus"
+        case "ac-3": return "Dolby Digital"
+        case "aac", "mp4a": return "AAC"
+        case "flac": return "FLAC"
+        case "opus": return "Opus"
+        case "lpcm": return "PCM"
+        case "mlpa": return "TrueHD"
+        case "dtsc", "dtsh", "dtsl", "dtse": return "DTS"
+        default: return fourCC.isEmpty ? nil : fourCC.uppercased()
+        }
+    }
+
     private func applyDialogueBoost(to item: AVPlayerItem, enabled: Bool) {
         dialogueBoostTask?.cancel()
         guard enabled else {
@@ -2496,9 +2691,25 @@ final class AVPlayerCoordinator {
         let allowAutoSub = !explicitSubOff && viewModel.subtitleAutoMode != "Off" && viewModel.selectedExternalSubtitle == nil
 
         trackSelectionTask?.cancel()
-        trackSelectionTask = Task { @MainActor in
+        trackSelectionTask = Task { @MainActor [weak self, weak item, weak viewModel] in
+            guard let self, let item, let viewModel else { return }
             if let audioGroup = try? await item.asset.loadMediaSelectionGroup(for: .audible) {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.player.currentItem === item else { return }
+                self.avAudioGroup = audioGroup
+                self.avAudioOptions = audioGroup.options
+
+                let mappedTracks: [MediaTrack] = audioGroup.options.enumerated().map { idx, opt in
+                    let langCode = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
+                    return MediaTrack(
+                        id: idx,
+                        name: opt.displayName,
+                        language: langCode,
+                        isDefault: idx == 0,
+                        rawName: opt.displayName
+                    )
+                }
+                viewModel.availableAudioTracks = mappedTracks
+
                 let audioHint = seriesPref?.audioTrackNameHint?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let chosen = audioGroup.options.first(where: { opt in
                     guard let audioHint, !audioHint.isEmpty else { return false }
@@ -2511,6 +2722,14 @@ final class AVPlayerCoordinator {
                 })
                 if let chosen {
                     item.select(chosen, in: audioGroup)
+                    if let chosenIdx = audioGroup.options.firstIndex(of: chosen) {
+                        viewModel.selectedAudioTrackId = chosenIdx
+                    }
+                } else if let currentSelected = item.currentMediaSelection.selectedMediaOption(in: audioGroup),
+                          let currentIdx = audioGroup.options.firstIndex(of: currentSelected) {
+                    viewModel.selectedAudioTrackId = currentIdx
+                } else if let firstTrack = mappedTracks.first {
+                    viewModel.selectedAudioTrackId = firstTrack.id
                 }
             }
             if allowAutoSub, !Task.isCancelled, let legGroup = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
@@ -2585,6 +2804,10 @@ final class AVPlayerCoordinator {
         chapterLoadTask = nil
         accessLogTask?.cancel()
         accessLogTask = nil
+        mediaStatsTask?.cancel()
+        mediaStatsTask = nil
+        avAudioGroup = nil
+        avAudioOptions = []
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
             self.timeObserver = nil

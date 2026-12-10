@@ -1400,4 +1400,282 @@ final class PlayerRemoteTests: XCTestCase {
         print(summary)
         XCTContext.runActivity(named: summary) { _ in }
     }
+
+    func testPhase10_2PlayerHUDAudioSourceInfoAndProgressiveStreamPicker() {
+        let app = XCUIApplication()
+        let remote = XCUIRemote.shared
+
+        // 1. Player HUD Initial State, Approved 5-Control Order, Play/Pause & Timeline Scrubbing
+        app.launchArguments = ["-screenshotTab", "PlayerHUD"]
+        app.launch()
+
+        let hudTitle = app.descendants(matching: .any).matching(identifier: "hud-title").firstMatch
+        let playPause = app.buttons["hud-playPause"]
+        let subtitles = app.buttons["hud-subtitles"]
+        let style = app.buttons["hud-subtitleStyle"]
+        let audio = app.buttons["hud-audio"]
+        let chapters = app.buttons["hud-chapters"]
+        let info = app.buttons["hud-info"]
+        let timeline = app.buttons["hud-timeline"]
+
+        XCTAssertTrue(hudTitle.waitForExistence(timeout: 12), "Expected compact upper-left Player HUD title")
+        for control in [playPause, subtitles, style, audio, chapters, info, timeline] {
+            XCTAssertTrue(control.waitForExistence(timeout: 10), "Expected HUD control \(control.identifier)")
+        }
+
+        if !waitForFocusResult(subtitles, in: app, context: "Phase10_2->InitialSubtitlesFocus") {
+            XCTFail("Expected initial Player HUD focus on hud-subtitles")
+        }
+
+        // Verify exact bottom-right 5-control order: Subtitles -> Aa -> Audio -> Chapters -> Source Info
+        XCTAssertLessThan(playPause.frame.minX, subtitles.frame.minX, "Play/Pause control must sit to the left of bottom-right cluster")
+        XCTAssertLessThan(subtitles.frame.minX, style.frame.minX, "Subtitles must precede Subtitle Style (Aa)")
+        XCTAssertLessThan(style.frame.minX, audio.frame.minX, "Subtitle Style (Aa) must precede Audio")
+        XCTAssertLessThan(audio.frame.minX, chapters.frame.minX, "Audio must precede Chapters/Options")
+        XCTAssertLessThan(chapters.frame.minX, info.frame.minX, "Chapters/Options must precede Source Information (i)")
+        XCTAssertGreaterThan(timeline.frame.minY, subtitles.frame.maxY - 4, "Playback timeline must sit below bottom controls")
+
+        settleArtwork(seconds: 1.5)
+        attachScreenshot(named: "Phase10_2_01_PlayerHUD_Initial", in: app)
+
+        // 2. Navigate left to Play/Pause control, capture screenshot & verify live Play/Pause state toggle
+        remote.press(.left)
+        if !waitForFocusResult(playPause, in: app, context: "Phase10_2->PlayPauseFocused") {
+            XCTFail("Expected D-Pad left from Subtitles to focus Play/Pause control")
+        }
+        XCTAssertEqual(playPause.value as? String, "Playing")
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_2_02_PlayerHUD_PlayPauseFocused", in: app)
+
+        remote.press(.select)
+        let pausedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (playPause.value as? String) == "Paused" }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [pausedExp], timeout: 5), .completed, "Activating Play/Pause must pause playback")
+        remote.press(.select)
+        let resumedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (playPause.value as? String) == "Playing" }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [resumedExp], timeout: 5), .completed, "Activating Play/Pause again must resume playback")
+
+        // 3. Navigate down to Timeline scrubber, capture screenshot & verify forward/backward seeking
+        remote.press(.down)
+        if !waitForFocusResult(timeline, in: app, context: "Phase10_2->TimelineFocused") {
+            XCTFail("Expected D-Pad down from Play/Pause to focus Playback Timeline")
+        }
+        let timelineBefore = (timeline.value as? String) ?? ""
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_2_03_PlayerHUD_TimelineFocused", in: app)
+
+        remote.press(.right)
+        let seekForwardExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let current = (timeline.value as? String) ?? ""
+            return !current.isEmpty && current != timelineBefore
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [seekForwardExp], timeout: 5), .completed, "Pressing right on Timeline must seek forward and update timestamps")
+        let timelineAfterForward = (timeline.value as? String) ?? ""
+
+        remote.press(.left)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        let timelineAfterBack = (timeline.value as? String) ?? ""
+        XCTAssertFalse(timelineAfterBack.hasPrefix("0:00 "), "Seeking backward must not reset timeline to beginning")
+
+        // 4. Return up to bottom control row and walk across all 5 bottom-right controls in exact order
+        remote.press(.up)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        for _ in 0..<5 {
+            if elementOrDescendantHasFocus(subtitles) { break }
+            if elementOrDescendantHasFocus(playPause) {
+                remote.press(.right)
+            } else {
+                remote.press(.left)
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        if !waitForFocusResult(subtitles, in: app, context: "Phase10_2->SubtitlesFocused") {
+            XCTFail("Expected navigation back to hud-subtitles")
+        }
+        settleArtwork(seconds: 0.3)
+        attachScreenshot(named: "Phase10_2_04_PlayerHUD_SubtitlesFocused", in: app)
+
+        remote.press(.right)
+        if !waitForFocusResult(style, in: app, context: "Phase10_2->SubtitleStyleFocused") {
+            XCTFail("Expected D-Pad right to focus hud-subtitleStyle")
+        }
+        settleArtwork(seconds: 0.3)
+        attachScreenshot(named: "Phase10_2_05_PlayerHUD_SubtitleStyleFocused", in: app)
+
+        remote.press(.right)
+        if !waitForFocusResult(audio, in: app, context: "Phase10_2->AudioFocused") {
+            XCTFail("Expected D-Pad right to focus hud-audio")
+        }
+        settleArtwork(seconds: 0.3)
+        attachScreenshot(named: "Phase10_2_06_PlayerHUD_AudioFocused", in: app)
+
+        // 5. Open dedicated Audio compact popover, navigate tracks, select alternate track & verify focus restoration
+        remote.press(.select)
+        let audioPopover = app.descendants(matching: .any).matching(identifier: "audio-popover").firstMatch
+        let audioTrack1 = app.buttons["audio-track-1"]
+        let audioTrack2 = app.buttons["audio-track-2"]
+        XCTAssertTrue(audioPopover.waitForExistence(timeout: 8), "Expected compact Audio popover to open")
+        if !waitForFocusResult(audioTrack1, in: app, context: "Phase10_2->AudioTrack1Focused") {
+            XCTFail("Expected Audio popover to focus currently selected track (audio-track-1)")
+        }
+        XCTAssertEqual(audioTrack1.value as? String, "Selected")
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_2_07_PlayerHUD_AudioPopoverOpened", in: app)
+
+        remote.press(.down)
+        if !waitForFocusResult(audioTrack2, in: app, context: "Phase10_2->AudioTrack2Focused") {
+            XCTFail("Expected D-Pad down inside Audio popover to focus alternate track (audio-track-2)")
+        }
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_2_08_PlayerHUD_AudioAltTrackFocused", in: app)
+
+        remote.press(.select)
+        let track2SelectedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (audioTrack2.value as? String) == "Selected" }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [track2SelectedExp], timeout: 5), .completed, "Selecting audio-track-2 must update selected checkmark state")
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_2_09_PlayerHUD_AudioTrackSelected", in: app)
+
+        remote.press(.menu)
+        let audioDismissedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !audioPopover.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [audioDismissedExp], timeout: 6), .completed, "Menu press must dismiss Audio popover")
+        if !waitForFocusResult(audio, in: app, context: "Phase10_2->AudioFocusRestored") {
+            XCTFail("Dismissing Audio popover must restore focus strictly to hud-audio")
+        }
+
+        // 6. Move right to Chapters/Options, then right to Source Information
+        remote.press(.right)
+        if !waitForFocusResult(chapters, in: app, context: "Phase10_2->ChaptersFocused") {
+            XCTFail("Expected D-Pad right from Audio to focus hud-chapters")
+        }
+        settleArtwork(seconds: 0.3)
+        attachScreenshot(named: "Phase10_2_10_PlayerHUD_ChaptersFocused", in: app)
+
+        remote.press(.right)
+        if !waitForFocusResult(info, in: app, context: "Phase10_2->SourceInfoFocused") {
+            XCTFail("Expected D-Pad right from Chapters to focus hud-info")
+        }
+        settleArtwork(seconds: 0.3)
+        attachScreenshot(named: "Phase10_2_11_PlayerHUD_SourceInfoFocused", in: app)
+
+        // 7. Open Source Information compact popover, verify runtime vs source sections & zero credential/URL exposure
+        remote.press(.select)
+        let sourceInfoPopover = app.descendants(matching: .any).matching(identifier: "source-info-popover").firstMatch
+        let runtimeSection = app.descendants(matching: .any).matching(identifier: "source-info-section-runtime").firstMatch
+        let sourceSection = app.descendants(matching: .any).matching(identifier: "source-info-section-source").firstMatch
+        let liveStatsButton = app.buttons["source-info-live-stats"]
+        XCTAssertTrue(sourceInfoPopover.waitForExistence(timeout: 8), "Expected compact Source Information popover")
+        XCTAssertTrue(runtimeSection.waitForExistence(timeout: 6), "Expected Runtime Media section inside Source Information")
+        XCTAssertTrue(sourceSection.waitForExistence(timeout: 6), "Expected Source Metadata section inside Source Information")
+        if !waitForFocusResult(liveStatsButton, in: app, context: "Phase10_2->SourceInfoLiveStatsFocused") {
+            XCTFail("Expected Source Information popover to focus source-info-live-stats")
+        }
+        for label in app.staticTexts.allElementsBoundByIndex.map(\.label) {
+            XCTAssertFalse(label.contains("http://") || label.contains("https://"), "Source Information must never expose raw stream URLs: \(label)")
+            XCTAssertFalse(label.localizedCaseInsensitiveContains("apikey="), "Source Information must never expose API keys")
+        }
+        settleArtwork(seconds: 0.5)
+        attachScreenshot(named: "Phase10_2_12_PlayerHUD_SourceInfoPopoverOpened", in: app)
+
+        // 8. Dismiss Source Information via Menu and verify originating hud-info focus restoration
+        remote.press(.menu)
+        let infoDismissedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !sourceInfoPopover.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [infoDismissedExp], timeout: 6), .completed, "Menu press must dismiss Source Information popover")
+        if !waitForFocusResult(info, in: app, context: "Phase10_2->SourceInfoFocusRestored") {
+            XCTFail("Dismissing Source Information popover must restore focus strictly to hud-info")
+        }
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_2_14_PlayerHUD_PopoverDismissFocusRestored", in: app)
+
+        // 9. Open Stream Picker from Player Chapters/Options menu & verify dismissal returns focus to hud-chapters
+        remote.press(.left)
+        if !waitForFocusResult(chapters, in: app, context: "Phase10_2->ChaptersBeforeStreamPicker") {
+            XCTFail("Expected D-Pad left from hud-info to focus hud-chapters")
+        }
+        remote.press(.select)
+        let optionsPopover = app.descendants(matching: .any).matching(identifier: "options-popover").firstMatch
+        let switchStreamOption = app.buttons["options-switch-stream"]
+        XCTAssertTrue(optionsPopover.waitForExistence(timeout: 8), "Expected Chapters & Options popover")
+        XCTAssertTrue(switchStreamOption.waitForExistence(timeout: 6), "Expected Switch Source / Streams option")
+        for _ in 0..<6 {
+            if elementOrDescendantHasFocus(switchStreamOption) { break }
+            remote.press(.down)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        if !waitForFocusResult(switchStreamOption, in: app, context: "Phase10_2->SwitchStreamOptionFocused") {
+            XCTFail("Expected downward navigation inside Options popover to reach options-switch-stream")
+        }
+        remote.press(.select)
+        let playerStreamCard0 = app.buttons["stream-card-0"]
+        XCTAssertTrue(playerStreamCard0.waitForExistence(timeout: 10), "Expected Stream Picker to open from Player Options")
+        if !waitForFocusResult(playerStreamCard0, in: app, context: "Phase10_2->PlayerStreamPickerCardFocused") {
+            XCTFail("Expected Stream Picker launched from Player to focus stream-card-0")
+        }
+        settleArtwork(seconds: 0.8)
+        attachScreenshot(named: "Phase10_2_15_Player_StreamPicker", in: app)
+
+        remote.press(.menu)
+        let pickerDismissedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !playerStreamCard0.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [pickerDismissedExp], timeout: 8), .completed, "Menu press must dismiss Player Stream Picker")
+        if !waitForFocusResult(chapters, in: app, context: "Phase10_2->StreamPickerDismissFocusRestored") {
+            XCTFail("Dismissing Stream Picker from Player must restore focus to hud-chapters")
+        }
+
+        // 10. Dismiss Player HUD cleanly via Menu press (no popovers open)
+        remote.press(.menu)
+        let hudDismissedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !subtitles.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [hudDismissedExp], timeout: 6), .completed, "Menu press on visible HUD must cleanly dismiss Player HUD")
+        settleArtwork(seconds: 0.5)
+        attachScreenshot(named: "Phase10_2_17_PlayerHUD_Dismissed", in: app)
+        app.terminate()
+
+        // 11. Source Information Unavailable Metadata State
+        app.launchArguments = ["-screenshotTab", "PlayerHUD", "-playerSourceUnavailable"]
+        app.launch()
+        let unavailSubtitles = app.buttons["hud-subtitles"]
+        let unavailInfo = app.buttons["hud-info"]
+        if !waitForFocusResult(unavailSubtitles, in: app, context: "Phase10_2->UnavailableInitialFocus") {
+            XCTFail("Expected initial HUD focus on hud-subtitles in unavailable source preview")
+        }
+        for _ in 0..<4 {
+            remote.press(.right)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        if !waitForFocusResult(unavailInfo, in: app, context: "Phase10_2->UnavailableInfoFocused") {
+            XCTFail("Expected D-Pad right x4 to focus hud-info in unavailable source preview")
+        }
+        remote.press(.select)
+        let unavailMessage = app.descendants(matching: .any).matching(identifier: "source-info-unavailable").firstMatch
+        XCTAssertTrue(unavailMessage.waitForExistence(timeout: 8), "Expected clear unavailable state when runtime and source metadata are absent")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "source-info-section-runtime").firstMatch.exists)
+        settleArtwork(seconds: 0.5)
+        attachScreenshot(named: "Phase10_2_13_PlayerHUD_SourceInfoUnavailable", in: app)
+        app.terminate()
+
+        // 12. Progressive Stream Picker Focus Retention Across Prepend Insertion
+        app.launchArguments = ["-screenshotTab", "StreamPicker", "-previewProgressiveStreams"]
+        app.launch()
+        let initialCard0 = app.buttons["stream-card-0"]
+        XCTAssertTrue(initialCard0.waitForExistence(timeout: 12), "Expected initial progressive stream card at index 0")
+        if !waitForFocusResult(initialCard0, in: app, context: "Phase10_2->ProgressiveInitialFocus") {
+            XCTFail("Expected initial focus on first progressive stream card (MediaFusion)")
+        }
+        XCTAssertTrue(initialCard0.label.contains("MediaFusion"), "Initial focused stream card must be MediaFusion before Torrentio prepends, got: \(initialCard0.label)")
+
+        // Wait for progressive insertion (Torrentio prepended at index 0, Peerflix appended at index 3)
+        let progressiveCard3 = app.buttons["stream-card-3"]
+        XCTAssertTrue(progressiveCard3.waitForExistence(timeout: 12), "Expected progressive stream update to arrive with 4 total streams")
+
+        let shiftedMediaFusionCard = app.buttons["stream-card-1"]
+        let prependedTorrentioCard = app.buttons["stream-card-0"]
+        XCTAssertTrue(prependedTorrentioCard.label.contains("Torrentio"), "Expected newly arrived Torrentio at stream-card-0, got: \(prependedTorrentioCard.label)")
+        XCTAssertTrue(shiftedMediaFusionCard.label.contains("MediaFusion"), "Expected previously focused MediaFusion shifted to stream-card-1, got: \(shiftedMediaFusionCard.label)")
+        if !waitForFocusResult(shiftedMediaFusionCard, in: app, context: "Phase10_2->ProgressiveFocusRetainedOnMediaFusion") {
+            XCTFail("Progressive insertion before focused card must retain focus on MediaFusion (stream-card-1) rather than jumping to index 0")
+        }
+        settleArtwork(seconds: 0.6)
+        attachScreenshot(named: "Phase10_2_16_StreamPicker_ProgressiveFocusRetention", in: app)
+
+        let summary = "Phase10_2 Checks — Timeline=\(timelineBefore)->\(timelineAfterForward)->\(timelineAfterBack), ProgressiveFocused=\(shiftedMediaFusionCard.label)"
+        print(summary)
+        XCTContext.runActivity(named: summary) { _ in }
+    }
 }

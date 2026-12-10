@@ -103,6 +103,112 @@ enum AuraStreamPresentationHelper {
     }
 }
 
+// MARK: - Progressive Stream Identity & Stable Focus Reconciliation
+
+struct AuraIdentifiedStream: Equatable, Identifiable, Sendable {
+    let stableId: String
+    let index: Int
+    let stream: StremioStream
+
+    var id: String { stableId }
+}
+
+enum AuraStreamPickerIdentity {
+    static func stableBaseKey(for stream: StremioStream) -> String {
+        if let url = stream.url?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty {
+            return "url:\(url)"
+        }
+        if let hash = stream.infoHash?.trimmingCharacters(in: .whitespacesAndNewlines), !hash.isEmpty {
+            return "hash:\(hash.lowercased()):\(stream.fileIdx ?? -1)"
+        }
+        let name = stream.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = stream.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let desc = stream.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return "meta:\(name)|\(title)|\(desc)"
+    }
+
+    static func identify(_ streams: [StremioStream]) -> [AuraIdentifiedStream] {
+        var counts: [String: Int] = [:]
+        var identified: [AuraIdentifiedStream] = []
+        identified.reserveCapacity(streams.count)
+        for (idx, stream) in streams.enumerated() {
+            let base = stableBaseKey(for: stream)
+            let occurrence = (counts[base] ?? 0) + 1
+            counts[base] = occurrence
+            let uniqueKey = occurrence == 1 ? base : "\(base)#\(occurrence)"
+            identified.append(AuraIdentifiedStream(stableId: uniqueKey, index: idx, stream: stream))
+        }
+        return identified
+    }
+
+    static func matchesSelected(_ candidate: StremioStream, selected: StremioStream?) -> Bool {
+        guard let selected else { return false }
+        return stableBaseKey(for: candidate) == stableBaseKey(for: selected)
+    }
+}
+
+enum AuraStreamPickerFocusDecision: Equatable, Sendable {
+    case stream(String)
+    case retry
+    case close
+    case keepCurrent
+}
+
+enum AuraStreamPickerFocusResolver {
+    static func initialFocus(
+        in items: [AuraIdentifiedStream],
+        selectedStream: StremioStream?,
+        hasError: Bool,
+        canRetry: Bool
+    ) -> AuraStreamPickerFocusDecision {
+        if let selected = selectedStream,
+           let matched = items.first(where: { AuraStreamPickerIdentity.matchesSelected($0.stream, selected: selected) }) {
+            return .stream(matched.stableId)
+        }
+        if let firstPlayable = items.first(where: { !($0.stream.url?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }) {
+            return .stream(firstPlayable.stableId)
+        }
+        if let first = items.first {
+            return .stream(first.stableId)
+        }
+        if hasError && canRetry {
+            return .retry
+        }
+        return .close
+    }
+
+    static func reconcileFocus(
+        currentFocusedStreamId: String?,
+        previousItems: [AuraIdentifiedStream],
+        newItems: [AuraIdentifiedStream],
+        selectedStream: StremioStream?,
+        hasError: Bool,
+        canRetry: Bool
+    ) -> AuraStreamPickerFocusDecision {
+        if let currentId = currentFocusedStreamId {
+            // Focus stays strictly locked on the same stream across insertions and reorderings.
+            if newItems.contains(where: { $0.stableId == currentId }) {
+                return .stream(currentId)
+            }
+            // If the previously focused stream disappeared, choose the closest surviving neighbor.
+            if !newItems.isEmpty {
+                if let oldIndex = previousItems.firstIndex(where: { $0.stableId == currentId }) {
+                    let clampedIndex = min(oldIndex, newItems.count - 1)
+                    return .stream(newItems[clampedIndex].stableId)
+                }
+                return initialFocus(in: newItems, selectedStream: selectedStream, hasError: hasError, canRetry: canRetry)
+            }
+            return (hasError && canRetry) ? .retry : .close
+        }
+
+        // First stream(s) arrived from an empty loading state.
+        if previousItems.isEmpty && !newItems.isEmpty {
+            return initialFocus(in: newItems, selectedStream: selectedStream, hasError: hasError, canRetry: canRetry)
+        }
+        return .keepCurrent
+    }
+}
+
 // MARK: - Stream Picker Sheet (Approved Hero Backdrop + Compact Floating Bottom Dock)
 
 struct StreamPickerSheet: View {
@@ -127,12 +233,17 @@ struct StreamPickerSheet: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var focusedControl: PickerFocus?
     @State private var didApplyInitialFocus = false
+    @State private var lastIdentifiedStreams: [AuraIdentifiedStream] = []
 
     enum PickerFocus: Hashable {
         case playBest
         case close
         case retry
-        case stream(Int)
+        case stream(String)
+    }
+
+    private var identifiedStreams: [AuraIdentifiedStream] {
+        AuraStreamPickerIdentity.identify(streams)
     }
 
     private var heroArtworkURL: URL? {
@@ -145,13 +256,28 @@ struct StreamPickerSheet: View {
     }
 
     private var initialFocusTarget: PickerFocus? {
-        if let firstPlayableIdx = streams.firstIndex(where: { !($0.url?.isEmpty ?? true) }) ?? (streams.isEmpty ? nil : 0) {
-            return .stream(firstPlayableIdx)
+        pickerFocus(from: AuraStreamPickerFocusResolver.initialFocus(
+            in: identifiedStreams,
+            selectedStream: selectedStream,
+            hasError: errorMessage != nil,
+            canRetry: onRetry != nil
+        ))
+    }
+
+    private var focusedStreamStableId: String? {
+        if case .stream(let stableId) = focusedControl {
+            return stableId
         }
-        if errorMessage != nil && onRetry != nil {
-            return .retry
+        return nil
+    }
+
+    private func pickerFocus(from decision: AuraStreamPickerFocusDecision) -> PickerFocus? {
+        switch decision {
+        case .stream(let stableId): return .stream(stableId)
+        case .retry: return .retry
+        case .close: return .close
+        case .keepCurrent: return focusedControl
         }
-        return .close
     }
 
     private var effectiveSubtitle: String {
@@ -162,25 +288,45 @@ struct StreamPickerSheet: View {
     }
 
     var body: some View {
+        let currentItems = identifiedStreams
+        let streamIdentitySignature = currentItems.map(\.stableId)
+
         ZStack(alignment: .bottom) {
             Color.black.ignoresSafeArea()
 
             upperBackdropLayer
 
-            bottomDockPanel
+            bottomDockPanel(items: currentItems)
                 .padding(.horizontal, 48)
                 .padding(.bottom, 40)
         }
         .ignoresSafeArea()
         .defaultFocus($focusedControl, initialFocusTarget)
         .onAppear {
+            lastIdentifiedStreams = currentItems
             guard !didApplyInitialFocus, focusedControl == nil else { return }
             didApplyInitialFocus = true
             focusedControl = initialFocusTarget
         }
-        .onChange(of: streams.count) { oldCount, newCount in
-            if oldCount == 0 && newCount > 0 {
-                focusedControl = .stream(0)
+        .onChange(of: streamIdentitySignature) { _, _ in
+            let decision = AuraStreamPickerFocusResolver.reconcileFocus(
+                currentFocusedStreamId: focusedStreamStableId,
+                previousItems: lastIdentifiedStreams,
+                newItems: currentItems,
+                selectedStream: selectedStream,
+                hasError: errorMessage != nil,
+                canRetry: onRetry != nil
+            )
+            lastIdentifiedStreams = currentItems
+            if decision != .keepCurrent, let resolved = pickerFocus(from: decision) {
+                if focusedControl != resolved {
+                    focusedControl = resolved
+                }
+                DispatchQueue.main.async {
+                    if focusedControl != resolved {
+                        focusedControl = resolved
+                    }
+                }
             }
         }
         .onExitCommand {
@@ -293,11 +439,11 @@ struct StreamPickerSheet: View {
 
     // MARK: - Compact Floating Bottom Presentation Dock Panel
 
-    private var bottomDockPanel: some View {
+    private func bottomDockPanel(items: [AuraIdentifiedStream]) -> some View {
         VStack(alignment: .leading, spacing: 20) {
             dockHeaderBar
 
-            dockContentRow
+            dockContentRow(items: items)
         }
         .padding(.horizontal, 36)
         .padding(.vertical, 26)
@@ -364,7 +510,7 @@ struct StreamPickerSheet: View {
     }
 
     @ViewBuilder
-    private var dockContentRow: some View {
+    private func dockContentRow(items: [AuraIdentifiedStream]) -> some View {
         if let errorMessage, streams.isEmpty && !isLoadingMore {
             HStack(spacing: 18) {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -450,27 +596,32 @@ struct StreamPickerSheet: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 ScrollViewReader { proxy in
                     LazyHStack(spacing: 24) {
-                        ForEach(Array(streams.enumerated()), id: \.offset) { idx, stream in
+                        ForEach(items, id: \.stableId) { item in
                             StreamPickerCardView(
-                                index: idx,
-                                stream: stream,
-                                isActive: selectedStream?.id == stream.id,
-                                isFocused: focusedControl == .stream(idx),
-                                presentation: AuraStreamPresentationHelper.cardPresentation(for: stream, index: idx),
-                                onSelect: { onSelect(stream) }
+                                index: item.index,
+                                stream: item.stream,
+                                isActive: AuraStreamPickerIdentity.matchesSelected(item.stream, selected: selectedStream),
+                                isFocused: focusedControl == .stream(item.stableId),
+                                presentation: AuraStreamPresentationHelper.cardPresentation(for: item.stream, index: item.index),
+                                onSelect: { onSelect(item.stream) }
                             )
                             .equatable()
-                            .focused($focusedControl, equals: .stream(idx))
-                            .id(idx)
+                            .focused($focusedControl, equals: .stream(item.stableId))
+                            .id(item.stableId)
                         }
                     }
                     .padding(.vertical, 12)
                     .padding(.horizontal, 6)
                     .onChange(of: focusedControl) { _, target in
-                        if case .stream(let idx) = target {
+                        if case .stream(let stableId) = target {
                             withAnimation(AuraAccessibility.effectiveAnimation(.easeInOut(duration: 0.18), reduceMotion: reduceMotion)) {
-                                proxy.scrollTo(idx, anchor: .center)
+                                proxy.scrollTo(stableId, anchor: .center)
                             }
+                        }
+                    }
+                    .onChange(of: items.map(\.stableId)) { _, _ in
+                        if case .stream(let stableId) = focusedControl {
+                            proxy.scrollTo(stableId, anchor: .center)
                         }
                     }
                 }
