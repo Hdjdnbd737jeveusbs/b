@@ -268,11 +268,13 @@ struct MovieDetailView: View {
                 if AuraDetailFocusButton.launchFocusArgument == "cast", let firstCast = viewModel.cast.first {
                     await Task.yield()
                     focusedCastMemberId = firstCast.id
-                } else if focusedButton == nil {
+                } else if !didApplyInitialFocus && focusedButton == nil && focusedCastMemberId == nil && lastFocusedCastMemberId == nil {
+                    didApplyInitialFocus = true
                     focusedButton = Self.initialDetailFocusFromArguments
                 }
                 #else
-                if focusedButton == nil {
+                if !didApplyInitialFocus && focusedButton == nil && focusedCastMemberId == nil && lastFocusedCastMemberId == nil {
+                    didApplyInitialFocus = true
                     focusedButton = Self.initialDetailFocusFromArguments
                 }
                 #endif
