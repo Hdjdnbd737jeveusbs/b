@@ -251,15 +251,26 @@ struct SubtitleSyncEngine: Sendable {
                 matchedCueCount: pass2.matchedCount
             )
             distinctCandidates.append(candidateResult)
-            if bestResult == nil || candidateResult.confidence > bestResult!.confidence {
+            if let currentBest = bestResult {
+                let isHigherConfidence = candidateResult.confidence > currentBest.confidence + 0.05
+                let isConfidenceTieWithSmallerShift = abs(candidateResult.confidence - currentBest.confidence) <= 0.05
+                    && abs(candidateResult.offset) < abs(currentBest.offset)
+                if isHigherConfidence || isConfidenceTieWithSmallerShift {
+                    bestResult = candidateResult
+                }
+            } else {
                 bestResult = candidateResult
             }
         }
 
         guard let winner = bestResult else { return nil }
 
-        // Reject ambiguous multi-peak cadences where a distant offset (> 1.5s away) nearly ties the top peak.
-        for candidate in distinctCandidates where abs(candidate.offset - winner.offset) >= 1.5 {
+        // Reject genuinely ambiguous local cadences where a nearby distinct offset (1.5s...20s away)
+        // nearly ties the winning peak on a short sample, without rejecting distant >20s rhythmic echoes
+        // during short rolling-window alignment against full feature-length subtitle tracks.
+        for candidate in distinctCandidates {
+            let separation = abs(candidate.offset - winner.offset)
+            guard separation >= 1.5 && separation <= 20.0 else { continue }
             if candidate.confidence > secondBestConfidence {
                 secondBestConfidence = candidate.confidence
             }
