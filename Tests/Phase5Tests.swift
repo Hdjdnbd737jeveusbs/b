@@ -2803,9 +2803,7 @@ final class Phase5Tests: XCTestCase {
 
         var didRollback = false
         let recordKey = CustomArtwork.makeKey(tmdbId: 37724, mediaType: "movie")
-        func fetchOrInsertRecord() -> CustomArtwork {
-            let desc = FetchDescriptor<CustomArtwork>(predicate: #Predicate { $0.key == recordKey })
-            if let existing = try? context.fetch(desc).first { return existing }
+        let makeRecord: () -> CustomArtwork = {
             let rec = CustomArtwork(key: recordKey, tmdbId: 37724, mediaType: "movie")
             context.insert(rec)
             return rec
@@ -2815,7 +2813,7 @@ final class Phase5Tests: XCTestCase {
             draft: &draft,
             selectedTab: .backdrops,
             activePath: "/b2.jpg",
-            recordProvider: fetchOrInsertRecord,
+            recordProvider: makeRecord,
             save: { throw SimulatedPersistenceError.diskFull },
             rollback: {
                 didRollback = true
@@ -2826,6 +2824,8 @@ final class Phase5Tests: XCTestCase {
             XCTFail("Simulated save failure must return .failure")
         }
         XCTAssertTrue(didRollback, "Failed save must roll back uncommitted SwiftData context edits")
+        let storedAfterFailedSave = try context.fetch(FetchDescriptor<CustomArtwork>(predicate: #Predicate { $0.key == recordKey }))
+        XCTAssertTrue(storedAfterFailedSave.isEmpty, "Rolled-back save must leave zero persisted CustomArtwork records")
         XCTAssertEqual(draft.committedBackdropPath, "/b1.jpg", "Failed save must NOT mark previewed artwork committed")
         XCTAssertEqual(draft.previewedBackdropPath, "/b2.jpg", "Failed save must preserve user's pending preview for retry")
         XCTAssertTrue(draft.pendingRotationEnabled, "Failed save must preserve user's pending rotation toggle for retry")
@@ -2836,7 +2836,7 @@ final class Phase5Tests: XCTestCase {
             draft: &draft,
             selectedTab: .backdrops,
             activePath: "/b2.jpg",
-            recordProvider: fetchOrInsertRecord,
+            recordProvider: makeRecord,
             save: { try context.save() },
             rollback: { context.rollback() }
         )
