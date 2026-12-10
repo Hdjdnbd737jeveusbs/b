@@ -853,7 +853,11 @@ struct SeriesDetailView: View {
             progress.isCompleted = false
             progress.seasonNumber = 1
             progress.episodeNumber = 1
-            try? modelContext.save()
+            do {
+                try modelContext.save()
+            } catch {
+                modelContext.rollback()
+            }
         }
         if let firstEp = viewModel.seasonDetail?.episodes?.first(where: { $0.episodeNumber == 1 }) {
             playEpisode(episode: firstEp)

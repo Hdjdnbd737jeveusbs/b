@@ -862,7 +862,11 @@ struct MovieDetailView: View {
         if let progress = viewModel.watchProgress {
             progress.currentTime = 0
             progress.isCompleted = false
-            try? modelContext.save()
+            do {
+                try modelContext.save()
+            } catch {
+                modelContext.rollback()
+            }
         }
         playMovie()
     }

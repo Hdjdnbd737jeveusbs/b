@@ -31,10 +31,12 @@ private final class PlayerSessionCoordinators {
 struct PlayerView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State var viewModel: PlayerViewModel
     @State private var session = PlayerSessionCoordinators()
     @State private var didPerformTeardown: Bool = false
     @State private var entryCurtainOpacity: Double = 1.0
+    @State private var pausedByBackground: Bool = false
 
     // MARK: - Init
 
@@ -232,6 +234,24 @@ struct PlayerView: View {
             }
             #endif
             #endif
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            guard !viewModel.isPreviewMode else { return }
+            switch newPhase {
+            case .background:
+                viewModel.saveProgress()
+                if viewModel.isPlaying {
+                    pausedByBackground = true
+                    viewModel.pause()
+                }
+            case .active:
+                if pausedByBackground {
+                    AuraAudioSessionCoordinator.configurePlaybackSession()
+                    pausedByBackground = false
+                }
+            default:
+                break
+            }
         }
         .onDisappear {
             performTeardown()
@@ -1301,7 +1321,7 @@ final class AetherPlayerCoordinator {
             .replacingOccurrences(of: "\\h", with: " ")
             .replacingOccurrences(of: "\\{[^\\}]+\\}", with: "", options: .regularExpression)
             .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-        return ArabicSubtitleSanitizer.sanitize(text)
+        return ArabicSubtitleSanitizer.stripInlineFormattingTags(text)
     }
 
     func stop() {
@@ -2455,7 +2475,8 @@ final class AVPlayerCoordinator {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] empty in
                 MainActor.assumeIsolated {
-                    if empty { self?.boundViewModel?.onBufferingStarted() }
+                    guard let self, self.player.currentItem === playerItem else { return }
+                    if empty { self.boundViewModel?.onBufferingStarted() }
                 }
             }
             .store(in: &cancellables)
@@ -2486,7 +2507,7 @@ final class AVPlayerCoordinator {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] ready in
                 MainActor.assumeIsolated {
-                    guard ready, let vm = self?.boundViewModel else { return }
+                    guard let self, self.player.currentItem === playerItem, ready, let vm = self.boundViewModel else { return }
                     if vm.hasStartedPlayback {
                         vm.onBufferingEnded()
                     }
@@ -2507,9 +2528,12 @@ final class AVPlayerCoordinator {
         let resume = viewModel.resumeFromTime
         if resume > 0 {
             viewModel.resumeFromTime = 0
-            player.seek(to: CMTime(seconds: resume, preferredTimescale: 1)) { [weak self] _ in
+            player.seek(to: CMTime(seconds: resume, preferredTimescale: 1)) { [weak self] finished in
                 Task { @MainActor in
-                    self?.boundViewModel?.markStartupSeekCompleted()
+                    guard let self, self.player.currentItem === playerItem else { return }
+                    if finished {
+                        self.boundViewModel?.markStartupSeekCompleted()
+                    }
                 }
             }
         } else {
@@ -2529,11 +2553,12 @@ final class AVPlayerCoordinator {
 
     func seek(to seconds: Double) {
         let target = CMTime(seconds: seconds, preferredTimescale: 600)
-        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor in
-                self?.boundViewModel?.onBufferingEnded()
-                if self?.boundViewModel?.isPlaying == true, self?.player.rate == 0 {
-                    self?.player.play()
+                guard finished, let self else { return }
+                self.boundViewModel?.onBufferingEnded()
+                if self.boundViewModel?.isPlaying == true, self.player.rate == 0 {
+                    self.player.play()
                 }
             }
         }

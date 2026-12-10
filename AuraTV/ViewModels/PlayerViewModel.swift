@@ -2,6 +2,7 @@ import Foundation
 import SwiftData
 import Observation
 import CoreGraphics
+import os
 
 // MARK: - Aspect Ratio & Live Playback Stats
 
@@ -2341,9 +2342,9 @@ final class PlayerViewModel {
             }
             guard let self, !Task.isCancelled, self.tmdbId == targetMovieId else { return }
             self.isLoadingPostMovieRecommendations = true
-            let movies = await Task.detached(priority: .utility) {
+            let movies = await AuraBackgroundWork.runNonThrowing(priority: .utility) {
                 (try? await TMDBService.shared.fetchSimilarMovies(id: targetMovieId)) ?? []
-            }.value
+            }
             guard !Task.isCancelled, self.tmdbId == targetMovieId else { return }
             let topFive = Array(movies.prefix(5))
             self.postMovieRecommendations = topFive
@@ -3004,7 +3005,7 @@ final class PlayerViewModel {
             let quality = preferredQuality
             let provider = SeriesPlaybackPreferencesStore.load(seriesId: showId)?.preferredProvider
             nextEpisodePrefetchTask = Task { @MainActor [weak self] in
-                let streams = await Task.detached(priority: .utility) {
+                let streams = await AuraBackgroundWork.runNonThrowing(priority: .utility) {
                     await AIOStreamsService.shared.prefetchStreamsForEpisode(
                         tmdbId: showId,
                         season: targetSeason,
@@ -3012,7 +3013,7 @@ final class PlayerViewModel {
                         preferredQuality: quality,
                         preferredProvider: provider
                     )
-                }.value
+                }
                 guard !Task.isCancelled, let self,
                       self.seasonNumber != targetSeason || self.episodeNumber != targetEpisode else { return }
                 let ranked = StreamAutoSelector.rankedCandidates(from: streams)
@@ -3605,13 +3606,13 @@ final class PlayerViewModel {
             let cuesSnapshot = targetCues
             let intervalsSnapshot = tier1Intervals
             let anchor = self.currentTime
-            let tier1Result = await Task.detached(priority: .userInitiated) {
+            let tier1Result = await AuraBackgroundWork.runNonThrowing(priority: .userInitiated) {
                 SubtitleSyncEngine.calculateAlignmentResult(
                     targetCues: cuesSnapshot,
                     referenceIntervals: intervalsSnapshot,
                     anchorPlaybackTime: anchor
                 )
-            }.value
+            }
             guard isCurrentRunActive() else { return }
 
             if let tier1Result {
@@ -3640,13 +3641,13 @@ final class PlayerViewModel {
         showSyncToast(message: "Syncing subtitles...", isBusy: true, isError: false, autoDismissSeconds: nil)
 
         if imdbId.isEmpty && tmdbId > 0 {
-            let resolvedId = await Task.detached(priority: .userInitiated) { [mediaType = self.mediaType, tmdbId = self.tmdbId] () -> String? in
+            let resolvedId = await AuraBackgroundWork.runNonThrowing(priority: .userInitiated) { [mediaType = self.mediaType, tmdbId = self.tmdbId] () -> String? in
                 if mediaType == "series" {
                     return (try? await TMDBService.shared.fetchSeriesExternalIds(id: tmdbId))?.imdbId
                 } else {
                     return (try? await TMDBService.shared.fetchMovieExternalIds(id: tmdbId))?.imdbId
                 }
-            }.value
+            }
             guard isCurrentRunActive() else { return }
             if let resolvedId, !resolvedId.isEmpty {
                 imdbId = resolvedId
@@ -3706,13 +3707,13 @@ final class PlayerViewModel {
         let cuesSnapshot = targetCues
         let refSnapshot = externalRefCues
         let extAnchor = self.currentTime
-        let tier3Result = await Task.detached(priority: .userInitiated) {
+        let tier3Result = await AuraBackgroundWork.runNonThrowing(priority: .userInitiated) {
             SubtitleSyncEngine.calculateAlignmentResult(
                 targetCues: cuesSnapshot,
                 referenceCues: refSnapshot,
                 anchorPlaybackTime: extAnchor
             )
-        }.value
+        }
         guard isCurrentRunActive() else { return }
 
         guard let tier3Result else {
@@ -3865,7 +3866,12 @@ final class PlayerViewModel {
         settings.autoSyncSubtitles = subtitleSyncSettings.autoSyncEnabled
         settings.dialogueBoostEnabled = dialogueBoostEnabled
 
-        try? context.save()
+        do {
+            try context.save()
+        } catch {
+            Logger(subsystem: "com.auratv.AuraTV", category: "PlayerPersistence")
+                .error("Failed to save subtitle preferences: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     @MainActor
@@ -3874,7 +3880,12 @@ final class PlayerViewModel {
         let descriptor = FetchDescriptor<AppSettings>()
         if let existing = try? context.fetch(descriptor).first {
             existing.dialogueBoostEnabled = dialogueBoostEnabled
-            try? context.save()
+            do {
+                try context.save()
+            } catch {
+                Logger(subsystem: "com.auratv.AuraTV", category: "PlayerPersistence")
+                    .error("Failed to save dialogue boost preference: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 
@@ -3967,7 +3978,8 @@ final class PlayerViewModel {
 
             try context.save()
         } catch {
-            // Silent fail for periodic saves
+            Logger(subsystem: "com.auratv.AuraTV", category: "PlayerPersistence")
+                .error("Failed to save watch progress: \(error.localizedDescription, privacy: .public)")
         }
     }
 

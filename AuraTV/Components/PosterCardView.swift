@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import os
 
 // MARK: - Poster Card View (Clean 2:3 Portrait Card + Long-Press Context Menu)
 
@@ -317,6 +318,7 @@ struct MediaPosterContextMenuModifier<ExtraMenu: View>: ViewModifier {
                 item.tmdbId == id && item.mediaType == type
             }
         )
+        let previousWatched = isWatchedLocal
         if let existing = try? modelContext.fetch(descriptor).first {
             existing.isCompleted.toggle()
             existing.lastWatched = Date()
@@ -333,7 +335,14 @@ struct MediaPosterContextMenuModifier<ExtraMenu: View>: ViewModifier {
             modelContext.insert(entry)
             isWatchedLocal = true
         }
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            modelContext.rollback()
+            isWatchedLocal = previousWatched
+            Logger(subsystem: "com.auratv.AuraTV", category: "Persistence")
+                .error("Failed to persist watched toggle: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     @MainActor
@@ -345,6 +354,7 @@ struct MediaPosterContextMenuModifier<ExtraMenu: View>: ViewModifier {
                 item.tmdbId == id && item.mediaType == type
             }
         )
+        let previousFavorite = isFavoriteLocal
         if let existing = try? modelContext.fetch(descriptor).first {
             modelContext.delete(existing)
             isFavoriteLocal = false
@@ -360,7 +370,14 @@ struct MediaPosterContextMenuModifier<ExtraMenu: View>: ViewModifier {
             modelContext.insert(item)
             isFavoriteLocal = true
         }
-        try? modelContext.save()
+        do {
+            try modelContext.save()
+        } catch {
+            modelContext.rollback()
+            isFavoriteLocal = previousFavorite
+            Logger(subsystem: "com.auratv.AuraTV", category: "Persistence")
+                .error("Failed to persist watchlist toggle: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     @MainActor

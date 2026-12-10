@@ -21,6 +21,9 @@ final class AuraImageCache {
     private var inFlightTasks: [String: Task<UIImage?, Never>] = [:]
     private var prefetchTasks: [String: Task<Void, Never>] = [:]
     private var glowColorCache: [String: Color] = [:]
+    private var memoryWarningObserver: NSObjectProtocol?
+    private static let maxGlowColorEntries: Int = 128
+    private static let maxConcurrentPrefetchTasks: Int = 24
     private nonisolated static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
 
     private init() {
@@ -59,6 +62,25 @@ final class AuraImageCache {
             self.rawDataCacheDir = nil
         }
         self.pipeline = ImagePipeline(configuration: config)
+        self.memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleMemoryPressure()
+            }
+        }
+    }
+
+    func handleMemoryPressure() {
+        for task in prefetchTasks.values { task.cancel() }
+        prefetchTasks.removeAll()
+        for task in batchTasks.values { task.cancel() }
+        batchTasks.removeAll()
+        memoryCache.removeAllObjects()
+        glowColorCache.removeAll()
+        ImageCache.shared.removeAll()
     }
 
     private func cacheKeyString(url: URL, targetSize: CGSize?, cropToFill: Bool) -> String {
@@ -119,7 +141,7 @@ final class AuraImageCache {
                     return dir.appendingPathComponent("\(hex).img")
                 }
 
-                let imageData: Data? = await Task.detached(priority: .userInitiated) {
+                let imageData: Data? = await AuraBackgroundWork.runNonThrowing(priority: .userInitiated) {
                     if let diskFileURL, let cached = try? Data(contentsOf: diskFileURL), !cached.isEmpty {
                         return cached
                     }
@@ -131,17 +153,18 @@ final class AuraImageCache {
                     if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                         return nil
                     }
-                    if let diskFileURL {
+                    if !Task.isCancelled, let diskFileURL {
                         try? data.write(to: diskFileURL, options: .atomic)
                     }
                     return data
-                }.value
+                }
 
                 guard let imageData, !Task.isCancelled else { return nil }
 
-                if let downsampled = await Task.detached(priority: .userInitiated, operation: {
-                    Self.downsampleImage(data: imageData, targetSize: targetSize, scale: 1.0, cropToFill: cropToFill)
-                }).value {
+                if let downsampled = await AuraBackgroundWork.runNonThrowing(priority: .userInitiated, operation: {
+                    guard !Task.isCancelled else { return nil }
+                    return Self.downsampleImage(data: imageData, targetSize: targetSize, scale: 1.0, cropToFill: cropToFill)
+                }) {
                     let prepared = await downsampled.byPreparingForDisplay() ?? downsampled
                     let cost = prepared.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
                     self?.memoryCache.setObject(prepared, forKey: nsKey, cost: cost)
@@ -164,15 +187,18 @@ final class AuraImageCache {
 
     func prefetch(urls: [URL], targetSize: CGSize? = nil, cropToFill: Bool = true) {
         guard !urls.isEmpty else { return }
-        for url in urls {
+        for url in urls.prefix(16) {
+            if prefetchTasks.count >= Self.maxConcurrentPrefetchTasks {
+                break
+            }
             let key = cacheKeyString(url: url, targetSize: targetSize, cropToFill: cropToFill)
             if memoryCache.object(forKey: key as NSString) != nil || prefetchTasks[key] != nil {
                 continue
             }
             prefetchTasks[key] = Task(priority: .utility) { [weak self] in
                 guard let self, !Task.isCancelled else { return }
+                defer { self.prefetchTasks.removeValue(forKey: key) }
                 _ = await self.loadUIImage(for: url, targetSize: targetSize, cropToFill: cropToFill)
-                self.prefetchTasks.removeValue(forKey: key)
             }
         }
     }
@@ -303,7 +329,8 @@ final class AuraImageCache {
             return nil
         }
 
-        let rgb = await Task.detached(priority: .utility) { () -> (Double, Double, Double)? in
+        let rgb = await AuraBackgroundWork.runNonThrowing(priority: .utility) { () -> (Double, Double, Double)? in
+            guard !Task.isCancelled else { return nil }
             let ciInput = CIImage(cgImage: cgImage)
             let extent = ciInput.extent
             guard extent.width > 0, extent.height > 0,
@@ -346,10 +373,13 @@ final class AuraImageCache {
             }
 
             return (Double(r), Double(g), Double(b))
-        }.value
+        }
 
         guard let (r, g, b) = rgb else { return nil }
         let color = Color(red: r, green: g, blue: b)
+        if glowColorCache.count >= Self.maxGlowColorEntries {
+            glowColorCache.removeAll(keepingCapacity: true)
+        }
         glowColorCache[key] = color
         return color
     }
@@ -363,6 +393,14 @@ final class AuraImageCache {
             task.cancel()
         }
         prefetchTasks.removeAll()
+        for task in batchTasks.values {
+            task.cancel()
+        }
+        batchTasks.removeAll()
+        for task in inFlightTasks.values {
+            task.cancel()
+        }
+        inFlightTasks.removeAll()
         memoryCache.removeAllObjects()
         glowColorCache.removeAll()
         ImageCache.shared.removeAll()
@@ -545,6 +583,7 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
 // MARK: - Lightweight Poster Shimmer Placeholder
 
 struct AuraShimmerPlaceholderView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var cornerRadius: CGFloat = 14
     var iconName: String? = nil
 
@@ -559,7 +598,7 @@ struct AuraShimmerPlaceholderView: View {
                         LinearGradient(
                             colors: [
                                 Color.white.opacity(0.02),
-                                Color.white.opacity(pulse ? 0.09 : 0.03),
+                                Color.white.opacity((!reduceMotion && pulse) ? 0.09 : 0.03),
                                 Color.white.opacity(0.02)
                             ],
                             startPoint: .topLeading,
@@ -575,6 +614,7 @@ struct AuraShimmerPlaceholderView: View {
                 }
             }
             .onAppear {
+                guard !reduceMotion else { return }
                 withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
                     pulse = true
                 }

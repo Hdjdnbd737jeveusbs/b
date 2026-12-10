@@ -50,7 +50,10 @@ final class TMDBService: Sendable {
         var apiKey: String = "d767cb12181edaa01840442c704329be"
         var logoCache: [String: String] = [:]
         var noLogoKeys: Set<String> = []
+        var inFlightLogoTasks: [String: Task<String?, Never>] = [:]
     }
+
+    private static let maxLogoCacheEntries: Int = 600
 
     /// The API key used for all requests. Set from AppSettings via the UI layer.
     /// Falls back to the built-in default key so the app works out of the box.
@@ -294,6 +297,12 @@ final class TMDBService: Sendable {
 
     private func writeCachedLogo(_ path: String?, for key: String) {
         state.withLock { state in
+            if state.logoCache.count >= Self.maxLogoCacheEntries {
+                state.logoCache.removeAll(keepingCapacity: true)
+            }
+            if state.noLogoKeys.count >= Self.maxLogoCacheEntries {
+                state.noLogoKeys.removeAll(keepingCapacity: true)
+            }
             if let path {
                 state.logoCache[key] = path
                 state.noLogoKeys.remove(key)
@@ -304,13 +313,20 @@ final class TMDBService: Sendable {
     }
 
     func clearLogoCache() {
-        state.withLock { state in
+        let tasksToCancel = state.withLock { state -> [Task<String?, Never>] in
+            let tasks = Array(state.inFlightLogoTasks.values)
+            state.inFlightLogoTasks.removeAll()
             state.logoCache.removeAll()
             state.noLogoKeys.removeAll()
+            return tasks
+        }
+        for task in tasksToCancel {
+            task.cancel()
         }
     }
 
     /// Returns the best raster (non-SVG) transparent TMDB logo path that is visible on a dark canvas.
+    /// Coalesces concurrent lookups for the same media item to prevent duplicate `/images` and `w300` fetches.
     func fetchBestLogoPath(mediaType: String, id: Int) async -> String? {
         let normalizedType = mediaType == "series" ? "tv" : mediaType
         let cacheKey = "\(normalizedType)-\(id)"
@@ -320,34 +336,51 @@ final class TMDBService: Sendable {
             return cached.path
         }
 
-        do {
-            let images = try await fetchImages(mediaType: normalizedType, id: id)
-            let candidates = (images.logos ?? []).filter {
-                let lower = $0.filePath.lowercased()
-                return !lower.hasSuffix(".svg")
+        let coalescedTask: Task<String?, Never> = state.withLock { state in
+            if let existing = state.inFlightLogoTasks[cacheKey] {
+                return existing
             }
+            let task = Task<String?, Never> {
+                defer {
+                    self.state.withLock { $0.inFlightLogoTasks.removeValue(forKey: cacheKey) }
+                }
+                do {
+                    try Task.checkCancellation()
+                    let images = try await self.fetchImages(mediaType: normalizedType, id: id)
+                    let candidates = (images.logos ?? []).filter {
+                        let lower = $0.filePath.lowercased()
+                        return !lower.hasSuffix(".svg")
+                    }
 
-            // Order preferred English landscape logos first, then neutral raster logos
-            var ordered: [TMDBImageAsset] = []
-            ordered.append(contentsOf: candidates.filter { $0.iso6391 == "en" && ($0.aspectRatio ?? 2.0) >= 1.1 })
-            for asset in candidates where !ordered.contains(where: { $0.filePath == asset.filePath }) {
-                ordered.append(asset)
-            }
+                    // Order preferred English landscape logos first, then neutral raster logos
+                    var ordered: [TMDBImageAsset] = []
+                    ordered.append(contentsOf: candidates.filter { $0.iso6391 == "en" && ($0.aspectRatio ?? 2.0) >= 1.1 })
+                    for asset in candidates where !ordered.contains(where: { $0.filePath == asset.filePath }) {
+                        ordered.append(asset)
+                    }
 
-            // Pick the first candidate whose opaque pixels aren't dark ink on dark backgrounds.
-            var selectedPath = ordered.first?.filePath
-            for asset in ordered.prefix(5) {
-                if let lum = await measureLogoLuminance(path: asset.filePath), lum >= 0.35 {
-                    selectedPath = asset.filePath
-                    break
+                    // Pick the first candidate whose opaque pixels aren't dark ink on dark backgrounds.
+                    var selectedPath = ordered.first?.filePath
+                    for asset in ordered.prefix(5) {
+                        if Task.isCancelled { return nil }
+                        if let lum = await self.measureLogoLuminance(path: asset.filePath), lum >= 0.35 {
+                            selectedPath = asset.filePath
+                            break
+                        }
+                    }
+
+                    guard !Task.isCancelled else { return nil }
+                    self.writeCachedLogo(selectedPath, for: cacheKey)
+                    return selectedPath
+                } catch {
+                    return nil
                 }
             }
-
-            writeCachedLogo(selectedPath, for: cacheKey)
-            return selectedPath
-        } catch {
-            return nil
+            state.inFlightLogoTasks[cacheKey] = task
+            return task
         }
+
+        return await coalescedTask.value
     }
 
     /// Computes average perceived luminance of non-transparent pixels in a w300 logo preview.
@@ -357,8 +390,8 @@ final class TMDBService: Sendable {
             return nil
         }
         #if canImport(UIKit)
-        return await Task.detached(priority: .utility) {
-            guard let cgImage = UIImage(data: data)?.cgImage else { return nil }
+        return await AuraBackgroundWork.runNonThrowing(priority: .utility) {
+            guard !Task.isCancelled, let cgImage = UIImage(data: data)?.cgImage else { return nil }
             let width = min(cgImage.width, 64)
             let height = min(cgImage.height, 32)
             guard width > 0, height > 0 else { return nil }
@@ -394,7 +427,7 @@ final class TMDBService: Sendable {
             }
             guard opaqueCount > 0 else { return nil }
             return lumSum / Double(opaqueCount)
-        }.value
+        }
         #else
         return nil
         #endif

@@ -133,10 +133,43 @@ final class SearchViewModel {
 
     // MARK: - Cancellation, Generation & Duplicate Guards
 
+    struct SearchBackend: Sendable {
+        var searchMulti: @Sendable (String) async throws -> TMDBSearchResponse
+        var discoverNetworkSeries: @Sendable (Int) async throws -> TMDBResponse<TMDBSeries>
+        var searchCollections: @Sendable (String) async throws -> TMDBResponse<TMDBCollectionSummary>
+        var fetchCollection: @Sendable (Int) async throws -> TMDBCollectionDetail
+        var searchCompanies: @Sendable (String) async throws -> TMDBResponse<TMDBCompany>
+        var discoverCompanyMovies: @Sendable (Int) async throws -> TMDBResponse<TMDBMovie>
+        var discoverCompanySeries: @Sendable (Int) async throws -> TMDBResponse<TMDBSeries>
+        var searchAddonCatalogs: @Sendable (String) async -> [StremioMetaPreview]
+
+        static func live(service: TMDBService = .shared) -> SearchBackend {
+            SearchBackend(
+                searchMulti: { query in try await service.searchMulti(query: query, page: 1) },
+                discoverNetworkSeries: { id in try await service.discoverSeries(networkId: id, page: 1) },
+                searchCollections: { query in try await service.searchCollections(query: query, page: 1) },
+                fetchCollection: { id in try await service.fetchCollection(id: id) },
+                searchCompanies: { query in try await service.searchCompanies(query: query, page: 1) },
+                discoverCompanyMovies: { id in try await service.discoverMovies(companyId: id, page: 1) },
+                discoverCompanySeries: { id in try await service.discoverSeries(companyId: id, page: 1) },
+                searchAddonCatalogs: { query in await AIOStreamsService.shared.searchEnabledCatalogs(query: query) }
+            )
+        }
+    }
+
+    private struct CachedSearchEntry {
+        let payload: AuraSearchResponsePayload
+        let cachedAt: Date
+    }
+
+    private static let cacheTTLSeconds: TimeInterval = 60
+    private static let maxCachedQueries: Int = 24
+
     private var searchTask: Task<Void, Never>?
     private var searchGeneration: UInt64 = 0
     private var lastCompletedNormalizedQuery: String?
     private var inFlightNormalizedQuery: String?
+    private var queryCache: [String: CachedSearchEntry] = [:]
     private let debounceInterval: Duration
     private let searchExecutor: SearchExecutor
 
@@ -150,16 +183,83 @@ final class SearchViewModel {
     ) {
         self.debounceInterval = debounceInterval
         self.searchExecutor = searchExecutor ?? { query in
-            try await Self.executeLiveSearch(query: query, service: TMDBService.shared)
+            try await Self.executeLiveSearch(query: query, backend: .live(service: TMDBService.shared))
         }
     }
 
-    // MARK: - Live Multi-Category Search (Sequential / Zero New async let)
+    // MARK: - Live Multi-Category Search (Bounded Parallel TaskGroup, Zero async let)
 
-    private nonisolated static func executeLiveSearch(
+    private enum Stage1SearchPart: Sendable {
+        case multi(Result<TMDBSearchResponse, Error>)
+        case network(TMDBResponse<TMDBSeries>?)
+        case collections(TMDBResponse<TMDBCollectionSummary>?)
+        case companies(TMDBResponse<TMDBCompany>?)
+        case addons([StremioMetaPreview])
+    }
+
+    private enum StudioDiscoverPart: Sendable {
+        case movies([TMDBMovie])
+        case series([TMDBSeries])
+    }
+
+    nonisolated static func executeLiveSearch(
         query: String,
-        service: TMDBService
+        backend: SearchBackend = .live()
     ) async throws -> AuraSearchResponsePayload {
+        try Task.checkCancellation()
+
+        let matchedNetwork = AuraSearchQueryResolver.matchNetwork(for: query)
+        let franchiseAlias = matchedNetwork == nil ? AuraSearchQueryResolver.matchFranchiseAlias(for: query) : nil
+        let shouldQueryCollections = matchedNetwork == nil
+        let collectionTerm = franchiseAlias?.collectionQuery ?? query
+        let shouldQueryCompanies = matchedNetwork == nil && franchiseAlias == nil && query.count >= 2
+
+        // Stage 1: Run independent category lookups concurrently in a single bounded task group.
+        var multiResult: Result<TMDBSearchResponse, Error>?
+        var networkResponse: TMDBResponse<TMDBSeries>?
+        var collectionsResponse: TMDBResponse<TMDBCollectionSummary>?
+        var companiesResponse: TMDBResponse<TMDBCompany>?
+        var addonMatches: [StremioMetaPreview] = []
+
+        await withTaskGroup(of: Stage1SearchPart.self) { group in
+            group.addTask {
+                do {
+                    return .multi(.success(try await backend.searchMulti(query)))
+                } catch {
+                    return .multi(.failure(error))
+                }
+            }
+            if let matchedNetwork {
+                let networkId = matchedNetwork.id
+                group.addTask {
+                    .network(try? await backend.discoverNetworkSeries(networkId))
+                }
+            }
+            if shouldQueryCollections {
+                group.addTask {
+                    .collections(try? await backend.searchCollections(collectionTerm))
+                }
+            }
+            if shouldQueryCompanies {
+                group.addTask {
+                    .companies(try? await backend.searchCompanies(query))
+                }
+            }
+            group.addTask {
+                .addons(await backend.searchAddonCatalogs(query))
+            }
+
+            for await part in group {
+                switch part {
+                case .multi(let res): multiResult = res
+                case .network(let res): networkResponse = res
+                case .collections(let res): collectionsResponse = res
+                case .companies(let res): companiesResponse = res
+                case .addons(let res): addonMatches = res
+                }
+            }
+        }
+
         try Task.checkCancellation()
 
         var mergedResults: [TMDBSearchResult] = []
@@ -167,46 +267,42 @@ final class SearchViewModel {
         var primaryError: Error?
 
         // 1. Primary Movies & TV Series search
-        do {
-            let multi = try await service.searchMulti(query: query, page: 1)
+        switch multiResult {
+        case .success(let multi):
             mergedResults.append(contentsOf: multi.results.filter {
                 $0.mediaType == "movie" || $0.mediaType == "tv"
             })
-        } catch {
+        case .failure(let error):
             if DetailViewModel.isCancellationError(error) || Task.isCancelled {
                 throw CancellationError()
             }
             primaryError = error
+        case .none:
+            break
         }
-
-        try Task.checkCancellation()
 
         // 2. Network search (e.g., HBO, CBS, Apple TV+, Netflix)
-        if let network = AuraSearchQueryResolver.matchNetwork(for: query) {
-            if let discovered = try? await service.discoverSeries(networkId: network.id, page: 1),
-               !discovered.results.isEmpty {
-                let networkResults = discovered.results.prefix(20).map { TMDBSearchResult(series: $0) }
-                mergedResults = networkResults + mergedResults
-                contextBanner = "\(network.displayName) · Network"
-            }
+        if let network = matchedNetwork,
+           let discovered = networkResponse,
+           !discovered.results.isEmpty {
+            let networkResults = discovered.results.prefix(20).map { TMDBSearchResult(series: $0) }
+            mergedResults = networkResults + mergedResults
+            contextBanner = "\(network.displayName) · Network"
         }
 
         try Task.checkCancellation()
 
-        // 3. Franchise / Collection search (e.g., MCU, LOTR, ASOIAF, James Bond)
+        // 3. Franchise / Collection follow-up (only when Stage 1 found a matching collection or alias fallback)
         if contextBanner == nil {
-            let franchiseAlias = AuraSearchQueryResolver.matchFranchiseAlias(for: query)
-            let collectionTerm = franchiseAlias?.collectionQuery ?? query
-            if let collections = try? await service.searchCollections(query: collectionTerm, page: 1),
-               let topCollection = collections.results.first,
-               let detail = try? await service.fetchCollection(id: topCollection.id),
+            if let topCollection = collectionsResponse?.results.first,
+               let detail = try? await backend.fetchCollection(topCollection.id),
                let parts = detail.parts, !parts.isEmpty {
                 let sortedParts = parts.sorted { ($0.releaseDate ?? "9999") < ($1.releaseDate ?? "9999") }
                 let franchiseResults = sortedParts.map { TMDBSearchResult(movie: $0) }
                 mergedResults = franchiseResults + mergedResults
                 contextBanner = "\(franchiseAlias?.displayName ?? detail.name) · Franchise"
             } else if let franchiseAlias {
-                if let expanded = try? await service.searchMulti(query: franchiseAlias.fallbackSearchQuery, page: 1) {
+                if let expanded = try? await backend.searchMulti(franchiseAlias.fallbackSearchQuery) {
                     let expandedTitles = expanded.results.filter { $0.mediaType == "movie" || $0.mediaType == "tv" }
                     if !expandedTitles.isEmpty {
                         mergedResults = expandedTitles + mergedResults
@@ -218,35 +314,44 @@ final class SearchViewModel {
 
         try Task.checkCancellation()
 
-        // 4. Studio / Production Company search (e.g., Pixar, A24, Studio Ghibli)
-        if contextBanner == nil && query.count >= 2 {
-            if let companies = try? await service.searchCompanies(query: query, page: 1),
-               let matchedCompany = companies.results.first(where: { company in
-                   let normalizedName = AuraSearchQueryResolver.normalizedQuery(company.name)
-                   let normalizedInput = AuraSearchQueryResolver.normalizedQuery(query)
-                   return normalizedName == normalizedInput || normalizedName.contains(normalizedInput)
-               }) {
-                var studioItems: [TMDBSearchResult] = []
-                if let studioMovies = try? await service.discoverMovies(companyId: matchedCompany.id, page: 1) {
-                    studioItems.append(contentsOf: studioMovies.results.prefix(12).map { TMDBSearchResult(movie: $0) })
+        // 4. Studio / Production Company follow-up (parallel movies + series discovery)
+        if contextBanner == nil,
+           let companies = companiesResponse,
+           let matchedCompany = companies.results.first(where: { company in
+               let normalizedName = AuraSearchQueryResolver.normalizedQuery(company.name)
+               let normalizedInput = AuraSearchQueryResolver.normalizedQuery(query)
+               return normalizedName == normalizedInput || normalizedName.contains(normalizedInput)
+           }) {
+            var discoveredMovies: [TMDBMovie] = []
+            var discoveredSeries: [TMDBSeries] = []
+            let companyId = matchedCompany.id
+            await withTaskGroup(of: StudioDiscoverPart.self) { group in
+                group.addTask {
+                    .movies((try? await backend.discoverCompanyMovies(companyId).results) ?? [])
                 }
-                try Task.checkCancellation()
-                if let studioSeries = try? await service.discoverSeries(companyId: matchedCompany.id, page: 1) {
-                    studioItems.append(contentsOf: studioSeries.results.prefix(8).map { TMDBSearchResult(series: $0) })
+                group.addTask {
+                    .series((try? await backend.discoverCompanySeries(companyId).results) ?? [])
                 }
-                if !studioItems.isEmpty {
-                    let shouldPromote = mergedResults.count < 4
-                        || AuraSearchQueryResolver.normalizedQuery(matchedCompany.name) == AuraSearchQueryResolver.normalizedQuery(query)
-                    mergedResults = shouldPromote ? (studioItems + mergedResults) : (mergedResults + studioItems)
-                    contextBanner = "\(matchedCompany.name) · Studio"
+                for await part in group {
+                    switch part {
+                    case .movies(let m): discoveredMovies = m
+                    case .series(let s): discoveredSeries = s
+                    }
                 }
+            }
+            try Task.checkCancellation()
+
+            var studioItems: [TMDBSearchResult] = []
+            studioItems.append(contentsOf: discoveredMovies.prefix(12).map { TMDBSearchResult(movie: $0) })
+            studioItems.append(contentsOf: discoveredSeries.prefix(8).map { TMDBSearchResult(series: $0) })
+            if !studioItems.isEmpty {
+                let shouldPromote = mergedResults.count < 4
+                    || AuraSearchQueryResolver.normalizedQuery(matchedCompany.name) == AuraSearchQueryResolver.normalizedQuery(query)
+                mergedResults = shouldPromote ? (studioItems + mergedResults) : (mergedResults + studioItems)
+                contextBanner = "\(matchedCompany.name) · Studio"
             }
         }
 
-        try Task.checkCancellation()
-
-        // 5. Installed Addon Catalog Search
-        let addonMatches = await AIOStreamsService.shared.searchEnabledCatalogs(query: query)
         try Task.checkCancellation()
 
         let deduplicated = AuraSearchQueryResolver.deduplicate(mergedResults)
@@ -261,6 +366,11 @@ final class SearchViewModel {
         )
     }
 
+    @MainActor
+    func clearQueryCache() {
+        queryCache.removeAll()
+    }
+
     // MARK: - Search Execution
 
     @MainActor
@@ -273,7 +383,7 @@ final class SearchViewModel {
             return
         }
 
-        // Prevent duplicate requests for identical query already loaded or in flight
+        // Prevent duplicate requests for identical query already loaded, in flight, or freshly cached
         if !force {
             if inFlightNormalizedQuery == normalized {
                 return
@@ -283,6 +393,20 @@ final class SearchViewModel {
                 isSearching = false
                 return
             }
+            if let cached = queryCache[normalized],
+               Date().timeIntervalSince(cached.cachedAt) <= Self.cacheTTLSeconds {
+                searchResults = cached.payload.results
+                addonSearchResults = cached.payload.addonResults
+                matchedContextBanner = cached.payload.contextBanner
+                hasCompletedSearch = true
+                lastCompletedNormalizedQuery = normalized
+                isDebouncePending = false
+                isSearching = false
+                error = nil
+                return
+            }
+        } else {
+            queryCache.removeValue(forKey: normalized)
         }
 
         searchGeneration &+= 1
@@ -314,6 +438,12 @@ final class SearchViewModel {
             hasCompletedSearch = true
             lastCompletedNormalizedQuery = normalized
             error = nil
+
+            if queryCache.count >= Self.maxCachedQueries,
+               let oldestKey = queryCache.min(by: { $0.value.cachedAt < $1.value.cachedAt })?.key {
+                queryCache.removeValue(forKey: oldestKey)
+            }
+            queryCache[normalized] = CachedSearchEntry(payload: payload, cachedAt: Date())
 
             prefetchResults(payload.results)
             if (!payload.results.isEmpty || !payload.addonResults.isEmpty) && trimmed.count >= 2 {

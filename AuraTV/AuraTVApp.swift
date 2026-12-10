@@ -174,13 +174,21 @@ struct AuraTVApp: App {
                 }
                 // Always keep the row's key in sync with the service default
                 // so Settings shows the correct value.
+                var needsSave = false
                 if settings.tmdbApiKey.isEmpty {
                     settings.tmdbApiKey = TMDBService.shared.apiKey
-                    try? context.save()
+                    needsSave = true
                 }
                 if !SettingsViewModel.playerEngineOptions.contains(settings.playerEngineName) {
                     settings.playerEngineName = "AetherEngine"
-                    try? context.save()
+                    needsSave = true
+                }
+                if needsSave {
+                    do {
+                        try context.save()
+                    } catch {
+                        Self.logger.error("Failed to save normalized AppSettings: \(error.localizedDescription, privacy: .public)")
+                    }
                 }
                 AIOStreamsService.shared.manifestURL = settings.aioStreamsUrl
                 AIOStreamsService.shared.additionalManifestURLs = settings.aioStreamsAdditionalUrls

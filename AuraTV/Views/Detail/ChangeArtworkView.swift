@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import os
 
 // MARK: - Testable Preview / Staged / Committed State Helper
 
@@ -12,6 +13,14 @@ struct AuraArtworkSelectionDraft: Equatable, Sendable {
     var previewedPosterPath: String?
     var previewedLogoPath: String?
 
+    var committedRotationEnabled: Bool = false
+    var committedRotationPosters: [String] = []
+    var committedRotationBackdrops: [String] = []
+
+    var pendingRotationEnabled: Bool = false
+    var pendingRotationPosters: Set<String> = []
+    var pendingRotationBackdrops: Set<String> = []
+
     mutating func syncCommitted(backdrop: String?, poster: String?, logo: String?) {
         committedBackdropPath = backdrop
         committedPosterPath = poster
@@ -19,6 +28,15 @@ struct AuraArtworkSelectionDraft: Equatable, Sendable {
         if previewedBackdropPath == nil { previewedBackdropPath = backdrop }
         if previewedPosterPath == nil { previewedPosterPath = poster }
         if previewedLogoPath == nil { previewedLogoPath = logo }
+    }
+
+    mutating func syncCommittedRotation(enabled: Bool, posters: [String], backdrops: [String]) {
+        committedRotationEnabled = enabled
+        committedRotationPosters = posters.sorted()
+        committedRotationBackdrops = backdrops.sorted()
+        pendingRotationEnabled = enabled
+        pendingRotationPosters = Set(posters)
+        pendingRotationBackdrops = Set(backdrops)
     }
 
     mutating func preview(_ path: String, category: ChangeArtworkView.ArtworkTab) {
@@ -29,6 +47,29 @@ struct AuraArtworkSelectionDraft: Equatable, Sendable {
             previewedPosterPath = path
         case .logos:
             previewedLogoPath = path
+        }
+    }
+
+    mutating func togglePendingRotationEnabled() {
+        pendingRotationEnabled.toggle()
+    }
+
+    mutating func togglePendingRotationAsset(_ path: String, category: ChangeArtworkView.ArtworkTab) {
+        switch category {
+        case .posters, .seasonPosters:
+            if pendingRotationPosters.contains(path) {
+                pendingRotationPosters.remove(path)
+            } else {
+                pendingRotationPosters.insert(path)
+            }
+        case .backdrops:
+            if pendingRotationBackdrops.contains(path) {
+                pendingRotationBackdrops.remove(path)
+            } else {
+                pendingRotationBackdrops.insert(path)
+            }
+        case .logos:
+            preview(path, category: .logos)
         }
     }
 
@@ -53,6 +94,19 @@ struct AuraArtworkSelectionDraft: Equatable, Sendable {
         return preview != committedPath(for: category)
     }
 
+    var hasUncommittedRotationChange: Bool {
+        pendingRotationEnabled != committedRotationEnabled
+            || pendingRotationPosters != Set(committedRotationPosters)
+            || pendingRotationBackdrops != Set(committedRotationBackdrops)
+    }
+
+    var hasAnyUncommittedChange: Bool {
+        hasUncommittedChange(for: .backdrops)
+            || hasUncommittedChange(for: .posters)
+            || hasUncommittedChange(for: .logos)
+            || hasUncommittedRotationChange
+    }
+
     mutating func markCommitted(_ path: String, category: ChangeArtworkView.ArtworkTab) {
         preview(path, category: category)
         switch category {
@@ -62,16 +116,156 @@ struct AuraArtworkSelectionDraft: Equatable, Sendable {
         }
     }
 
+    mutating func markAllCommitted() {
+        if let b = previewedBackdropPath { committedBackdropPath = b }
+        if let p = previewedPosterPath { committedPosterPath = p }
+        if let l = previewedLogoPath { committedLogoPath = l }
+        committedRotationEnabled = pendingRotationEnabled
+        committedRotationPosters = pendingRotationPosters.sorted()
+        committedRotationBackdrops = pendingRotationBackdrops.sorted()
+    }
+
     mutating func discardUncommitted() {
         previewedBackdropPath = committedBackdropPath
         previewedPosterPath = committedPosterPath
         previewedLogoPath = committedLogoPath
+        pendingRotationEnabled = committedRotationEnabled
+        pendingRotationPosters = Set(committedRotationPosters)
+        pendingRotationBackdrops = Set(committedRotationBackdrops)
+    }
+}
+
+// MARK: - Explicit Error-Handling Artwork Persistence Coordinator
+
+enum AuraArtworkPersistenceCoordinator {
+    @MainActor
+    static func commit(
+        draft: inout AuraArtworkSelectionDraft,
+        selectedTab: ChangeArtworkView.ArtworkTab,
+        activePath: String?,
+        recordProvider: () -> CustomArtwork,
+        save: () throws -> Void,
+        rollback: () -> Void
+    ) -> Result<Void, Error> {
+        var stagedDraft = draft
+        let record = recordProvider()
+        var didMutateArtworkPath = false
+
+        if let nextBackdrop = stagedDraft.previewedBackdropPath, nextBackdrop != stagedDraft.committedBackdropPath {
+            record.customBackdropPath = nextBackdrop
+            didMutateArtworkPath = true
+        }
+        if let nextPoster = stagedDraft.previewedPosterPath, nextPoster != stagedDraft.committedPosterPath {
+            record.customPosterPath = nextPoster
+            didMutateArtworkPath = true
+        }
+        if let nextLogo = stagedDraft.previewedLogoPath, nextLogo != stagedDraft.committedLogoPath {
+            record.customLogoPath = nextLogo
+            didMutateArtworkPath = true
+        }
+        if !didMutateArtworkPath, !stagedDraft.hasUncommittedRotationChange, let activePath {
+            applyPath(activePath, to: record, category: selectedTab)
+            stagedDraft.preview(activePath, category: selectedTab)
+        }
+
+        record.multipleArtworkEnabled = stagedDraft.pendingRotationEnabled
+        record.rotationPosters = stagedDraft.pendingRotationPosters.sorted()
+        record.rotationBackdrops = stagedDraft.pendingRotationBackdrops.sorted()
+        record.updatedAt = Date()
+
+        do {
+            try save()
+            stagedDraft.markAllCommitted()
+            draft = stagedDraft
+            return .success(())
+        } catch {
+            rollback()
+            return .failure(error)
+        }
+    }
+
+    @MainActor
+    static func commitDirectPath(
+        _ path: String,
+        category: ChangeArtworkView.ArtworkTab,
+        draft: inout AuraArtworkSelectionDraft,
+        recordProvider: () -> CustomArtwork,
+        save: () throws -> Void,
+        rollback: () -> Void
+    ) -> Result<Void, Error> {
+        var stagedDraft = draft
+        stagedDraft.preview(path, category: category)
+        let record = recordProvider()
+        applyPath(path, to: record, category: category)
+        record.updatedAt = Date()
+
+        do {
+            try save()
+            stagedDraft.markCommitted(path, category: category)
+            draft = stagedDraft
+            return .success(())
+        } catch {
+            rollback()
+            draft.preview(path, category: category)
+            return .failure(error)
+        }
+    }
+
+    @MainActor
+    static func restoreDefault(
+        existingRecord: CustomArtwork?,
+        defaultBackdropPath: String?,
+        defaultPosterPath: String?,
+        defaultLogoPath: String?,
+        draft: inout AuraArtworkSelectionDraft,
+        deleteRecord: (CustomArtwork) -> Void,
+        save: () throws -> Void,
+        rollback: () -> Void
+    ) -> Result<Void, Error> {
+        if let existingRecord {
+            deleteRecord(existingRecord)
+            do {
+                try save()
+            } catch {
+                rollback()
+                return .failure(error)
+            }
+        }
+        draft = AuraArtworkSelectionDraft(
+            committedBackdropPath: defaultBackdropPath,
+            committedPosterPath: defaultPosterPath,
+            committedLogoPath: defaultLogoPath,
+            previewedBackdropPath: defaultBackdropPath,
+            previewedPosterPath: defaultPosterPath,
+            previewedLogoPath: defaultLogoPath,
+            committedRotationEnabled: false,
+            committedRotationPosters: [],
+            committedRotationBackdrops: [],
+            pendingRotationEnabled: false,
+            pendingRotationPosters: [],
+            pendingRotationBackdrops: []
+        )
+        return .success(())
+    }
+
+    @MainActor
+    private static func applyPath(_ path: String, to record: CustomArtwork, category: ChangeArtworkView.ArtworkTab) {
+        switch category {
+        case .backdrops:
+            record.customBackdropPath = path
+        case .posters, .seasonPosters:
+            record.customPosterPath = path
+        case .logos:
+            record.customLogoPath = path
+        }
     }
 }
 
 // MARK: - Change Artwork View (Approved Fullscreen Live Preview + Upper-Right Apply + Floating Dock)
 
 struct ChangeArtworkView: View {
+    private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "ChangeArtwork")
+
     let tmdbId: Int
     let mediaType: String // "movie" or "series"
     let title: String
@@ -83,13 +277,10 @@ struct ChangeArtworkView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Query private var allCustomArtwork: [CustomArtwork]
+    @Query private var matchingCustomArtwork: [CustomArtwork]
 
     @State private var selectedTab: ArtworkTab = .backdrops
     @State private var draft = AuraArtworkSelectionDraft()
-    @State private var isMultipleArtworkEnabled: Bool = false
-    @State private var selectedMultiPosters: Set<String> = []
-    @State private var selectedMultiBackdrops: Set<String> = []
 
     @State private var posters: [TMDBImageAsset] = []
     @State private var seasonPosters: [TMDBImageAsset] = []
@@ -97,11 +288,31 @@ struct ChangeArtworkView: View {
     @State private var logos: [TMDBImageAsset] = []
     @State private var isLoading: Bool = true
     @State private var errorMessage: String?
+    @State private var saveErrorMessage: String?
+    @State private var showSaveErrorAlert: Bool = false
 
     @State private var showFromLinkAlert: Bool = false
     @State private var customLinkInput: String = ""
 
     @FocusState private var focusTarget: ArtworkFocus?
+
+    init(
+        tmdbId: Int,
+        mediaType: String,
+        title: String,
+        defaultPosterPath: String?,
+        defaultBackdropPath: String?,
+        defaultLogoPath: String?
+    ) {
+        self.tmdbId = tmdbId
+        self.mediaType = mediaType
+        self.title = title
+        self.defaultPosterPath = defaultPosterPath
+        self.defaultBackdropPath = defaultBackdropPath
+        self.defaultLogoPath = defaultLogoPath
+        let key = CustomArtwork.makeKey(tmdbId: tmdbId, mediaType: mediaType)
+        _matchingCustomArtwork = Query(filter: #Predicate<CustomArtwork> { $0.key == key })
+    }
 
     enum ArtworkTab: String, CaseIterable, Identifiable, Sendable {
         case backdrops = "Backdrops"
@@ -130,7 +341,7 @@ struct ChangeArtworkView: View {
     }
 
     private var currentRecord: CustomArtwork? {
-        allCustomArtwork.first(where: { $0.key == recordKey })
+        matchingCustomArtwork.first
     }
 
     private var committedPosterPath: String? {
@@ -176,9 +387,7 @@ struct ChangeArtworkView: View {
     }
 
     private var hasAnyUncommittedChange: Bool {
-        draft.hasUncommittedChange(for: .backdrops)
-            || draft.hasUncommittedChange(for: .posters)
-            || draft.hasUncommittedChange(for: .logos)
+        draft.hasAnyUncommittedChange
     }
 
     var body: some View {
@@ -211,9 +420,11 @@ struct ChangeArtworkView: View {
                 logo: committedLogoPath
             )
             if let record = currentRecord {
-                isMultipleArtworkEnabled = record.multipleArtworkEnabled
-                selectedMultiPosters = Set(record.rotationPosters)
-                selectedMultiBackdrops = Set(record.rotationBackdrops)
+                draft.syncCommittedRotation(
+                    enabled: record.multipleArtworkEnabled,
+                    posters: record.rotationPosters,
+                    backdrops: record.rotationBackdrops
+                )
             }
             await loadArtwork()
         }
@@ -242,6 +453,14 @@ struct ChangeArtworkView: View {
             }
         } message: {
             Text("Paste an image URL for \(selectedTab.rawValue).")
+        }
+        .alert("Unable to Save Artwork", isPresented: $showSaveErrorAlert) {
+            Button("Retry") {
+                commitPendingAndDismiss()
+            }
+            Button("Keep Editing", role: .cancel) {}
+        } message: {
+            Text(saveErrorMessage ?? "Your artwork changes are still staged. Try saving again.")
         }
     }
 
@@ -369,11 +588,10 @@ struct ChangeArtworkView: View {
                     }
 
                     Button {
-                        isMultipleArtworkEnabled.toggle()
-                        saveRotation()
+                        draft.togglePendingRotationEnabled()
                     } label: {
                         Label(
-                            isMultipleArtworkEnabled ? "Disable Artwork Rotation" : "Enable Artwork Rotation",
+                            draft.pendingRotationEnabled ? "Disable Artwork Rotation" : "Enable Artwork Rotation",
                             systemImage: "square.stack"
                         )
                     }
@@ -443,8 +661,14 @@ struct ChangeArtworkView: View {
     }
 
     private var statusCaptionText: String {
+        if saveErrorMessage != nil {
+            return "Save Failed — Press Apply to Retry"
+        }
         let asset = focusedAsset ?? currentAssets.first(where: { $0.filePath == draft.activePreviewPath(for: selectedTab) })
         let stateTag: String = {
+            if draft.hasUncommittedRotationChange {
+                return "Rotation Pending — Press Apply to Save"
+            }
             if let path = asset?.filePath {
                 if path == draft.committedPath(for: selectedTab) {
                     return "Committed Artwork"
@@ -506,10 +730,10 @@ struct ChangeArtworkView: View {
                                     isFocused: focusedAssetPath == asset.filePath,
                                     isPreviewed: draft.activePreviewPath(for: selectedTab) == asset.filePath,
                                     isCommitted: draft.committedPath(for: selectedTab) == asset.filePath,
-                                    isMultiEnabled: isMultipleArtworkEnabled,
+                                    isMultiEnabled: draft.pendingRotationEnabled,
                                     isMultiSelected: isAssetMultiSelected(asset.filePath),
                                     onActivate: {
-                                        if isMultipleArtworkEnabled && selectedTab != .logos {
+                                        if draft.pendingRotationEnabled && selectedTab != .logos {
                                             toggleMultiArtwork(asset.filePath)
                                         } else {
                                             draft.preview(asset.filePath, category: selectedTab)
@@ -544,30 +768,14 @@ struct ChangeArtworkView: View {
 
     private func isAssetMultiSelected(_ path: String) -> Bool {
         switch selectedTab {
-        case .posters, .seasonPosters: return selectedMultiPosters.contains(path)
-        case .backdrops: return selectedMultiBackdrops.contains(path)
-        case .logos: return committedLogoPath == path
+        case .posters, .seasonPosters: return draft.pendingRotationPosters.contains(path)
+        case .backdrops: return draft.pendingRotationBackdrops.contains(path)
+        case .logos: return draft.activePreviewPath(for: .logos) == path
         }
     }
 
     private func toggleMultiArtwork(_ path: String) {
-        switch selectedTab {
-        case .posters, .seasonPosters:
-            if selectedMultiPosters.contains(path) {
-                selectedMultiPosters.remove(path)
-            } else {
-                selectedMultiPosters.insert(path)
-            }
-        case .backdrops:
-            if selectedMultiBackdrops.contains(path) {
-                selectedMultiBackdrops.remove(path)
-            } else {
-                selectedMultiBackdrops.insert(path)
-            }
-        case .logos:
-            draft.preview(path, category: .logos)
-        }
-        saveRotation()
+        draft.togglePendingRotationAsset(path, category: selectedTab)
     }
 
     @MainActor
@@ -654,59 +862,51 @@ struct ChangeArtworkView: View {
 
     @MainActor
     private func commitPendingAndDismiss() {
-        var didPersist = false
-        let record = editableRecord()
-
-        if let nextBackdrop = draft.previewedBackdropPath, nextBackdrop != committedBackdropPath {
-            record.customBackdropPath = nextBackdrop
-            draft.markCommitted(nextBackdrop, category: .backdrops)
-            didPersist = true
+        saveErrorMessage = nil
+        let result = AuraArtworkPersistenceCoordinator.commit(
+            draft: &draft,
+            selectedTab: selectedTab,
+            activePath: activeStagedOrFirstPath,
+            recordProvider: { editableRecord() },
+            save: { try modelContext.save() },
+            rollback: { modelContext.rollback() }
+        )
+        switch result {
+        case .success:
+            dismiss()
+        case .failure(let error):
+            Self.logger.error("Failed to save custom artwork: \(error.localizedDescription, privacy: .public)")
+            saveErrorMessage = error.localizedDescription
+            showSaveErrorAlert = true
         }
-        if let nextPoster = draft.previewedPosterPath, nextPoster != committedPosterPath {
-            record.customPosterPath = nextPoster
-            draft.markCommitted(nextPoster, category: .posters)
-            didPersist = true
-        }
-        if let nextLogo = draft.previewedLogoPath, nextLogo != committedLogoPath {
-            record.customLogoPath = nextLogo
-            draft.markCommitted(nextLogo, category: .logos)
-            didPersist = true
-        }
-        if !didPersist, let activePath = activeStagedOrFirstPath {
-            applyPathToRecord(record, path: activePath, category: selectedTab)
-            draft.markCommitted(activePath, category: selectedTab)
-        }
-
-        record.updatedAt = Date()
-        try? modelContext.save()
-        dismiss()
     }
 
     @MainActor
     private func applyAndCommitPath(_ path: String, dismissAfter: Bool) {
-        let record = editableRecord()
-        applyPathToRecord(record, path: path, category: selectedTab)
-        draft.markCommitted(path, category: selectedTab)
-        record.updatedAt = Date()
-        try? modelContext.save()
-        if dismissAfter {
-            dismiss()
-        }
-    }
-
-    private func applyPathToRecord(_ record: CustomArtwork, path: String, category: ArtworkTab) {
-        switch category {
-        case .backdrops:
-            record.customBackdropPath = path
-        case .posters, .seasonPosters:
-            record.customPosterPath = path
-        case .logos:
-            record.customLogoPath = path
+        saveErrorMessage = nil
+        let result = AuraArtworkPersistenceCoordinator.commitDirectPath(
+            path,
+            category: selectedTab,
+            draft: &draft,
+            recordProvider: { editableRecord() },
+            save: { try modelContext.save() },
+            rollback: { modelContext.rollback() }
+        )
+        switch result {
+        case .success:
+            if dismissAfter {
+                dismiss()
+            }
+        case .failure(let error):
+            Self.logger.error("Failed to save custom artwork URL: \(error.localizedDescription, privacy: .public)")
+            saveErrorMessage = error.localizedDescription
+            showSaveErrorAlert = true
         }
     }
 
     @MainActor
     private func dismissWithoutCommitting() {
+        saveErrorMessage = nil
         draft.discardUncommitted()
         dismiss()
     }
@@ -720,33 +920,26 @@ struct ChangeArtworkView: View {
     }
 
     @MainActor
-    private func saveRotation() {
-        let record = editableRecord()
-        record.multipleArtworkEnabled = isMultipleArtworkEnabled
-        record.rotationPosters = selectedMultiPosters.sorted()
-        record.rotationBackdrops = selectedMultiBackdrops.sorted()
-        record.updatedAt = Date()
-        try? modelContext.save()
-    }
-
-    @MainActor
     private func restoreDefaultArtwork() {
-        if let existing = currentRecord {
-            isMultipleArtworkEnabled = false
-            selectedMultiPosters.removeAll()
-            selectedMultiBackdrops.removeAll()
-            modelContext.delete(existing)
-            try? modelContext.save()
-        }
-        draft = AuraArtworkSelectionDraft(
-            committedBackdropPath: defaultBackdropPath,
-            committedPosterPath: defaultPosterPath,
-            committedLogoPath: defaultLogoPath,
-            previewedBackdropPath: defaultBackdropPath,
-            previewedPosterPath: defaultPosterPath,
-            previewedLogoPath: defaultLogoPath
+        saveErrorMessage = nil
+        let result = AuraArtworkPersistenceCoordinator.restoreDefault(
+            existingRecord: currentRecord,
+            defaultBackdropPath: defaultBackdropPath,
+            defaultPosterPath: defaultPosterPath,
+            defaultLogoPath: defaultLogoPath,
+            draft: &draft,
+            deleteRecord: { modelContext.delete($0) },
+            save: { try modelContext.save() },
+            rollback: { modelContext.rollback() }
         )
-        focusInitialAssetForCurrentTab()
+        switch result {
+        case .success:
+            focusInitialAssetForCurrentTab()
+        case .failure(let error):
+            Self.logger.error("Failed to restore default artwork: \(error.localizedDescription, privacy: .public)")
+            saveErrorMessage = error.localizedDescription
+            showSaveErrorAlert = true
+        }
     }
 }
 
