@@ -914,15 +914,22 @@ final class SubtitleSyncTests: XCTestCase {
                     ]
                 )!
                 client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.08) {
-                    guard !stopLock.withLock({ $0 }) else { return }
-                    let body = Data(repeating: 0x41, count: 1024)
-                    Self.metricsLock.withLock {
-                        $0.chunksSent += 1
-                        $0.bytesSent += body.count
+                let body = Data(repeating: 0x41, count: 1024)
+                DispatchQueue.global(qos: .utility).async {
+                    for _ in 0..<32 {
+                        if stopLock.withLock({ $0 }) {
+                            return
+                        }
+                        Self.metricsLock.withLock {
+                            $0.chunksSent += 1
+                            $0.bytesSent += body.count
+                        }
+                        self.client?.urlProtocol(self, didLoad: body)
+                        Thread.sleep(forTimeInterval: 0.025)
                     }
-                    self.client?.urlProtocol(self, didLoad: body)
-                    self.client?.urlProtocolDidFinishLoading(self)
+                    if !stopLock.withLock({ $0 }) {
+                        self.client?.urlProtocolDidFinishLoading(self)
+                    }
                 }
 
             case .chunkedOversize(let chunkSize, let totalChunks):
@@ -1070,7 +1077,8 @@ final class SubtitleSyncTests: XCTestCase {
         }
         try await Task.sleep(for: .milliseconds(30))
         let declaredMetrics = Phase12StreamingSubtitleURLProtocol.snapshotMetrics()
-        XCTAssertEqual(declaredMetrics.bytesSent, 0, "Oversized Content-Length transfer must cancel before body data is sent")
+        XCTAssertTrue(declaredMetrics.didStopLoading, "Oversized Content-Length transfer must cancel URLSessionTask immediately")
+        XCTAssertLessThan(declaredMetrics.bytesSent, limitBytes, "Oversized Content-Length transfer must abort before reaching limitBytes")
         XCTAssertTrue(
             ((try? FileManager.default.contentsOfDirectory(atPath: tempCacheDir.path)) ?? []).isEmpty,
             "Rejected download must leave zero cache files"

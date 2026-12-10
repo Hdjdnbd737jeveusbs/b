@@ -2181,17 +2181,37 @@ final class Phase5Tests: XCTestCase {
     func testPhase10_2SearchPreflightSubmissionCancellationAndResume() async throws {
         // 1. Submitting current query while its request is ALREADY in flight must NOT drop or duplicate the search.
         let inFlightMock = Phase10_2UncooperativeSearchMock()
+        let inFlightGate = OSAllocatedUnfairLock<(started: Bool, continuation: CheckedContinuation<Void, Never>?)>(
+            initialState: (false, nil)
+        )
         let vm1 = SearchViewModel(debounceInterval: .milliseconds(10)) { query in
             let idx = await inFlightMock.nextCall(query)
-            try await Task.sleep(for: .milliseconds(90))
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                inFlightGate.withLock {
+                    $0.started = true
+                    $0.continuation = cont
+                }
+            }
             let result = TMDBSearchResult(id: 100 + idx, mediaType: "movie", title: "\(query)-\(idx)", name: nil, overview: nil, posterPath: nil, backdropPath: nil, releaseDate: "2026-01-01", firstAirDate: nil, voteAverage: 7.5, genreIds: [28])
             return AuraSearchResponsePayload(results: [result])
         }
         vm1.query = "Skyfall"
-        try await Task.sleep(for: .milliseconds(35)) // Request #1 is now actively in flight
+        for _ in 0..<200 where !inFlightGate.withLock({ $0.started }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(inFlightGate.withLock { $0.started }, "In-flight request #1 must have started")
         XCTAssertTrue(vm1.isSearching)
         vm1.submitCurrentQueryImmediately()
-        try await Task.sleep(for: .milliseconds(140))
+        if let cont = inFlightGate.withLock({ state -> CheckedContinuation<Void, Never>? in
+            let c = state.continuation
+            state.continuation = nil
+            return c
+        }) {
+            cont.resume()
+        }
+        for _ in 0..<200 where vm1.isSearching {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         let vm1Calls = await inFlightMock.snapshotCalls()
         XCTAssertEqual(vm1Calls, ["Skyfall"], "Submitting while identical query is already in flight must keep it running without dropping or duplicating")
         XCTAssertEqual(vm1.searchResults.map(\.displayTitle), ["Skyfall-1"])
