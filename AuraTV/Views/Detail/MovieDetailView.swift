@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import os
 
 // MARK: - Movie Detail View (Full-Bleed Backdrop + TMDB Logo + Action Pill Bar)
 
@@ -860,12 +861,17 @@ struct MovieDetailView: View {
 
     private func rewatchMovie() {
         if let progress = viewModel.watchProgress {
+            let previousTime = progress.currentTime
+            let previousCompleted = progress.isCompleted
             progress.currentTime = 0
             progress.isCompleted = false
             do {
                 try modelContext.save()
             } catch {
-                modelContext.rollback()
+                progress.currentTime = previousTime
+                progress.isCompleted = previousCompleted
+                Logger(subsystem: "com.auratv.AuraTV", category: "Persistence")
+                    .error("Failed to reset movie watch progress for rewatch: \(error.localizedDescription, privacy: .public)")
             }
         }
         playMovie()

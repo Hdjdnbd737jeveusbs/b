@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import os
 
 // MARK: - Series Detail View (Full-Bleed Backdrop + TMDB Logo + Episode Controls)
 
@@ -849,6 +850,10 @@ struct SeriesDetailView: View {
 
     private func rewatchSeries() {
         if let progress = viewModel.watchProgress {
+            let previousTime = progress.currentTime
+            let previousCompleted = progress.isCompleted
+            let previousSeason = progress.seasonNumber
+            let previousEpisode = progress.episodeNumber
             progress.currentTime = 0
             progress.isCompleted = false
             progress.seasonNumber = 1
@@ -856,7 +861,12 @@ struct SeriesDetailView: View {
             do {
                 try modelContext.save()
             } catch {
-                modelContext.rollback()
+                progress.currentTime = previousTime
+                progress.isCompleted = previousCompleted
+                progress.seasonNumber = previousSeason
+                progress.episodeNumber = previousEpisode
+                Logger(subsystem: "com.auratv.AuraTV", category: "Persistence")
+                    .error("Failed to reset series watch progress for rewatch: \(error.localizedDescription, privacy: .public)")
             }
         }
         if let firstEp = viewModel.seasonDetail?.episodes?.first(where: { $0.episodeNumber == 1 }) {

@@ -319,26 +319,28 @@ struct MediaPosterContextMenuModifier<ExtraMenu: View>: ViewModifier {
             }
         )
         let previousWatched = isWatchedLocal
-        if let existing = try? modelContext.fetch(descriptor).first {
-            existing.isCompleted.toggle()
-            existing.lastWatched = Date()
-            isWatchedLocal = existing.isCompleted
-        } else {
-            let entry = WatchHistory(
-                tmdbId: tmdbId,
-                mediaType: mediaType,
-                title: title,
-                posterPath: posterPath,
-                backdropPath: backdropPath,
-                isCompleted: true
-            )
-            modelContext.insert(entry)
-            isWatchedLocal = true
-        }
+        let txContext = ModelContext(modelContext.container)
+        txContext.autosaveEnabled = false
         do {
-            try modelContext.save()
+            if let existing = try txContext.fetch(descriptor).first {
+                existing.isCompleted.toggle()
+                existing.lastWatched = Date()
+                isWatchedLocal = existing.isCompleted
+            } else {
+                let entry = WatchHistory(
+                    tmdbId: tmdbId,
+                    mediaType: mediaType,
+                    title: title,
+                    posterPath: posterPath,
+                    backdropPath: backdropPath,
+                    isCompleted: true
+                )
+                txContext.insert(entry)
+                isWatchedLocal = true
+            }
+            try txContext.save()
         } catch {
-            modelContext.rollback()
+            txContext.rollback()
             isWatchedLocal = previousWatched
             Logger(subsystem: "com.auratv.AuraTV", category: "Persistence")
                 .error("Failed to persist watched toggle: \(error.localizedDescription, privacy: .public)")
@@ -355,25 +357,27 @@ struct MediaPosterContextMenuModifier<ExtraMenu: View>: ViewModifier {
             }
         )
         let previousFavorite = isFavoriteLocal
-        if let existing = try? modelContext.fetch(descriptor).first {
-            modelContext.delete(existing)
-            isFavoriteLocal = false
-        } else {
-            let item = WatchlistItem(
-                tmdbId: tmdbId,
-                mediaType: mediaType,
-                title: title,
-                posterPath: posterPath,
-                backdropPath: backdropPath,
-                addedDate: Date()
-            )
-            modelContext.insert(item)
-            isFavoriteLocal = true
-        }
+        let txContext = ModelContext(modelContext.container)
+        txContext.autosaveEnabled = false
         do {
-            try modelContext.save()
+            if let existing = try txContext.fetch(descriptor).first {
+                txContext.delete(existing)
+                isFavoriteLocal = false
+            } else {
+                let item = WatchlistItem(
+                    tmdbId: tmdbId,
+                    mediaType: mediaType,
+                    title: title,
+                    posterPath: posterPath,
+                    backdropPath: backdropPath,
+                    addedDate: Date()
+                )
+                txContext.insert(item)
+                isFavoriteLocal = true
+            }
+            try txContext.save()
         } catch {
-            modelContext.rollback()
+            txContext.rollback()
             isFavoriteLocal = previousFavorite
             Logger(subsystem: "com.auratv.AuraTV", category: "Persistence")
                 .error("Failed to persist watchlist toggle: \(error.localizedDescription, privacy: .public)")

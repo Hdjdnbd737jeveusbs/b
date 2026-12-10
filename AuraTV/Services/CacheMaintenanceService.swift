@@ -56,16 +56,48 @@ final class CacheMaintenanceService {
     nonisolated static let streamCacheFolderName = "AuraStreamCache"
     nonisolated private static let protectedDirectoryNames: Set<String> = ["SubtitleFonts"]
 
+    private static var activeOrphanCleanupTask: Task<Void, Never>?
+    private static var pendingOrphanCleanupWork: (@Sendable () -> Void)?
+
     private init() {}
+
+    /// Serializes and coalesces background orphan cache cleanup passes so rapid startup or
+    /// playback-session teardowns never launch overlapping directory scans or delete races.
+    @MainActor
+    static func scheduleOrphanCacheCleanup(
+        work: (@Sendable () -> Void)? = nil
+    ) {
+        let operation: @Sendable () -> Void = work ?? { cleanupOrphanStreamCaches() }
+        if activeOrphanCleanupTask != nil {
+            pendingOrphanCleanupWork = operation
+            return
+        }
+        activeOrphanCleanupTask = Task { @MainActor in
+            var nextOperation: (@Sendable () -> Void)? = operation
+            while let currentOperation = nextOperation {
+                pendingOrphanCleanupWork = nil
+                await AuraBackgroundWork.runNonThrowing(priority: .utility) { () async -> Void in
+                    currentOperation()
+                }
+                nextOperation = pendingOrphanCleanupWork
+            }
+            activeOrphanCleanupTask = nil
+        }
+    }
+
+    @MainActor
+    static func waitForPendingOrphanCleanup() async {
+        while let current = activeOrphanCleanupTask {
+            await current.value
+        }
+    }
 
     @MainActor
     static func purgePlaybackSessionCache() {
         #if canImport(AetherEngine)
         AetherEngine.discardRetainedSessionCache()
         #endif
-        Task.detached(priority: .utility) {
-            cleanupOrphanStreamCaches()
-        }
+        scheduleOrphanCacheCleanup()
     }
 
     nonisolated static func cleanupOrphanStreamCaches(

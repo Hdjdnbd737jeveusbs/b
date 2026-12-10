@@ -472,6 +472,8 @@ struct AuraBackupRestoreSummary: Sendable {
 // MARK: - Backup & Restore Service
 
 enum AuraBackupService {
+    nonisolated static let maxBackupBytes: Int = 10 * 1024 * 1024
+
     nonisolated static func encodeSnapshot(_ snapshot: AuraBackupSnapshot) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -482,6 +484,9 @@ enum AuraBackupService {
     nonisolated static func decodeAndValidate(_ data: Data) throws -> AuraBackupSnapshot {
         guard !data.isEmpty else {
             throw AuraBackupError.emptyPayload
+        }
+        guard data.count <= maxBackupBytes else {
+            throw AuraBackupError.downloadFailed("Backup exceeds maximum allowed size (\(maxBackupBytes / (1024 * 1024)) MB).")
         }
         guard let root = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any] else {
             throw AuraBackupError.invalidJSON
@@ -777,22 +782,24 @@ enum AuraBackupService {
     static func restoreFromBackupURL(
         _ rawURL: String,
         context: ModelContext,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        session: URLSession = .shared
     ) async throws -> AuraBackupRestoreSummary {
         guard let url = AIOStreamsService.validatedStrictJSONURL(from: rawURL) else {
             throw AuraBackupError.invalidBackupURL
         }
 
         let data: Data
-        let response: URLResponse
         do {
-            (data, response) = try await URLSession.shared.data(from: url)
+            data = try await SubtitleService.downloadBoundedData(
+                for: URLRequest(url: url),
+                using: session,
+                maxBytes: maxBackupBytes
+            )
+        } catch let sizeErr as SubtitleService.SubtitleLoadError {
+            throw AuraBackupError.downloadFailed(sizeErr.localizedDescription)
         } catch {
             throw AuraBackupError.downloadFailed(error.localizedDescription)
-        }
-
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw AuraBackupError.downloadFailed("HTTP \(http.statusCode)")
         }
 
         let snapshot = try await AuraBackgroundWork.run(priority: .userInitiated) {

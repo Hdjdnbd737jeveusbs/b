@@ -7,6 +7,10 @@ enum ExternalPlayerService {
 
     /// Builds a deep-link URL to hand off playback to an external tvOS player.
     static func handoffURL(for playerName: String, streamURL: URL, title: String? = nil) -> URL? {
+        guard let scheme = streamURL.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            return nil
+        }
         switch playerName {
         case "Infuse":
             var components = URLComponents(string: "infuse://x-callback-url/play")

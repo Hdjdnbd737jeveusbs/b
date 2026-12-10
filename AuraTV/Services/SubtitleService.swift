@@ -42,6 +42,7 @@ final class SubtitleService: Sendable {
     }
 
     static let maxDownloadBytes: Int = 8 * 1024 * 1024
+    static let maxMetadataResponseBytes: Int = 1 * 1024 * 1024
     static let maxDecompressedBytes: Int = 12 * 1024 * 1024
     static let maxZipEntries: Int = 64
     static let maxCueCount: Int = 25_000
@@ -371,13 +372,110 @@ final class SubtitleService: Sendable {
         try await loadSubtitleTrack(for: track).cues
     }
 
+    /// Streams bytes from an `AsyncSequence` (such as `URLSession.AsyncBytes`) while enforcing
+    /// `maxBytes` during receipt for both declared and unknown/chunked content lengths.
+    nonisolated static func readBoundedBytes<S: AsyncSequence>(
+        from byteStream: S,
+        expectedContentLength: Int64 = -1,
+        maxBytes: Int = SubtitleService.maxDownloadBytes
+    ) async throws -> Data where S.Element == UInt8 {
+        try Task.checkCancellation()
+        guard maxBytes >= 0 else {
+            throw SubtitleLoadError.payloadTooLarge(limitBytes: 0)
+        }
+        if expectedContentLength > Int64(maxBytes) {
+            throw SubtitleLoadError.payloadTooLarge(limitBytes: maxBytes)
+        }
+
+        var output = Data()
+        if expectedContentLength > 0 {
+            output.reserveCapacity(min(Int(expectedContentLength), maxBytes))
+        }
+
+        let chunkCapacity = 16_384
+        var chunk = [UInt8]()
+        chunk.reserveCapacity(chunkCapacity)
+        var totalReceived = 0
+
+        var iterator = byteStream.makeAsyncIterator()
+        while let byte = try await iterator.next() {
+            totalReceived += 1
+            if totalReceived > maxBytes {
+                throw SubtitleLoadError.payloadTooLarge(limitBytes: maxBytes)
+            }
+            chunk.append(byte)
+            if chunk.count == chunkCapacity {
+                try Task.checkCancellation()
+                output.append(contentsOf: chunk)
+                chunk.removeAll(keepingCapacity: true)
+            }
+        }
+
+        try Task.checkCancellation()
+        if !chunk.isEmpty {
+            output.append(contentsOf: chunk)
+        }
+        return output
+    }
+
+    /// Performs a streaming bounded HTTP download that cancels the underlying `URLSessionTask`
+    /// immediately on non-2xx responses, oversized `Content-Length` headers, oversized chunked streams,
+    /// or parent task cancellation.
+    nonisolated static func downloadBoundedData(
+        for request: URLRequest,
+        using activeSession: URLSession,
+        maxBytes: Int
+    ) async throws -> Data {
+        try Task.checkCancellation()
+        let asyncBytes: URLSession.AsyncBytes
+        let response: URLResponse
+        do {
+            (asyncBytes, response) = try await activeSession.bytes(for: request)
+        } catch {
+            if Task.isCancelled {
+                throw CancellationError()
+            }
+            throw error
+        }
+
+        do {
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                asyncBytes.task.cancel()
+                throw URLError(.badServerResponse)
+            }
+            let headerLength = http.value(forHTTPHeaderField: "Content-Length")
+                .flatMap { Int64($0.trimmingCharacters(in: .whitespaces)) }
+            let declaredLength = max(response.expectedContentLength, headerLength ?? -1)
+            if declaredLength > Int64(maxBytes) {
+                asyncBytes.task.cancel()
+                throw SubtitleLoadError.payloadTooLarge(limitBytes: maxBytes)
+            }
+            return try await readBoundedBytes(
+                from: asyncBytes,
+                expectedContentLength: declaredLength,
+                maxBytes: maxBytes
+            )
+        } catch {
+            asyncBytes.task.cancel()
+            if Task.isCancelled {
+                throw CancellationError()
+            }
+            throw error
+        }
+    }
+
     func loadSubtitleTrack(
         for track: SubtitleTrackItem,
         cacheDirectoryOverride: URL? = nil,
+        sessionOverride: URLSession? = nil,
+        maxDownloadBytesOverride: Int = SubtitleService.maxDownloadBytes,
         dataFetcher: (@Sendable (SubtitleTrackItem) async throws -> Data)? = nil
     ) async throws -> LoadedSubtitleTrack {
         try Task.checkCancellation()
         let openSubKey = openSubtitlesApiKey
+        let activeSession = sessionOverride ?? session
+        let activeMaxDownloadBytes = max(1, maxDownloadBytesOverride)
         let activeCacheDir = cacheDirectoryOverride ?? cacheDirectory
         let safeId = track.id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
         let cacheFile = activeCacheDir.appendingPathComponent("\(safeId).v2.subcache")
@@ -416,26 +514,31 @@ final class SubtitleService: Sendable {
                 let body = ["file_id": fileId]
                 postReq.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
-                let (postData, postResp) = try await session.data(for: postReq)
-                try Task.checkCancellation()
-                guard let postHttp = postResp as? HTTPURLResponse, (200...299).contains(postHttp.statusCode) else {
-                    throw URLError(.badServerResponse)
-                }
+                let postData = try await Self.downloadBoundedData(
+                    for: postReq,
+                    using: activeSession,
+                    maxBytes: Self.maxMetadataResponseBytes
+                )
 
                 let dlResult = try JSONDecoder().decode(OpenSubtitlesDownloadResponse.self, from: postData)
-                guard let link = dlResult.link, let directUrl = URL(string: link) else {
+                guard let link = dlResult.link,
+                      let directUrl = URL(string: link),
+                      let directScheme = directUrl.scheme?.lowercased(),
+                      directScheme == "http" || directScheme == "https" else {
                     throw URLError(.cannotParseResponse)
                 }
 
-                let (fileBytes, fileResp) = try await session.data(from: directUrl)
-                try Task.checkCancellation()
-                guard let fileHttp = fileResp as? HTTPURLResponse, (200...299).contains(fileHttp.statusCode) else {
-                    throw URLError(.badServerResponse)
-                }
-                downloadData = fileBytes
+                downloadData = try await Self.downloadBoundedData(
+                    for: URLRequest(url: directUrl),
+                    using: activeSession,
+                    maxBytes: activeMaxDownloadBytes
+                )
             } else {
                 guard let url = track.downloadURL else {
                     return LoadedSubtitleTrack(cues: [], rawASSContent: nil)
+                }
+                guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+                    throw URLError(.unsupportedURL)
                 }
                 var request = URLRequest(url: url)
                 if track.source == .openSubtitles && !openSubKey.isEmpty {
@@ -443,16 +546,15 @@ final class SubtitleService: Sendable {
                     request.addValue("AuraTV v1.0", forHTTPHeaderField: "User-Agent")
                 }
 
-                let (data, response) = try await session.data(for: request)
-                try Task.checkCancellation()
-                guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                    throw URLError(.badServerResponse)
-                }
-                downloadData = data
+                downloadData = try await Self.downloadBoundedData(
+                    for: request,
+                    using: activeSession,
+                    maxBytes: activeMaxDownloadBytes
+                )
             }
 
-            guard downloadData.count <= Self.maxDownloadBytes else {
-                throw SubtitleLoadError.payloadTooLarge(limitBytes: Self.maxDownloadBytes)
+            guard downloadData.count <= activeMaxDownloadBytes else {
+                throw SubtitleLoadError.payloadTooLarge(limitBytes: activeMaxDownloadBytes)
             }
 
             let rawPayload = downloadData

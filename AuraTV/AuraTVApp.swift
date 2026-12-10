@@ -141,9 +141,7 @@ struct AuraTVApp: App {
             #if canImport(AetherEngine)
             AetherEngine.discardRetainedSessionCache()
             #endif
-            Task.detached(priority: .utility) {
-                CacheMaintenanceService.cleanupOrphanStreamCaches()
-            }
+            CacheMaintenanceService.scheduleOrphanCacheCleanup()
             // Load API key from persisted settings into the shared service.
             loadAPIKeyFromSettings()
         }

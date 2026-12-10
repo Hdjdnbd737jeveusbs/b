@@ -249,6 +249,134 @@ enum AuraArtworkPersistenceCoordinator {
     }
 
     @MainActor
+    static func commitInContainer(
+        container: ModelContainer,
+        recordKey: String,
+        tmdbId: Int,
+        mediaType: String,
+        draft: inout AuraArtworkSelectionDraft,
+        selectedTab: ChangeArtworkView.ArtworkTab,
+        activePath: String?,
+        saveOverride: ((ModelContext) throws -> Void)? = nil
+    ) -> Result<Void, Error> {
+        let txContext = ModelContext(container)
+        txContext.autosaveEnabled = false
+        let key = recordKey
+        let descriptor = FetchDescriptor<CustomArtwork>(
+            predicate: #Predicate<CustomArtwork> { $0.key == key }
+        )
+        let existing: CustomArtwork?
+        do {
+            existing = try txContext.fetch(descriptor).first
+        } catch {
+            return .failure(error)
+        }
+        return commit(
+            draft: &draft,
+            selectedTab: selectedTab,
+            activePath: activePath,
+            recordProvider: {
+                if let existing { return existing }
+                let record = CustomArtwork(key: recordKey, tmdbId: tmdbId, mediaType: mediaType)
+                txContext.insert(record)
+                return record
+            },
+            save: {
+                if let saveOverride {
+                    try saveOverride(txContext)
+                } else {
+                    try txContext.save()
+                }
+            },
+            rollback: { txContext.rollback() }
+        )
+    }
+
+    @MainActor
+    static func commitDirectPathInContainer(
+        _ path: String,
+        category: ChangeArtworkView.ArtworkTab,
+        container: ModelContainer,
+        recordKey: String,
+        tmdbId: Int,
+        mediaType: String,
+        draft: inout AuraArtworkSelectionDraft,
+        saveOverride: ((ModelContext) throws -> Void)? = nil
+    ) -> Result<Void, Error> {
+        let txContext = ModelContext(container)
+        txContext.autosaveEnabled = false
+        let key = recordKey
+        let descriptor = FetchDescriptor<CustomArtwork>(
+            predicate: #Predicate<CustomArtwork> { $0.key == key }
+        )
+        let existing: CustomArtwork?
+        do {
+            existing = try txContext.fetch(descriptor).first
+        } catch {
+            return .failure(error)
+        }
+        return commitDirectPath(
+            path,
+            category: category,
+            draft: &draft,
+            recordProvider: {
+                if let existing { return existing }
+                let record = CustomArtwork(key: recordKey, tmdbId: tmdbId, mediaType: mediaType)
+                txContext.insert(record)
+                return record
+            },
+            save: {
+                if let saveOverride {
+                    try saveOverride(txContext)
+                } else {
+                    try txContext.save()
+                }
+            },
+            rollback: { txContext.rollback() }
+        )
+    }
+
+    @MainActor
+    static func restoreDefaultInContainer(
+        container: ModelContainer,
+        recordKey: String,
+        defaultBackdropPath: String?,
+        defaultPosterPath: String?,
+        defaultLogoPath: String?,
+        draft: inout AuraArtworkSelectionDraft,
+        saveOverride: ((ModelContext) throws -> Void)? = nil
+    ) -> Result<Void, Error> {
+        let txContext = ModelContext(container)
+        txContext.autosaveEnabled = false
+        let key = recordKey
+        let descriptor = FetchDescriptor<CustomArtwork>(
+            predicate: #Predicate<CustomArtwork> { $0.key == key }
+        )
+        let existing: CustomArtwork?
+        do {
+            existing = try txContext.fetch(descriptor).first
+        } catch {
+            return .failure(error)
+        }
+        return restoreDefault(
+            existingRecord: existing,
+            defaultBackdropPath: defaultBackdropPath,
+            defaultPosterPath: defaultPosterPath,
+            defaultLogoPath: defaultLogoPath,
+            draft: &draft,
+            deleteRecord: { txContext.delete($0) },
+            save: {
+                if let saveOverride {
+                    try saveOverride(txContext)
+                } else {
+                    try txContext.save()
+                }
+            },
+            rollback: { txContext.rollback() }
+        )
+    }
+
+    @MainActor
     private static func applyPath(_ path: String, to record: CustomArtwork, category: ChangeArtworkView.ArtworkTab) {
         switch category {
         case .backdrops:
@@ -863,13 +991,14 @@ struct ChangeArtworkView: View {
     @MainActor
     private func commitPendingAndDismiss() {
         saveErrorMessage = nil
-        let result = AuraArtworkPersistenceCoordinator.commit(
+        let result = AuraArtworkPersistenceCoordinator.commitInContainer(
+            container: modelContext.container,
+            recordKey: recordKey,
+            tmdbId: tmdbId,
+            mediaType: mediaType,
             draft: &draft,
             selectedTab: selectedTab,
-            activePath: activeStagedOrFirstPath,
-            recordProvider: { editableRecord() },
-            save: { try modelContext.save() },
-            rollback: { modelContext.rollback() }
+            activePath: activeStagedOrFirstPath
         )
         switch result {
         case .success:
@@ -884,13 +1013,14 @@ struct ChangeArtworkView: View {
     @MainActor
     private func applyAndCommitPath(_ path: String, dismissAfter: Bool) {
         saveErrorMessage = nil
-        let result = AuraArtworkPersistenceCoordinator.commitDirectPath(
+        let result = AuraArtworkPersistenceCoordinator.commitDirectPathInContainer(
             path,
             category: selectedTab,
-            draft: &draft,
-            recordProvider: { editableRecord() },
-            save: { try modelContext.save() },
-            rollback: { modelContext.rollback() }
+            container: modelContext.container,
+            recordKey: recordKey,
+            tmdbId: tmdbId,
+            mediaType: mediaType,
+            draft: &draft
         )
         switch result {
         case .success:
@@ -912,25 +1042,15 @@ struct ChangeArtworkView: View {
     }
 
     @MainActor
-    private func editableRecord() -> CustomArtwork {
-        if let existing = currentRecord { return existing }
-        let record = CustomArtwork(key: recordKey, tmdbId: tmdbId, mediaType: mediaType)
-        modelContext.insert(record)
-        return record
-    }
-
-    @MainActor
     private func restoreDefaultArtwork() {
         saveErrorMessage = nil
-        let result = AuraArtworkPersistenceCoordinator.restoreDefault(
-            existingRecord: currentRecord,
+        let result = AuraArtworkPersistenceCoordinator.restoreDefaultInContainer(
+            container: modelContext.container,
+            recordKey: recordKey,
             defaultBackdropPath: defaultBackdropPath,
             defaultPosterPath: defaultPosterPath,
             defaultLogoPath: defaultLogoPath,
-            draft: &draft,
-            deleteRecord: { modelContext.delete($0) },
-            save: { try modelContext.save() },
-            rollback: { modelContext.rollback() }
+            draft: &draft
         )
         switch result {
         case .success:
