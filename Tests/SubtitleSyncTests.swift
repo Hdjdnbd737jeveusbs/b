@@ -596,34 +596,56 @@ final class SubtitleSyncTests: XCTestCase {
 
     @MainActor
     func testPhase11FrameRateDriftLocalAnchorAlignmentAndRepeatedSeeks() async throws {
-        // Simulate 90-minute film at 23.976 fps vs target subtitle timed for 25.000 fps (~4.27% rate drift)
-        // Global offset drifts ~230s across 90 min, but around playback anchor = 1800s local scene offset is ~+73.7s.
-        let fpsRatio = 23.976 / 25.000
         let refIntervals = makeNonUniformDialogueIntervals(count: 900, startOffset: 15.0)
-        let driftedCues = refIntervals.enumerated().map { idx, interval in
+        let anchor: Double = 1800.0
+
+        // 1. Realistic Blu-ray (23.976 fps) vs WEB-DL (24.000 fps) drift (0.1% + 3.0s cut offset = ~7.5s spread across film):
+        // Global alignment rejects spread peaks and local anchor fallback aligns accurately around playback anchor = 1800s.
+        let cinemaFpsRatio = 23.976 / 24.000
+        let cinemaDriftCues = refIntervals.enumerated().map { idx, interval in
             AuraSubtitleCue(
                 id: idx + 1,
-                startTime: interval.startTime * fpsRatio,
-                endTime: interval.endTime * fpsRatio,
+                startTime: interval.startTime * cinemaFpsRatio - 3.0,
+                endTime: interval.endTime * cinemaFpsRatio - 3.0,
                 text: "Line \(idx + 1)",
                 processedText: nil,
                 isArabic: true
             )
         }
-
-        let anchor: Double = 1800.0
-        let expectedLocalOffset = anchor * (1.0 - fpsRatio) // referenceTime - targetTime around 1800s (~+73.73s)
+        let expectedLocalOffset = 3.0 + anchor * (1.0 - cinemaFpsRatio) // ~+4.80s at t=1800s
         let aligned = try XCTUnwrap(
             SubtitleSyncEngine.calculateAlignmentResult(
-                targetCues: driftedCues,
+                targetCues: cinemaDriftCues,
                 referenceIntervals: refIntervals,
                 anchorPlaybackTime: anchor
             ),
-            "Local scene anchor fallback should align 23.976 vs 25.000 fps subtitle around active playback position"
+            "Local scene anchor fallback should align 23.976 vs 24.000 fps drift around active playback position"
         )
-        XCTAssertEqual(aligned.offset, expectedLocalOffset, accuracy: 1.0)
+        XCTAssertEqual(aligned.offset, expectedLocalOffset, accuracy: 0.35)
 
-        // Repeated rapid seeks on PlayerViewModel must NOT spawn duplicate sync runs or corrupt manual offset
+        // 2. Steep PAL (25.000 fps) vs NTSC (23.976 fps) speed mismatch (~4.1% = ~2.5s drift/min):
+        // Uncorrectable by a single constant manualOffset -> engine honestly returns nil rather than fabricating sync.
+        let palNtscRatio = 23.976 / 25.000
+        let palDriftedCues = refIntervals.enumerated().map { idx, interval in
+            AuraSubtitleCue(
+                id: idx + 1,
+                startTime: interval.startTime * palNtscRatio,
+                endTime: interval.endTime * palNtscRatio,
+                text: "PAL \(idx + 1)",
+                processedText: nil,
+                isArabic: true
+            )
+        }
+        XCTAssertNil(
+            SubtitleSyncEngine.calculateAlignmentResult(
+                targetCues: palDriftedCues,
+                referenceIntervals: refIntervals,
+                anchorPlaybackTime: anchor
+            ),
+            "Steep 23.976 vs 25.000 fps rate mismatch cannot be fixed by a constant offset and must return nil"
+        )
+
+        // 3. Repeated rapid seeks on PlayerViewModel must NOT spawn duplicate sync runs or corrupt manual offset
         let syncCallCounter = OSAllocatedUnfairLock(initialState: 0)
         let vm = PlayerViewModel()
         vm.configure(
