@@ -2927,7 +2927,8 @@ final class Phase5Tests: XCTestCase {
             XCTAssertFalse(vm.isPlaying)
             XCTAssertFalse(vm.isSyncingSubtitles)
             XCTAssertNil(vm.streamURL)
-            XCTAssertTrue(vm.activeCues.isEmpty)
+            XCTAssertNil(vm.subtitleState.currentCue)
+            XCTAssertTrue(vm.syncableCueCandidates.isEmpty)
             XCTAssertTrue(vm.availableAudioTracks.isEmpty)
             XCTAssertTrue(vm.availableStreams.isEmpty)
         }

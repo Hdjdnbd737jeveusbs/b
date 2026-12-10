@@ -342,7 +342,7 @@ final class TMDBService: Sendable {
             }
             let task = Task<String?, Never> {
                 defer {
-                    self.state.withLock { $0.inFlightLogoTasks.removeValue(forKey: cacheKey) }
+                    _ = self.state.withLock { $0.inFlightLogoTasks.removeValue(forKey: cacheKey) }
                 }
                 do {
                     try Task.checkCancellation()
