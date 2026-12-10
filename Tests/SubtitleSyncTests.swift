@@ -839,4 +839,366 @@ final class SubtitleSyncTests: XCTestCase {
         XCTAssertNotNil(syncAligned)
         print(String(format: "[Phase11Metric] SRT2500Parse=%.1fms Rolling1200Sync=%.1fms", parseMs, syncMs))
     }
+
+    // MARK: - Phase 12: Bounded Streaming Subtitle Download Tests
+
+    private struct CountingByteSequence: AsyncSequence, Sendable {
+        typealias Element = UInt8
+        let totalBytes: Int
+        let pulledCounter: OSAllocatedUnfairLock<Int>
+
+        struct AsyncIterator: AsyncIteratorProtocol {
+            let totalBytes: Int
+            let pulledCounter: OSAllocatedUnfairLock<Int>
+            var index = 0
+
+            mutating func next() async throws -> UInt8? {
+                guard index < totalBytes else { return nil }
+                index += 1
+                pulledCounter.withLock { $0 += 1 }
+                return 0x41
+            }
+        }
+
+        func makeAsyncIterator() -> AsyncIterator {
+            AsyncIterator(totalBytes: totalBytes, pulledCounter: pulledCounter)
+        }
+    }
+
+    private final class Phase12StreamingSubtitleURLProtocol: URLProtocol {
+        enum Mode: Sendable {
+            case declaredOversize(declaredLength: Int64)
+            case chunkedOversize(chunkSize: Int, totalChunks: Int)
+            case validChunkedSRT(chunks: [Data])
+            case hangingAfterFirstChunk(firstChunk: Data)
+        }
+
+        struct Metrics: Sendable {
+            var chunksSent: Int = 0
+            var bytesSent: Int = 0
+            var didStopLoading: Bool = false
+        }
+
+        private static let configLock = OSAllocatedUnfairLock<Mode?>(initialState: nil)
+        private static let metricsLock = OSAllocatedUnfairLock<Metrics>(initialState: Metrics())
+        private let stoppedFlag = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+        static func configure(mode: Mode) {
+            configLock.withLock { $0 = mode }
+            metricsLock.withLock { $0 = Metrics() }
+        }
+
+        static func snapshotMetrics() -> Metrics {
+            metricsLock.withLock { $0 }
+        }
+
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+        override func startLoading() {
+            guard let url = request.url, let mode = Self.configLock.withLock({ $0 }) else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                return
+            }
+
+            let stopLock = stoppedFlag
+            switch mode {
+            case .declaredOversize(let declaredLength):
+                let response = HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: [
+                        "Content-Type": "text/plain; charset=utf-8",
+                        "Content-Length": "\(declaredLength)"
+                    ]
+                )!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.08) {
+                    guard !stopLock.withLock({ $0 }) else { return }
+                    let body = Data(repeating: 0x41, count: 1024)
+                    Self.metricsLock.withLock {
+                        $0.chunksSent += 1
+                        $0.bytesSent += body.count
+                    }
+                    self.client?.urlProtocol(self, didLoad: body)
+                    self.client?.urlProtocolDidFinishLoading(self)
+                }
+
+            case .chunkedOversize(let chunkSize, let totalChunks):
+                // No Content-Length header -> URLResponse.expectedContentLength == -1 (chunked/unknown length)
+                let response = HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "text/plain; charset=utf-8"]
+                )!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                let chunkData = Data(repeating: 0x42, count: chunkSize)
+                DispatchQueue.global(qos: .utility).async {
+                    for _ in 0..<totalChunks {
+                        if stopLock.withLock({ $0 }) {
+                            return
+                        }
+                        Self.metricsLock.withLock {
+                            $0.chunksSent += 1
+                            $0.bytesSent += chunkData.count
+                        }
+                        self.client?.urlProtocol(self, didLoad: chunkData)
+                        Thread.sleep(forTimeInterval: 0.015)
+                    }
+                    if !stopLock.withLock({ $0 }) {
+                        self.client?.urlProtocolDidFinishLoading(self)
+                    }
+                }
+
+            case .validChunkedSRT(let chunks):
+                let response = HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "text/plain; charset=utf-8"]
+                )!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                DispatchQueue.global(qos: .utility).async {
+                    for chunk in chunks {
+                        if stopLock.withLock({ $0 }) {
+                            return
+                        }
+                        Self.metricsLock.withLock {
+                            $0.chunksSent += 1
+                            $0.bytesSent += chunk.count
+                        }
+                        self.client?.urlProtocol(self, didLoad: chunk)
+                    }
+                    if !stopLock.withLock({ $0 }) {
+                        self.client?.urlProtocolDidFinishLoading(self)
+                    }
+                }
+
+            case .hangingAfterFirstChunk(let firstChunk):
+                let response = HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "text/plain; charset=utf-8"]
+                )!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                DispatchQueue.global(qos: .utility).async {
+                    guard !stopLock.withLock({ $0 }) else { return }
+                    Self.metricsLock.withLock {
+                        $0.chunksSent += 1
+                        $0.bytesSent += firstChunk.count
+                    }
+                    self.client?.urlProtocol(self, didLoad: firstChunk)
+                }
+            }
+        }
+
+        override func stopLoading() {
+            stoppedFlag.withLock { $0 = true }
+            Self.metricsLock.withLock { $0.didStopLoading = true }
+        }
+    }
+
+    func testPhase12BoundedStreamingSubtitleDownloadsAndPromptAbort() async throws {
+        // 1. Direct streaming reader enforces declared Content-Length without pulling any bytes
+        let declaredPulls = OSAllocatedUnfairLock(initialState: 0)
+        do {
+            _ = try await SubtitleService.readBoundedBytes(
+                from: CountingByteSequence(totalBytes: 50_000, pulledCounter: declaredPulls),
+                expectedContentLength: 2048,
+                maxBytes: 1024
+            )
+            XCTFail("Declared Content-Length exceeding maxBytes must throw payloadTooLarge")
+        } catch let err as SubtitleService.SubtitleLoadError {
+            XCTAssertEqual(err, .payloadTooLarge(limitBytes: 1024))
+        }
+        XCTAssertEqual(declaredPulls.withLock { $0 }, 0, "Oversized declared length must reject before reading any body bytes")
+
+        // 2. Direct streaming reader aborts unknown/chunked transfer promptly at maxBytes + 1
+        let chunkedPulls = OSAllocatedUnfairLock(initialState: 0)
+        do {
+            _ = try await SubtitleService.readBoundedBytes(
+                from: CountingByteSequence(totalBytes: 100_000, pulledCounter: chunkedPulls),
+                expectedContentLength: -1,
+                maxBytes: 1024
+            )
+            XCTFail("Unknown-length stream exceeding maxBytes must throw payloadTooLarge")
+        } catch let err as SubtitleService.SubtitleLoadError {
+            XCTAssertEqual(err, .payloadTooLarge(limitBytes: 1024))
+        }
+        XCTAssertEqual(chunkedPulls.withLock { $0 }, 1025, "Chunked stream must abort immediately on the first byte past maxBytes")
+
+        // 3. End-to-end URLSession.bytes(for:) tests through SubtitleService.loadSubtitleTrack
+        let tempCacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AuraPhase12StreamBounds_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempCacheDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempCacheDir) }
+
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [Phase12StreamingSubtitleURLProtocol.self]
+        let mockSession = URLSession(configuration: sessionConfig)
+        defer { mockSession.invalidateAndCancel() }
+
+        let limitBytes = 4096
+
+        // 3a. Declared oversized Content-Length cancels transfer before body delivery and writes 0 cache files
+        Phase12StreamingSubtitleURLProtocol.configure(mode: .declaredOversize(declaredLength: 10 * 1024 * 1024))
+        let declaredTrack = SubtitleTrackItem(
+            id: "phase12_declared_oversize",
+            name: "Declared Oversize",
+            language: "Arabic",
+            languageCode: "ar",
+            source: .wyzie,
+            downloadURL: URL(string: "https://example.com/declared-huge.srt"),
+            releaseInfo: nil,
+            hearingImpaired: false,
+            isEmbedded: false,
+            embeddedTrackId: nil
+        )
+        do {
+            _ = try await SubtitleService.shared.loadSubtitleTrack(
+                for: declaredTrack,
+                cacheDirectoryOverride: tempCacheDir,
+                sessionOverride: mockSession,
+                maxDownloadBytesOverride: limitBytes
+            )
+            XCTFail("Declared oversized HTTP subtitle must throw payloadTooLarge")
+        } catch let err as SubtitleService.SubtitleLoadError {
+            XCTAssertEqual(err, .payloadTooLarge(limitBytes: limitBytes))
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        let declaredMetrics = Phase12StreamingSubtitleURLProtocol.snapshotMetrics()
+        XCTAssertEqual(declaredMetrics.bytesSent, 0, "Oversized Content-Length transfer must cancel before body data is sent")
+        XCTAssertTrue(
+            ((try? FileManager.default.contentsOfDirectory(atPath: tempCacheDir.path)) ?? []).isEmpty,
+            "Rejected download must leave zero cache files"
+        )
+
+        // 3b. Chunked/unknown-length oversized transfer cancels mid-stream before full payload is transmitted
+        Phase12StreamingSubtitleURLProtocol.configure(mode: .chunkedOversize(chunkSize: 1024, totalChunks: 48))
+        let chunkedOversizeTrack = SubtitleTrackItem(
+            id: "phase12_chunked_oversize",
+            name: "Chunked Oversize",
+            language: "Arabic",
+            languageCode: "ar",
+            source: .subdl,
+            downloadURL: URL(string: "https://example.com/chunked-huge.srt"),
+            releaseInfo: nil,
+            hearingImpaired: false,
+            isEmbedded: false,
+            embeddedTrackId: nil
+        )
+        do {
+            _ = try await SubtitleService.shared.loadSubtitleTrack(
+                for: chunkedOversizeTrack,
+                cacheDirectoryOverride: tempCacheDir,
+                sessionOverride: mockSession,
+                maxDownloadBytesOverride: limitBytes
+            )
+            XCTFail("Chunked oversized HTTP subtitle must throw payloadTooLarge")
+        } catch let err as SubtitleService.SubtitleLoadError {
+            XCTAssertEqual(err, .payloadTooLarge(limitBytes: limitBytes))
+        }
+        try await Task.sleep(for: .milliseconds(40))
+        let chunkedMetrics = Phase12StreamingSubtitleURLProtocol.snapshotMetrics()
+        XCTAssertLessThan(chunkedMetrics.chunksSent, 48, "Chunked oversized transfer must abort promptly instead of downloading all 48 chunks")
+        XCTAssertTrue(
+            ((try? FileManager.default.contentsOfDirectory(atPath: tempCacheDir.path)) ?? []).isEmpty,
+            "Aborted chunked download must leave zero partial cache files"
+        )
+
+        // 3c. Mid-stream cancellation propagates to URLSessionTask and leaves zero partial cache files
+        Phase12StreamingSubtitleURLProtocol.configure(mode: .hangingAfterFirstChunk(firstChunk: Data("1\n00:00:01,000 --> ".utf8)))
+        let hangingTrack = SubtitleTrackItem(
+            id: "phase12_cancel_stream",
+            name: "Hanging Stream",
+            language: "Arabic",
+            languageCode: "ar",
+            source: .wyzie,
+            downloadURL: URL(string: "https://example.com/hanging.srt"),
+            releaseInfo: nil,
+            hearingImpaired: false,
+            isEmbedded: false,
+            embeddedTrackId: nil
+        )
+        let cancelTask = Task {
+            try await SubtitleService.shared.loadSubtitleTrack(
+                for: hangingTrack,
+                cacheDirectoryOverride: tempCacheDir,
+                sessionOverride: mockSession,
+                maxDownloadBytesOverride: limitBytes
+            )
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        cancelTask.cancel()
+        do {
+            _ = try await cancelTask.value
+            XCTFail("Cancelled streaming download must throw CancellationError")
+        } catch is CancellationError {
+            // Expected
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(Phase12StreamingSubtitleURLProtocol.snapshotMetrics().didStopLoading)
+        XCTAssertTrue(
+            ((try? FileManager.default.contentsOfDirectory(atPath: tempCacheDir.path)) ?? []).isEmpty,
+            "Cancelled streaming download must leave zero cache files"
+        )
+
+        // 3d. Valid chunked multi-part Arabic SRT streams, parses, and commits atomically to cache
+        let srtChunks = [
+            Data("1\n00:00:01,000 --> 00:00:03,500\n".utf8),
+            Data("مرحبا بالعالم\n\n2\n00:00:04,000 --> ".utf8),
+            Data("00:00:06,200\nالسطر الثاني\n".utf8)
+        ]
+        Phase12StreamingSubtitleURLProtocol.configure(mode: .validChunkedSRT(chunks: srtChunks))
+        let validChunkedTrack = SubtitleTrackItem(
+            id: "phase12_valid_chunked",
+            name: "Valid Chunked Arabic",
+            language: "Arabic",
+            languageCode: "ar",
+            source: .wyzie,
+            downloadURL: URL(string: "https://example.com/valid-chunked.srt"),
+            releaseInfo: nil,
+            hearingImpaired: false,
+            isEmbedded: false,
+            embeddedTrackId: nil
+        )
+        let loaded = try await SubtitleService.shared.loadSubtitleTrack(
+            for: validChunkedTrack,
+            cacheDirectoryOverride: tempCacheDir,
+            sessionOverride: mockSession,
+            maxDownloadBytesOverride: limitBytes
+        )
+        XCTAssertEqual(loaded.cues.count, 2)
+        XCTAssertTrue(loaded.cues.first?.text.contains("مرحبا") == true)
+        let cachedFiles = (try? FileManager.default.contentsOfDirectory(atPath: tempCacheDir.path)) ?? []
+        XCTAssertEqual(cachedFiles.count, 1, "Valid chunked subtitle must write exactly one atomic cache file")
+
+        // 3e. Non-http/https subtitle URL scheme is rejected cleanly
+        let unsafeSchemeTrack = SubtitleTrackItem(
+            id: "phase12_file_scheme",
+            name: "Unsafe Scheme",
+            language: "English",
+            languageCode: "en",
+            source: .addon,
+            downloadURL: URL(string: "file:///etc/hosts"),
+            releaseInfo: nil,
+            hearingImpaired: false,
+            isEmbedded: false,
+            embeddedTrackId: nil
+        )
+        do {
+            _ = try await SubtitleService.shared.loadSubtitleTrack(
+                for: unsafeSchemeTrack,
+                cacheDirectoryOverride: tempCacheDir,
+                sessionOverride: mockSession,
+                maxDownloadBytesOverride: limitBytes
+            )
+            XCTFail("Non-http/https subtitle URL must be rejected")
+        } catch let urlErr as URLError {
+            XCTAssertEqual(urlErr.code, .unsupportedURL)
+        }
+    }
 }

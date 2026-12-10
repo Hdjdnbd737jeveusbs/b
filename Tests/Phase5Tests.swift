@@ -2971,4 +2971,216 @@ final class Phase5Tests: XCTestCase {
         AuraImageCache.shared.handleMemoryPressure()
         TMDBService.shared.clearLogoCache()
     }
+
+    // MARK: - Phase 12: Scoped SwiftData Transactions, Coalesced Cleanup & Security Boundaries
+
+    @MainActor
+    func testPhase12ScopedArtworkTransactionsPreserveUnrelatedPendingEdits() throws {
+        enum SimulatedTxFailure: LocalizedError {
+            case diskFull
+            var errorDescription: String? { "Simulated disk full error" }
+        }
+
+        let container = AuraTVApp.makeResilientModelContainer(inMemory: true)
+        let mainContext = container.mainContext
+        mainContext.autosaveEnabled = false
+
+        // Stage an unrelated unsaved WatchlistItem in the shared mainContext
+        let pendingWatchlistA = WatchlistItem(
+            tmdbId: 999001,
+            mediaType: "movie",
+            title: "Unrelated Pending Watchlist A",
+            posterPath: "/pA.jpg",
+            backdropPath: "/bA.jpg"
+        )
+        mainContext.insert(pendingWatchlistA)
+        XCTAssertTrue(mainContext.hasChanges)
+
+        let recordKey = CustomArtwork.makeKey(tmdbId: 37724, mediaType: "movie")
+        var draft = AuraArtworkSelectionDraft()
+        draft.syncCommitted(backdrop: "/b1.jpg", poster: "/p1.jpg", logo: nil)
+        draft.preview("/b2.jpg", category: .backdrops)
+        draft.togglePendingRotationEnabled()
+        draft.togglePendingRotationAsset("/b2.jpg", category: .backdrops)
+
+        // 1. Failing artwork commit rolls back ONLY its isolated transaction context — NEVER mainContext
+        let failedCommit = AuraArtworkPersistenceCoordinator.commitInContainer(
+            container: container,
+            recordKey: recordKey,
+            tmdbId: 37724,
+            mediaType: "movie",
+            draft: &draft,
+            selectedTab: .backdrops,
+            activePath: "/b2.jpg",
+            saveOverride: { _ in throw SimulatedTxFailure.diskFull }
+        )
+        if case .success = failedCommit {
+            XCTFail("Simulated artwork commit failure must return .failure")
+        }
+        XCTAssertEqual(draft.committedBackdropPath, "/b1.jpg", "Failed save must keep committed draft unchanged")
+        XCTAssertEqual(draft.previewedBackdropPath, "/b2.jpg", "Failed save must keep preview staged for retry")
+        XCTAssertTrue(draft.pendingRotationEnabled, "Failed save must keep pending rotation staged for retry")
+
+        // Verify unrelated pending edit in shared mainContext survived untouched!
+        XCTAssertTrue(mainContext.hasChanges, "Failed artwork transaction must NOT clear unrelated pending mainContext edits")
+        let pendingInMain = try mainContext.fetch(
+            FetchDescriptor<WatchlistItem>(predicate: #Predicate { $0.tmdbId == 999001 })
+        )
+        XCTAssertEqual(pendingInMain.count, 1, "Unrelated pending WatchlistItem in mainContext must survive failed artwork commit")
+
+        let verifyCtx1 = ModelContext(container)
+        let persistedArtworkAfterFail = try verifyCtx1.fetch(
+            FetchDescriptor<CustomArtwork>(predicate: #Predicate { $0.key == recordKey })
+        )
+        XCTAssertTrue(persistedArtworkAfterFail.isEmpty, "Failed artwork transaction must leave zero persisted CustomArtwork rows")
+
+        // 2. Retry commit persists CustomArtwork cleanly without losing or prematurely flushing mainContext edits
+        let retryCommit = AuraArtworkPersistenceCoordinator.commitInContainer(
+            container: container,
+            recordKey: recordKey,
+            tmdbId: 37724,
+            mediaType: "movie",
+            draft: &draft,
+            selectedTab: .backdrops,
+            activePath: "/b2.jpg"
+        )
+        if case .failure(let err) = retryCommit {
+            XCTFail("Retry artwork commit should succeed, got: \(err)")
+        }
+        XCTAssertEqual(draft.committedBackdropPath, "/b2.jpg")
+        XCTAssertTrue(draft.committedRotationEnabled)
+        XCTAssertEqual(draft.committedRotationBackdrops, ["/b2.jpg"])
+        XCTAssertFalse(draft.hasAnyUncommittedChange)
+
+        let verifyCtx2 = ModelContext(container)
+        let persistedArtworkAfterRetry = try verifyCtx2.fetch(
+            FetchDescriptor<CustomArtwork>(predicate: #Predicate { $0.key == recordKey })
+        ).first
+        XCTAssertEqual(persistedArtworkAfterRetry?.customBackdropPath, "/b2.jpg")
+        XCTAssertEqual(persistedArtworkAfterRetry?.multipleArtworkEnabled, true)
+
+        // Pending watchlist item in mainContext is still intact and saves cleanly afterwards
+        XCTAssertTrue(mainContext.hasChanges)
+        try mainContext.save()
+        let verifyCtx3 = ModelContext(container)
+        let persistedWatchlistA = try verifyCtx3.fetch(
+            FetchDescriptor<WatchlistItem>(predicate: #Predicate { $0.tmdbId == 999001 })
+        )
+        XCTAssertEqual(persistedWatchlistA.count, 1, "Unrelated WatchlistItem in mainContext must persist cleanly after artwork save")
+
+        // 3. Stage a second unrelated pending WatchlistItem and verify failed & succeeded restoreDefault never disturb mainContext
+        let pendingWatchlistB = WatchlistItem(
+            tmdbId: 999002,
+            mediaType: "series",
+            title: "Unrelated Pending Watchlist B",
+            posterPath: "/pB.jpg",
+            backdropPath: "/bB.jpg"
+        )
+        mainContext.insert(pendingWatchlistB)
+        XCTAssertTrue(mainContext.hasChanges)
+
+        let failedRestore = AuraArtworkPersistenceCoordinator.restoreDefaultInContainer(
+            container: container,
+            recordKey: recordKey,
+            defaultBackdropPath: "/b1.jpg",
+            defaultPosterPath: "/p1.jpg",
+            defaultLogoPath: nil,
+            draft: &draft,
+            saveOverride: { _ in throw SimulatedTxFailure.diskFull }
+        )
+        if case .success = failedRestore {
+            XCTFail("Simulated restoreDefault failure must return .failure")
+        }
+        XCTAssertEqual(draft.committedBackdropPath, "/b2.jpg")
+        XCTAssertTrue(mainContext.hasChanges, "Failed restoreDefault must NOT discard unrelated pending mainContext edits")
+        let pendingBInMain = try mainContext.fetch(
+            FetchDescriptor<WatchlistItem>(predicate: #Predicate { $0.tmdbId == 999002 })
+        )
+        XCTAssertEqual(pendingBInMain.count, 1)
+
+        let verifyCtx4 = ModelContext(container)
+        let stillPresent = try verifyCtx4.fetch(
+            FetchDescriptor<CustomArtwork>(predicate: #Predicate { $0.key == recordKey })
+        )
+        XCTAssertEqual(stillPresent.count, 1, "Rolled-back restoreDefault must preserve persisted CustomArtwork record")
+
+        let okRestore = AuraArtworkPersistenceCoordinator.restoreDefaultInContainer(
+            container: container,
+            recordKey: recordKey,
+            defaultBackdropPath: "/b1.jpg",
+            defaultPosterPath: "/p1.jpg",
+            defaultLogoPath: nil,
+            draft: &draft
+        )
+        if case .failure(let err) = okRestore {
+            XCTFail("restoreDefaultInContainer should succeed, got: \(err)")
+        }
+        XCTAssertEqual(draft.committedBackdropPath, "/b1.jpg")
+        XCTAssertFalse(draft.committedRotationEnabled)
+        XCTAssertTrue(mainContext.hasChanges, "Successful restoreDefault in child context must leave unrelated pending mainContext edits untouched")
+
+        let verifyCtx5 = ModelContext(container)
+        let deletedAfterRestore = try verifyCtx5.fetch(
+            FetchDescriptor<CustomArtwork>(predicate: #Predicate { $0.key == recordKey })
+        )
+        XCTAssertTrue(deletedAfterRestore.isEmpty, "Successful restoreDefaultInContainer must delete CustomArtwork from store")
+    }
+
+    @MainActor
+    func testPhase12OrphanCleanupCoalescingAndSecurityBoundaries() async throws {
+        // 1. Overlapping orphan cache cleanup requests must serialize (maxConcurrency == 1) and coalesce
+        struct CleanupTelemetry: Sendable {
+            var active = 0
+            var maxConcurrent = 0
+            var totalRuns = 0
+        }
+        let telemetry = OSAllocatedUnfairLock(initialState: CleanupTelemetry())
+
+        await CacheMaintenanceService.waitForPendingOrphanCleanup()
+        let firstPassStarted = OSAllocatedUnfairLock(initialState: false)
+        let cleanupBody: @Sendable () -> Void = {
+            telemetry.withLock {
+                $0.active += 1
+                $0.maxConcurrent = max($0.maxConcurrent, $0.active)
+                $0.totalRuns += 1
+            }
+            firstPassStarted.withLock { $0 = true }
+            Thread.sleep(forTimeInterval: 0.06)
+            telemetry.withLock { $0.active -= 1 }
+        }
+        CacheMaintenanceService.scheduleOrphanCacheCleanup(work: cleanupBody)
+        for _ in 0..<50 where !firstPassStarted.withLock({ $0 }) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        for _ in 0..<4 {
+            CacheMaintenanceService.scheduleOrphanCacheCleanup(work: cleanupBody)
+        }
+        await CacheMaintenanceService.waitForPendingOrphanCleanup()
+
+        let stats = telemetry.withLock { $0 }
+        XCTAssertEqual(stats.maxConcurrent, 1, "Orphan cache cleanup must never overlap concurrently")
+        XCTAssertEqual(stats.totalRuns, 2, "4 rapid requests during an active pass must coalesce into initial pass + 1 follow-up pass")
+
+        // 2. ExternalPlayerService handoffURL permits http/https only and rejects unsafe schemes
+        let safeStream = URL(string: "https://cdn.example.com/video/movie.mkv")!
+        XCTAssertNotNil(ExternalPlayerService.handoffURL(for: "Infuse", streamURL: safeStream))
+        XCTAssertNotNil(ExternalPlayerService.handoffURL(for: "VidHub", streamURL: safeStream))
+        XCTAssertNotNil(ExternalPlayerService.handoffURL(for: "VLC", streamURL: safeStream, title: "Skyfall"))
+        XCTAssertNotNil(ExternalPlayerService.handoffURL(for: "SenPlayer", streamURL: safeStream))
+        XCTAssertNil(ExternalPlayerService.handoffURL(for: "Built-in AetherEngine", streamURL: safeStream))
+
+        let unsafeFileURL = URL(string: "file:///etc/passwd")!
+        let unsafeCustomScheme = URL(string: "javascript:alert(1)")!
+        XCTAssertNil(ExternalPlayerService.handoffURL(for: "Infuse", streamURL: unsafeFileURL))
+        XCTAssertNil(ExternalPlayerService.handoffURL(for: "VLC", streamURL: unsafeCustomScheme))
+
+        // 3. AuraBackupService rejects oversized payloads prior to JSON decoding
+        let oversizedBackup = Data(repeating: 0x7B, count: AuraBackupService.maxBackupBytes + 64)
+        XCTAssertThrowsError(try AuraBackupService.decodeAndValidate(oversizedBackup)) { error in
+            guard case AuraBackupError.downloadFailed = error else {
+                XCTFail("Expected AuraBackupError.downloadFailed for oversized backup, got \(error)")
+                return
+            }
+        }
+    }
 }
