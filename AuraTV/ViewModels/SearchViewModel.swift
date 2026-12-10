@@ -296,6 +296,7 @@ final class SearchViewModel {
             if searchGeneration == activeGeneration {
                 isSearching = false
                 inFlightNormalizedQuery = nil
+                searchTask = nil
             }
         }
 
@@ -335,8 +336,18 @@ final class SearchViewModel {
     }
 
     @MainActor
-    func retrySearch() {
+    func cancelActiveSearch() {
         searchTask?.cancel()
+        searchTask = nil
+        searchGeneration &+= 1
+        inFlightNormalizedQuery = nil
+        isSearching = false
+        isDebouncePending = false
+    }
+
+    @MainActor
+    func retrySearch() {
+        cancelActiveSearch()
         searchTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.search(force: true)
@@ -347,8 +358,43 @@ final class SearchViewModel {
     func submitCurrentQueryImmediately() {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        searchTask?.cancel()
+        let normalized = AuraSearchQueryResolver.normalizedQuery(trimmed)
         recordSelection(trimmed)
+
+        // If an uncancelled request for this exact query is already executing, let it finish without duplicate fetch.
+        if inFlightNormalizedQuery == normalized,
+           let activeTask = searchTask,
+           !activeTask.isCancelled {
+            return
+        }
+
+        // If this exact query already succeeded without error, avoid a redundant fetch.
+        if lastCompletedNormalizedQuery == normalized && hasCompletedSearch && error == nil {
+            isDebouncePending = false
+            isSearching = false
+            return
+        }
+
+        cancelActiveSearch()
+        searchTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.search(force: false)
+        }
+    }
+
+    @MainActor
+    func resumePendingSearchIfNeeded() {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let normalized = AuraSearchQueryResolver.normalizedQuery(trimmed)
+        if lastCompletedNormalizedQuery == normalized && hasCompletedSearch && error == nil {
+            return
+        }
+        if inFlightNormalizedQuery == normalized, let activeTask = searchTask, !activeTask.isCancelled {
+            return
+        }
+        guard error == nil else { return }
+        cancelActiveSearch()
         searchTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.search(force: false)
@@ -357,7 +403,7 @@ final class SearchViewModel {
 
     @MainActor
     func selectRecentSearch(_ term: String) {
-        searchTask?.cancel()
+        cancelActiveSearch()
         query = term
     }
 
@@ -376,8 +422,7 @@ final class SearchViewModel {
 
     @MainActor
     func clearSearch() {
-        searchTask?.cancel()
-        searchGeneration &+= 1
+        cancelActiveSearch()
         query = ""
         resetResultsState()
     }
@@ -405,7 +450,7 @@ final class SearchViewModel {
 
     @MainActor
     func stopPrefetching() {
-        searchTask?.cancel()
+        cancelActiveSearch()
         let urls = searchResults.prefix(16).compactMap {
             service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
         }
@@ -415,9 +460,7 @@ final class SearchViewModel {
     // MARK: - Private Debounce
 
     private func handleQueryChange() {
-        searchTask?.cancel()
-        searchGeneration &+= 1
-        inFlightNormalizedQuery = nil
+        cancelActiveSearch()
 
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {

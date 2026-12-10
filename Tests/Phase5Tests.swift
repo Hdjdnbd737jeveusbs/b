@@ -2165,4 +2165,106 @@ final class Phase5Tests: XCTestCase {
         XCTAssertTrue(reader.fixArabicRTL)
         XCTAssertEqual(reader.preferredQuality, "4K")
     }
+
+    private actor Phase10_2UncooperativeSearchMock {
+        var calls: [String] = []
+        var callIndex: Int = 0
+        func nextCall(_ query: String) -> Int {
+            calls.append(query)
+            callIndex += 1
+            return callIndex
+        }
+        func snapshotCalls() -> [String] { calls }
+    }
+
+    @MainActor
+    func testPhase10_2SearchPreflightSubmissionCancellationAndResume() async throws {
+        // 1. Submitting current query while its request is ALREADY in flight must NOT drop or duplicate the search.
+        let inFlightMock = Phase10_2UncooperativeSearchMock()
+        let vm1 = SearchViewModel(debounceInterval: .milliseconds(10)) { query in
+            let idx = await inFlightMock.nextCall(query)
+            try await Task.sleep(for: .milliseconds(90))
+            let result = TMDBSearchResult(id: 100 + idx, mediaType: "movie", title: "\(query)-\(idx)", name: nil, overview: nil, posterPath: nil, backdropPath: nil, releaseDate: "2026-01-01", firstAirDate: nil, voteAverage: 7.5, genreIds: [28])
+            return AuraSearchResponsePayload(results: [result])
+        }
+        vm1.query = "Skyfall"
+        try await Task.sleep(for: .milliseconds(35)) // Request #1 is now actively in flight
+        XCTAssertTrue(vm1.isSearching)
+        vm1.submitCurrentQueryImmediately()
+        try await Task.sleep(for: .milliseconds(140))
+        let vm1Calls = await inFlightMock.snapshotCalls()
+        XCTAssertEqual(vm1Calls, ["Skyfall"], "Submitting while identical query is already in flight must keep it running without dropping or duplicating")
+        XCTAssertEqual(vm1.searchResults.map(\.displayTitle), ["Skyfall-1"])
+        XCTAssertFalse(vm1.isSearching)
+
+        // 2. Submitting during a long debounce interval executes immediately without waiting for debounce.
+        let debounceMock = Phase10_2UncooperativeSearchMock()
+        let vm2 = SearchViewModel(debounceInterval: .seconds(5)) { query in
+            _ = await debounceMock.nextCall(query)
+            let result = TMDBSearchResult(id: 201, mediaType: "movie", title: query, name: nil, overview: nil, posterPath: nil, backdropPath: nil, releaseDate: "2026-01-01", firstAirDate: nil, voteAverage: 8.0, genreIds: [28])
+            return AuraSearchResponsePayload(results: [result])
+        }
+        vm2.query = "Dune"
+        XCTAssertTrue(vm2.isDebouncePending)
+        vm2.submitCurrentQueryImmediately()
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(vm2.searchResults.map(\.displayTitle), ["Dune"])
+        XCTAssertFalse(vm2.isDebouncePending)
+        let vm2Calls = await debounceMock.snapshotCalls()
+        XCTAssertEqual(vm2Calls, ["Dune"])
+
+        // 3. Cancelling a query and immediately submitting it again succeeds cleanly.
+        let cancelMock = Phase10_2UncooperativeSearchMock()
+        let vm3 = SearchViewModel(debounceInterval: .milliseconds(10)) { query in
+            let idx = await cancelMock.nextCall(query)
+            try await Task.sleep(for: .milliseconds(idx == 1 ? 120 : 20))
+            let result = TMDBSearchResult(id: 300 + idx, mediaType: "movie", title: "\(query)-\(idx)", name: nil, overview: nil, posterPath: nil, backdropPath: nil, releaseDate: "2026-01-01", firstAirDate: nil, voteAverage: 8.2, genreIds: [18])
+            return AuraSearchResponsePayload(results: [result])
+        }
+        vm3.query = "Heat"
+        try await Task.sleep(for: .milliseconds(35))
+        vm3.cancelActiveSearch()
+        XCTAssertFalse(vm3.isSearching)
+        vm3.submitCurrentQueryImmediately()
+        try await Task.sleep(for: .milliseconds(160))
+        XCTAssertEqual(vm3.searchResults.map(\.displayTitle), ["Heat-2"], "Immediate resubmission after cancel must not be blocked by stale inFlight state")
+
+        // 4. Leaving (stopPrefetching) and reopening (resumePendingSearchIfNeeded) while a request is pending recovers cleanly.
+        let resumeMock = Phase10_2UncooperativeSearchMock()
+        let vm4 = SearchViewModel(debounceInterval: .milliseconds(10)) { query in
+            let idx = await resumeMock.nextCall(query)
+            try await Task.sleep(for: .milliseconds(idx == 1 ? 150 : 15))
+            let result = TMDBSearchResult(id: 400 + idx, mediaType: "movie", title: "\(query)-\(idx)", name: nil, overview: nil, posterPath: nil, backdropPath: nil, releaseDate: "2026-01-01", firstAirDate: nil, voteAverage: 7.9, genreIds: [28])
+            return AuraSearchResponsePayload(results: [result])
+        }
+        vm4.query = "Tenet"
+        try await Task.sleep(for: .milliseconds(35))
+        vm4.stopPrefetching() // simulates leaving Search tab mid-request
+        XCTAssertFalse(vm4.isSearching)
+        XCTAssertFalse(vm4.hasCompletedSearch)
+        vm4.resumePendingSearchIfNeeded() // simulates reopening Search tab
+        try await Task.sleep(for: .milliseconds(180))
+        XCTAssertEqual(vm4.searchResults.map(\.displayTitle), ["Tenet-2"])
+        XCTAssertTrue(vm4.hasCompletedSearch)
+
+        // 5. Out-of-order response from an executor that does NOT cooperate with cancellation must never overwrite newer results.
+        let uncoopMock = Phase10_2UncooperativeSearchMock()
+        let vm5 = SearchViewModel(debounceInterval: .milliseconds(10)) { query in
+            let idx = await uncoopMock.nextCall(query)
+            // Deliberately ignore Task cancellation by awaiting a detached sleep
+            let delayMs: UInt64 = idx == 1 ? 140 : 15
+            await Task.detached {
+                try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
+            }.value
+            let result = TMDBSearchResult(id: 500 + idx, mediaType: "movie", title: "\(query)-call\(idx)", name: nil, overview: nil, posterPath: nil, backdropPath: nil, releaseDate: "2026-01-01", firstAirDate: nil, voteAverage: 8.1, genreIds: [878])
+            return AuraSearchResponsePayload(results: [result])
+        }
+        vm5.query = "Arrival"
+        try await Task.sleep(for: .milliseconds(35)) // call #1 running uncooperatively for 140ms
+        vm5.cancelActiveSearch()
+        vm5.submitCurrentQueryImmediately() // call #2 completes in 15ms
+        try await Task.sleep(for: .milliseconds(200)) // wait past call #1's late uncooperative return
+        XCTAssertEqual(vm5.searchResults.map(\.displayTitle), ["Arrival-call2"], "Late uncooperative response from call #1 must not overwrite newer call #2")
+        XCTAssertFalse(vm5.isSearching)
+    }
 }

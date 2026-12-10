@@ -111,6 +111,7 @@ struct SearchView: View {
             }
         }
         .onAppear {
+            viewModel.resumePendingSearchIfNeeded()
             if focusedItem == nil,
                let saved = AuraNavigationMemory.shared.lastFocusedId(for: "Search"),
                saved.hasPrefix("search_") {
