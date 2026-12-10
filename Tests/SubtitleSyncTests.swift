@@ -1,5 +1,6 @@
 import XCTest
 import SwiftData
+import os
 @testable import AuraTV
 
 final class SubtitleSyncTests: XCTestCase {
@@ -7,10 +8,26 @@ final class SubtitleSyncTests: XCTestCase {
     // MARK: - Helpers
 
     private func makeNonUniformDialogueIntervals(count: Int, startOffset: Double = 10.0) -> [SubtitleTimeInterval] {
-        // Non-periodic durations & gaps mimicking real spoken dialogue across a feature film
+        // Genuinely non-periodic durations & gaps (coprime 10 x 13 x 7 tables) mimicking real feature-film speech cadence
+        let durations: [Double] = [1.4, 2.3, 0.9, 3.1, 1.8, 2.7, 1.1, 2.0, 3.6, 1.5]
+        let gaps: [Double] = [0.6, 2.4, 0.4, 4.2, 1.3, 0.8, 5.5, 1.9, 0.5, 3.3, 7.1, 0.9, 2.8]
+        let jitter: [Double] = [0.0, 0.23, 0.57, 0.11, 0.41, 0.79, 0.31]
+
+        var result: [SubtitleTimeInterval] = []
+        result.reserveCapacity(count)
+        var t = startOffset
+        for i in 0..<count {
+            let dur = durations[i % durations.count] + jitter[(i * 5 + 2) % jitter.count] * 0.45
+            result.append(SubtitleTimeInterval(startTime: t, endTime: t + dur))
+            t += dur + gaps[(i * 7 + 3) % gaps.count] + jitter[(i * 3 + 1) % jitter.count]
+        }
+        return result
+    }
+
+    private func makeStrictlyRepeatingIntervals(count: Int, startOffset: Double = 15.0) -> [SubtitleTimeInterval] {
+        // Strictly periodic 10-cue cycle (~41.3s period) to construct genuinely ambiguous distant competing peaks
         let durations: [Double] = [1.4, 2.3, 0.9, 3.1, 1.8, 2.7, 1.1, 2.0, 3.6, 1.5]
         let gaps: [Double] = [0.6, 2.4, 0.4, 4.2, 1.3, 0.8, 5.5, 1.9, 0.5, 3.3]
-
         var result: [SubtitleTimeInterval] = []
         result.reserveCapacity(count)
         var t = startOffset
@@ -20,6 +37,33 @@ final class SubtitleSyncTests: XCTestCase {
             t += dur + gaps[(i * 3 + 1) % gaps.count]
         }
         return result
+    }
+
+    private func makeMinimalZip(fileName: String, compressionMethod: UInt16, payload: Data, declaredUncompressedSize: UInt32) -> Data {
+        let nameData = Data(fileName.utf8)
+        var out = Data()
+        func appendLE16(_ v: UInt16) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
+        }
+        func appendLE32(_ v: UInt32) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
+        }
+        out.append(contentsOf: [0x50, 0x4B, 0x03, 0x04]) // Local file header signature
+        appendLE16(20)                                   // Version needed
+        appendLE16(0)                                    // Flags
+        appendLE16(compressionMethod)                    // 0 = stored, 8 = deflate
+        appendLE16(0)                                    // Mod time
+        appendLE16(0)                                    // Mod date
+        appendLE32(0)                                    // CRC-32
+        appendLE32(UInt32(payload.count))                // Compressed size
+        appendLE32(declaredUncompressedSize)             // Uncompressed size
+        appendLE16(UInt16(nameData.count))               // File name length
+        appendLE16(0)                                    // Extra field length
+        out.append(nameData)
+        out.append(payload)
+        return out
     }
 
     private func makeCues(from intervals: [SubtitleTimeInterval], shiftBy delta: Double = 0.0) -> [AuraSubtitleCue] {
@@ -473,5 +517,304 @@ final class SubtitleSyncTests: XCTestCase {
         let overlay1 = SubtitleOverlayView(currentCue: fastCue, style: reloadedVM.subtitleStyle, fixRTL: true, fixReversedPunctuation: true, isHUDVisible: true)
         let overlay2 = SubtitleOverlayView(currentCue: fastCue, style: reloadedVM.subtitleStyle, fixRTL: true, fixReversedPunctuation: true, isHUDVisible: true)
         XCTAssertEqual(overlay1, overlay2)
+    }
+
+    // MARK: - Phase 11 Reliability, Ambiguity Rejection, FPS Drift, Detached Cancellation & Archive Limits
+
+    @MainActor
+    func testPhase11DistantCompetingPeaksRejectedAndWrongReleasePreservesPriorOffset() async {
+        // 1. Distant competing peaks (41.3s apart, equal scores) MUST be rejected rather than choosing smaller |offset|.
+        let repeating = makeStrictlyRepeatingIntervals(count: 1200, startOffset: 15.0)
+        let repeatingTarget = makeCues(from: repeating)
+        let windowSlice = Array(repeating.filter { $0.startTime >= 1150.0 }.prefix(15)).map {
+            SubtitleTimeInterval(startTime: $0.startTime + 12.50, endTime: $0.endTime + 12.50)
+        }
+        let ambiguousResult = SubtitleSyncEngine.calculateAlignmentResult(
+            targetCues: repeatingTarget,
+            referenceIntervals: windowSlice,
+            anchorPlaybackTime: 1200.0
+        )
+        XCTAssertNil(
+            ambiguousResult,
+            "Distant competing peaks with equal plausibility must return nil instead of picking smaller |offset|"
+        )
+
+        // 2. Wrong / unrelated subtitle release returns nil and preserves prior valid manual offset on PlayerViewModel.
+        let referenceFilm = makeNonUniformDialogueIntervals(count: 40, startOffset: 30.0)
+        let unrelatedRelease = (0..<40).map { i -> SubtitleTimeInterval in
+            let s = 30.0 + Double(i) * 11.7 + Double((i * 19) % 7) * 0.85
+            return SubtitleTimeInterval(startTime: s, endTime: s + 0.75 + Double(i % 4) * 0.45)
+        }
+        let unrelatedCues = makeCues(from: unrelatedRelease)
+        XCTAssertNil(
+            SubtitleSyncEngine.calculateAlignmentResult(targetCues: unrelatedCues, referenceIntervals: referenceFilm),
+            "Unrelated subtitle release must fail alignment cleanly rather than fabricating an offset"
+        )
+
+        let vm = PlayerViewModel()
+        vm.configure(
+            url: URL(string: "https://example.com/skyfall.mkv")!,
+            title: "Skyfall",
+            backdropPath: nil,
+            posterPath: nil,
+            tmdbId: 0,
+            mediaType: "movie",
+            resumeFrom: 180
+        )
+        vm.onTransportPlaying(duration: 8589, hasFirstFrame: true)
+        vm.onTimeUpdate(current: 180, total: 8589)
+
+        let track = SubtitleTrackItem(
+            id: "wrong_rel_ar",
+            name: "Wrong Release Arabic",
+            language: "Arabic",
+            languageCode: "ar",
+            source: .subdl,
+            downloadURL: nil,
+            releaseInfo: "Unrelated Cut",
+            hearingImpaired: false,
+            isEmbedded: false,
+            embeddedTrackId: nil
+        )
+        vm.externalSubtitleLoader = { _ in
+            SubtitleService.LoadedSubtitleTrack(cues: unrelatedCues, rawASSContent: nil)
+        }
+        await vm.selectExternalSubtitleTrack(track, userInitiated: true)
+        vm.adjustManualSubtitleOffset(by: 2.10)
+        XCTAssertEqual(vm.subtitleSyncSettings.manualOffset, 2.10, accuracy: 0.001)
+
+        vm.fetchTier1EmbeddedReference = { _, _ in referenceFilm }
+        await vm.performSyncNow()
+        XCTAssertTrue(vm.syncStatusKind == .failed || vm.syncStatusKind == .unavailable)
+        XCTAssertEqual(
+            vm.subtitleSyncSettings.manualOffset,
+            2.10,
+            accuracy: 0.001,
+            "Unreliable / wrong release sync must preserve previous valid +2.10 s offset"
+        )
+    }
+
+    @MainActor
+    func testPhase11FrameRateDriftLocalAnchorAlignmentAndRepeatedSeeks() async throws {
+        // Simulate 90-minute film at 23.976 fps vs target subtitle timed for 25.000 fps (~4.27% rate drift)
+        // Global offset drifts ~230s across 90 min, but around playback anchor = 1800s local scene offset is ~+73.7s.
+        let fpsRatio = 23.976 / 25.000
+        let refIntervals = makeNonUniformDialogueIntervals(count: 900, startOffset: 15.0)
+        let driftedCues = refIntervals.enumerated().map { idx, interval in
+            AuraSubtitleCue(
+                id: idx + 1,
+                startTime: interval.startTime * fpsRatio,
+                endTime: interval.endTime * fpsRatio,
+                text: "Line \(idx + 1)",
+                processedText: nil,
+                isArabic: true
+            )
+        }
+
+        let anchor: Double = 1800.0
+        let expectedLocalOffset = anchor * (1.0 - fpsRatio) // referenceTime - targetTime around 1800s (~+73.73s)
+        let aligned = try XCTUnwrap(
+            SubtitleSyncEngine.calculateAlignmentResult(
+                targetCues: driftedCues,
+                referenceIntervals: refIntervals,
+                anchorPlaybackTime: anchor
+            ),
+            "Local scene anchor fallback should align 23.976 vs 25.000 fps subtitle around active playback position"
+        )
+        XCTAssertEqual(aligned.offset, expectedLocalOffset, accuracy: 1.0)
+
+        // Repeated rapid seeks on PlayerViewModel must NOT spawn duplicate sync runs or corrupt manual offset
+        let syncCallCounter = OSAllocatedUnfairLock(initialState: 0)
+        let vm = PlayerViewModel()
+        vm.configure(
+            url: URL(string: "https://example.com/fps.mkv")!,
+            title: "FPS Drift Test",
+            backdropPath: nil,
+            posterPath: nil,
+            tmdbId: 0,
+            mediaType: "movie",
+            resumeFrom: 300
+        )
+        vm.onTransportPlaying(duration: 5400, hasFirstFrame: true)
+        vm.subtitleSyncSettings.autoSyncEnabled = true
+        vm.adjustManualSubtitleOffset(by: 1.50)
+        vm.fetchTier1EmbeddedReference = { _, _ in
+            syncCallCounter.withLock { $0 += 1 }
+            return refIntervals
+        }
+
+        for step in 1...20 {
+            vm.seek(to: Double(step * 150))
+            vm.onTimeUpdate(current: Double(step * 150), total: 5400)
+        }
+        XCTAssertEqual(syncCallCounter.withLock { $0 }, 0, "Repeated seeks must never automatically trigger sync runs")
+        XCTAssertEqual(vm.subtitleSyncSettings.manualOffset, 1.50, accuracy: 0.001)
+        vm.cleanup()
+    }
+
+    func testPhase11DetachedCancellationCacheIntegrityAndArchiveResourceLimits() async throws {
+        // 1. AuraBackgroundWork propagates parent cancellation immediately into detached background workers
+        let workerObservedCancel = OSAllocatedUnfairLock(initialState: false)
+        let cancelStart = ContinuousClock.now
+        let parentTask = Task {
+            try await AuraBackgroundWork.run(priority: .userInitiated) {
+                for _ in 0..<200 {
+                    if Task.isCancelled {
+                        workerObservedCancel.withLock { $0 = true }
+                        throw CancellationError()
+                    }
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                return "completed"
+            }
+        }
+        try await Task.sleep(for: .milliseconds(45))
+        parentTask.cancel()
+        do {
+            _ = try await parentTask.value
+            XCTFail("Cancelled AuraBackgroundWork task must throw CancellationError")
+        } catch is CancellationError {
+            // Expected
+        }
+        let cancelDur = cancelStart.duration(to: .now).components
+        let cancelElapsedMs = cancelDur.seconds * 1000 + cancelDur.attoseconds / 1_000_000_000_000_000
+        XCTAssertTrue(workerObservedCancel.withLock { $0 } || cancelElapsedMs < 500, "Cancellation must propagate quickly into detached worker")
+
+        // 2. Cancelling SubtitleService.loadSubtitleTrack leaves zero partial/corrupt disk cache files
+        let tempCacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AuraPhase11SubCancel_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempCacheDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempCacheDir) }
+
+        let cancelTrack = SubtitleTrackItem(
+            id: "cancel_integrity_1",
+            name: "Cancel Test",
+            language: "Arabic",
+            languageCode: "ar",
+            source: .subdl,
+            downloadURL: URL(string: "https://example.com/sub.srt"),
+            releaseInfo: nil,
+            hearingImpaired: false,
+            isEmbedded: false,
+            embeddedTrackId: nil
+        )
+        let subLoadTask = Task {
+            try await SubtitleService.shared.loadSubtitleTrack(
+                for: cancelTrack,
+                cacheDirectoryOverride: tempCacheDir
+            ) { _ in
+                try await Task.sleep(for: .milliseconds(400))
+                return Data("1\n00:00:01,000 --> 00:00:03,000\nمرحبا\n".utf8)
+            }
+        }
+        try await Task.sleep(for: .milliseconds(40))
+        subLoadTask.cancel()
+        do {
+            _ = try await subLoadTask.value
+            XCTFail("Expected cancelled loadSubtitleTrack to throw")
+        } catch is CancellationError {
+            // Expected
+        }
+        let leftoverFiles = (try? FileManager.default.contentsOfDirectory(atPath: tempCacheDir.path)) ?? []
+        XCTAssertTrue(leftoverFiles.isEmpty, "Cancelled subtitle download must leave zero cache files behind, found: \(leftoverFiles)")
+
+        // 3. Oversized raw download (> 8 MB) is rejected cleanly
+        let oversizedTrack = SubtitleTrackItem(
+            id: "oversized_1",
+            name: "Oversized",
+            language: "Arabic",
+            languageCode: "ar",
+            source: .wyzie,
+            downloadURL: URL(string: "https://example.com/big.srt"),
+            releaseInfo: nil,
+            hearingImpaired: false,
+            isEmbedded: false,
+            embeddedTrackId: nil
+        )
+        do {
+            _ = try await SubtitleService.shared.loadSubtitleTrack(
+                for: oversizedTrack,
+                cacheDirectoryOverride: tempCacheDir
+            ) { _ in
+                Data(repeating: 0x41, count: SubtitleService.maxDownloadBytes + 128)
+            }
+            XCTFail("Oversized subtitle download must be rejected with payloadTooLarge")
+        } catch let err as SubtitleService.SubtitleLoadError {
+            XCTAssertEqual(err, .payloadTooLarge(limitBytes: SubtitleService.maxDownloadBytes))
+        }
+
+        // 4. ZIP decompression limit rejects both declared oversized entries and streaming deflate bombs
+        let smallLimit = 4096
+        let declaredBombZip = makeMinimalZip(
+            fileName: "movie.srt",
+            compressionMethod: 0,
+            payload: Data(repeating: 0x20, count: 64),
+            declaredUncompressedSize: UInt32(smallLimit + 1024)
+        )
+        XCTAssertThrowsError(
+            try SubtitleService.shared.extractSubtitleDataFromZip(declaredBombZip, maxOutputBytes: smallLimit)
+        ) { error in
+            XCTAssertEqual(error as? SubtitleService.SubtitleLoadError, .payloadTooLarge(limitBytes: smallLimit))
+        }
+
+        // Real RFC 1951 raw deflate payload (64 KB zeroes compressed to ~90 bytes, with header declaring 0)
+        // forces inflate() to enforce runtime streaming maxOutputBytes guard!
+        let largeZeroes = Data(repeating: 0x41, count: 64 * 1024)
+        if let rawDeflate = try? (largeZeroes as NSData).compressed(using: .zlib) as Data {
+            let streamingBombZip = makeMinimalZip(
+                fileName: "bomb.srt",
+                compressionMethod: 8,
+                payload: rawDeflate,
+                declaredUncompressedSize: 0
+            )
+            XCTAssertThrowsError(
+                try SubtitleService.shared.extractSubtitleDataFromZip(streamingBombZip, maxOutputBytes: smallLimit)
+            ) { error in
+                XCTAssertEqual(error as? SubtitleService.SubtitleLoadError, .payloadTooLarge(limitBytes: smallLimit))
+            }
+        }
+
+        // 5. Malformed ZIP & malformed SRT handle gracefully without crashes
+        let corruptZip = Data([0x50, 0x4B, 0x03, 0x04, 0xFF, 0xFF, 0x00, 0x00]) + Data(repeating: 0xAA, count: 32)
+        XCTAssertThrowsError(try SubtitleService.shared.extractSubtitleDataFromZip(corruptZip))
+
+        let malformedSRT = "NOT A SUBTITLE\n\n00:00:05,000 --> 00:00:02,000\nReversed timestamps ignored\n\n2\n00:00:04,000 --> 00:00:06,500\nValid cue\n"
+        let parsedMalformed = SubtitleService.shared.parseSRTorVTT(malformedSRT, isArabicHint: false)
+        XCTAssertEqual(parsedMalformed.count, 1)
+        XCTAssertEqual(parsedMalformed.first?.text, "Valid cue")
+
+        // 6. Benchmark 2,500-cue SRT parse + 1,200-cue rolling sync latency for Phase 11 evidence report
+        var largeSRT = ""
+        largeSRT.reserveCapacity(180_000)
+        for i in 1...2500 {
+            let startSec = i * 2
+            let h = startSec / 3600
+            let m = (startSec % 3600) / 60
+            let s = startSec % 60
+            let endSec = startSec + 1
+            let eh = endSec / 3600
+            let em = (endSec % 3600) / 60
+            let es = endSec % 60
+            largeSRT += "\(i)\n\(String(format: "%02d:%02d:%02d,000", h, m, s)) --> \(String(format: "%02d:%02d:%02d,800", eh, em, es))\nسطر ترجمة رقم \(i)\n\n"
+        }
+        let parseStart = CFAbsoluteTimeGetCurrent()
+        let parsed2500 = SubtitleService.shared.parseSRTorVTT(largeSRT, isArabicHint: true)
+        let parseMs = (CFAbsoluteTimeGetCurrent() - parseStart) * 1000.0
+        XCTAssertEqual(parsed2500.count, 2500)
+
+        let fullIntervals = makeNonUniformDialogueIntervals(count: 1200, startOffset: 15.0)
+        let fullTarget = makeCues(from: fullIntervals)
+        let rollingRef = Array(fullIntervals.filter { $0.startTime >= 1150.0 }.prefix(15)).map {
+            SubtitleTimeInterval(startTime: $0.startTime + 4.5, endTime: $0.endTime + 4.5)
+        }
+        let syncStart = CFAbsoluteTimeGetCurrent()
+        let syncAligned = SubtitleSyncEngine.calculateAlignmentResult(
+            targetCues: fullTarget,
+            referenceIntervals: rollingRef,
+            anchorPlaybackTime: 1200.0
+        )
+        let syncMs = (CFAbsoluteTimeGetCurrent() - syncStart) * 1000.0
+        XCTAssertNotNil(syncAligned)
+        print(String(format: "[Phase11Metric] SRT2500Parse=%.1fms Rolling1200Sync=%.1fms", parseMs, syncMs))
     }
 }

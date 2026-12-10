@@ -2563,4 +2563,411 @@ final class Phase5Tests: XCTestCase {
         XCTAssertFalse(unknownTimeline.hasKnownDuration)
         XCTAssertEqual(unknownTimeline.displayRemainingTimeFormatted, "--:--")
     }
+
+    // MARK: - Phase 11 Performance, Concurrency, Persistence & Lifecycle Stress Tests
+
+    private actor Phase11SearchBackendRecorder {
+        var counts: [String: Int] = [:]
+        var activeConcurrent: Int = 0
+        var maxConcurrent: Int = 0
+
+        func begin(_ endpoint: String) {
+            counts[endpoint, default: 0] += 1
+            activeConcurrent += 1
+            if activeConcurrent > maxConcurrent { maxConcurrent = activeConcurrent }
+        }
+
+        func end() {
+            activeConcurrent = max(0, activeConcurrent - 1)
+        }
+
+        func snapshot() -> (counts: [String: Int], maxConcurrent: Int) {
+            (counts, maxConcurrent)
+        }
+
+        func reset() {
+            counts.removeAll()
+            activeConcurrent = 0
+            maxConcurrent = 0
+        }
+    }
+
+    @MainActor
+    func testPhase11SearchParallelismRequestCountsCachingAndCancellation() async throws {
+        let recorder = Phase11SearchBackendRecorder()
+        let backend = SearchViewModel.SearchBackend(
+            searchMulti: { _ in
+                await recorder.begin("multi")
+                defer { Task { await recorder.end() } }
+                try await Task.sleep(for: .milliseconds(45))
+                return TMDBSearchResponse(
+                    page: 1,
+                    results: [
+                        TMDBSearchResult(
+                            id: 37724, mediaType: "movie", title: "Skyfall", name: nil,
+                            overview: nil, posterPath: nil, backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
+                            releaseDate: "2012-10-25", firstAirDate: nil, voteAverage: 7.3, genreIds: [28]
+                        )
+                    ],
+                    totalPages: 1,
+                    totalResults: 1
+                )
+            },
+            discoverNetworkSeries: { _ in
+                await recorder.begin("network")
+                defer { Task { await recorder.end() } }
+                try await Task.sleep(for: .milliseconds(45))
+                return TMDBResponse(
+                    page: 1,
+                    results: [
+                        TMDBSeries(
+                            id: 100088, name: "The Last of Us", overview: nil, posterPath: nil,
+                            backdropPath: "/lY2DhbA7Hy44fAKddr06UrXWWaQ.jpg", firstAirDate: "2023-01-15",
+                            voteAverage: 8.6, genreIds: [18], popularity: 95, originCountry: ["US"]
+                        )
+                    ],
+                    totalPages: 1,
+                    totalResults: 1
+                )
+            },
+            searchCollections: { _ in
+                await recorder.begin("collections")
+                defer { Task { await recorder.end() } }
+                try await Task.sleep(for: .milliseconds(45))
+                return TMDBResponse(
+                    page: 1,
+                    results: [TMDBCollectionSummary(id: 119, name: "The Lord of the Rings Collection", posterPath: nil, backdropPath: nil)],
+                    totalPages: 1,
+                    totalResults: 1
+                )
+            },
+            fetchCollection: { _ in
+                await recorder.begin("collectionDetail")
+                defer { Task { await recorder.end() } }
+                try await Task.sleep(for: .milliseconds(35))
+                return TMDBCollectionDetail(
+                    id: 119, name: "The Lord of the Rings Collection", overview: nil, posterPath: nil, backdropPath: nil,
+                    parts: [
+                        TMDBMovie(
+                            id: 120, title: "The Fellowship of the Ring", overview: nil, posterPath: nil,
+                            backdropPath: "/lotr.jpg", releaseDate: "2001-12-18", voteAverage: 8.4,
+                            genreIds: [12], adult: false, popularity: 99
+                        )
+                    ]
+                )
+            },
+            searchCompanies: { _ in
+                await recorder.begin("companies")
+                defer { Task { await recorder.end() } }
+                try await Task.sleep(for: .milliseconds(45))
+                return TMDBResponse(
+                    page: 1,
+                    results: [TMDBCompany(id: 3, name: "Pixar", logoPath: nil, originCountry: "US")],
+                    totalPages: 1,
+                    totalResults: 1
+                )
+            },
+            discoverCompanyMovies: { _ in
+                await recorder.begin("companyMovies")
+                defer { Task { await recorder.end() } }
+                try await Task.sleep(for: .milliseconds(40))
+                return TMDBResponse(
+                    page: 1,
+                    results: [
+                        TMDBMovie(
+                            id: 862, title: "Toy Story", overview: nil, posterPath: nil,
+                            backdropPath: "/ts.jpg", releaseDate: "1995-10-30", voteAverage: 8.0,
+                            genreIds: [16], adult: false, popularity: 90
+                        )
+                    ],
+                    totalPages: 1,
+                    totalResults: 1
+                )
+            },
+            discoverCompanySeries: { _ in
+                await recorder.begin("companySeries")
+                defer { Task { await recorder.end() } }
+                try await Task.sleep(for: .milliseconds(40))
+                return TMDBResponse(page: 1, results: [], totalPages: 1, totalResults: 0)
+            },
+            searchAddonCatalogs: { _ in
+                await recorder.begin("addons")
+                defer { Task { await recorder.end() } }
+                try? await Task.sleep(for: .milliseconds(45))
+                return []
+            }
+        )
+
+        // 1. Network query ("HBO") skips collections/companies and runs multi+network+addons in parallel
+        let netStart = CFAbsoluteTimeGetCurrent()
+        let hboPayload = try await SearchViewModel.executeLiveSearch(query: "HBO", backend: backend)
+        let netElapsedMs = (CFAbsoluteTimeGetCurrent() - netStart) * 1000.0
+        let hboStats = await recorder.snapshot()
+        XCTAssertEqual(hboPayload.contextBanner, "HBO · Network")
+        XCTAssertEqual(hboStats.counts["multi"], 1)
+        XCTAssertEqual(hboStats.counts["network"], 1)
+        XCTAssertEqual(hboStats.counts["addons"], 1)
+        XCTAssertEqual(hboStats.counts["collections"] ?? 0, 0, "Network match must skip unnecessary collections request")
+        XCTAssertEqual(hboStats.counts["companies"] ?? 0, 0, "Network match must skip unnecessary companies request")
+        XCTAssertGreaterThanOrEqual(hboStats.maxConcurrent, 2, "Stage 1 independent search calls must run concurrently")
+
+        // 2. Franchise alias query ("LOTR") skips companies and resolves collection cleanly
+        await recorder.reset()
+        let lotrPayload = try await SearchViewModel.executeLiveSearch(query: "LOTR", backend: backend)
+        let lotrStats = await recorder.snapshot()
+        XCTAssertEqual(lotrPayload.contextBanner, "The Lord of the Rings · Franchise")
+        XCTAssertEqual(lotrStats.counts["companies"] ?? 0, 0, "Franchise alias must skip unnecessary companies request")
+        XCTAssertEqual(lotrStats.counts["collectionDetail"], 1)
+
+        // 3. Studio query ("Pixar") discovers company movies + series concurrently when collections returns empty
+        await recorder.reset()
+        var studioBackend = backend
+        studioBackend.searchCollections = { _ in
+            await recorder.begin("collections")
+            defer { Task { await recorder.end() } }
+            return TMDBResponse(page: 1, results: [], totalPages: 1, totalResults: 0)
+        }
+        let pixarPayload = try await SearchViewModel.executeLiveSearch(query: "Pixar", backend: studioBackend)
+        let pixarStats = await recorder.snapshot()
+        XCTAssertEqual(pixarPayload.contextBanner, "Pixar · Studio")
+        XCTAssertEqual(pixarStats.counts["companyMovies"], 1)
+        XCTAssertEqual(pixarStats.counts["companySeries"], 1)
+
+        // 4. Short-TTL query cache eliminates duplicate backend calls on repeat search, bypassed by retrySearch()
+        let execCount = OSAllocatedUnfairLock(initialState: 0)
+        let vm = SearchViewModel(debounceInterval: .milliseconds(25)) { q in
+            execCount.withLock { $0 += 1 }
+            return try await SearchViewModel.executeLiveSearch(query: q, backend: backend)
+        }
+        vm.query = "HBO"
+        await vm.search()
+        XCTAssertEqual(execCount.withLock { $0 }, 1)
+
+        // Switch away and back to "HBO" -> served from short-TTL cache with 0 additional requests
+        vm.query = "LOTR"
+        await vm.search()
+        XCTAssertEqual(execCount.withLock { $0 }, 2)
+
+        let cacheStart = CFAbsoluteTimeGetCurrent()
+        vm.query = "HBO"
+        await vm.search()
+        let cacheHitMs = (CFAbsoluteTimeGetCurrent() - cacheStart) * 1000.0
+        XCTAssertEqual(execCount.withLock { $0 }, 2, "Repeat query within TTL must hit cache with 0 duplicate backend calls")
+        XCTAssertEqual(vm.matchedContextBanner, "HBO · Network")
+
+        // Force retry bypasses cache
+        await vm.search(force: true)
+        XCTAssertEqual(execCount.withLock { $0 }, 3, "Forced search / retry must bypass query cache")
+
+        // 5. Rapid 20-keystroke stress test cancels intermediate queries cleanly
+        for i in 1...20 {
+            vm.query = "Query\(i)"
+        }
+        try await Task.sleep(for: .milliseconds(160))
+        XCTAssertEqual(vm.query, "Query20")
+        print(String(format: "[Phase11Metric] SearchParallelHBO=%.1fms(reqs=3,maxConc=%d) CacheHit=%.2fms", netElapsedMs, hboStats.maxConcurrent, cacheHitMs))
+    }
+
+    @MainActor
+    func testPhase11SwiftDataChangeArtworkSaveFailureRecoveryAndRotationDrafts() throws {
+        enum SimulatedPersistenceError: LocalizedError {
+            case diskFull
+            var errorDescription: String? { "Simulated storage write failure." }
+        }
+
+        let container = AuraTVApp.makeResilientModelContainer(inMemory: true)
+        let context = container.mainContext
+
+        // 1. Rotation edits remain strictly staged in draft until Apply and discard cleanly on Back/Menu
+        var draft = AuraArtworkSelectionDraft()
+        draft.syncCommitted(backdrop: "/b1.jpg", poster: "/p1.jpg", logo: "/l1.png")
+        draft.syncCommittedRotation(enabled: false, posters: [], backdrops: [])
+        XCTAssertFalse(draft.hasAnyUncommittedChange)
+
+        draft.togglePendingRotationEnabled()
+        draft.togglePendingRotationAsset("/b2.jpg", category: .backdrops)
+        draft.togglePendingRotationAsset("/b3.jpg", category: .backdrops)
+        XCTAssertTrue(draft.hasUncommittedRotationChange)
+        XCTAssertTrue(draft.hasAnyUncommittedChange)
+        XCTAssertFalse(draft.committedRotationEnabled, "Rotation toggle must stay staged until Apply")
+
+        draft.discardUncommitted()
+        XCTAssertFalse(draft.hasUncommittedRotationChange)
+        XCTAssertFalse(draft.pendingRotationEnabled)
+        XCTAssertTrue(draft.pendingRotationBackdrops.isEmpty)
+
+        // 2. Controlled save failure rolls back SwiftData context and preserves pending draft without marking committed
+        draft.preview("/b2.jpg", category: .backdrops)
+        draft.togglePendingRotationEnabled()
+        draft.togglePendingRotationAsset("/b2.jpg", category: .backdrops)
+
+        var didRollback = false
+        let recordKey = CustomArtwork.makeKey(tmdbId: 37724, mediaType: "movie")
+        func fetchOrInsertRecord() -> CustomArtwork {
+            let desc = FetchDescriptor<CustomArtwork>(predicate: #Predicate { $0.key == recordKey })
+            if let existing = try? context.fetch(desc).first { return existing }
+            let rec = CustomArtwork(key: recordKey, tmdbId: 37724, mediaType: "movie")
+            context.insert(rec)
+            return rec
+        }
+
+        let failedResult = AuraArtworkPersistenceCoordinator.commit(
+            draft: &draft,
+            selectedTab: .backdrops,
+            activePath: "/b2.jpg",
+            recordProvider: fetchOrInsertRecord,
+            save: { throw SimulatedPersistenceError.diskFull },
+            rollback: {
+                didRollback = true
+                context.rollback()
+            }
+        )
+        if case .success = failedResult {
+            XCTFail("Simulated save failure must return .failure")
+        }
+        XCTAssertTrue(didRollback, "Failed save must roll back uncommitted SwiftData context edits")
+        XCTAssertEqual(draft.committedBackdropPath, "/b1.jpg", "Failed save must NOT mark previewed artwork committed")
+        XCTAssertEqual(draft.previewedBackdropPath, "/b2.jpg", "Failed save must preserve user's pending preview for retry")
+        XCTAssertTrue(draft.pendingRotationEnabled, "Failed save must preserve user's pending rotation toggle for retry")
+        XCTAssertTrue(draft.hasAnyUncommittedChange)
+
+        // 3. Retry save succeeds, persists artwork + rotation atomically, and marks draft committed
+        let retryResult = AuraArtworkPersistenceCoordinator.commit(
+            draft: &draft,
+            selectedTab: .backdrops,
+            activePath: "/b2.jpg",
+            recordProvider: fetchOrInsertRecord,
+            save: { try context.save() },
+            rollback: { context.rollback() }
+        )
+        if case .failure(let err) = retryResult {
+            XCTFail("Retry save should succeed, got error: \(err)")
+        }
+        XCTAssertEqual(draft.committedBackdropPath, "/b2.jpg")
+        XCTAssertTrue(draft.committedRotationEnabled)
+        XCTAssertEqual(draft.committedRotationBackdrops, ["/b2.jpg"])
+        XCTAssertFalse(draft.hasAnyUncommittedChange)
+
+        let stored = try context.fetch(FetchDescriptor<CustomArtwork>(predicate: #Predicate { $0.key == recordKey })).first
+        XCTAssertEqual(stored?.customBackdropPath, "/b2.jpg")
+        XCTAssertEqual(stored?.multipleArtworkEnabled, true)
+        XCTAssertEqual(stored?.rotationBackdrops, ["/b2.jpg"])
+
+        // 4. Restore Default failure rolls back deletion; subsequent success deletes cleanly
+        var restoreRolledBack = false
+        let failedRestore = AuraArtworkPersistenceCoordinator.restoreDefault(
+            existingRecord: stored,
+            defaultBackdropPath: "/b1.jpg",
+            defaultPosterPath: "/p1.jpg",
+            defaultLogoPath: "/l1.png",
+            draft: &draft,
+            deleteRecord: { context.delete($0) },
+            save: { throw SimulatedPersistenceError.diskFull },
+            rollback: {
+                restoreRolledBack = true
+                context.rollback()
+            }
+        )
+        if case .success = failedRestore {
+            XCTFail("Simulated restore failure must return .failure")
+        }
+        XCTAssertTrue(restoreRolledBack)
+        XCTAssertEqual(draft.committedBackdropPath, "/b2.jpg")
+
+        let storedAfterRollback = try context.fetch(FetchDescriptor<CustomArtwork>(predicate: #Predicate { $0.key == recordKey })).first
+        let okRestore = AuraArtworkPersistenceCoordinator.restoreDefault(
+            existingRecord: storedAfterRollback,
+            defaultBackdropPath: "/b1.jpg",
+            defaultPosterPath: "/p1.jpg",
+            defaultLogoPath: "/l1.png",
+            draft: &draft,
+            deleteRecord: { context.delete($0) },
+            save: { try context.save() },
+            rollback: { context.rollback() }
+        )
+        if case .failure(let err) = okRestore {
+            XCTFail("Restore default should succeed, got: \(err)")
+        }
+        XCTAssertEqual(draft.committedBackdropPath, "/b1.jpg")
+        XCTAssertFalse(draft.committedRotationEnabled)
+    }
+
+    @MainActor
+    func testPhase11PlayerLifecycleStressAndRepeatedTeardown() async throws {
+        let container = AuraTVApp.makeResilientModelContainer(inMemory: true)
+        let context = container.mainContext
+        let iterations = 25
+        let start = CFAbsoluteTimeGetCurrent()
+
+        for i in 1...iterations {
+            let vm = PlayerViewModel()
+            let url = URL(string: "https://example.com/stress_\(i).mkv")!
+            vm.configure(
+                url: url,
+                title: "Stress Title \(i)",
+                backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
+                posterPath: nil,
+                tmdbId: 37724 + i,
+                mediaType: "movie",
+                resumeFrom: Double(i * 30)
+            )
+            vm.startPeriodicSave(context: context)
+            vm.availableAudioTracks = [
+                MediaTrack(id: 0, name: "English", language: "en", isDefault: true, codec: "eac3", channels: 6),
+                MediaTrack(id: 1, name: "Arabic", language: "ar", isDefault: false, codec: "aac", channels: 2)
+            ]
+            vm.onTransportPlaying(duration: 7200, hasFirstFrame: true)
+            vm.onTimeUpdate(current: Double(i * 30 + 15), total: 7200, bufferedTime: Double(i * 30 + 60))
+            vm.selectAudioTrack(i % 2)
+            vm.seekForward(seconds: 10)
+            vm.adjustManualSubtitleOffset(by: 0.1)
+            vm.turnSubtitlesOff(userInitiated: true)
+            vm.cleanup()
+
+            XCTAssertFalse(vm.isPlaying)
+            XCTAssertFalse(vm.isSyncingSubtitles)
+            XCTAssertNil(vm.streamURL)
+            XCTAssertTrue(vm.activeCues.isEmpty)
+            XCTAssertTrue(vm.availableAudioTracks.isEmpty)
+            XCTAssertTrue(vm.availableStreams.isEmpty)
+        }
+
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        let savedHistories = try context.fetch(FetchDescriptor<WatchHistory>())
+        XCTAssertEqual(savedHistories.count, iterations, "Every completed player session must persist WatchHistory cleanly")
+        print(String(format: "[Phase11Metric] PlayerLifecycle25Cycles=%.1fms", elapsedMs))
+    }
+
+    @MainActor
+    func testPhase11BoundedCacheTrimmingAndMemoryPressureEviction() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AuraPhase11Trim_\(UUID().uuidString)", isDirectory: true)
+        let protectedDir = tempDir.appendingPathComponent("SubtitleFonts", isDirectory: true)
+        try FileManager.default.createDirectory(at: protectedDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let now = Date()
+        for idx in 0..<6 {
+            let fileURL = tempDir.appendingPathComponent("tile_\(idx).img")
+            try Data(repeating: UInt8(idx), count: 40_000).write(to: fileURL)
+            try FileManager.default.setAttributes(
+                [.modificationDate: now.addingTimeInterval(Double(idx * 60))],
+                ofItemAtPath: fileURL.path
+            )
+        }
+        let protectedFont = protectedDir.appendingPathComponent("custom.font")
+        try Data(repeating: 0x55, count: 10_000).write(to: protectedFont)
+
+        let reclaimed = CacheMaintenanceService.trimDirectoryToSizeLimit(at: tempDir, maxBytes: 100_000)
+        XCTAssertGreaterThanOrEqual(reclaimed, 140_000, "Oldest files must be evicted to honor 100 KB budget")
+        let remainingBytes = CacheMaintenanceService.directorySizeBytes(at: tempDir)
+        XCTAssertLessThanOrEqual(remainingBytes, 100_000)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("tile_0.img").path), "Oldest file should be evicted first")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("tile_5.img").path), "Newest file should be retained")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: protectedFont.path), "Protected SubtitleFonts folder must never be evicted")
+
+        // Memory pressure handler & logo cache reset execute cleanly
+        AuraImageCache.shared.handleMemoryPressure()
+        TMDBService.shared.clearLogoCache()
+    }
 }

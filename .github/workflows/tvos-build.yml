@@ -308,10 +308,34 @@ jobs:
               part = " || ".join(seen[idx:idx+chunk])
               print(f"::warning title=Test Warnings ({idx+1}-{min(idx+chunk, len(seen))}/{len(seen)})::{part}")
           ' "$PWD/test_tvos.log" || true
-          grep -E "Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/test_tvos.log" | tail -n 30 | while IFS= read -r line; do
-            echo "$line"
-            echo "::notice title=Test Result::$line"
-          done || true
+          python3 -c '
+          import re, sys
+          lines = open(sys.argv[1], errors="replace").readlines()
+          suites = []
+          current_suite = None
+          total_executed = 0
+          total_failed = 0
+          metrics = []
+          for raw in lines:
+              l = raw.strip()
+              if "[Phase11Metric]" in l:
+                  metrics.append(l.split("[Phase11Metric]", 1)[1].strip())
+              m_suite = re.search(r"Test Suite \x27([^\x27]+)\x27 (passed|failed)", l)
+              if m_suite:
+                  current_suite = (m_suite.group(1), m_suite.group(2))
+              m_exec = re.search(r"Executed (\d+) tests?, with (\d+) failures?", l)
+              if m_exec and current_suite:
+                  name, status = current_suite
+                  cnt, fails = int(m_exec.group(1)), int(m_exec.group(2))
+                  if name not in ("All tests", "AuraTVTests.xctest"):
+                      suites.append(f"{name}={cnt}({status},fail={fails})")
+                      total_executed += cnt
+                      total_failed += fails
+                  current_suite = None
+          print(f"::notice title=Unit Test Suite Totals::total={total_executed} failures={total_failed} | " + ", ".join(suites))
+          if metrics:
+              print("::notice title=Phase11 Measured Benchmarks::" + " | ".join(metrics))
+          ' "$PWD/test_tvos.log" || true
 
       - name: Upload AuraTVTests xcresult
         if: always()
@@ -323,7 +347,7 @@ jobs:
           retention-days: 30
 
   screenshots:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections' || github.ref_name == 'phase09-native-menus-stream-picker-artwork' || github.ref_name == 'phase10-1-native-search-settings' || github.ref_name == 'phase10-2-native-player-audio' || github.ref_name == 'phase10-3-native-subtitles-sync'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections' || github.ref_name == 'phase09-native-menus-stream-picker-artwork' || github.ref_name == 'phase10-1-native-search-settings' || github.ref_name == 'phase10-2-native-player-audio' || github.ref_name == 'phase10-3-native-subtitles-sync' || github.ref_name == 'phase11-performance-stability'
     name: Simulator Screenshots (tvOS)
     runs-on: xcode-27
     timeout-minutes: 45
