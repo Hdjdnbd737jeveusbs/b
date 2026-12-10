@@ -1,81 +1,357 @@
 import Foundation
 import Observation
 
+// MARK: - Search Payload & Query Resolver (Movies, Series, Networks, Studios, Franchises)
+
+struct AuraSearchResponsePayload: Sendable {
+    let results: [TMDBSearchResult]
+    let addonResults: [StremioMetaPreview]
+    let contextBanner: String?
+
+    init(
+        results: [TMDBSearchResult],
+        addonResults: [StremioMetaPreview] = [],
+        contextBanner: String? = nil
+    ) {
+        self.results = results
+        self.addonResults = addonResults
+        self.contextBanner = contextBanner
+    }
+}
+
+struct AuraSearchNetworkMatch: Equatable, Sendable {
+    let id: Int
+    let displayName: String
+}
+
+struct AuraSearchFranchiseAlias: Equatable, Sendable {
+    let displayName: String
+    let collectionQuery: String
+    let fallbackSearchQuery: String
+}
+
+enum AuraSearchQueryResolver {
+    private static let networkMap: [String: AuraSearchNetworkMatch] = [
+        "hbo": .init(id: 49, displayName: "HBO"),
+        "max": .init(id: 3186, displayName: "Max"),
+        "hbo max": .init(id: 3186, displayName: "Max"),
+        "cbs": .init(id: 16, displayName: "CBS"),
+        "netflix": .init(id: 213, displayName: "Netflix"),
+        "apple tv": .init(id: 2552, displayName: "Apple TV+"),
+        "apple tv+": .init(id: 2552, displayName: "Apple TV+"),
+        "apple": .init(id: 2552, displayName: "Apple TV+"),
+        "disney+": .init(id: 2739, displayName: "Disney+"),
+        "disney plus": .init(id: 2739, displayName: "Disney+"),
+        "amc": .init(id: 174, displayName: "AMC"),
+        "fx": .init(id: 88, displayName: "FX"),
+        "bbc": .init(id: 4, displayName: "BBC"),
+        "bbc one": .init(id: 4, displayName: "BBC One"),
+        "nbc": .init(id: 6, displayName: "NBC"),
+        "abc": .init(id: 2, displayName: "ABC"),
+        "showtime": .init(id: 67, displayName: "Showtime"),
+        "hulu": .init(id: 453, displayName: "Hulu"),
+        "prime video": .init(id: 1024, displayName: "Prime Video"),
+        "amazon": .init(id: 1024, displayName: "Prime Video"),
+        "paramount+": .init(id: 4330, displayName: "Paramount+"),
+        "paramount plus": .init(id: 4330, displayName: "Paramount+"),
+        "peacock": .init(id: 3353, displayName: "Peacock"),
+        "starz": .init(id: 318, displayName: "Starz"),
+        "fox": .init(id: 19, displayName: "FOX"),
+        "cw": .init(id: 71, displayName: "The CW"),
+        "the cw": .init(id: 71, displayName: "The CW"),
+        "syfy": .init(id: 77, displayName: "Syfy"),
+        "tnt": .init(id: 41, displayName: "TNT")
+    ]
+
+    private static let franchiseAliases: [String: AuraSearchFranchiseAlias] = [
+        "mcu": .init(displayName: "Marvel Cinematic Universe", collectionQuery: "Avengers", fallbackSearchQuery: "Marvel"),
+        "lotr": .init(displayName: "The Lord of the Rings", collectionQuery: "The Lord of the Rings", fallbackSearchQuery: "Lord of the Rings"),
+        "asoiaf": .init(displayName: "A Song of Ice and Fire", collectionQuery: "Game of Thrones", fallbackSearchQuery: "Game of Thrones"),
+        "007": .init(displayName: "James Bond", collectionQuery: "James Bond", fallbackSearchQuery: "James Bond"),
+        "james bond": .init(displayName: "James Bond", collectionQuery: "James Bond", fallbackSearchQuery: "James Bond"),
+        "dceu": .init(displayName: "DC Universe", collectionQuery: "Justice League", fallbackSearchQuery: "Batman"),
+        "dcu": .init(displayName: "DC Universe", collectionQuery: "Justice League", fallbackSearchQuery: "Superman"),
+        "wizarding world": .init(displayName: "Harry Potter", collectionQuery: "Harry Potter", fallbackSearchQuery: "Harry Potter"),
+        "star wars": .init(displayName: "Star Wars", collectionQuery: "Star Wars", fallbackSearchQuery: "Star Wars"),
+        "fast and furious": .init(displayName: "Fast & Furious", collectionQuery: "The Fast and the Furious", fallbackSearchQuery: "Fast & Furious"),
+        "jurassic": .init(displayName: "Jurassic Park", collectionQuery: "Jurassic Park", fallbackSearchQuery: "Jurassic"),
+        "mission impossible": .init(displayName: "Mission: Impossible", collectionQuery: "Mission: Impossible", fallbackSearchQuery: "Mission: Impossible")
+    ]
+
+    static func normalizedQuery(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .lowercased()
+    }
+
+    static func matchNetwork(for rawQuery: String) -> AuraSearchNetworkMatch? {
+        networkMap[normalizedQuery(rawQuery)]
+    }
+
+    static func matchFranchiseAlias(for rawQuery: String) -> AuraSearchFranchiseAlias? {
+        franchiseAliases[normalizedQuery(rawQuery)]
+    }
+
+    static func deduplicate(_ items: [TMDBSearchResult]) -> [TMDBSearchResult] {
+        var seen = Set<String>()
+        var output: [TMDBSearchResult] = []
+        output.reserveCapacity(items.count)
+        for item in items {
+            if seen.insert(item.uniqueKey).inserted {
+                output.append(item)
+            }
+        }
+        return output
+    }
+}
+
+// MARK: - Search ViewModel (Debounced, Generation-Guarded, Duplicate-Safe)
+
 @Observable
 @MainActor
 final class SearchViewModel {
+
+    typealias SearchExecutor = @Sendable (String) async throws -> AuraSearchResponsePayload
 
     // MARK: - Published State
 
     var query: String = "" {
         didSet {
-            handleQueryChange()
+            if query != oldValue {
+                handleQueryChange()
+            }
         }
     }
     var searchResults: [TMDBSearchResult] = []
     var addonSearchResults: [StremioMetaPreview] = []
     var recentSearches: [String] = RecentSearchStore.load()
+    var matchedContextBanner: String?
     var isSearching: Bool = false
+    var isDebouncePending: Bool = false
+    var hasCompletedSearch: Bool = false
     var error: String?
 
-    // MARK: - Debounce
+    // MARK: - Cancellation, Generation & Duplicate Guards
 
     private var searchTask: Task<Void, Never>?
-    private let debounceInterval: Duration = .milliseconds(300)
+    private var searchGeneration: UInt64 = 0
+    private var lastCompletedNormalizedQuery: String?
+    private var inFlightNormalizedQuery: String?
+    private let debounceInterval: Duration
+    private let searchExecutor: SearchExecutor
 
     // MARK: - Dependencies
 
     private let service = TMDBService.shared
 
-    // MARK: - Search
-
-    private nonisolated static func performSearch(
-        query: String,
-        service: TMDBService
-    ) async throws -> ([TMDBSearchResult], [StremioMetaPreview]) {
-        async let tmdbResults: [TMDBSearchResult] = {
-            let response = try await service.searchMulti(query: query, page: 1)
-            return response.results.filter { result in
-                result.mediaType == "movie" || result.mediaType == "tv"
-            }
-        }()
-        async let addonMatches = AIOStreamsService.shared.searchEnabledCatalogs(query: query)
-        return try await (tmdbResults, addonMatches)
+    init(
+        debounceInterval: Duration = .milliseconds(300),
+        searchExecutor: SearchExecutor? = nil
+    ) {
+        self.debounceInterval = debounceInterval
+        self.searchExecutor = searchExecutor ?? { query in
+            try await Self.executeLiveSearch(query: query, service: TMDBService.shared)
+        }
     }
 
-    /// Performs a debounced 300ms off-MainActor multi-search against TMDB.
+    // MARK: - Live Multi-Category Search (Sequential / Zero New async let)
+
+    private nonisolated static func executeLiveSearch(
+        query: String,
+        service: TMDBService
+    ) async throws -> AuraSearchResponsePayload {
+        try Task.checkCancellation()
+
+        var mergedResults: [TMDBSearchResult] = []
+        var contextBanner: String?
+        var primaryError: Error?
+
+        // 1. Primary Movies & TV Series search
+        do {
+            let multi = try await service.searchMulti(query: query, page: 1)
+            mergedResults.append(contentsOf: multi.results.filter {
+                $0.mediaType == "movie" || $0.mediaType == "tv"
+            })
+        } catch {
+            if DetailViewModel.isCancellationError(error) || Task.isCancelled {
+                throw CancellationError()
+            }
+            primaryError = error
+        }
+
+        try Task.checkCancellation()
+
+        // 2. Network search (e.g., HBO, CBS, Apple TV+, Netflix)
+        if let network = AuraSearchQueryResolver.matchNetwork(for: query) {
+            if let discovered = try? await service.discoverSeries(networkId: network.id, page: 1),
+               !discovered.results.isEmpty {
+                let networkResults = discovered.results.prefix(20).map { TMDBSearchResult(series: $0) }
+                mergedResults = networkResults + mergedResults
+                contextBanner = "\(network.displayName) · Network"
+            }
+        }
+
+        try Task.checkCancellation()
+
+        // 3. Franchise / Collection search (e.g., MCU, LOTR, ASOIAF, James Bond)
+        if contextBanner == nil {
+            let franchiseAlias = AuraSearchQueryResolver.matchFranchiseAlias(for: query)
+            let collectionTerm = franchiseAlias?.collectionQuery ?? query
+            if let collections = try? await service.searchCollections(query: collectionTerm, page: 1),
+               let topCollection = collections.results.first,
+               let detail = try? await service.fetchCollection(id: topCollection.id),
+               let parts = detail.parts, !parts.isEmpty {
+                let sortedParts = parts.sorted { ($0.releaseDate ?? "9999") < ($1.releaseDate ?? "9999") }
+                let franchiseResults = sortedParts.map { TMDBSearchResult(movie: $0) }
+                mergedResults = franchiseResults + mergedResults
+                contextBanner = "\(franchiseAlias?.displayName ?? detail.name) · Franchise"
+            } else if let franchiseAlias {
+                if let expanded = try? await service.searchMulti(query: franchiseAlias.fallbackSearchQuery, page: 1) {
+                    let expandedTitles = expanded.results.filter { $0.mediaType == "movie" || $0.mediaType == "tv" }
+                    if !expandedTitles.isEmpty {
+                        mergedResults = expandedTitles + mergedResults
+                        contextBanner = "\(franchiseAlias.displayName) · Franchise"
+                    }
+                }
+            }
+        }
+
+        try Task.checkCancellation()
+
+        // 4. Studio / Production Company search (e.g., Pixar, A24, Studio Ghibli)
+        if contextBanner == nil && query.count >= 2 {
+            if let companies = try? await service.searchCompanies(query: query, page: 1),
+               let matchedCompany = companies.results.first(where: { company in
+                   let normalizedName = AuraSearchQueryResolver.normalizedQuery(company.name)
+                   let normalizedInput = AuraSearchQueryResolver.normalizedQuery(query)
+                   return normalizedName == normalizedInput || normalizedName.contains(normalizedInput)
+               }) {
+                var studioItems: [TMDBSearchResult] = []
+                if let studioMovies = try? await service.discoverMovies(companyId: matchedCompany.id, page: 1) {
+                    studioItems.append(contentsOf: studioMovies.results.prefix(12).map { TMDBSearchResult(movie: $0) })
+                }
+                try Task.checkCancellation()
+                if let studioSeries = try? await service.discoverSeries(companyId: matchedCompany.id, page: 1) {
+                    studioItems.append(contentsOf: studioSeries.results.prefix(8).map { TMDBSearchResult(series: $0) })
+                }
+                if !studioItems.isEmpty {
+                    let shouldPromote = mergedResults.count < 4
+                        || AuraSearchQueryResolver.normalizedQuery(matchedCompany.name) == AuraSearchQueryResolver.normalizedQuery(query)
+                    mergedResults = shouldPromote ? (studioItems + mergedResults) : (mergedResults + studioItems)
+                    contextBanner = "\(matchedCompany.name) · Studio"
+                }
+            }
+        }
+
+        try Task.checkCancellation()
+
+        // 5. Installed Addon Catalog Search
+        let addonMatches = await AIOStreamsService.shared.searchEnabledCatalogs(query: query)
+        try Task.checkCancellation()
+
+        let deduplicated = AuraSearchQueryResolver.deduplicate(mergedResults)
+        if deduplicated.isEmpty && addonMatches.isEmpty, let primaryError {
+            throw primaryError
+        }
+
+        return AuraSearchResponsePayload(
+            results: deduplicated,
+            addonResults: addonMatches,
+            contextBanner: contextBanner
+        )
+    }
+
+    // MARK: - Search Execution
+
     @MainActor
-    func search() async {
+    func search(force: Bool = false) async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = AuraSearchQueryResolver.normalizedQuery(trimmed)
 
         guard !trimmed.isEmpty else {
-            searchResults = []
-            addonSearchResults = []
-            isSearching = false
+            resetResultsState()
             return
         }
 
+        // Prevent duplicate requests for identical query already loaded or in flight
+        if !force {
+            if inFlightNormalizedQuery == normalized {
+                return
+            }
+            if lastCompletedNormalizedQuery == normalized && hasCompletedSearch && error == nil {
+                isDebouncePending = false
+                isSearching = false
+                return
+            }
+        }
+
+        searchGeneration &+= 1
+        let activeGeneration = searchGeneration
+        inFlightNormalizedQuery = normalized
+        isDebouncePending = false
         isSearching = true
         error = nil
+
         defer {
-            if query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed || Task.isCancelled {
+            if searchGeneration == activeGeneration {
                 isSearching = false
+                inFlightNormalizedQuery = nil
             }
         }
 
         do {
-            let (filtered, addonMatches) = try await Self.performSearch(query: trimmed, service: service)
+            let payload = try await searchExecutor(trimmed)
             try Task.checkCancellation()
-            guard query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else { return }
-            searchResults = filtered
-            addonSearchResults = addonMatches
-            prefetchResults(filtered)
-            if (!filtered.isEmpty || !addonMatches.isEmpty) && trimmed.count >= 2 {
+            guard searchGeneration == activeGeneration,
+                  AuraSearchQueryResolver.normalizedQuery(query) == normalized else {
+                return
+            }
+
+            searchResults = payload.results
+            addonSearchResults = payload.addonResults
+            matchedContextBanner = payload.contextBanner
+            hasCompletedSearch = true
+            lastCompletedNormalizedQuery = normalized
+            error = nil
+
+            prefetchResults(payload.results)
+            if (!payload.results.isEmpty || !payload.addonResults.isEmpty) && trimmed.count >= 2 {
                 recentSearches = RecentSearchStore.add(trimmed)
             }
         } catch {
-            guard !DetailViewModel.isCancellationError(error), !Task.isCancelled else { return }
+            guard !DetailViewModel.isCancellationError(error),
+                  !Task.isCancelled,
+                  searchGeneration == activeGeneration,
+                  AuraSearchQueryResolver.normalizedQuery(query) == normalized else {
+                return
+            }
+            searchResults = []
+            addonSearchResults = []
+            matchedContextBanner = nil
+            hasCompletedSearch = true
+            lastCompletedNormalizedQuery = nil
             self.error = error.localizedDescription
+        }
+    }
+
+    @MainActor
+    func retrySearch() {
+        searchTask?.cancel()
+        searchTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.search(force: true)
+        }
+    }
+
+    @MainActor
+    func submitCurrentQueryImmediately() {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        searchTask?.cancel()
+        recordSelection(trimmed)
+        searchTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.search(force: false)
         }
     }
 
@@ -87,7 +363,9 @@ final class SearchViewModel {
 
     @MainActor
     func recordSelection(_ term: String) {
-        recentSearches = RecentSearchStore.add(term)
+        let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        recentSearches = RecentSearchStore.add(trimmed)
     }
 
     @MainActor
@@ -96,14 +374,24 @@ final class SearchViewModel {
         recentSearches = []
     }
 
-    /// Clears the search state.
     @MainActor
     func clearSearch() {
         searchTask?.cancel()
+        searchGeneration &+= 1
         query = ""
+        resetResultsState()
+    }
+
+    @MainActor
+    private func resetResultsState() {
         searchResults = []
         addonSearchResults = []
+        matchedContextBanner = nil
         isSearching = false
+        isDebouncePending = false
+        hasCompletedSearch = false
+        lastCompletedNormalizedQuery = nil
+        inFlightNormalizedQuery = nil
         error = nil
     }
 
@@ -112,7 +400,7 @@ final class SearchViewModel {
         let urls = results.prefix(16).compactMap {
             service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
         }
-        AuraImageCache.shared.prefetch(urls: urls, targetSize: CGSize(width: 380, height: 214))
+        AuraImageCache.shared.prefetch(urls: urls, targetSize: CGSize(width: 416, height: 234))
     }
 
     @MainActor
@@ -121,35 +409,49 @@ final class SearchViewModel {
         let urls = searchResults.prefix(16).compactMap {
             service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
         }
-        AuraImageCache.shared.stopPrefetching(urls: urls, targetSize: CGSize(width: 380, height: 214))
+        AuraImageCache.shared.stopPrefetching(urls: urls, targetSize: CGSize(width: 416, height: 234))
     }
 
-    // MARK: - Private
+    // MARK: - Private Debounce
 
     private func handleQueryChange() {
         searchTask?.cancel()
+        searchGeneration &+= 1
+        inFlightNormalizedQuery = nil
 
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            searchResults = []
-            addonSearchResults = []
-            isSearching = false
-            error = nil
+            resetResultsState()
             return
         }
 
+        let normalized = AuraSearchQueryResolver.normalizedQuery(trimmed)
+        if lastCompletedNormalizedQuery == normalized && hasCompletedSearch && error == nil {
+            isDebouncePending = false
+            isSearching = false
+            return
+        }
+
+        isDebouncePending = true
+        hasCompletedSearch = false
+        error = nil
+
         let delay = debounceInterval
+        let expectedGeneration = searchGeneration
         searchTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: delay)
-            } catch {
-                // Task was cancelled during debounce — do nothing
+            if delay > .zero {
+                do {
+                    try await Task.sleep(for: delay)
+                } catch {
+                    return
+                }
+            }
+            guard let self,
+                  !Task.isCancelled,
+                  self.searchGeneration == expectedGeneration else {
                 return
             }
-
-            // Double-check this is still the current task
-            guard let self, !Task.isCancelled else { return }
-            await self.search()
+            await self.search(force: false)
         }
     }
 }
@@ -159,13 +461,57 @@ extension SearchViewModel {
     @MainActor
     func applyDebugSearchPreview(query term: String) {
         searchTask?.cancel()
+        searchGeneration &+= 1
         query = term
-        if searchResults.isEmpty {
-            searchResults = [
-                TMDBSearchResult(id: 37724, mediaType: "movie", title: "Skyfall", name: nil, overview: "James Bond investigates an attack on MI6.", posterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg", backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg", releaseDate: "2012-10-25", firstAirDate: nil, voteAverage: 7.3, genreIds: [28, 12]),
-                TMDBSearchResult(id: 1396, mediaType: "tv", title: nil, name: "Breaking Bad", overview: "A chemistry teacher turns to manufacturing.", posterPath: "/ggFHVNu6YYI5L9pCfOacjizRGt.jpg", backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg", releaseDate: nil, firstAirDate: "2008-01-20", voteAverage: 8.9, genreIds: [18, 80])
-            ]
-        }
+        searchTask?.cancel()
+        let normalized = AuraSearchQueryResolver.normalizedQuery(term)
+        searchResults = [
+            TMDBSearchResult(id: 37724, mediaType: "movie", title: "Skyfall", name: nil, overview: "James Bond investigates an attack on MI6.", posterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg", backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg", releaseDate: "2012-10-25", firstAirDate: nil, voteAverage: 7.3, genreIds: [28, 12]),
+            TMDBSearchResult(id: 335984, mediaType: "movie", title: "Blade Runner 2049", name: nil, overview: "A young blade runner discovers a long-buried secret.", posterPath: "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg", backdropPath: "/gNdLJU9TxrpGx4dkZidjys3fyy0.jpg", releaseDate: "2017-10-04", firstAirDate: nil, voteAverage: 7.6, genreIds: [878, 18]),
+            TMDBSearchResult(id: 157336, mediaType: "movie", title: "Interstellar", name: nil, overview: "Explorers travel through a wormhole in space.", posterPath: "/yQvGrMoipbRoddT0ZR8tPoR7NfX.jpg", backdropPath: "/8sNiAPPYU14PUepFNeSNGUTiHW.jpg", releaseDate: "2014-11-05", firstAirDate: nil, voteAverage: 8.4, genreIds: [12, 18, 878]),
+            TMDBSearchResult(id: 361743, mediaType: "movie", title: "Top Gun: Maverick", name: nil, overview: "Maverick confronts ghosts of his past while training graduates.", posterPath: "/n0YuM4f5lvGAP6MAW2kBIzugXnc.jpg", backdropPath: "/AaV1YIdWKnjAIAOe8UUKBFm327v.jpg", releaseDate: "2022-05-24", firstAirDate: nil, voteAverage: 8.2, genreIds: [28, 18]),
+            TMDBSearchResult(id: 1396, mediaType: "tv", title: nil, name: "Breaking Bad", overview: "A chemistry teacher turns to manufacturing.", posterPath: "/ggFHVNu6YYI5L9pCfOacjizRGt.jpg", backdropPath: "/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg", releaseDate: nil, firstAirDate: "2008-01-20", voteAverage: 8.9, genreIds: [18, 80])
+        ]
+        addonSearchResults = []
+        matchedContextBanner = AuraSearchQueryResolver.matchFranchiseAlias(for: term).map { "\($0.displayName) · Franchise" }
+            ?? AuraSearchQueryResolver.matchNetwork(for: term).map { "\($0.displayName) · Network" }
+        isSearching = false
+        isDebouncePending = false
+        hasCompletedSearch = true
+        lastCompletedNormalizedQuery = normalized
+        error = nil
+    }
+
+    @MainActor
+    func applyDebugSearchEmpty(query term: String) {
+        searchTask?.cancel()
+        searchGeneration &+= 1
+        query = term
+        searchTask?.cancel()
+        searchResults = []
+        addonSearchResults = []
+        matchedContextBanner = nil
+        isSearching = false
+        isDebouncePending = false
+        hasCompletedSearch = true
+        lastCompletedNormalizedQuery = AuraSearchQueryResolver.normalizedQuery(term)
+        error = nil
+    }
+
+    @MainActor
+    func applyDebugSearchFailure(query term: String, message: String = "Unable to reach TMDB search service. Check your connection and try again.") {
+        searchTask?.cancel()
+        searchGeneration &+= 1
+        query = term
+        searchTask?.cancel()
+        searchResults = []
+        addonSearchResults = []
+        matchedContextBanner = nil
+        isSearching = false
+        isDebouncePending = false
+        hasCompletedSearch = true
+        lastCompletedNormalizedQuery = nil
+        error = message
     }
 }
 #endif

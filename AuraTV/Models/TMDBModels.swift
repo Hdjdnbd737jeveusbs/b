@@ -29,6 +29,13 @@ struct TMDBCollectionDetail: Codable, Identifiable, Hashable, Sendable {
     let parts: [TMDBMovie]?
 }
 
+struct TMDBCompany: Codable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let name: String
+    let logoPath: String?
+    let originCountry: String?
+}
+
 // MARK: - Movie
 
 struct TMDBMovie: Codable, Identifiable, Hashable, Sendable {
@@ -238,6 +245,65 @@ struct TMDBSearchResult: Codable, Identifiable, Hashable, Sendable {
     var displayTitle: String { title ?? name ?? "Unknown" }
     var displayDate: String { releaseDate ?? firstAirDate ?? "" }
     var isMovie: Bool { mediaType == "movie" }
+    var uniqueKey: String { "\(mediaType ?? (isMovie ? "movie" : "tv"))_\(id)" }
+
+    init(
+        id: Int,
+        mediaType: String?,
+        title: String?,
+        name: String?,
+        overview: String?,
+        posterPath: String?,
+        backdropPath: String?,
+        releaseDate: String?,
+        firstAirDate: String?,
+        voteAverage: Double?,
+        genreIds: [Int]?
+    ) {
+        self.id = id
+        self.mediaType = mediaType
+        self.title = title
+        self.name = name
+        self.overview = overview
+        self.posterPath = posterPath
+        self.backdropPath = backdropPath
+        self.releaseDate = releaseDate
+        self.firstAirDate = firstAirDate
+        self.voteAverage = voteAverage
+        self.genreIds = genreIds
+    }
+
+    init(movie: TMDBMovie) {
+        self.init(
+            id: movie.id,
+            mediaType: "movie",
+            title: movie.title,
+            name: nil,
+            overview: movie.overview,
+            posterPath: movie.posterPath,
+            backdropPath: movie.backdropPath,
+            releaseDate: movie.releaseDate,
+            firstAirDate: nil,
+            voteAverage: movie.voteAverage,
+            genreIds: movie.genreIds
+        )
+    }
+
+    init(series: TMDBSeries) {
+        self.init(
+            id: series.id,
+            mediaType: "tv",
+            title: nil,
+            name: series.name,
+            overview: series.overview,
+            posterPath: series.posterPath,
+            backdropPath: series.backdropPath,
+            releaseDate: nil,
+            firstAirDate: series.firstAirDate,
+            voteAverage: series.voteAverage,
+            genreIds: series.genreIds
+        )
+    }
 }
 
 // MARK: - External IDs

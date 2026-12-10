@@ -1,19 +1,34 @@
 import SwiftUI
 import SwiftData
 
-// MARK: - Settings Categories
+// MARK: - Settings Categories (Approved 9-Category Hierarchy)
 
-enum SettingsCategory: String, CaseIterable, Identifiable {
+enum SettingsCategory: String, CaseIterable, Identifiable, Hashable, Sendable {
     case playback = "Playback"
     case subtitles = "Subtitles"
     case skipIntroCredits = "Skip Intro & Credits"
     case appearance = "Appearance"
     case library = "Library"
     case serversAccounts = "Servers & Accounts"
+    case trakt = "Trakt"
     case artworkMetadata = "Artwork & Metadata"
     case about = "About"
 
     var id: String { rawValue }
+
+    var accessibilitySlug: String {
+        switch self {
+        case .playback: return "playback"
+        case .subtitles: return "subtitles"
+        case .skipIntroCredits: return "skip-intro-credits"
+        case .appearance: return "appearance"
+        case .library: return "library"
+        case .serversAccounts: return "servers-accounts"
+        case .trakt: return "trakt"
+        case .artworkMetadata: return "artwork-metadata"
+        case .about: return "about"
+        }
+    }
 
     var iconName: String {
         switch self {
@@ -23,6 +38,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .appearance: return "circle.lefthalf.filled"
         case .library: return "books.vertical"
         case .serversAccounts: return "list.bullet.rectangle"
+        case .trakt: return "checkmark.circle"
         case .artworkMetadata: return "photo.on.rectangle"
         case .about: return "info.circle"
         }
@@ -35,22 +51,85 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .subtitles:
             return "Languages, Mini LED-safe look of the text, custom fonts, and online subtitles."
         case .skipIntroCredits:
-            return "What happens at intros, recaps and end credits."
+            return "What happens at intros, recaps, and end credits during playback."
         case .appearance:
-            return "Interface language, Home layout, Movies layout, and spoiler protection."
+            return "Interface language, Home layout, catalog views, and spoiler protection."
         case .library:
-            return "Preferred quality, JSON addons, backup & restore, and watch history."
+            return "Library refresh, JSON addons, backup & restore, cache, and watch history."
         case .serversAccounts:
-            return "TMDB, AIOStreams, Stremio, Nuvio addons, MDBList ratings, and subtitle keys."
+            return "Phone QR onboarding, addon validation, TMDB, MDBList, and subtitle keys."
+        case .trakt:
+            return "Trakt profile preferences, scrobbling setting, and backup compatibility."
         case .artworkMetadata:
             return "Transparent title logos, artwork language preferences, and subtitle auto-sync."
         case .about:
-            return "AuraTV build details, video engine, and design specifications."
+            return "AuraTV build details, video engine, and platform specifications."
         }
     }
 }
 
-// MARK: - Native tvOS Settings View
+// MARK: - Testable Single-Focus-Highlight Policy (Eliminates Dual White Highlight Defect)
+
+enum AuraSettingsRowVisualState: Equatable, Sendable {
+    case focused          // Prominent white capsule highlight — at most ONE control on screen
+    case selectedInactive // Subtle neutral dark tint + indicator without competing white fill
+    case idle             // Clean transparent row with muted label
+}
+
+enum AuraSettingsHighlightPolicy {
+    static func visualState(
+        for category: SettingsCategory,
+        selectedCategory: SettingsCategory,
+        focusedCategory: SettingsCategory?
+    ) -> AuraSettingsRowVisualState {
+        if focusedCategory == category {
+            return .focused
+        }
+        if selectedCategory == category {
+            return .selectedInactive
+        }
+        return .idle
+    }
+
+    static func prominentWhiteCount(
+        selectedCategory: SettingsCategory,
+        focusedCategory: SettingsCategory?
+    ) -> Int {
+        SettingsCategory.allCases.filter {
+            visualState(for: $0, selectedCategory: selectedCategory, focusedCategory: focusedCategory) == .focused
+        }.count
+    }
+}
+
+// MARK: - Settings Navigation Routes & Unified Focus Target
+
+private enum SettingsRoute: Hashable {
+    case fullCategory(SettingsCategory)
+    case subtitleStyle
+    case subtitleSize
+    case customFonts
+    case firstLanguage
+    case secondLanguage
+    case homeLayout
+    case backupRestore
+}
+
+private enum SettingsFocusTarget: Hashable {
+    case category(SettingsCategory)
+    case tile(String)
+    case openAll(SettingsCategory)
+}
+
+private struct SettingsSummaryTileItem: Identifiable {
+    let id: String
+    let accessibilityId: String
+    let label: String
+    let value: String
+    let isInteractive: Bool
+    let action: () -> Void
+}
+
+// MARK: - Native Two-Column tvOS Settings View
 
 struct SettingsView: View {
     static let focusMemoryTabKey: String = "Settings"
@@ -65,10 +144,18 @@ struct SettingsView: View {
     }
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Query private var artworkOverrides: [CustomArtwork]
-    @State private var viewModel = SettingsViewModel()
+    @Query(sort: \WatchHistory.lastWatched, order: .reverse) private var recentHistory: [WatchHistory]
 
+    @State private var viewModel = SettingsViewModel()
     @SceneStorage("auratv.settingsCategoryRaw") private var storedCategoryRaw: String = SettingsCategory.playback.rawValue
+    @State private var selectedCategory: SettingsCategory = .playback
+    @State private var navigationPath: [SettingsRoute] = []
+    @State private var lastFocusedRootTarget: SettingsFocusTarget?
+    @State private var didInitializeState: Bool = false
+
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var showSavedAlert: Bool = false
     @State private var showPhoneQRSetup: Bool = false
@@ -76,6 +163,7 @@ struct SettingsView: View {
     @State private var cacheService = CacheMaintenanceService.shared
     @State private var refreshCoordinator = AuraLibraryRefreshCoordinator.shared
     @State private var catalogPrefs = AuraCatalogPreferences.shared
+    @State private var themeCoordinator = AppThemeCoordinator.shared
 
     // Native Confirmation Dialogs
     @State private var showClearCacheConfirmation: Bool = false
@@ -84,110 +172,80 @@ struct SettingsView: View {
     @State private var showRestoreArtworkConfirmation: Bool = false
     @State private var pendingAddonRemoval: InstalledJSONAddon? = nil
 
-    @FocusState private var focusedCategory: SettingsCategory?
-    @FocusState private var focusedRowID: String?
-    @State private var focusRestoreTask: Task<Void, Never>?
+    @FocusState private var focusTarget: SettingsFocusTarget?
 
-    private var visibleCategories: [SettingsCategory] {
-        SettingsCategory.allCases
+    private var focusedCategoryInSidebar: SettingsCategory? {
+        if case .category(let cat) = focusTarget {
+            return cat
+        }
+        return nil
     }
 
-    private var rememberedCategory: SettingsCategory {
-        if let saved = SettingsCategory(rawValue: storedCategoryRaw) {
-            return saved
+    private var contextualBackdropURL: URL? {
+        if let active = themeCoordinator.focusedBackdropURL {
+            return active
         }
-        return .playback
+        if let historyPath = recentHistory.first(where: { !($0.backdropPath?.isEmpty ?? true) })?.backdropPath {
+            return TMDBService.shared.imageURL(path: historyPath, size: "w780")
+        }
+        return nil
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(visibleCategories) { category in
-                        NavigationLink(value: category) {
-                            HStack(spacing: 18) {
-                                Image(systemName: category.iconName)
-                                    .font(.title3.weight(.medium))
-                                    .foregroundStyle(.white.opacity(0.88))
-                                    .frame(width: 34)
+        NavigationStack(path: $navigationPath) {
+            ZStack {
+                Color.black.ignoresSafeArea()
 
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(category.rawValue)
-                                        .font(.headline)
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-
-                                    Text(category.summarySubtitle)
-                                        .font(.subheadline)
-                                        .foregroundStyle(Color.auraSecondaryText)
-                                        .lineLimit(1)
-                                }
-                            }
-                            .padding(.vertical, 6)
-                        }
-                        .focused($focusedCategory, equals: category)
-                    }
-                }
+                twoColumnRootLayout
             }
-            .listStyle(.grouped)
-            .auraSettingsScrollMargins()
-            .auraSettingsNavigationHeader("Settings")
-            .background { settingsBackground }
-            .defaultFocus($focusedCategory, rememberedCategory)
-            .navigationDestination(for: SettingsCategory.self) { category in
-                Form {
-                    categorySections(for: category)
-                }
-                .formStyle(.grouped)
-                .auraSettingsScrollMargins()
-                .auraSettingsNavigationHeader(category.rawValue)
-                .background { settingsBackground }
-                .onAppear {
-                    storedCategoryRaw = category.rawValue
-                    if category == .library {
-                        cacheService.clearStatusMessage()
-                        Task {
-                            await cacheService.refreshCacheSize()
-                        }
-                    }
-                }
+            .navigationDestination(for: SettingsRoute.self) { route in
+                destinationView(for: route)
             }
         }
         .onAppear {
-            if focusedCategory == nil && focusedRowID == nil {
-                focusRestoreTask?.cancel()
-                focusRestoreTask = Task { @MainActor in
-                    await Task.yield()
-                    guard !Task.isCancelled, focusedCategory == nil, focusedRowID == nil else { return }
-                    restoreRememberedSettingsFocus()
-                }
-            }
-        }
-        .onDisappear {
-            focusRestoreTask?.cancel()
+            initializeCategoryAndFocusIfNeeded()
         }
         .task {
             viewModel.loadSettings(context: modelContext)
             await cacheService.refreshCacheSize()
         }
-        .onChange(of: focusedCategory) { _, newCat in
-            if let newCat {
-                AuraNavigationMemory.shared.recordFocus(
-                    tab: Self.focusMemoryTabKey,
-                    itemId: Self.categoryFocusID(for: newCat)
-                )
+        .onChange(of: selectedCategory) { _, newCat in
+            storedCategoryRaw = newCat.rawValue
+            if newCat == .library {
+                cacheService.clearStatusMessage()
+                Task {
+                    await cacheService.refreshCacheSize()
+                }
             }
         }
-        .onChange(of: focusedRowID) { _, newRowID in
-            if let newRowID {
-                AuraNavigationMemory.shared.recordFocus(
-                    tab: Self.focusMemoryTabKey,
-                    itemId: newRowID
-                )
+        .onChange(of: focusTarget) { _, newTarget in
+            if let newTarget, navigationPath.isEmpty {
+                lastFocusedRootTarget = newTarget
+                if case .category(let cat) = newTarget {
+                    AuraNavigationMemory.shared.recordFocus(
+                        tab: Self.focusMemoryTabKey,
+                        itemId: Self.categoryFocusID(for: cat)
+                    )
+                }
+            }
+        }
+        .onChange(of: navigationPath.count) { oldCount, newCount in
+            if oldCount > 0 && newCount == 0 {
+                let targetToRestore = lastFocusedRootTarget ?? .category(selectedCategory)
+                Task { @MainActor in
+                    await Task.yield()
+                    focusTarget = targetToRestore
+                }
             }
         }
         .onChange(of: navMemory.restoreTick(for: Self.focusMemoryTabKey)) { _, _ in
-            restoreRememberedSettingsFocus()
+            if navigationPath.isEmpty {
+                let target = lastFocusedRootTarget ?? .category(selectedCategory)
+                Task { @MainActor in
+                    await Task.yield()
+                    focusTarget = target
+                }
+            }
         }
         .alert("Settings Saved", isPresented: $showSavedAlert) {
             Button("OK", role: .cancel) {}
@@ -259,19 +317,730 @@ struct SettingsView: View {
         }
     }
 
-    private func restoreRememberedSettingsFocus() {
-        let targetID = AuraNavigationMemory.shared.lastFocusedId(for: Self.focusMemoryTabKey)
-        if let targetID, targetID.hasPrefix("settings_row_") {
-            DispatchQueue.main.async {
-                focusedRowID = targetID
+    // MARK: - Two-Column Approved Reference Layout
+
+    private var twoColumnRootLayout: some View {
+        HStack(alignment: .top, spacing: 56) {
+            leftCategoryColumn
+                .frame(width: 470, alignment: .topLeading)
+                .focusSection()
+
+            rightContextPanel
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .focusSection()
+        }
+        .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+        .padding(.top, 92)
+        .padding(.bottom, 54)
+        .defaultFocus($focusTarget, .category(selectedCategory))
+    }
+
+    private var leftCategoryColumn: some View {
+        VStack(alignment: .leading, spacing: 26) {
+            Text("Settings")
+                .font(.system(size: 48, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.leading, 18)
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(SettingsCategory.allCases) { category in
+                        let rowState = AuraSettingsHighlightPolicy.visualState(
+                            for: category,
+                            selectedCategory: selectedCategory,
+                            focusedCategory: focusedCategoryInSidebar
+                        )
+
+                        SettingsCategoryRowButton(
+                            category: category,
+                            visualState: rowState,
+                            isSelected: selectedCategory == category,
+                            reduceTransparency: reduceTransparency
+                        ) {
+                            // Explicit activation switches category cleanly (focus movement alone never switches it)
+                            if selectedCategory != category {
+                                selectedCategory = category
+                            }
+                        }
+                        .equatable()
+                        .focused($focusTarget, equals: .category(category))
+                    }
+                }
+                .padding(.vertical, 8)
             }
-        } else if let category = Self.category(forFocusID: targetID) {
-            DispatchQueue.main.async {
-                focusedCategory = category
+            .scrollClipDisabled()
+        }
+    }
+
+    private var rightContextPanel: some View {
+        let tiles = summaryTiles(for: selectedCategory)
+        let cardSurface = reduceTransparency
+            ? AuraColorSystem.reducedTransparencySurface
+            : AuraColorSystem.elevatedSurface
+        let gridColumns = [
+            GridItem(.flexible(), spacing: 18),
+            GridItem(.flexible(), spacing: 18)
+        ]
+
+        return ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                .fill(cardSurface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 30, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                )
+
+            // Upper cinematic artwork band fading cleanly into the dark neutral panel surface
+            rightPanelHeaderArtwork(cardSurface: cardSurface)
+                .frame(height: 360)
+                .clipShape(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 30,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 0,
+                        topTrailingRadius: 30,
+                        style: .continuous
+                    )
+                )
+                .allowsHitTesting(false)
+
+            VStack(alignment: .leading, spacing: 24) {
+                Spacer(minLength: 148)
+
+                // Category icon badge + title + description
+                VStack(alignment: .leading, spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(reduceTransparency ? Color(white: 0.20) : Color.black.opacity(0.46))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                            )
+                        Image(systemName: selectedCategory.iconName)
+                            .font(.system(size: 28, weight: .medium))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 66, height: 66)
+
+                    Text(selectedCategory.rawValue)
+                        .font(.system(size: 42, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("settings-detail-title")
+
+                    Text(selectedCategory.summarySubtitle)
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(AuraColorSystem.metadataGray)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("settings-detail-subtitle")
+                }
+
+                // Compact 2-column summary & quick-control tiles
+                LazyVGrid(columns: gridColumns, spacing: 18) {
+                    ForEach(tiles) { tile in
+                        SettingsSummaryTileButton(
+                            tile: tile,
+                            isFocused: focusTarget == .tile(tile.id),
+                            reduceTransparency: reduceTransparency
+                        )
+                        .focused($focusTarget, equals: .tile(tile.id))
+                    }
+                }
+
+                HStack {
+                    AuraNativeCapsuleButton(
+                        title: "All \(selectedCategory.rawValue) Settings",
+                        systemImage: "slider.horizontal.3"
+                    ) {
+                        pushRoute(.fullCategory(selectedCategory))
+                    }
+                    .controlSize(.small)
+                    .focused($focusTarget, equals: .openAll(selectedCategory))
+                    .accessibilityIdentifier("settings-open-all-\(selectedCategory.accessibilitySlug)")
+
+                    Spacer()
+                }
+                .padding(.top, 4)
+
+                Spacer(minLength: 0)
             }
-        } else {
-            DispatchQueue.main.async {
-                focusedCategory = rememberedCategory
+            .padding(.horizontal, 44)
+            .padding(.bottom, 36)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("settings-detail-panel")
+    }
+
+    @ViewBuilder
+    private func rightPanelHeaderArtwork(cardSurface: Color) -> some View {
+        GeometryReader { geo in
+            ZStack {
+                if let url = contextualBackdropURL, !reduceTransparency {
+                    AuraCachedImage(
+                        url: url,
+                        targetSize: CGSize(width: 1120, height: 380),
+                        cropToFill: true,
+                        keepPreviousWhileLoading: true,
+                        crossfadeDuration: reduceMotion ? 0.0 : 0.25
+                    ) { image in
+                        image
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped()
+                            .opacity(0.42)
+                    } placeholder: {
+                        atmosphericFallbackBackdrop
+                    }
+                } else {
+                    atmosphericFallbackBackdrop
+                }
+
+                // Moody radial vignette + smooth transition into dark panel surface
+                RadialGradient(
+                    colors: [
+                        Color.white.opacity(reduceTransparency ? 0.03 : 0.09),
+                        Color.clear
+                    ],
+                    center: .top,
+                    startRadius: 20,
+                    endRadius: 340
+                )
+
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.black.opacity(0.24), location: 0.0),
+                        .init(color: cardSurface.opacity(0.68), location: 0.56),
+                        .init(color: cardSurface, location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+        }
+    }
+
+    private var atmosphericFallbackBackdrop: some View {
+        LinearGradient(
+            colors: [
+                Color(white: 0.16),
+                Color(white: 0.08),
+                AuraColorSystem.elevatedSurface
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
+    // MARK: - Category Summary Tiles (Compact Interactive Controls + Sub-Navigation)
+
+    private func summaryTiles(for category: SettingsCategory) -> [SettingsSummaryTileItem] {
+        switch category {
+        case .playback:
+            return [
+                SettingsSummaryTileItem(
+                    id: "playback-resume",
+                    accessibilityId: "settings-tile-playback-resume",
+                    label: "Resume",
+                    value: viewModel.resumePlaybackBehavior,
+                    isInteractive: true
+                ) {
+                    viewModel.resumePlaybackBehavior = viewModel.nextValue(
+                        after: viewModel.resumePlaybackBehavior,
+                        in: SettingsViewModel.resumeOptions
+                    )
+                    viewModel.saveSettings(context: modelContext)
+                },
+                SettingsSummaryTileItem(
+                    id: "playback-next",
+                    accessibilityId: "settings-tile-playback-next",
+                    label: "Next episode",
+                    value: viewModel.nextEpisodeBehavior,
+                    isInteractive: true
+                ) {
+                    viewModel.nextEpisodeBehavior = viewModel.nextValue(
+                        after: viewModel.nextEpisodeBehavior,
+                        in: SettingsViewModel.nextEpisodeOptions
+                    )
+                    viewModel.saveSettings(context: modelContext)
+                },
+                SettingsSummaryTileItem(
+                    id: "playback-engine",
+                    accessibilityId: "settings-tile-playback-engine",
+                    label: "Player engine",
+                    value: viewModel.playerEngineName,
+                    isInteractive: true
+                ) {
+                    viewModel.playerEngineName = viewModel.nextValue(
+                        after: viewModel.playerEngineName,
+                        in: SettingsViewModel.playerEngineOptions
+                    )
+                    viewModel.saveSettings(context: modelContext)
+                },
+                SettingsSummaryTileItem(
+                    id: "playback-audio",
+                    accessibilityId: "settings-tile-playback-audio",
+                    label: "TrueHD and DTS-HD",
+                    value: viewModel.audioOutputMode,
+                    isInteractive: true
+                ) {
+                    viewModel.audioOutputMode = viewModel.nextValue(
+                        after: viewModel.audioOutputMode,
+                        in: SettingsViewModel.audioModeOptions
+                    )
+                    viewModel.saveSettings(context: modelContext)
+                }
+            ]
+
+        case .subtitles:
+            return [
+                SettingsSummaryTileItem(
+                    id: "subtitles-mode",
+                    accessibilityId: "settings-tile-subtitles-mode",
+                    label: "Turn on subtitles",
+                    value: viewModel.subtitleAutoMode,
+                    isInteractive: true
+                ) {
+                    viewModel.subtitleAutoMode = viewModel.nextValue(
+                        after: viewModel.subtitleAutoMode,
+                        in: SettingsViewModel.subtitleAutoOptions
+                    )
+                    viewModel.saveSettings(context: modelContext)
+                },
+                SettingsSummaryTileItem(
+                    id: "subtitles-lang",
+                    accessibilityId: "settings-tile-subtitles-lang",
+                    label: "First language",
+                    value: viewModel.displayLanguageName(for: viewModel.subtitleLanguage),
+                    isInteractive: true
+                ) {
+                    pushRoute(.firstLanguage)
+                },
+                SettingsSummaryTileItem(
+                    id: "subtitles-font",
+                    accessibilityId: "settings-tile-subtitles-font",
+                    label: "Font & size",
+                    value: "\(viewModel.subtitleFontName) · \(Int(viewModel.subtitleFontSize)) pt",
+                    isInteractive: true
+                ) {
+                    pushRoute(.customFonts)
+                },
+                SettingsSummaryTileItem(
+                    id: "subtitles-style",
+                    accessibilityId: "settings-tile-subtitles-style",
+                    label: "Style & preview",
+                    value: "\(viewModel.subtitleTextColor) · \(Int((viewModel.subtitleTextOpacity * 100).rounded()))%",
+                    isInteractive: true
+                ) {
+                    pushRoute(.subtitleStyle)
+                }
+            ]
+
+        case .skipIntroCredits:
+            return [
+                SettingsSummaryTileItem(
+                    id: "skip-intro",
+                    accessibilityId: "settings-tile-skip-intro",
+                    label: "Skip intro",
+                    value: viewModel.skipIntroMode,
+                    isInteractive: true
+                ) {
+                    viewModel.skipIntroMode = viewModel.nextValue(
+                        after: viewModel.skipIntroMode,
+                        in: SettingsViewModel.skipModeOptions
+                    )
+                    viewModel.saveSettings(context: modelContext)
+                },
+                SettingsSummaryTileItem(
+                    id: "skip-recap",
+                    accessibilityId: "settings-tile-skip-recap",
+                    label: "Skip recap",
+                    value: viewModel.skipRecapMode,
+                    isInteractive: true
+                ) {
+                    viewModel.skipRecapMode = viewModel.nextValue(
+                        after: viewModel.skipRecapMode,
+                        in: SettingsViewModel.skipModeOptions
+                    )
+                    viewModel.saveSettings(context: modelContext)
+                },
+                SettingsSummaryTileItem(
+                    id: "skip-credits",
+                    accessibilityId: "settings-tile-skip-credits",
+                    label: "End credits",
+                    value: viewModel.skipCreditsMode,
+                    isInteractive: true
+                ) {
+                    viewModel.skipCreditsMode = viewModel.nextValue(
+                        after: viewModel.skipCreditsMode,
+                        in: SettingsViewModel.skipModeOptions
+                    )
+                    viewModel.saveSettings(context: modelContext)
+                },
+                SettingsSummaryTileItem(
+                    id: "skip-delay",
+                    accessibilityId: "settings-tile-skip-delay",
+                    label: "Automatic skip delay",
+                    value: "\(viewModel.skipDelaySeconds) s",
+                    isInteractive: true
+                ) {
+                    viewModel.skipDelaySeconds = viewModel.nextValue(
+                        after: viewModel.skipDelaySeconds,
+                        in: SettingsViewModel.skipDelayOptions
+                    )
+                    viewModel.saveSettings(context: modelContext)
+                }
+            ]
+
+        case .appearance:
+            return [
+                SettingsSummaryTileItem(
+                    id: "appearance-hero",
+                    accessibilityId: "settings-tile-appearance-hero",
+                    label: "Home hero",
+                    value: viewModel.homeHeroStyle,
+                    isInteractive: true
+                ) {
+                    viewModel.homeHeroStyle = viewModel.nextValue(
+                        after: viewModel.homeHeroStyle,
+                        in: SettingsViewModel.homeLayoutOptions
+                    )
+                    viewModel.saveSettings(context: modelContext)
+                },
+                SettingsSummaryTileItem(
+                    id: "appearance-bg",
+                    accessibilityId: "settings-tile-appearance-bg",
+                    label: "Background style",
+                    value: viewModel.backgroundStyle,
+                    isInteractive: true
+                ) {
+                    viewModel.backgroundStyle = viewModel.nextValue(
+                        after: viewModel.backgroundStyle,
+                        in: SettingsViewModel.backgroundStyleOptions
+                    )
+                    viewModel.saveSettings(context: modelContext)
+                },
+                SettingsSummaryTileItem(
+                    id: "appearance-layout",
+                    accessibilityId: "settings-tile-appearance-layout",
+                    label: "Home layout",
+                    value: "\(layoutStore.rows.filter(\.isVisible).count) of \(layoutStore.rows.count) rows",
+                    isInteractive: true
+                ) {
+                    pushRoute(.homeLayout)
+                },
+                SettingsSummaryTileItem(
+                    id: "appearance-spoilers",
+                    accessibilityId: "settings-tile-appearance-spoilers",
+                    label: "Blur unwatched episodes",
+                    value: viewModel.blurUnwatchedEpisodeThumbnails ? "On" : "Off",
+                    isInteractive: true
+                ) {
+                    viewModel.blurUnwatchedEpisodeThumbnails.toggle()
+                    viewModel.saveSettings(context: modelContext)
+                }
+            ]
+
+        case .library:
+            return [
+                SettingsSummaryTileItem(
+                    id: "library-refresh",
+                    accessibilityId: "settings-refresh-library",
+                    label: "Catalogs & Home",
+                    value: refreshCoordinator.isRefreshing ? "Refreshing…" : "Refresh Library",
+                    isInteractive: true
+                ) {
+                    refreshCoordinator.requestRefresh()
+                },
+                SettingsSummaryTileItem(
+                    id: "library-addons",
+                    accessibilityId: "settings-tile-library-addons",
+                    label: "JSON addons",
+                    value: "\(viewModel.installedAddons.filter(\.isEnabled).count) enabled",
+                    isInteractive: true
+                ) {
+                    pushRoute(.fullCategory(.library))
+                },
+                SettingsSummaryTileItem(
+                    id: "library-backup",
+                    accessibilityId: "settings-tile-library-backup",
+                    label: "Backup & restore",
+                    value: "QR Server / JSON URL",
+                    isInteractive: true
+                ) {
+                    pushRoute(.backupRestore)
+                },
+                SettingsSummaryTileItem(
+                    id: "library-cache",
+                    accessibilityId: "settings-tile-library-cache",
+                    label: "Cache storage",
+                    value: cacheService.isClearing ? "Clearing…" : cacheService.formattedSize,
+                    isInteractive: true
+                ) {
+                    cacheService.clearStatusMessage()
+                    showClearCacheConfirmation = true
+                }
+            ]
+
+        case .serversAccounts:
+            return [
+                SettingsSummaryTileItem(
+                    id: "servers-qr",
+                    accessibilityId: "settings-tile-servers-qr",
+                    label: "Phone onboarding",
+                    value: "Setup via QR Code",
+                    isInteractive: true
+                ) {
+                    showPhoneQRSetup = true
+                },
+                SettingsSummaryTileItem(
+                    id: "servers-addons",
+                    accessibilityId: "settings-tile-servers-addons",
+                    label: "Installed manifests",
+                    value: "\(viewModel.installedAddons.count) configured",
+                    isInteractive: true
+                ) {
+                    pushRoute(.fullCategory(.serversAccounts))
+                },
+                SettingsSummaryTileItem(
+                    id: "servers-validate",
+                    accessibilityId: "settings-tile-servers-validate",
+                    label: "Addon connection",
+                    value: viewModel.isTestingConnection ? "Validating…" : "Validate Addons",
+                    isInteractive: true
+                ) {
+                    viewModel.saveSettings(context: modelContext)
+                    Task {
+                        await viewModel.testAIOStreamsConnection()
+                    }
+                },
+                SettingsSummaryTileItem(
+                    id: "servers-keys",
+                    accessibilityId: "settings-tile-servers-keys",
+                    label: "Metadata API keys",
+                    value: viewModel.tmdbApiKey.isEmpty ? "Not Configured" : "TMDB Active",
+                    isInteractive: true
+                ) {
+                    pushRoute(.fullCategory(.serversAccounts))
+                }
+            ]
+
+        case .trakt:
+            return [
+                SettingsSummaryTileItem(
+                    id: "trakt-username",
+                    accessibilityId: "settings-tile-trakt-account",
+                    label: "Trakt profile",
+                    value: viewModel.traktUsername.isEmpty ? "Not Set" : "@\(viewModel.traktUsername)",
+                    isInteractive: true
+                ) {
+                    pushRoute(.fullCategory(.trakt))
+                },
+                SettingsSummaryTileItem(
+                    id: "trakt-scrobble",
+                    accessibilityId: "settings-tile-trakt-scrobble",
+                    label: "Scrobble preference",
+                    value: viewModel.traktScrobbleEnabled ? "Enabled" : "Disabled",
+                    isInteractive: true
+                ) {
+                    viewModel.traktScrobbleEnabled.toggle()
+                    viewModel.saveSettings(context: modelContext)
+                },
+                SettingsSummaryTileItem(
+                    id: "trakt-backup",
+                    accessibilityId: "settings-tile-trakt-backup",
+                    label: "Backup compatibility",
+                    value: "Included in JSON Backup",
+                    isInteractive: true
+                ) {
+                    pushRoute(.backupRestore)
+                },
+                SettingsSummaryTileItem(
+                    id: "trakt-history",
+                    accessibilityId: "settings-tile-trakt-history",
+                    label: "Watch progress",
+                    value: "On-Device SwiftData",
+                    isInteractive: true
+                ) {
+                    pushRoute(.fullCategory(.trakt))
+                }
+            ]
+
+        case .artworkMetadata:
+            return [
+                SettingsSummaryTileItem(
+                    id: "artwork-logos",
+                    accessibilityId: "settings-tile-artwork-logos",
+                    label: "Home ClearLogos",
+                    value: viewModel.includeLogosInHome ? "Enabled" : "Off",
+                    isInteractive: true
+                ) {
+                    viewModel.includeLogosInHome.toggle()
+                    viewModel.saveSettings(context: modelContext)
+                },
+                SettingsSummaryTileItem(
+                    id: "artwork-lang",
+                    accessibilityId: "settings-tile-artwork-lang",
+                    label: "Preferred logo language",
+                    value: viewModel.preferredArtworkLanguage,
+                    isInteractive: true
+                ) {
+                    viewModel.preferredArtworkLanguage = viewModel.nextValue(
+                        after: viewModel.preferredArtworkLanguage,
+                        in: SettingsViewModel.artworkLanguageOptions
+                    )
+                    viewModel.saveSettings(context: modelContext)
+                },
+                SettingsSummaryTileItem(
+                    id: "artwork-autosync",
+                    accessibilityId: "settings-tile-artwork-autosync",
+                    label: "Subtitle auto-sync",
+                    value: viewModel.autoSyncSubtitles ? "On" : "Off",
+                    isInteractive: true
+                ) {
+                    viewModel.autoSyncSubtitles.toggle()
+                    viewModel.saveSettings(context: modelContext)
+                },
+                SettingsSummaryTileItem(
+                    id: "artwork-restore",
+                    accessibilityId: "settings-tile-artwork-restore",
+                    label: "Custom artwork",
+                    value: "\(artworkOverrides.count) title\(artworkOverrides.count == 1 ? "" : "s")",
+                    isInteractive: true
+                ) {
+                    showRestoreArtworkConfirmation = true
+                }
+            ]
+
+        case .about:
+            return [
+                SettingsSummaryTileItem(
+                    id: "about-app",
+                    accessibilityId: "settings-tile-about-app",
+                    label: "Application",
+                    value: "AuraTV 1.0.0",
+                    isInteractive: true
+                ) {
+                    pushRoute(.fullCategory(.about))
+                },
+                SettingsSummaryTileItem(
+                    id: "about-platform",
+                    accessibilityId: "settings-tile-about-platform",
+                    label: "Target platform",
+                    value: "Apple TV 4K · tvOS 27.2",
+                    isInteractive: true
+                ) {
+                    pushRoute(.fullCategory(.about))
+                },
+                SettingsSummaryTileItem(
+                    id: "about-engine",
+                    accessibilityId: "settings-tile-about-engine",
+                    label: "Video engine",
+                    value: "AetherEngine",
+                    isInteractive: true
+                ) {
+                    pushRoute(.fullCategory(.about))
+                },
+                SettingsSummaryTileItem(
+                    id: "about-providers",
+                    accessibilityId: "settings-tile-about-providers",
+                    label: "Metadata & streams",
+                    value: "TMDB · AIOStreams",
+                    isInteractive: true
+                ) {
+                    pushRoute(.fullCategory(.about))
+                }
+            ]
+        }
+    }
+
+    // MARK: - Nested Native Destinations
+
+    @ViewBuilder
+    private func destinationView(for route: SettingsRoute) -> some View {
+        switch route {
+        case .fullCategory(let category):
+            Form {
+                categorySections(for: category)
+            }
+            .formStyle(.grouped)
+            .auraSettingsScrollMargins()
+            .auraSettingsNavigationHeader(category.rawValue)
+            .background { settingsBackground }
+            .onAppear {
+                if category == .library {
+                    cacheService.clearStatusMessage()
+                    Task {
+                        await cacheService.refreshCacheSize()
+                    }
+                }
+            }
+
+        case .subtitleStyle:
+            SettingsSubtitleStylePreviewView(viewModel: viewModel)
+
+        case .subtitleSize:
+            SettingsSubtitleSizePositionView(viewModel: viewModel)
+
+        case .customFonts:
+            SettingsCustomFontsView(viewModel: viewModel, showPhoneQRSetup: $showPhoneQRSetup)
+
+        case .firstLanguage:
+            SettingsLanguagePickerView(
+                title: "First Language",
+                selection: persistedBinding(\.subtitleLanguage),
+                viewModel: viewModel
+            )
+
+        case .secondLanguage:
+            SettingsLanguagePickerView(
+                title: "Second Language",
+                selection: persistedBinding(\.secondarySubtitleLanguage),
+                viewModel: viewModel
+            )
+
+        case .homeLayout:
+            SettingsHomeLayoutView(layoutStore: layoutStore, viewModel: viewModel)
+
+        case .backupRestore:
+            SettingsBackupRestoreView(viewModel: viewModel, showPhoneQRSetup: $showPhoneQRSetup)
+        }
+    }
+
+    private func pushRoute(_ route: SettingsRoute) {
+        if let current = focusTarget {
+            lastFocusedRootTarget = current
+        }
+        navigationPath.append(route)
+    }
+
+    private func initializeCategoryAndFocusIfNeeded() {
+        guard !didInitializeState else { return }
+        didInitializeState = true
+
+        var initialCategory = SettingsCategory(rawValue: storedCategoryRaw) ?? .playback
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let idx = args.firstIndex(of: "-settingsCategory"), args.indices.contains(idx + 1) {
+            let requested = args[idx + 1].lowercased()
+            if let matched = SettingsCategory.allCases.first(where: {
+                $0.rawValue.lowercased() == requested || $0.accessibilitySlug == requested
+            }) {
+                initialCategory = matched
+            }
+        }
+        #endif
+        selectedCategory = initialCategory
+        lastFocusedRootTarget = .category(initialCategory)
+
+        if focusTarget == nil {
+            Task { @MainActor in
+                await Task.yield()
+                if focusTarget == nil && navigationPath.isEmpty {
+                    focusTarget = .category(initialCategory)
+                }
             }
         }
     }
@@ -293,7 +1062,7 @@ struct SettingsView: View {
             .ignoresSafeArea()
     }
 
-    // MARK: - Native Grouped Category Sections
+    // MARK: - Complete Native Grouped Category Forms (All Existing Settings Preserved)
 
     @ViewBuilder
     private func categorySections(for category: SettingsCategory) -> some View {
@@ -415,67 +1184,29 @@ struct SettingsView: View {
 
         case .subtitles:
             Section("Style, Fonts & Languages") {
-                NavigationLink {
-                    SettingsSubtitleStylePreviewView(viewModel: viewModel)
-                        .onDisappear {
-                            AuraNavigationMemory.shared.requestRestoreFocus(for: Self.focusMemoryTabKey)
-                        }
-                } label: {
+                NavigationLink(value: SettingsRoute.subtitleStyle) {
                     LabeledContent("Style & Preview") {
                         Text("\(viewModel.subtitleTextColor) · \(Int((viewModel.subtitleTextOpacity * 100).rounded()))%")
                     }
                 }
-                .focused($focusedRowID, equals: "settings_row_style_preview")
 
-                NavigationLink {
-                    SettingsSubtitleSizePositionView(viewModel: viewModel)
-                        .onDisappear {
-                            AuraNavigationMemory.shared.requestRestoreFocus(for: Self.focusMemoryTabKey)
-                        }
-                } label: {
+                NavigationLink(value: SettingsRoute.subtitleSize) {
                     LabeledContent("Size & Position") {
                         Text("\(Int(viewModel.subtitleFontSize)) pt · \(viewModel.subtitleFontWeight)")
                     }
                 }
-                .focused($focusedRowID, equals: "settings_row_size_position")
 
-                NavigationLink {
-                    SettingsCustomFontsView(viewModel: viewModel, showPhoneQRSetup: $showPhoneQRSetup)
-                        .onDisappear {
-                            AuraNavigationMemory.shared.requestRestoreFocus(for: Self.focusMemoryTabKey)
-                        }
-                } label: {
+                NavigationLink(value: SettingsRoute.customFonts) {
                     LabeledContent("Custom Fonts", value: viewModel.subtitleFontName)
                 }
-                .focused($focusedRowID, equals: "settings_row_custom_fonts")
 
-                NavigationLink {
-                    SettingsLanguagePickerView(
-                        title: "First Language",
-                        selection: persistedBinding(\.subtitleLanguage),
-                        viewModel: viewModel
-                    )
-                    .onDisappear {
-                        AuraNavigationMemory.shared.requestRestoreFocus(for: Self.focusMemoryTabKey)
-                    }
-                } label: {
+                NavigationLink(value: SettingsRoute.firstLanguage) {
                     LabeledContent("First Language", value: viewModel.displayLanguageName(for: viewModel.subtitleLanguage))
                 }
-                .focused($focusedRowID, equals: "settings_row_first_language")
 
-                NavigationLink {
-                    SettingsLanguagePickerView(
-                        title: "Second Language",
-                        selection: persistedBinding(\.secondarySubtitleLanguage),
-                        viewModel: viewModel
-                    )
-                    .onDisappear {
-                        AuraNavigationMemory.shared.requestRestoreFocus(for: Self.focusMemoryTabKey)
-                    }
-                } label: {
+                NavigationLink(value: SettingsRoute.secondLanguage) {
                     LabeledContent("Second Language", value: viewModel.displayLanguageName(for: viewModel.secondarySubtitleLanguage))
                 }
-                .focused($focusedRowID, equals: "settings_row_second_language")
             }
 
             Section {
@@ -567,25 +1298,21 @@ struct SettingsView: View {
                         Text("\(seconds) s").tag(seconds)
                     }
                 }
+
+                Toggle("Use IntroDB Timestamps", isOn: persistedBinding(\.useIntroDB))
             } header: {
                 Text("Intro, Recap & End Credits")
             } footer: {
-                Text("Configures skip prompts and chapter detection behavior during playback.")
+                Text("Configures skip prompts, automatic delay timing, and chapter/IntroDB detection during playback.")
             }
 
         case .appearance:
             Section {
-                NavigationLink {
-                    SettingsHomeLayoutView(layoutStore: layoutStore, viewModel: viewModel)
-                        .onDisappear {
-                            AuraNavigationMemory.shared.requestRestoreFocus(for: Self.focusMemoryTabKey)
-                        }
-                } label: {
+                NavigationLink(value: SettingsRoute.homeLayout) {
                     LabeledContent("Home Layout & Row Order") {
                         Text("\(layoutStore.rows.filter(\.isVisible).count) of \(layoutStore.rows.count) rows")
                     }
                 }
-                .focused($focusedRowID, equals: "settings_row_home_layout")
 
                 Toggle("Show TV Shows Row", isOn: persistedBinding(\.showHomeTVShowsRow))
 
@@ -671,7 +1398,7 @@ struct SettingsView: View {
                         }
                     }
                 }
-                .accessibilityIdentifier("settings-refresh-library")
+                .accessibilityIdentifier("settings-form-refresh-library")
                 .disabled(refreshCoordinator.isRefreshing)
 
                 if let refreshStatus = refreshCoordinator.statusMessage, !refreshStatus.isEmpty {
@@ -688,15 +1415,9 @@ struct SettingsView: View {
             jsonAddonFormSections
 
             Section("Backup & Data") {
-                NavigationLink {
-                    SettingsBackupRestoreView(viewModel: viewModel, showPhoneQRSetup: $showPhoneQRSetup)
-                        .onDisappear {
-                            AuraNavigationMemory.shared.requestRestoreFocus(for: Self.focusMemoryTabKey)
-                        }
-                } label: {
+                NavigationLink(value: SettingsRoute.backupRestore) {
                     LabeledContent("Backup & Restore", value: "QR Server / JSON URL")
                 }
-                .focused($focusedRowID, equals: "settings_row_backup_restore")
 
                 if let status = viewModel.statusMessage, !status.isEmpty {
                     Text(status)
@@ -777,6 +1498,27 @@ struct SettingsView: View {
                     viewModel.saveSettings(context: modelContext)
                     showSavedAlert = true
                 }
+            }
+
+        case .trakt:
+            Section {
+                TextField("Trakt Username (Optional)", text: $viewModel.traktUsername)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .onSubmit {
+                        viewModel.saveSettings(context: modelContext)
+                    }
+
+                Toggle("Enable Trakt Scrobbling Preference", isOn: persistedBinding(\.traktScrobbleEnabled))
+
+                Button("Save Trakt Preferences") {
+                    viewModel.saveSettings(context: modelContext)
+                    showSavedAlert = true
+                }
+            } header: {
+                Text("Trakt Profile & Scrobbling")
+            } footer: {
+                Text("Stores your Trakt username and scrobble preference locally in SwiftData and includes them in AuraTV JSON backups. Local watch history remains stored on this Apple TV.")
             }
 
         case .artworkMetadata:
@@ -882,6 +1624,147 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Left-Column Category Row (Strictly Single White Focus Highlight)
+
+private struct SettingsCategoryRowButton: View, Equatable {
+    let category: SettingsCategory
+    let visualState: AuraSettingsRowVisualState
+    let isSelected: Bool
+    let reduceTransparency: Bool
+    let action: () -> Void
+
+    static func == (lhs: SettingsCategoryRowButton, rhs: SettingsCategoryRowButton) -> Bool {
+        lhs.category == rhs.category &&
+        lhs.visualState == rhs.visualState &&
+        lhs.isSelected == rhs.isSelected &&
+        lhs.reduceTransparency == rhs.reduceTransparency
+    }
+
+    private var foregroundColor: Color {
+        switch visualState {
+        case .focused:
+            return .black
+        case .selectedInactive:
+            return .white
+        case .idle:
+            return Color.white.opacity(0.76)
+        }
+    }
+
+    private var surfaceFill: Color {
+        switch visualState {
+        case .focused:
+            return .white
+        case .selectedInactive:
+            return reduceTransparency ? AuraColorSystem.reducedTransparencySurface : Color.white.opacity(0.11)
+        case .idle:
+            return .clear
+        }
+    }
+
+    private var strokeColor: Color {
+        switch visualState {
+        case .selectedInactive:
+            return Color.white.opacity(0.18)
+        case .focused, .idle:
+            return .clear
+        }
+    }
+
+    private var accessibilityStateValue: String {
+        switch visualState {
+        case .focused:
+            return isSelected ? "Focused, Selected" : "Focused"
+        case .selectedInactive:
+            return "Selected"
+        case .idle:
+            return ""
+        }
+    }
+
+    var body: some View {
+        let shape = Capsule(style: .continuous)
+
+        Button(action: action) {
+            HStack(spacing: 16) {
+                Image(systemName: category.iconName)
+                    .font(.system(size: 22, weight: visualState == .focused ? .semibold : .medium))
+                    .foregroundStyle(foregroundColor)
+                    .frame(width: 30)
+
+                Text(category.rawValue)
+                    .font(.system(size: 23, weight: visualState == .idle ? .medium : .semibold))
+                    .foregroundStyle(foregroundColor)
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                if visualState == .selectedInactive {
+                    Circle()
+                        .fill(Color.white.opacity(0.72))
+                        .frame(width: 7, height: 7)
+                }
+            }
+            .padding(.horizontal, 22)
+            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+            .background(surfaceFill, in: shape)
+            .overlay(shape.strokeBorder(strokeColor, lineWidth: 1))
+            .clipShape(shape)
+            .contentShape(.hoverEffect, shape)
+            .hoverEffect(.highlight)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("settings-cat-\(category.accessibilitySlug)")
+        .accessibilityLabel(category.rawValue)
+        .accessibilityValue(accessibilityStateValue)
+        .accessibilityHint("Selects \(category.rawValue) settings")
+    }
+}
+
+// MARK: - Right-Column Interactive Summary Tile
+
+private struct SettingsSummaryTileButton: View {
+    let tile: SettingsSummaryTileItem
+    let isFocused: Bool
+    let reduceTransparency: Bool
+
+    private var tileSurface: Color {
+        if isFocused {
+            return .white
+        }
+        return reduceTransparency ? AuraColorSystem.reducedTransparencySurface : Color.white.opacity(0.06)
+    }
+
+    var body: some View {
+        Button(action: tile.action) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(tile.label)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(isFocused ? Color.black.opacity(0.64) : AuraColorSystem.metadataGray)
+                    .lineLimit(1)
+
+                Text(tile.value)
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(isFocused ? .black : .white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 18)
+            .background(tileSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(isFocused ? Color.clear : Color.white.opacity(0.11), lineWidth: 1)
+            )
+            .auraNativeArtworkFocusShape(cornerRadius: 18)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier(tile.accessibilityId)
+        .accessibilityLabel("\(tile.label), \(tile.value)")
     }
 }
 
@@ -1311,14 +2194,14 @@ private struct SettingsBackupRestoreView: View {
                             set: { viewModel.backupRestoreURLInput = $0 }
                         )
                     )
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.done)
-                        .onSubmit {
-                            Task {
-                                await viewModel.restoreBackupFromURL(viewModel.backupRestoreURLInput, context: modelContext)
-                            }
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit {
+                        Task {
+                            await viewModel.restoreBackupFromURL(viewModel.backupRestoreURLInput, context: modelContext)
                         }
+                    }
 
                     Button(viewModel.isRestoringBackup ? "Restoring..." : "Restore from Backup URL") {
                         Task {

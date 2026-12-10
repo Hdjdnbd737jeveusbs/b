@@ -1,16 +1,25 @@
 import SwiftUI
 
-// MARK: - Search View (300ms Off-MainActor Instant Search + Recent History + Quick Jump)
+// MARK: - Search View (Native tvOS Horizontal Keyboard + 16:9 Results Grid)
 
 struct SearchView: View {
     let viewModel: SearchViewModel
+
     @State private var navMemory = AuraNavigationMemory.shared
-    @State private var jumpToFirstResultTick: Int = 0
-    @FocusState private var resultsButtonFocused: Bool
-    @FocusState private var clearButtonFocused: Bool
+    @State private var selectedDetailResult: TMDBSearchResult?
+    @State private var lastSelectedResultKey: String?
+    @FocusState private var focusedItem: SearchFocusTarget?
+
     @ScaledMetric(relativeTo: .title3) private var sectionHeaderSize: CGFloat = 26
-    @ScaledMetric(relativeTo: .title3) private var emptyTitleSize: CGFloat = 26
-    @ScaledMetric(relativeTo: .body) private var emptySubtitleSize: CGFloat = 18
+    @ScaledMetric(relativeTo: .title3) private var guidanceTitleSize: CGFloat = 28
+    @ScaledMetric(relativeTo: .body) private var guidanceBodySize: CGFloat = 19
+
+    enum SearchFocusTarget: Hashable {
+        case clear
+        case retry
+        case recent(String)
+        case result(String)
+    }
 
     init(viewModel: SearchViewModel) {
         self.viewModel = viewModel
@@ -21,68 +30,50 @@ struct SearchView: View {
         self.viewModel = SearchViewModel()
     }
 
+    private var trimmedQuery: String {
+        viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var hasAnyResults: Bool {
+        !viewModel.searchResults.isEmpty || !viewModel.addonSearchResults.isEmpty
+    }
+
     var body: some View {
         GeometryReader { geometry in
-            let horizontalInset: CGFloat = 80
-            let cardWidth: CGFloat = 380
-            let spacing: CGFloat = 32
-            let availableWidth = max(geometry.size.width - (horizontalInset * 2), cardWidth)
-            let columnCount = max(1, Int((availableWidth + spacing) / (cardWidth + spacing)))
-            let gridColumns = Array(repeating: GridItem(.fixed(cardWidth), spacing: spacing), count: columnCount)
+            let horizontalInset = AuraDesignMetrics.screenHorizontalInset
+            let spacing = AuraDesignMetrics.catalogGridSpacing
+            let totalWidth = geometry.size.width + geometry.safeAreaInsets.leading + geometry.safeAreaInsets.trailing
+            let availableWidth = max(totalWidth - (horizontalInset * 2), 320)
+            let cardSize = AuraDesignMetrics.catalogGridCardSize(
+                forAvailableWidth: availableWidth,
+                spacing: spacing,
+                columns: AuraDesignMetrics.catalogGridColumns
+            )
+            let gridColumns = Array(
+                repeating: GridItem(.fixed(cardSize.width), spacing: spacing),
+                count: AuraDesignMetrics.catalogGridColumns
+            )
 
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                VStack(alignment: .leading, spacing: 24) {
-                    if !viewModel.searchResults.isEmpty {
-                        AuraNativeGlassActionGroup(spacing: 14) {
-                            Spacer()
-
-                            AuraNativeCapsuleButton(title: "Results (\(viewModel.searchResults.count))") {
-                                jumpToFirstResultTick += 1
-                            }
-                            .focused($resultsButtonFocused)
-                            .accessibilityLabel("Jump to \(viewModel.searchResults.count) search results")
-                            .accessibilityHint("Moves focus to the first search result")
-
-                            if !viewModel.query.isEmpty {
-                                AuraNativeCapsuleButton(title: "Clear", systemImage: "xmark.circle.fill") {
-                                    viewModel.clearSearch()
-                                }
-                                .focused($clearButtonFocused)
-                                .accessibilityLabel("Clear search")
-                                .accessibilityHint("Clears the current search query")
-                            }
-                        }
-                        .padding(.horizontal, horizontalInset)
-                        .focusSection()
-                    }
-
-                    // Recent Search History Row when query is empty
-                    if viewModel.query.isEmpty && !viewModel.recentSearches.isEmpty {
-                        recentSearchesBar
-                            .padding(.horizontal, horizontalInset)
-                            .focusSection()
-                    }
-
-                    // Results or Empty State
-                    if viewModel.isSearching {
-                        ProgressView()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .tint(.white)
-                    } else if viewModel.searchResults.isEmpty && viewModel.addonSearchResults.isEmpty {
-                        emptyStateView
+                Group {
+                    if trimmedQuery.isEmpty {
+                        idleGuidanceContent(horizontalInset: horizontalInset)
+                    } else if (viewModel.isSearching || viewModel.isDebouncePending) && !hasAnyResults {
+                        loadingStateView
+                    } else if let errorMessage = viewModel.error, !hasAnyResults {
+                        failureStateView(message: errorMessage)
+                    } else if viewModel.hasCompletedSearch && !hasAnyResults {
+                        noResultsStateView
                     } else {
-                        resultsGrid(
-                            columnCount: columnCount,
+                        resultsContent(
                             gridColumns: gridColumns,
                             horizontalInset: horizontalInset,
-                            cardWidth: cardWidth
+                            cardSize: cardSize
                         )
-                        .focusSection()
                     }
                 }
-                .padding(.top, 24)
             }
         }
         .searchable(
@@ -90,13 +81,51 @@ struct SearchView: View {
                 get: { viewModel.query },
                 set: { viewModel.query = $0 }
             ),
-            prompt: "Search movies, series..."
+            prompt: "Titles, networks, studios, franchises"
         )
         .onSubmit(of: .search) {
-            if !viewModel.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                viewModel.recordSelection(viewModel.query)
-                if !viewModel.searchResults.isEmpty {
-                    jumpToFirstResultTick += 1
+            viewModel.submitCurrentQueryImmediately()
+            if let first = viewModel.searchResults.first {
+                focusedItem = .result(first.uniqueKey)
+            }
+        }
+        .navigationDestination(item: $selectedDetailResult) { result in
+            detailDestination(for: result)
+        }
+        .onChange(of: selectedDetailResult) { oldValue, newValue in
+            if oldValue != nil && newValue == nil, let restoreKey = lastSelectedResultKey {
+                Task { @MainActor in
+                    await Task.yield()
+                    focusedItem = .result(restoreKey)
+                }
+            }
+        }
+        .onChange(of: focusedItem) { _, target in
+            guard case .result(let key) = target else { return }
+            AuraNavigationMemory.shared.recordFocus(tab: "Search", itemId: "search_\(key)")
+            if let match = viewModel.searchResults.first(where: { $0.uniqueKey == key }) {
+                AppThemeCoordinator.shared.updateFocusedArtwork(
+                    posterPath: match.posterPath,
+                    backdropPath: match.backdropPath ?? match.posterPath
+                )
+            }
+        }
+        .onAppear {
+            if focusedItem == nil,
+               let saved = AuraNavigationMemory.shared.lastFocusedId(for: "Search"),
+               saved.hasPrefix("search_") {
+                let key = String(saved.dropFirst("search_".count))
+                if viewModel.searchResults.contains(where: { $0.uniqueKey == key }) {
+                    focusedItem = .result(key)
+                }
+            }
+        }
+        .onChange(of: navMemory.restoreTick(for: "Search")) { _, _ in
+            if let saved = AuraNavigationMemory.shared.lastFocusedId(for: "Search"),
+               saved.hasPrefix("search_") {
+                let key = String(saved.dropFirst("search_".count))
+                if viewModel.searchResults.contains(where: { $0.uniqueKey == key }) {
+                    focusedItem = .result(key)
                 }
             }
         }
@@ -113,24 +142,63 @@ struct SearchView: View {
         }
     }
 
-    // MARK: - Recent Searches Row
+    // MARK: - Initial Guidance (Approved Reference Layout Beneath Native Keyboard)
+
+    @ViewBuilder
+    private func idleGuidanceContent(horizontalInset: CGFloat) -> some View {
+        VStack(spacing: 48) {
+            Spacer(minLength: 36)
+
+            HStack(alignment: .top, spacing: 20) {
+                Image(systemName: "plus.magnifyingglass")
+                    .font(.system(size: 32, weight: .light))
+                    .foregroundStyle(AuraColorSystem.metadataGray)
+                    .padding(.top, 3)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Find something to watch")
+                        .font(.system(size: guidanceTitleSize, weight: .bold))
+                        .foregroundStyle(.white)
+
+                    Text("Type a title, or a network (HBO, CBS), a studio (Pixar, A24) or a franchise (MCU, LOTR, ASOIAF).\nPick one to view details and available streams.")
+                        .font(.system(size: guidanceBodySize, weight: .regular))
+                        .foregroundStyle(AuraColorSystem.metadataGray)
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: 880, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("search-guidance-empty")
+
+            if !viewModel.recentSearches.isEmpty {
+                recentSearchesBar
+                    .padding(.horizontal, horizontalInset)
+                    .focusSection()
+            }
+
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
 
     @ViewBuilder
     private var recentSearchesBar: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Recent Searches")
-                    .font(.system(size: sectionHeaderSize, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(.system(size: 21, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.84))
                 Spacer()
                 AuraNativeCapsuleButton(title: "Clear", systemImage: "trash") {
                     viewModel.clearRecentSearches()
                 }
                 .controlSize(.small)
+                .accessibilityIdentifier("search-clear-recent")
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
-                AuraNativeGlassActionGroup(spacing: 16) {
+                AuraNativeGlassActionGroup(spacing: 14) {
                     ForEach(viewModel.recentSearches, id: \.self) { term in
                         AuraNativeCapsuleButton(
                             title: term,
@@ -138,6 +206,7 @@ struct SearchView: View {
                         ) {
                             viewModel.selectRecentSearch(term)
                         }
+                        .focused($focusedItem, equals: .recent(term))
                     }
                 }
             }
@@ -145,90 +214,156 @@ struct SearchView: View {
         }
     }
 
-    // MARK: - Results Grid (16:9 Cards + Focus Memory)
+    // MARK: - Loading, Empty & Failure States
+
+    private var loadingStateView: some View {
+        VStack(spacing: 18) {
+            Spacer()
+            ProgressView()
+                .scaleEffect(1.3)
+                .tint(.white)
+            Text("Searching…")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(AuraColorSystem.metadataGray)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("search-loading-state")
+    }
+
+    private func failureStateView(message: String) -> some View {
+        VStack(spacing: 18) {
+            Spacer()
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 46, weight: .light))
+                .foregroundStyle(AuraColorSystem.metadataGray)
+
+            Text("Search Unavailable")
+                .font(.system(size: guidanceTitleSize, weight: .bold))
+                .foregroundStyle(.white)
+
+            Text(message)
+                .font(.system(size: guidanceBodySize))
+                .foregroundStyle(AuraColorSystem.metadataGray)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 720)
+
+            AuraNativeGlassActionGroup(spacing: 16) {
+                AuraNativeCapsuleButton(title: "Try Again", systemImage: AuraSymbols.rewatch, prominent: true) {
+                    viewModel.retrySearch()
+                }
+                .focused($focusedItem, equals: .retry)
+                .accessibilityIdentifier("search-retry-button")
+
+                AuraNativeCapsuleButton(title: "Clear Search", systemImage: AuraSymbols.dismiss) {
+                    viewModel.clearSearch()
+                }
+                .focused($focusedItem, equals: .clear)
+                .accessibilityIdentifier("search-clear-button")
+            }
+            .padding(.top, 8)
+            .focusSection()
+
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("search-error-state")
+    }
+
+    private var noResultsStateView: some View {
+        VStack(spacing: 16) {
+            Spacer()
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 46, weight: .light))
+                .foregroundStyle(AuraColorSystem.metadataGray)
+
+            Text("No Results for \"\(trimmedQuery)\"")
+                .font(.system(size: guidanceTitleSize, weight: .bold))
+                .foregroundStyle(.white)
+
+            Text("Try a different title, network, studio, or franchise.")
+                .font(.system(size: guidanceBodySize))
+                .foregroundStyle(AuraColorSystem.metadataGray)
+
+            AuraNativeCapsuleButton(title: "Clear Search", systemImage: AuraSymbols.dismiss) {
+                viewModel.clearSearch()
+            }
+            .controlSize(.small)
+            .focused($focusedItem, equals: .clear)
+            .accessibilityIdentifier("search-clear-button")
+            .padding(.top, 8)
+
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("search-empty-state")
+    }
+
+    // MARK: - Results Grid (Unified 4-Column 16:9 Catalog Geometry)
 
     @ViewBuilder
-    private func resultsGrid(
-        columnCount: Int,
+    private func resultsContent(
         gridColumns: [GridItem],
         horizontalInset: CGFloat,
-        cardWidth: CGFloat
+        cardSize: CGSize
     ) -> some View {
         let movieResults = viewModel.searchResults.filter { $0.isMovie }
         let seriesResults = viewModel.searchResults.filter { !$0.isMovie }
-        let firstOverall = movieResults.first ?? seriesResults.first
 
         ScrollViewReader { scrollProxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 36) {
-                    if !movieResults.isEmpty {
-                        VStack(alignment: .leading, spacing: 18) {
-                            HStack(spacing: 12) {
-                                Text("Movies")
-                                    .font(.system(size: sectionHeaderSize, weight: .bold))
-                                    .foregroundStyle(.white)
-                                Text("\(movieResults.count)")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.62))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 4)
-                                    .background(Color.white.opacity(0.10), in: Capsule())
-                            }
-                            .padding(.horizontal, horizontalInset)
-
-                            LazyVGrid(columns: gridColumns, spacing: 36) {
-                                ForEach(Array(movieResults.enumerated()), id: \.element.id) { index, result in
-                                    SearchResultCard(
-                                        result: result,
-                                        cardWidth: cardWidth,
-                                        isFirstInRow: index % columnCount == 0,
-                                        isFirstOverall: result.id == firstOverall?.id && result.mediaType == firstOverall?.mediaType,
-                                        jumpTick: jumpToFirstResultTick,
-                                        onSelect: {
-                                            viewModel.recordSelection(viewModel.query)
-                                        }
-                                    )
-                                    .equatable()
-                                    .id("search_\(result.mediaType ?? "m")_\(result.id)")
-                                }
-                            }
-                            .padding(.horizontal, horizontalInset)
+                    HStack(spacing: 14) {
+                        AuraNativeCapsuleButton(title: "Clear", systemImage: AuraSymbols.dismiss) {
+                            viewModel.clearSearch()
                         }
+                        .controlSize(.small)
+                        .focused($focusedItem, equals: .clear)
+                        .accessibilityIdentifier("search-clear-button")
+
+                        if let banner = viewModel.matchedContextBanner {
+                            Text(banner)
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 7)
+                                .background(Color.white.opacity(0.10), in: Capsule(style: .continuous))
+                                .accessibilityIdentifier("search-context-banner")
+                        }
+
+                        if viewModel.isSearching {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        }
+
+                        Spacer()
+                    }
+                    .padding(.horizontal, horizontalInset)
+                    .padding(.top, 12)
+                    .focusSection()
+
+                    if !movieResults.isEmpty {
+                        resultSection(
+                            title: "Movies",
+                            items: movieResults,
+                            gridColumns: gridColumns,
+                            horizontalInset: horizontalInset,
+                            cardSize: cardSize
+                        )
                     }
 
                     if !seriesResults.isEmpty {
-                        VStack(alignment: .leading, spacing: 18) {
-                            HStack(spacing: 12) {
-                                Text("Series")
-                                    .font(.system(size: sectionHeaderSize, weight: .bold))
-                                    .foregroundStyle(.white)
-                                Text("\(seriesResults.count)")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.62))
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 4)
-                                    .background(Color.white.opacity(0.10), in: Capsule())
-                            }
-                            .padding(.horizontal, horizontalInset)
-
-                            LazyVGrid(columns: gridColumns, spacing: 36) {
-                                ForEach(Array(seriesResults.enumerated()), id: \.element.id) { index, result in
-                                    SearchResultCard(
-                                        result: result,
-                                        cardWidth: cardWidth,
-                                        isFirstInRow: index % columnCount == 0,
-                                        isFirstOverall: result.id == firstOverall?.id && result.mediaType == firstOverall?.mediaType,
-                                        jumpTick: jumpToFirstResultTick,
-                                        onSelect: {
-                                            viewModel.recordSelection(viewModel.query)
-                                        }
-                                    )
-                                    .equatable()
-                                    .id("search_\(result.mediaType ?? "tv")_\(result.id)")
-                                }
-                            }
-                            .padding(.horizontal, horizontalInset)
-                        }
+                        resultSection(
+                            title: "Series",
+                            items: seriesResults,
+                            gridColumns: gridColumns,
+                            horizontalInset: horizontalInset,
+                            cardSize: cardSize
+                        )
                     }
 
                     if !viewModel.addonSearchResults.isEmpty {
@@ -245,161 +380,62 @@ struct SearchView: View {
                         )
                     }
                 }
-                .padding(.bottom, 60)
+                .padding(.bottom, 72)
             }
             .scrollClipDisabled()
-            .onChange(of: navMemory.restoreTick(for: "Search")) { _, _ in
-                if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: "Search") {
-                    scrollProxy.scrollTo(scrollTarget, anchor: .center)
+            .onChange(of: focusedItem) { _, target in
+                if case .result(let key) = target {
+                    scrollProxy.scrollTo(key, anchor: .center)
                 }
             }
         }
     }
 
-    // MARK: - Empty State
-
     @ViewBuilder
-    private var emptyStateView: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            Image(systemName: viewModel.query.isEmpty ? "sparkle.magnifyingglass" : "questionmark.folder")
-                .font(.system(size: 64))
-                .foregroundStyle(Color.auraSecondaryText.opacity(0.6))
+    private func resultSection(
+        title: String,
+        items: [TMDBSearchResult],
+        gridColumns: [GridItem],
+        horizontalInset: CGFloat,
+        cardSize: CGSize
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 12) {
+                Text(title)
+                    .font(.system(size: sectionHeaderSize, weight: .bold))
+                    .foregroundStyle(.white)
 
-            Text(viewModel.query.isEmpty ? "Discover Movies & Series" : "No results for \"\(viewModel.query)\"")
-                .font(.system(size: emptyTitleSize, weight: .bold))
-                .foregroundStyle(.white)
+                Text("\(items.count)")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(AuraColorSystem.metadataGray)
+            }
+            .padding(.horizontal, horizontalInset)
 
-            Text(viewModel.query.isEmpty ? "Type a title to search instantly across TMDB." : "Try searching with a different spelling or keyword.")
-                .font(.system(size: emptySubtitleSize))
-                .foregroundStyle(Color.auraSecondaryText)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-// MARK: - Search Result Card (16:9 Landscape Card + 20pt/16pt Typography)
-
-private struct SearchResultCard: View, Equatable {
-    let result: TMDBSearchResult
-    var cardWidth: CGFloat = 380
-    var isFirstInRow: Bool = false
-    var isFirstOverall: Bool = false
-    var jumpTick: Int = 0
-    var onSelect: (() -> Void)? = nil
-
-    @FocusState private var isFocused: Bool
-    @State private var navMemory = AuraNavigationMemory.shared
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
-
-    private var cardHeight: CGFloat { (cardWidth * 9.0 / 16.0).rounded() }
-    private var focusId: String { "search_\(result.mediaType ?? "m")_\(result.id)" }
-
-    static func == (lhs: SearchResultCard, rhs: SearchResultCard) -> Bool {
-        lhs.result == rhs.result &&
-        lhs.cardWidth == rhs.cardWidth &&
-        lhs.isFirstInRow == rhs.isFirstInRow &&
-        lhs.isFirstOverall == rhs.isFirstOverall &&
-        lhs.jumpTick == rhs.jumpTick
-    }
-
-    private var subtitleLine: String {
-        var parts: [String] = [result.isMovie ? "Movie" : "Series"]
-        if result.displayDate.count >= 4 {
-            parts.append(String(result.displayDate.prefix(4)))
-        }
-        if let vote = result.voteAverage, vote > 0 {
-            parts.append("★ \(String(format: "%.1f", vote))")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    var body: some View {
-        NavigationLink(destination: destinationView) {
-            VStack(alignment: .leading, spacing: 10) {
-                ZStack {
-                    let candidateURLs = [result.backdropPath, result.posterPath]
-                        .compactMap { $0 }
-                        .compactMap { TMDBService.shared.imageURL(path: $0, size: "w780") }
-                    if let url = candidateURLs.first {
-                        AuraCachedImage(
-                            url: url,
-                            targetSize: CGSize(width: cardWidth, height: cardHeight),
-                            fallbackURLs: Array(candidateURLs.dropFirst())
-                        ) { image in
-                            image
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: cardWidth, height: cardHeight)
-                                .clipped()
-                        } placeholder: {
-                            placeholder
+            LazyVGrid(columns: gridColumns, spacing: 36) {
+                ForEach(items, id: \.uniqueKey) { result in
+                    SearchResultCardView(
+                        result: result,
+                        cardSize: cardSize,
+                        isFocused: focusedItem == .result(result.uniqueKey),
+                        onActivate: {
+                            viewModel.recordSelection(viewModel.query)
+                            lastSelectedResultKey = result.uniqueKey
+                            AuraNavigationMemory.shared.recordFocus(tab: "Search", itemId: "search_\(result.uniqueKey)")
+                            selectedDetailResult = result
                         }
-                    } else {
-                        placeholder
-                    }
-                }
-                .frame(width: cardWidth, height: cardHeight)
-                .auraNativeArtworkFocusShape(cornerRadius: 14)
-
-                // Title & Subtitle/Rating underneath (20pt Semibold / 16pt Medium)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(result.displayTitle)
-                        .font(.system(size: titleFontSize, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-
-                    Text(subtitleLine)
-                        .font(.system(size: subtitleFontSize, weight: .medium))
-                        .foregroundStyle(Color.auraSecondaryText)
-                        .lineLimit(1)
-                }
-                .frame(width: cardWidth, alignment: .leading)
-            }
-        }
-        .buttonStyle(.borderless)
-        .focused($isFocused)
-        .accessibilityIdentifier("card-search-\(result.mediaType ?? "m")-\(result.id)")
-        .accessibilityLabel("\(result.displayTitle), \(subtitleLine)")
-        .accessibilityHint("Opens details for \(result.displayTitle)")
-        .onChange(of: isFocused) { _, focused in
-            if focused {
-                AuraNavigationMemory.shared.recordFocus(tab: "Search", itemId: focusId)
-                AppThemeCoordinator.shared.updateFocusedArtwork(
-                    posterPath: result.posterPath,
-                    backdropPath: result.backdropPath ?? result.posterPath
-                )
-            }
-        }
-        .onChange(of: jumpTick) { _, _ in
-            if isFirstOverall {
-                DispatchQueue.main.async {
-                    isFocused = true
+                    )
+                    .equatable()
+                    .focused($focusedItem, equals: .result(result.uniqueKey))
+                    .id(result.uniqueKey)
                 }
             }
+            .padding(.horizontal, horizontalInset)
+            .focusSection()
         }
-        .onChange(of: navMemory.restoreTick(for: "Search")) { _, _ in
-            if AuraNavigationMemory.shared.lastFocusedId(for: "Search") == focusId {
-                DispatchQueue.main.async {
-                    isFocused = true
-                }
-            }
-        }
-        .simultaneousGesture(TapGesture().onEnded { onSelect?() })
-        .modifier(MediaPosterContextMenuModifier(
-            tmdbId: result.id,
-            mediaType: result.isMovie ? "movie" : "series",
-            title: result.displayTitle,
-            posterPath: result.posterPath,
-            backdropPath: result.backdropPath,
-            initialWatched: false
-        ))
     }
 
     @ViewBuilder
-    private var destinationView: some View {
+    private func detailDestination(for result: TMDBSearchResult) -> some View {
         let year = result.displayDate.count >= 4 ? String(result.displayDate.prefix(4)) : nil
         if result.isMovie {
             MovieDetailView(
@@ -423,9 +459,111 @@ private struct SearchResultCard: View, Equatable {
             )
         }
     }
+}
+
+// MARK: - Unified 16:9 Search Result Card (Consistent Catalog Geometry & Native Focus)
+
+private struct SearchResultCardView: View, Equatable {
+    let result: TMDBSearchResult
+    let cardSize: CGSize
+    let isFocused: Bool
+    let onActivate: () -> Void
+
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
+
+    static func == (lhs: SearchResultCardView, rhs: SearchResultCardView) -> Bool {
+        lhs.result == rhs.result &&
+        lhs.cardSize == rhs.cardSize &&
+        lhs.isFocused == rhs.isFocused
+    }
+
+    private var yearString: String? {
+        result.displayDate.count >= 4 ? String(result.displayDate.prefix(4)) : nil
+    }
+
+    private var mediaKindLabel: String {
+        result.isMovie ? "Movie" : "Series"
+    }
+
+    private var accessibleSubtitle: String {
+        AuraMediaMetadataLineView.accessibleText(
+            year: yearString,
+            rating: result.voteAverage,
+            genre: mediaKindLabel,
+            fallbackText: mediaKindLabel,
+            placement: .afterYear
+        )
+    }
+
+    var body: some View {
+        Button(action: onActivate) {
+            VStack(alignment: .leading, spacing: 10) {
+                let candidateURLs = [result.backdropPath, result.posterPath]
+                    .compactMap { $0 }
+                    .compactMap { TMDBService.shared.imageURL(path: $0, size: "w780") }
+
+                Group {
+                    if let primaryURL = candidateURLs.first {
+                        AuraCachedImage(
+                            url: primaryURL,
+                            targetSize: cardSize,
+                            cropToFill: true,
+                            fallbackURLs: Array(candidateURLs.dropFirst())
+                        ) { image in
+                            image
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: cardSize.width, height: cardSize.height)
+                                .clipped()
+                        } placeholder: {
+                            placeholder
+                        }
+                    } else {
+                        placeholder
+                    }
+                }
+                .frame(width: cardSize.width, height: cardSize.height)
+                .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(result.displayTitle)
+                        .font(.system(size: titleFontSize, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+
+                    AuraMediaMetadataLineView(
+                        year: yearString,
+                        rating: result.voteAverage,
+                        genre: mediaKindLabel,
+                        fallbackText: mediaKindLabel,
+                        placement: .afterYear,
+                        fontSize: 16,
+                        foregroundColor: AuraColorSystem.metadataGray,
+                        starColor: AuraColorSystem.metadataGray
+                    )
+                }
+                .frame(width: cardSize.width, alignment: .leading)
+            }
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("card-search-\(result.mediaType ?? "m")-\(result.id)")
+        .accessibilityLabel("\(result.displayTitle), \(accessibleSubtitle)")
+        .accessibilityHint("Opens details for \(result.displayTitle)")
+        .modifier(MediaPosterContextMenuModifier(
+            tmdbId: result.id,
+            mediaType: result.isMovie ? "movie" : "series",
+            title: result.displayTitle,
+            posterPath: result.posterPath,
+            backdropPath: result.backdropPath,
+            initialWatched: false
+        ))
+    }
 
     private var placeholder: some View {
-        AuraShimmerPlaceholderView(cornerRadius: 14, iconName: result.isMovie ? "film" : "tv")
-            .frame(width: cardWidth, height: cardHeight)
+        AuraShimmerPlaceholderView(
+            cornerRadius: AuraDesignMetrics.cardCornerRadius,
+            iconName: result.isMovie ? "film" : "tv"
+        )
+        .frame(width: cardSize.width, height: cardSize.height)
     }
 }

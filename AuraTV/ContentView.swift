@@ -220,7 +220,7 @@ struct ContentView: View {
             launchMode = Self.screenshotLaunchModeFromArguments()
             if case .standard(let requested) = launchMode {
                 if !didRestoreSceneTab {
-                    if !storedSearchQuery.isEmpty && searchViewModel.query.isEmpty {
+                    if !Self.hasScreenshotLaunchArgument && !storedSearchQuery.isEmpty && searchViewModel.query.isEmpty {
                         searchViewModel.query = storedSearchQuery
                     }
                     if let savedMoviesCat = MovieCategory(rawValue: storedMoviesCategoryRaw) {
@@ -422,8 +422,19 @@ struct ContentView: View {
         let args = ProcessInfo.processInfo.arguments
         let wantsCatalogSeed = args.contains("-previewCatalogSeed")
         let wantsSearchQuery = args.firstIndex(of: "-searchQuery")
-        guard !didApplyDebugCatalogSeed, (wantsCatalogSeed || wantsSearchQuery != nil) else { return }
+        let wantsSearchEmpty = args.contains("-searchEmpty")
+        let wantsSearchFailure = args.contains("-searchFailure")
+        let wantsSearchClearRecent = args.contains("-searchClearRecent")
+        guard !didApplyDebugCatalogSeed,
+              (wantsCatalogSeed || wantsSearchQuery != nil || wantsSearchEmpty || wantsSearchFailure || wantsSearchClearRecent) else {
+            return
+        }
         didApplyDebugCatalogSeed = true
+
+        if wantsSearchClearRecent {
+            searchViewModel.clearRecentSearches()
+            searchViewModel.clearSearch()
+        }
 
         if wantsCatalogSeed {
             ScreenshotPreviewStoreFactory.seedStandardPreviewCatalogIfNeeded(
@@ -433,7 +444,15 @@ struct ContentView: View {
                 seriesViewModel: seriesViewModel,
                 searchViewModel: searchViewModel
             )
-        } else if let idx = wantsSearchQuery, args.indices.contains(idx + 1) {
+        }
+
+        if wantsSearchEmpty {
+            let query = (wantsSearchQuery.flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }) ?? "zxqjv-no-match"
+            searchViewModel.applyDebugSearchEmpty(query: query)
+        } else if wantsSearchFailure {
+            let query = (wantsSearchQuery.flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }) ?? "Skyfall"
+            searchViewModel.applyDebugSearchFailure(query: query)
+        } else if !wantsCatalogSeed, let idx = wantsSearchQuery, args.indices.contains(idx + 1) {
             searchViewModel.applyDebugSearchPreview(query: args[idx + 1])
         }
 
@@ -447,8 +466,13 @@ struct ContentView: View {
             default:
                 break
             }
-        } else if wantsSearchQuery != nil, case .standard(let activeTab) = launchMode, activeTab == .search {
-            navMemory.requestProgrammaticFocus(tab: AppTab.search.rawValue, itemId: "search_m_37724")
+        } else if wantsSearchQuery != nil,
+                  !args.contains("-searchKeepKeyboardFocus"),
+                  !wantsSearchEmpty,
+                  !wantsSearchFailure,
+                  case .standard(let activeTab) = launchMode,
+                  activeTab == .search {
+            navMemory.requestProgrammaticFocus(tab: AppTab.search.rawValue, itemId: "search_movie_37724")
         }
     }
     #endif

@@ -421,6 +421,63 @@ final class TMDBService: Sendable {
         )
     }
 
+    func searchCollections(query: String, page: Int = 1) async throws -> TMDBResponse<TMDBCollectionSummary> {
+        try await request(
+            endpoint: "search/collection",
+            queryItems: [
+                .init(name: "query", value: query),
+                .init(name: "page", value: "\(page)"),
+                .init(name: "include_adult", value: "false")
+            ]
+        )
+    }
+
+    func searchCompanies(query: String, page: Int = 1) async throws -> TMDBResponse<TMDBCompany> {
+        try await request(
+            endpoint: "search/company",
+            queryItems: [
+                .init(name: "query", value: query),
+                .init(name: "page", value: "\(page)")
+            ]
+        )
+    }
+
+    func discoverMovies(companyId: Int, page: Int = 1) async throws -> TMDBResponse<TMDBMovie> {
+        try await request(
+            endpoint: "discover/movie",
+            queryItems: [
+                .init(name: "with_companies", value: "\(companyId)"),
+                .init(name: "sort_by", value: "popularity.desc"),
+                .init(name: "page", value: "\(page)"),
+                .init(name: "include_adult", value: "false")
+            ]
+        )
+    }
+
+    func discoverSeries(networkId: Int, page: Int = 1) async throws -> TMDBResponse<TMDBSeries> {
+        try await request(
+            endpoint: "discover/tv",
+            queryItems: [
+                .init(name: "with_networks", value: "\(networkId)"),
+                .init(name: "sort_by", value: "popularity.desc"),
+                .init(name: "page", value: "\(page)"),
+                .init(name: "include_adult", value: "false")
+            ]
+        )
+    }
+
+    func discoverSeries(companyId: Int, page: Int = 1) async throws -> TMDBResponse<TMDBSeries> {
+        try await request(
+            endpoint: "discover/tv",
+            queryItems: [
+                .init(name: "with_companies", value: "\(companyId)"),
+                .init(name: "sort_by", value: "popularity.desc"),
+                .init(name: "page", value: "\(page)"),
+                .init(name: "include_adult", value: "false")
+            ]
+        )
+    }
+
     // MARK: - Person / Actor Details & Combined Credits
 
     func fetchPersonDetails(id: Int) async throws -> TMDBPersonDetail {

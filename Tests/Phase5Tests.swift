@@ -975,16 +975,18 @@ final class Phase5Tests: XCTestCase {
         XCTAssertEqual(AuraNavigationMemory.shared.pendingAddonNavigation?.id, "tt1234567")
         AuraNavigationMemory.shared.pendingAddonNavigation = nil
 
-        // Settings categories exclude removed/abandoned stubs (Trakt, Quick Setup)
-        XCTAssertTrue(SettingsCategory.allCases.contains(.playback))
-        XCTAssertTrue(SettingsCategory.allCases.contains(.subtitles))
-        XCTAssertTrue(SettingsCategory.allCases.contains(.skipIntroCredits))
-        XCTAssertTrue(SettingsCategory.allCases.contains(.appearance))
-        XCTAssertTrue(SettingsCategory.allCases.contains(.library))
-        XCTAssertTrue(SettingsCategory.allCases.contains(.serversAccounts))
-        XCTAssertTrue(SettingsCategory.allCases.contains(.artworkMetadata))
-        XCTAssertTrue(SettingsCategory.allCases.contains(.about))
-        XCTAssertFalse(SettingsCategory.allCases.map(\.rawValue).contains("Trakt"))
+        // Approved 9-category Settings hierarchy (Phase 10.1) excludes legacy Quick Setup stub
+        XCTAssertEqual(SettingsCategory.allCases, [
+            .playback,
+            .subtitles,
+            .skipIntroCredits,
+            .appearance,
+            .library,
+            .serversAccounts,
+            .trakt,
+            .artworkMetadata,
+            .about
+        ])
         XCTAssertFalse(SettingsCategory.allCases.map(\.rawValue).contains("Quick Setup"))
     }
 
@@ -2017,5 +2019,148 @@ final class Phase5Tests: XCTestCase {
         XCTAssertEqual(draft.committedPath(for: .backdrops), "/b3.jpg")
         XCTAssertEqual(draft.activePreviewPath(for: .backdrops), "/b3.jpg")
         XCTAssertFalse(draft.hasUncommittedChange(for: .backdrops))
+    }
+
+    private actor Phase10MockSearchRecorder {
+        var executedQueries: [String] = []
+        var failNext = false
+        func record(_ q: String) -> Bool {
+            executedQueries.append(q)
+            if failNext {
+                failNext = false
+                return true
+            }
+            return false
+        }
+        func setFailNext(_ value: Bool) { failNext = value }
+        func snapshot() -> [String] { executedQueries }
+    }
+
+    @MainActor
+    func testPhase10_1SearchConcurrencyCategoriesAndSettingsPolicy() async throws {
+        // 1. Real multi-category resolver: networks, franchises, and deduplication.
+        XCTAssertEqual(AuraSearchQueryResolver.matchNetwork(for: "HBO")?.id, 49)
+        XCTAssertEqual(AuraSearchQueryResolver.matchNetwork(for: "  cbs ")?.id, 16)
+        XCTAssertEqual(AuraSearchQueryResolver.matchNetwork(for: "Apple TV+")?.id, 2552)
+        XCTAssertEqual(AuraSearchQueryResolver.matchFranchiseAlias(for: "MCU")?.collectionQuery, "Avengers")
+        XCTAssertEqual(AuraSearchQueryResolver.matchFranchiseAlias(for: "LOTR")?.displayName, "The Lord of the Rings")
+        XCTAssertEqual(AuraSearchQueryResolver.matchFranchiseAlias(for: "ASOIAF")?.fallbackSearchQuery, "Game of Thrones")
+
+        let dupMovie = TMDBSearchResult(id: 37724, mediaType: "movie", title: "Skyfall", name: nil, overview: nil, posterPath: nil, backdropPath: "/b.jpg", releaseDate: "2012-10-25", firstAirDate: nil, voteAverage: 7.3, genreIds: [28])
+        let dupSeries = TMDBSearchResult(id: 37724, mediaType: "tv", title: nil, name: "Skyfall Series", overview: nil, posterPath: nil, backdropPath: nil, releaseDate: nil, firstAirDate: "2024-01-01", voteAverage: 8.0, genreIds: [18])
+        let deduped = AuraSearchQueryResolver.deduplicate([dupMovie, dupMovie, dupSeries])
+        XCTAssertEqual(deduped.count, 2)
+        XCTAssertEqual(deduped.map(\.uniqueKey), ["movie_37724", "tv_37724"])
+
+        // 2. SearchViewModel cancellation, stale out-of-order response prevention, and duplicate-request suppression.
+        let recorder = Phase10MockSearchRecorder()
+        let vm = SearchViewModel(debounceInterval: .milliseconds(20)) { query in
+            let shouldFail = await recorder.record(query)
+            if query == "SlowOld" {
+                try await Task.sleep(for: .milliseconds(160))
+            } else {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            if shouldFail {
+                throw URLError(.notConnectedToInternet)
+            }
+            if query == "EmptyQuery" {
+                return AuraSearchResponsePayload(results: [], addonResults: [], contextBanner: nil)
+            }
+            let result = TMDBSearchResult(
+                id: query == "SlowOld" ? 1 : 2,
+                mediaType: "movie",
+                title: query,
+                name: nil,
+                overview: nil,
+                posterPath: nil,
+                backdropPath: "/x.jpg",
+                releaseDate: "2026-01-01",
+                firstAirDate: nil,
+                voteAverage: 7.9,
+                genreIds: [28]
+            )
+            return AuraSearchResponsePayload(results: [result], addonResults: [], contextBanner: nil)
+        }
+
+        // Start slower old query, then rapidly supersede with newer query -> old result must NEVER overwrite new.
+        vm.query = "SlowOld"
+        try await Task.sleep(for: .milliseconds(45))
+        vm.query = "FastNew"
+        try await Task.sleep(for: .milliseconds(220))
+        XCTAssertEqual(vm.searchResults.map(\.displayTitle), ["FastNew"])
+        XCTAssertTrue(vm.hasCompletedSearch)
+        XCTAssertNil(vm.error)
+
+        // Duplicate query suppression: calling search() again for already-completed "FastNew" does not re-execute.
+        let countBeforeDuplicate = await recorder.snapshot().count
+        await vm.search(force: false)
+        let countAfterDuplicate = await recorder.snapshot().count
+        XCTAssertEqual(countAfterDuplicate, countBeforeDuplicate)
+
+        // Empty state verification
+        vm.query = "EmptyQuery"
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertTrue(vm.hasCompletedSearch)
+        XCTAssertTrue(vm.searchResults.isEmpty)
+        XCTAssertNil(vm.error)
+
+        // Failure state + retry recovery verification
+        await recorder.setFailNext(true)
+        vm.query = "BrokenQuery"
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertNotNil(vm.error)
+        XCTAssertTrue(vm.searchResults.isEmpty)
+        await vm.search(force: true)
+        XCTAssertNil(vm.error)
+        XCTAssertEqual(vm.searchResults.map(\.displayTitle), ["BrokenQuery"])
+
+        // 3. Single-focus-highlight policy guarantees <= 1 prominent white category highlight across all states.
+        for selected in SettingsCategory.allCases {
+            // Focus on selected category -> exactly 1 white highlight
+            XCTAssertEqual(AuraSettingsHighlightPolicy.prominentWhiteCount(selectedCategory: selected, focusedCategory: selected), 1)
+            XCTAssertEqual(AuraSettingsHighlightPolicy.visualState(for: selected, selectedCategory: selected, focusedCategory: selected), .focused)
+
+            // Focus inside right content pane (focusedCategory == nil) -> 0 white category highlights; selected remains distinct
+            XCTAssertEqual(AuraSettingsHighlightPolicy.prominentWhiteCount(selectedCategory: selected, focusedCategory: nil), 0)
+            XCTAssertEqual(AuraSettingsHighlightPolicy.visualState(for: selected, selectedCategory: selected, focusedCategory: nil), .selectedInactive)
+
+            // Focus on another category -> strictly 1 white highlight (the focused row); selected is .selectedInactive, NEVER white
+            for other in SettingsCategory.allCases where other != selected {
+                XCTAssertEqual(AuraSettingsHighlightPolicy.prominentWhiteCount(selectedCategory: selected, focusedCategory: other), 1)
+                XCTAssertEqual(AuraSettingsHighlightPolicy.visualState(for: other, selectedCategory: selected, focusedCategory: other), .focused)
+                XCTAssertEqual(AuraSettingsHighlightPolicy.visualState(for: selected, selectedCategory: selected, focusedCategory: other), .selectedInactive)
+            }
+        }
+
+        // 4. Settings persistence in isolated in-memory SwiftData container preserves modified & untouched preferences.
+        let container = AuraTVApp.makeResilientModelContainer(inMemory: true)
+        let context = container.mainContext
+        let writer = SettingsViewModel()
+        writer.loadSettings(context: context)
+        writer.resumePlaybackBehavior = "Resume"
+        writer.nextEpisodeBehavior = "On · 5 s"
+        writer.playerEngineName = "AVPlayer"
+        writer.audioOutputMode = "Stereo"
+        writer.subtitleAutoMode = "Always On"
+        writer.homeHeroStyle = "Spotlight"
+        writer.traktUsername = "aura_tester"
+        writer.traktScrobbleEnabled = false
+        writer.saveSettings(context: context)
+
+        let reader = SettingsViewModel()
+        reader.loadSettings(context: context)
+        XCTAssertEqual(reader.resumePlaybackBehavior, "Resume")
+        XCTAssertEqual(reader.nextEpisodeBehavior, "On · 5 s")
+        XCTAssertEqual(reader.playerEngineName, "AVPlayer")
+        XCTAssertEqual(reader.audioOutputMode, "Stereo")
+        XCTAssertEqual(reader.subtitleAutoMode, "Always On")
+        XCTAssertEqual(reader.homeHeroStyle, "Spotlight")
+        XCTAssertEqual(reader.traktUsername, "aura_tester")
+        XCTAssertFalse(reader.traktScrobbleEnabled)
+        // Untouched defaults preserved intact
+        XCTAssertTrue(reader.dolbyVisionEnabled)
+        XCTAssertTrue(reader.fixArabicRTL)
+        XCTAssertEqual(reader.preferredQuality, "4K")
     }
 }

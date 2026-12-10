@@ -101,6 +101,10 @@ final class SettingsViewModel {
     var showHomeMoviesRow: Bool = true
     var homeRowOrder: [String] = []
 
+    // Trakt Preferences (Persisted in AppSettings & AuraBackupService)
+    var traktUsername: String = ""
+    var traktScrobbleEnabled: Bool = true
+
     var isSaving: Bool = false
     var isAddingJSONAddon: Bool = false
     var jsonAddonStatusMessage: String?
@@ -278,6 +282,8 @@ final class SettingsViewModel {
                 autoPlayMutedTrailers = settings.autoPlayMutedTrailers
                 includeLogosInHome = settings.includeLogosInHome
                 preferredArtworkLanguage = settings.preferredArtworkLanguage
+                traktUsername = settings.traktUsername
+                traktScrobbleEnabled = settings.traktScrobbleEnabled
 
                 let savedLayout = HomeCatalogRowConfig.load(from: .standard)
                 let settingsAtDefault = settings.showHomeTVShowsRow && settings.showHomeMoviesRow && settings.homeRowOrder.isEmpty
@@ -393,6 +399,8 @@ final class SettingsViewModel {
             settings.autoPlayMutedTrailers = autoPlayMutedTrailers
             settings.includeLogosInHome = includeLogosInHome
             settings.preferredArtworkLanguage = preferredArtworkLanguage
+            settings.traktUsername = traktUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+            settings.traktScrobbleEnabled = traktScrobbleEnabled
 
             HomeCatalogLayoutStore.shared.applyPreferences(
                 showTVShows: showHomeTVShowsRow,
