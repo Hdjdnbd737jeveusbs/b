@@ -932,7 +932,7 @@ private struct OptionsMenuPopover: View {
                                 .foregroundStyle(.white.opacity(0.54))
                                 .padding(.horizontal, 12)
 
-                            ForEach(viewModel.availableChapters) { chapter in
+                            ForEach(viewModel.availableChapters, id: \.id) { chapter in
                                 let isCurrent = chapter.id == activeChapterId
                                 Button {
                                     viewModel.seekToChapter(chapter)
