@@ -161,7 +161,7 @@ final class AuraImageCache {
 
                 guard let imageData, !Task.isCancelled else { return nil }
 
-                if let downsampled = await AuraBackgroundWork.runNonThrowing(priority: .userInitiated, operation: {
+                if let downsampled = await AuraBackgroundWork.runNonThrowing(priority: .userInitiated, operation: { () -> UIImage? in
                     guard !Task.isCancelled else { return nil }
                     return Self.downsampleImage(data: imageData, targetSize: targetSize, scale: 1.0, cropToFill: cropToFill)
                 }) {

@@ -657,7 +657,7 @@ final class SubtitleSyncTests: XCTestCase {
         let workerObservedCancel = OSAllocatedUnfairLock(initialState: false)
         let cancelStart = ContinuousClock.now
         let parentTask = Task {
-            try await AuraBackgroundWork.run(priority: .userInitiated) {
+            try await AuraBackgroundWork.run(priority: .userInitiated) { () async throws -> String in
                 for _ in 0..<200 {
                     if Task.isCancelled {
                         workerObservedCancel.withLock { $0 = true }
