@@ -1613,7 +1613,9 @@ final class Phase5Tests: XCTestCase {
 
         searchVM.applyDebugSearchPreview(query: "Skyfall")
         XCTAssertEqual(searchVM.query, "Skyfall")
-        XCTAssertEqual(searchVM.searchResults.count, 2)
+        XCTAssertEqual(searchVM.searchResults.count, 5)
+        XCTAssertEqual(searchVM.searchResults.filter(\.isMovie).count, 4)
+        XCTAssertEqual(searchVM.searchResults.filter { !$0.isMovie }.count, 1)
         #endif
     }
 
