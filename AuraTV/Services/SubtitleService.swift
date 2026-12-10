@@ -27,6 +27,29 @@ final class SubtitleService: Sendable {
         set { credentialsLock.withLock { $0.openSubtitlesApiKey = newValue } }
     }
 
+    enum SubtitleLoadError: LocalizedError, Equatable, Sendable {
+        case payloadTooLarge(limitBytes: Int)
+        case malformedArchive
+
+        var errorDescription: String? {
+            switch self {
+            case .payloadTooLarge(let limit):
+                return "Subtitle file exceeds maximum allowed size (\(limit / (1024 * 1024)) MB)."
+            case .malformedArchive:
+                return "Subtitle archive is corrupted or unsupported."
+            }
+        }
+    }
+
+    static let maxDownloadBytes: Int = 8 * 1024 * 1024
+    static let maxDecompressedBytes: Int = 12 * 1024 * 1024
+    static let maxZipEntries: Int = 64
+    static let maxCueCount: Int = 25_000
+
+    private static let srtTimestampRegex = try? NSRegularExpression(
+        pattern: #"(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})"#
+    )
+
     // MARK: Private
     private let session: URLSession
     private let cacheDirectory: URL
@@ -73,27 +96,39 @@ final class SubtitleService: Sendable {
         let addonMediaType = (season != nil && episode != nil) ? "series" : "movie"
         let (subdlKey, openSubKey) = credentialSnapshot()
 
-        // Structured child tasks ensure parent cancellation propagates to every subtitle provider.
-        async let addonTracks: [SubtitleTrackItem] = AIOStreamsService.shared.fetchAddonSubtitles(
-            type: addonMediaType,
-            stremioId: addonStremioId,
-            season: season,
-            episode: episode
-        )
-        async let wyzieTracks: [SubtitleTrackItem] = {
-            guard let cleanImdb else { return [] }
-            return await fetchFromWyzie(imdbId: cleanImdb, season: season, episode: episode)
-        }()
-        async let subdlTracks: [SubtitleTrackItem] = {
-            guard let cleanImdb, !subdlKey.isEmpty else { return [] }
-            return await fetchFromSubDL(imdbId: cleanImdb, apiKey: subdlKey, season: season, episode: episode)
-        }()
-        async let openSubTracks: [SubtitleTrackItem] = {
-            guard let cleanImdb, !openSubKey.isEmpty else { return [] }
-            return await fetchFromOpenSubtitles(imdbId: cleanImdb, apiKey: openSubKey, season: season, episode: episode)
-        }()
+        // Structured task group replaces async let and guarantees parent cancellation propagates to all providers.
+        return await withTaskGroup(of: (Int, [SubtitleTrackItem]).self) { group in
+            group.addTask {
+                let tracks = await AIOStreamsService.shared.fetchAddonSubtitles(
+                    type: addonMediaType,
+                    stremioId: addonStremioId,
+                    season: season,
+                    episode: episode
+                )
+                return (0, tracks)
+            }
+            if let cleanImdb {
+                group.addTask {
+                    (1, await self.fetchFromWyzie(imdbId: cleanImdb, season: season, episode: episode))
+                }
+                if !subdlKey.isEmpty {
+                    group.addTask {
+                        (2, await self.fetchFromSubDL(imdbId: cleanImdb, apiKey: subdlKey, season: season, episode: episode))
+                    }
+                }
+                if !openSubKey.isEmpty {
+                    group.addTask {
+                        (3, await self.fetchFromOpenSubtitles(imdbId: cleanImdb, apiKey: openSubKey, season: season, episode: episode))
+                    }
+                }
+            }
 
-        return await addonTracks + wyzieTracks + subdlTracks + openSubTracks
+            var buckets: [Int: [SubtitleTrackItem]] = [:]
+            for await (order, tracks) in group {
+                buckets[order] = tracks
+            }
+            return (0...3).flatMap { buckets[$0] ?? [] }
+        }
     }
 
     // MARK: - Search All Subtitles
@@ -336,27 +371,41 @@ final class SubtitleService: Sendable {
         try await loadSubtitleTrack(for: track).cues
     }
 
-    func loadSubtitleTrack(for track: SubtitleTrackItem) async throws -> LoadedSubtitleTrack {
+    func loadSubtitleTrack(
+        for track: SubtitleTrackItem,
+        cacheDirectoryOverride: URL? = nil,
+        dataFetcher: (@Sendable (SubtitleTrackItem) async throws -> Data)? = nil
+    ) async throws -> LoadedSubtitleTrack {
+        try Task.checkCancellation()
         let openSubKey = openSubtitlesApiKey
+        let activeCacheDir = cacheDirectoryOverride ?? cacheDirectory
         let safeId = track.id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
-        let cacheFile = cacheDirectory.appendingPathComponent("\(safeId).v2.subcache")
+        let cacheFile = activeCacheDir.appendingPathComponent("\(safeId).v2.subcache")
         let isArabicHint = SubtitleLanguageMatcher.isArabic(code: track.languageCode, name: track.language)
 
-        let isFromDisk = FileManager.default.fileExists(atPath: cacheFile.path)
-        let rawContent: String
-        if isFromDisk {
+        let cachedContent: String? = try await AuraBackgroundWork.run(priority: .userInitiated) {
             try Task.checkCancellation()
-            let diskPath = cacheFile
-            rawContent = try await Task.detached(priority: .userInitiated) {
-                try Task.checkCancellation()
-                let cachedData = try Data(contentsOf: diskPath)
-                return ArabicSubtitleSanitizer.decodeText(from: cachedData)
-            }.value
-        } else {
-            var downloadData: Data
+            guard FileManager.default.fileExists(atPath: cacheFile.path) else {
+                return nil
+            }
+            let cachedData = try Data(contentsOf: cacheFile)
+            try Task.checkCancellation()
+            guard cachedData.count <= Self.maxDecompressedBytes else {
+                try? FileManager.default.removeItem(at: cacheFile)
+                return nil
+            }
+            return ArabicSubtitleSanitizer.decodeText(from: cachedData)
+        }
 
-            // OpenSubtitles 2-step download flow
-            if track.source == .openSubtitles, let fileId = track.openSubtitlesFileId, !openSubKey.isEmpty,
+        let rawContent: String
+        if let cachedContent, !cachedContent.isEmpty {
+            rawContent = cachedContent
+        } else {
+            let downloadData: Data
+            if let dataFetcher {
+                downloadData = try await dataFetcher(track)
+                try Task.checkCancellation()
+            } else if track.source == .openSubtitles, let fileId = track.openSubtitlesFileId, !openSubKey.isEmpty,
                let downloadEndpoint = URL(string: "https://api.opensubtitles.com/api/v1/download") {
                 var postReq = URLRequest(url: downloadEndpoint)
                 postReq.httpMethod = "POST"
@@ -402,71 +451,118 @@ final class SubtitleService: Sendable {
                 downloadData = data
             }
 
+            guard downloadData.count <= Self.maxDownloadBytes else {
+                throw SubtitleLoadError.payloadTooLarge(limitBytes: Self.maxDownloadBytes)
+            }
+
             let rawPayload = downloadData
             let destCacheFile = cacheFile
-            rawContent = try await Task.detached(priority: .userInitiated) { [weak self] in
+            rawContent = try await AuraBackgroundWork.run(priority: .userInitiated) { [weak self] in
                 try Task.checkCancellation()
                 var payload = rawPayload
-                if payload.count > 4 && payload.prefix(4) == Data([0x50, 0x4B, 0x03, 0x04]),
-                   let extractedData = self?.extractSrtFromZip(payload) {
+                if payload.count > 4 && payload.prefix(4) == Data([0x50, 0x4B, 0x03, 0x04]) {
+                    guard let self else { throw CancellationError() }
+                    guard let extractedData = try self.extractSubtitleDataFromZip(payload) else {
+                        throw SubtitleLoadError.malformedArchive
+                    }
                     payload = extractedData
                 }
                 try Task.checkCancellation()
+                guard payload.count <= Self.maxDecompressedBytes else {
+                    throw SubtitleLoadError.payloadTooLarge(limitBytes: Self.maxDecompressedBytes)
+                }
                 let decoded = ArabicSubtitleSanitizer.decodeText(from: payload)
-                try? decoded.write(to: destCacheFile, atomically: true, encoding: .utf8)
+                try Task.checkCancellation()
+                if !decoded.isEmpty {
+                    let parentDir = destCacheFile.deletingLastPathComponent()
+                    try? FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+                    // Only commit atomic cache file when task has not been cancelled
+                    try Task.checkCancellation()
+                    try? decoded.write(to: destCacheFile, atomically: true, encoding: .utf8)
+                }
                 return decoded
-            }.value
+            }
         }
 
         try Task.checkCancellation()
-        return try await Task.detached(priority: .userInitiated) { [weak self] in
+        return try await AuraBackgroundWork.run(priority: .userInitiated) { [weak self] in
             try Task.checkCancellation()
-            guard let self else { return LoadedSubtitleTrack(cues: [], rawASSContent: nil) }
+            guard let self else { throw CancellationError() }
             if self.isASSScript(rawContent) {
                 let sanitizedASS = ArabicSubtitleSanitizer.sanitizeExternalASSContent(rawContent)
+                try Task.checkCancellation()
                 let cues = self.parseASS(sanitizedASS, isArabicHint: isArabicHint)
+                try Task.checkCancellation()
                 return LoadedSubtitleTrack(cues: cues, rawASSContent: sanitizedASS)
             } else {
                 let cues = self.parseSRTorVTT(rawContent, isArabicHint: isArabicHint)
+                try Task.checkCancellation()
                 return LoadedSubtitleTrack(cues: cues, rawASSContent: nil)
             }
-        }.value
+        }
     }
 
-    // MARK: - Zip Extraction Helper (SubDL ZIP Support)
+    // MARK: - Zip Extraction Helper (SubDL ZIP Support with Decompression & Entry Limits)
 
-    private func extractSrtFromZip(_ data: Data) -> Data? {
+    func extractSubtitleDataFromZip(
+        _ data: Data,
+        maxOutputBytes: Int = SubtitleService.maxDecompressedBytes
+    ) throws -> Data? {
         var offset = 0
+        var entriesVisited = 0
         while offset + 30 <= data.count {
+            try Task.checkCancellation()
+            entriesVisited += 1
+            guard entriesVisited <= Self.maxZipEntries else {
+                throw SubtitleLoadError.malformedArchive
+            }
+
             let sig = data.subdata(in: offset..<offset+4)
             if sig != Data([0x50, 0x4B, 0x03, 0x04]) {
                 break
             }
 
             let compressionMethod = data.subdata(in: offset+8..<offset+10).withUnsafeBytes { $0.load(as: UInt16.self) }
-            let compressedSize = Int(data.subdata(in: offset+18..<offset+22).withUnsafeBytes { $0.load(as: UInt32.self) })
-            let uncompressedSize = Int(data.subdata(in: offset+22..<offset+26).withUnsafeBytes { $0.load(as: UInt32.self) })
+            let compressedSizeU32 = data.subdata(in: offset+18..<offset+22).withUnsafeBytes { $0.load(as: UInt32.self) }
+            let uncompressedSizeU32 = data.subdata(in: offset+22..<offset+26).withUnsafeBytes { $0.load(as: UInt32.self) }
             let fileNameLen = Int(data.subdata(in: offset+26..<offset+28).withUnsafeBytes { $0.load(as: UInt16.self) })
             let extraFieldLen = Int(data.subdata(in: offset+28..<offset+30).withUnsafeBytes { $0.load(as: UInt16.self) })
 
+            let compressedSize = Int(compressedSizeU32)
+            let uncompressedSize = Int(uncompressedSizeU32)
             let fileDataStart = offset + 30 + fileNameLen + extraFieldLen
-            guard fileDataStart + compressedSize <= data.count else { break }
+            guard compressedSize >= 0,
+                  fileDataStart >= offset + 30,
+                  fileDataStart <= data.count,
+                  compressedSize <= data.count - fileDataStart else {
+                throw SubtitleLoadError.malformedArchive
+            }
 
             let fileNameData = data.subdata(in: offset+30..<offset+30+fileNameLen)
             let fileName = String(data: fileNameData, encoding: .utf8) ?? ""
 
             let lowerName = fileName.lowercased()
             if lowerName.hasSuffix(".srt") || lowerName.hasSuffix(".vtt") || lowerName.hasSuffix(".ass") || lowerName.hasSuffix(".ssa") || lowerName.hasSuffix(".sub") {
+                if uncompressedSize > maxOutputBytes {
+                    throw SubtitleLoadError.payloadTooLarge(limitBytes: maxOutputBytes)
+                }
                 let fileCompressedData = data.subdata(in: fileDataStart..<fileDataStart+compressedSize)
                 if compressionMethod == 0 {
+                    guard fileCompressedData.count <= maxOutputBytes else {
+                        throw SubtitleLoadError.payloadTooLarge(limitBytes: maxOutputBytes)
+                    }
                     return fileCompressedData
                 } else if compressionMethod == 8 {
                     #if canImport(zlib)
-                    if let decompressed = decompressRawDeflate(fileCompressedData, expectedSize: uncompressedSize) {
+                    if let decompressed = try decompressRawDeflate(
+                        fileCompressedData,
+                        expectedSize: uncompressedSize,
+                        maxOutputBytes: maxOutputBytes
+                    ) {
                         return decompressed
                     }
                     #endif
-                    return fileCompressedData
+                    throw SubtitleLoadError.malformedArchive
                 }
             }
 
@@ -476,7 +572,15 @@ final class SubtitleService: Sendable {
     }
 
     #if canImport(zlib)
-    private func decompressRawDeflate(_ data: Data, expectedSize: Int) -> Data? {
+    private func decompressRawDeflate(
+        _ data: Data,
+        expectedSize: Int,
+        maxOutputBytes: Int
+    ) throws -> Data? {
+        if expectedSize > maxOutputBytes {
+            throw SubtitleLoadError.payloadTooLarge(limitBytes: maxOutputBytes)
+        }
+
         var stream = z_stream()
         var status = inflateInit2_(&stream, -15, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
         guard status == Z_OK else { return nil }
@@ -484,29 +588,39 @@ final class SubtitleService: Sendable {
 
         let chunkSize = 64 * 1024
 
-        return data.withUnsafeBytes { rawIn -> Data? in
+        return try data.withUnsafeBytes { rawIn -> Data? in
             guard let inPtr = rawIn.baseAddress?.assumingMemoryBound(to: Bytef.self) else { return nil }
             stream.next_in = UnsafeMutablePointer(mutating: inPtr)
             stream.avail_in = uInt(data.count)
 
             var outputData = Data()
+            if expectedSize > 0 {
+                outputData.reserveCapacity(min(expectedSize, maxOutputBytes))
+            }
             var buffer = [UInt8](repeating: 0, count: chunkSize)
 
-            while stream.avail_in > 0 {
+            while stream.avail_in > 0 || status == Z_OK {
+                try Task.checkCancellation()
+                var bytesWritten = 0
                 buffer.withUnsafeMutableBytes { rawOut in
                     guard let outPtr = rawOut.baseAddress?.assumingMemoryBound(to: Bytef.self) else { return }
                     stream.next_out = outPtr
                     stream.avail_out = uInt(chunkSize)
 
                     status = inflate(&stream, Z_NO_FLUSH)
-                    let bytesWritten = chunkSize - Int(stream.avail_out)
-                    if bytesWritten > 0, let outBytes = rawOut.baseAddress?.assumingMemoryBound(to: UInt8.self) {
-                        outputData.append(outBytes, count: bytesWritten)
+                    bytesWritten = chunkSize - Int(stream.avail_out)
+                }
+
+                if bytesWritten > 0 {
+                    if outputData.count + bytesWritten > maxOutputBytes {
+                        throw SubtitleLoadError.payloadTooLarge(limitBytes: maxOutputBytes)
                     }
+                    outputData.append(contentsOf: buffer.prefix(bytesWritten))
                 }
 
                 if status == Z_STREAM_END { break }
-                if status != Z_OK && status != Z_BUF_ERROR { break }
+                if status == Z_BUF_ERROR && stream.avail_in == 0 { break }
+                if status != Z_OK && status != Z_BUF_ERROR { return nil }
             }
 
             return outputData.isEmpty ? nil : outputData
@@ -527,19 +641,21 @@ final class SubtitleService: Sendable {
 
         // Split by empty lines
         let blocks = normalized.components(separatedBy: "\n\n")
+        cues.reserveCapacity(min(blocks.count, Self.maxCueCount))
         var cueIndex = 1
-        let timeRegex = try? Regex(
-            #"(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[,.](\d{3})"#
-        )
+        let timeRegex = Self.srtTimestampRegex
 
-        for block in blocks {
+        for (blockIdx, block) in blocks.enumerated() {
+            if blockIdx & 0xFF == 0, Task.isCancelled { break }
+            if cues.count >= Self.maxCueCount { break }
             let lines = block.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
             guard !lines.isEmpty else { continue }
 
             // Find line with timestamp
             let timeLineIndex = lines.firstIndex { line in
-                guard let timeRegex else { return false }
-                return line.firstMatch(of: timeRegex) != nil
+                guard line.contains("-->"), let timeRegex else { return false }
+                let range = NSRange(line.startIndex..., in: line)
+                return timeRegex.firstMatch(in: line, options: [], range: range) != nil
             }
 
             guard let tIndex = timeLineIndex else { continue }
@@ -554,7 +670,8 @@ final class SubtitleService: Sendable {
             let endStr = parts[1].trimmingCharacters(in: .whitespaces).components(separatedBy: " ").first ?? ""
 
             guard let startTime = parseTimestamp(startStr),
-                  let endTime = parseTimestamp(endStr) else { continue }
+                  let endTime = parseTimestamp(endStr),
+                  startTime.isFinite, endTime.isFinite, endTime > startTime else { continue }
 
             // Content lines (all lines after timestamp line) — strip inline formatting markup while preserving raw
             // punctuation so Fix RTL and Fix Reversed Punctuation remain independently controllable at render time.
@@ -601,7 +718,9 @@ final class SubtitleService: Sendable {
         var inEvents = false
         var cueIndex = 1
 
-        for rawLine in normalized.components(separatedBy: "\n") {
+        for (lineIdx, rawLine) in normalized.components(separatedBy: "\n").enumerated() {
+            if lineIdx & 0xFF == 0, Task.isCancelled { break }
+            if cues.count >= Self.maxCueCount { break }
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.isEmpty { continue }
             if line.hasPrefix("[") {

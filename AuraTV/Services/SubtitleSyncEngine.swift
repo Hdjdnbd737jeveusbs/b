@@ -108,12 +108,20 @@ struct SubtitleSyncEngine: Sendable {
             return global
         }
 
-        // Local anchor fallback for linear FPS drift or spliced cuts
+        // Local anchor fallback for linear FPS drift (e.g. 23.976 <-> 25.000 fps) or spliced cuts
         if let anchor = anchorPlaybackTime, anchor > 20 {
             let localTarget = target.filter { abs($0.start - anchor) <= 600.0 }
             let localReference = reference.filter { abs($0.start - anchor) <= 800.0 }
-            if localTarget.count >= 6, localReference.count >= 6 {
-                return findBestAlignment(target: localTarget, reference: localReference, maxOffset: maxOffset)
+            if localTarget.count >= 6, localReference.count >= 6,
+               let mediumLocal = findBestAlignment(target: localTarget, reference: localReference, maxOffset: maxOffset) {
+                return mediumLocal
+            }
+
+            // Tighter scene-level anchor fallback (for steep FPS drift where +/-600s exceeds 0.35s kernel)
+            let tightTarget = target.filter { abs($0.start - anchor) <= 220.0 }
+            let tightReference = reference.filter { abs($0.start - anchor) <= 120.0 }
+            if tightTarget.count >= 6, tightReference.count >= 6 {
+                return findBestAlignment(target: tightTarget, reference: tightReference, maxOffset: maxOffset)
             }
         }
 
@@ -149,6 +157,7 @@ struct SubtitleSyncEngine: Sendable {
         var histogram = [Double](repeating: 0, count: binCount)
 
         for t in sampleTarget {
+            if Task.isCancelled { return nil }
             let minRefStart = t.start - maxOffset - coarseBinSize
             let maxRefStart = t.start + maxOffset + coarseBinSize
             var j = lowerBound(in: reference, startAtOrAfter: minRefStart)
@@ -191,6 +200,7 @@ struct SubtitleSyncEngine: Sendable {
         var fineCandidates: [Double] = []
         let kernelHalfWidth = 0.35
         for peak in coarsePeaks {
+            if Task.isCancelled { return nil }
             var bestLocalScore = -1.0
             var bestLocalOffset = peak
             var offset = peak - 1.5
@@ -251,31 +261,21 @@ struct SubtitleSyncEngine: Sendable {
                 matchedCueCount: pass2.matchedCount
             )
             distinctCandidates.append(candidateResult)
-            if let currentBest = bestResult {
-                let isHigherConfidence = candidateResult.confidence > currentBest.confidence + 0.05
-                let isConfidenceTieWithSmallerShift = abs(candidateResult.confidence - currentBest.confidence) <= 0.05
-                    && abs(candidateResult.offset) < abs(currentBest.offset)
-                if isHigherConfidence || isConfidenceTieWithSmallerShift {
-                    bestResult = candidateResult
-                }
-            } else {
+            if bestResult == nil || candidateResult.confidence > bestResult!.confidence {
                 bestResult = candidateResult
             }
         }
 
         guard let winner = bestResult else { return nil }
 
-        // Reject genuinely ambiguous local cadences where a nearby distinct offset (1.5s...20s away)
-        // nearly ties the winning peak on a short sample, without rejecting distant >20s rhythmic echoes
-        // during short rolling-window alignment against full feature-length subtitle tracks.
-        for candidate in distinctCandidates {
-            let separation = abs(candidate.offset - winner.offset)
-            guard separation >= 1.5 && separation <= 20.0 else { continue }
+        // Reject ambiguous multi-peak alignments across the ENTIRE search range (>= 1.5s separation).
+        // Never pick a smaller |offset| solely because another candidate has an equally plausible score.
+        for candidate in distinctCandidates where abs(candidate.offset - winner.offset) >= 1.5 {
             if candidate.confidence > secondBestConfidence {
                 secondBestConfidence = candidate.confidence
             }
         }
-        if secondBestConfidence >= winner.confidence * 0.90 && winner.matchedCueCount < 18 {
+        if secondBestConfidence >= winner.confidence * 0.88 {
             return nil
         }
 

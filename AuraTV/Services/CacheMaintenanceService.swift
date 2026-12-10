@@ -4,6 +4,42 @@ import Observation
 import AetherEngine
 #endif
 
+// MARK: - Cooperative Off-MainActor Background Work Helper
+
+/// Executes non-MainActor CPU or file I/O work off the main actor while propagating parent task
+/// cancellation immediately into the background worker (unlike bare `Task.detached`).
+enum AuraBackgroundWork {
+    nonisolated static func run<T: Sendable>(
+        priority: TaskPriority? = .userInitiated,
+        operation: @Sendable @escaping () async throws -> T
+    ) async throws -> T {
+        try Task.checkCancellation()
+        let worker = Task.detached(priority: priority) {
+            try Task.checkCancellation()
+            return try await operation()
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
+    nonisolated static func runNonThrowing<T: Sendable>(
+        priority: TaskPriority? = .userInitiated,
+        operation: @Sendable @escaping () async -> T
+    ) async -> T {
+        let worker = Task.detached(priority: priority) {
+            await operation()
+        }
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+}
+
 // MARK: - Cache Maintenance Service (Off-MainActor Size Calculation & Safe Cleanup)
 
 @Observable
@@ -56,6 +92,66 @@ final class CacheMaintenanceService {
                 }
             }
         }
+
+        if let cachesRoot {
+            trimDirectoryToSizeLimit(
+                at: cachesRoot.appendingPathComponent("AuraDownsampledDiskCache", isDirectory: true),
+                maxBytes: 160 * 1024 * 1024
+            )
+            trimDirectoryToSizeLimit(
+                at: cachesRoot.appendingPathComponent("AuraSubtitles", isDirectory: true),
+                maxBytes: 48 * 1024 * 1024
+            )
+        }
+    }
+
+    /// Enforces a hard disk budget on a cache directory by evicting least-recently-modified regular files first.
+    @discardableResult
+    nonisolated static func trimDirectoryToSizeLimit(
+        at directory: URL,
+        maxBytes: Int64,
+        protectedFolderNames: Set<String> = ["SubtitleFonts"]
+    ) -> Int64 {
+        guard maxBytes > 0, !protectedFolderNames.contains(directory.lastPathComponent) else { return 0 }
+        let fm = FileManager()
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: directory.path, isDirectory: &isDir), isDir.boolValue else { return 0 }
+
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        guard let entries = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles]
+        ) else {
+            return 0
+        }
+
+        var files: [(url: URL, size: Int64, modified: Date)] = []
+        var totalSize: Int64 = 0
+        for entry in entries {
+            guard !protectedFolderNames.contains(entry.lastPathComponent),
+                  let values = try? entry.resourceValues(forKeys: Set(keys)),
+                  values.isRegularFile == true else {
+                continue
+            }
+            let size = Int64(max(0, values.fileSize ?? 0))
+            let modified = values.contentModificationDate ?? .distantPast
+            files.append((entry, size, modified))
+            totalSize += size
+        }
+
+        guard totalSize > maxBytes else { return 0 }
+        files.sort { $0.modified < $1.modified }
+
+        var reclaimed: Int64 = 0
+        for file in files {
+            guard totalSize > maxBytes else { break }
+            if (try? fm.removeItem(at: file.url)) != nil {
+                totalSize -= file.size
+                reclaimed += file.size
+            }
+        }
+        return reclaimed
     }
 
     func refreshCacheSize() async {
@@ -66,9 +162,9 @@ final class CacheMaintenanceService {
         let directories = activeCacheDirectories()
         let urlCacheBytes = Int64(max(0, URLCache.shared.currentDiskUsage))
 
-        let measuredBytes = await Task.detached(priority: .utility) {
+        let measuredBytes = await AuraBackgroundWork.runNonThrowing(priority: .utility) {
             Self.totalCacheSizeBytes(directories: directories, additionalBytes: urlCacheBytes)
-        }.value
+        }
 
         totalBytes = measuredBytes
         formattedSize = Self.formatByteCount(measuredBytes)
@@ -87,9 +183,9 @@ final class CacheMaintenanceService {
         #endif
 
         let directories = activeCacheDirectories()
-        await Task.detached(priority: .userInitiated) {
+        await AuraBackgroundWork.runNonThrowing(priority: .userInitiated) {
             Self.clearDirectoriesContents(directories, protectedFolderNames: Self.protectedDirectoryNames)
-        }.value
+        }
 
         isClearing = false
         await refreshCacheSize()

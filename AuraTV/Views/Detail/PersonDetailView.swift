@@ -522,9 +522,8 @@ struct PersonDetailView: View {
             ambientGlowColor = await AuraImageCache.shared.extractGlowColor(for: url)
         }
         do {
-            let fetched = try await Task.detached(priority: .userInitiated) { [personId] in
-                try await TMDBService.shared.fetchPersonDetails(id: personId)
-            }.value
+            let fetched = try await TMDBService.shared.fetchPersonDetails(id: personId)
+            try Task.checkCancellation()
             detail = fetched
             works = TMDBPersonCreditMapper.sortedUniqueWorks(from: fetched.combinedCredits)
             if !Self.forceFallbackHero,

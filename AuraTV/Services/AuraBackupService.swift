@@ -795,9 +795,9 @@ enum AuraBackupService {
             throw AuraBackupError.downloadFailed("HTTP \(http.statusCode)")
         }
 
-        let snapshot = try await Task.detached(priority: .userInitiated) {
+        let snapshot = try await AuraBackgroundWork.run(priority: .userInitiated) {
             try AuraBackupService.decodeAndValidate(data)
-        }.value
+        }
 
         return try restoreSnapshot(snapshot, context: context, defaults: defaults)
     }

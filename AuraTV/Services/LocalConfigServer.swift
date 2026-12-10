@@ -157,9 +157,9 @@ final class LocalConfigServer {
                 return (503, "application/json; charset=utf-8", msg, [:])
             }
             do {
-                let snapshot = try await Task.detached(priority: .userInitiated) {
+                let snapshot = try await AuraBackgroundWork.run(priority: .userInitiated) {
                     try AuraBackupService.decodeAndValidate(body)
-                }.value
+                }
                 let summary = try AuraBackupService.restoreSnapshot(snapshot, context: context)
                 savedSubmissionsCount += 1
                 lastSavedSummary = summary.conciseDescription

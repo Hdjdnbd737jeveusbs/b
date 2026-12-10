@@ -33,6 +33,10 @@ final class HomeViewModel {
     private let service = TMDBService.shared
     private var activeLoadTask: Task<Void, Never>?
     private var newEpisodeCheckTask: Task<Void, Never>?
+    private var snapshotSaveTask: Task<Void, Never>?
+    private var topShelfSaveTask: Task<Void, Never>?
+    private var cachedSnapshotMovies: [TMDBMovie] = []
+    private var cachedSnapshotSeries: [TMDBSeries] = []
     private var lastNewEpisodeCheckDate: Date = .distantPast
     private var didHydrateSnapshot: Bool = false
     private var lastLiveRefreshDate: Date = .distantPast
@@ -81,6 +85,8 @@ final class HomeViewModel {
         }()
 
         let hydrated = snapshot.hydratedContent(for: resolvedRows)
+        if !snapshot.trendingMovies.isEmpty { cachedSnapshotMovies = snapshot.trendingMovies }
+        if !snapshot.trendingSeries.isEmpty { cachedSnapshotSeries = snapshot.trendingSeries }
         if spotlightItems.isEmpty { spotlightItems = snapshot.spotlightItems }
         if spotlightLogos.isEmpty { spotlightLogos = snapshot.spotlightLogos }
         if spotlightRuntimes.isEmpty { spotlightRuntimes = snapshot.spotlightRuntimes }
@@ -105,9 +111,10 @@ final class HomeViewModel {
     @MainActor
     private func persistHomeSnapshot() {
         guard hasAnyHomeContent else { return }
-        let existingSnapshot = AuraHomeSnapshotStore.load()
-        let savedMovies = trendingMovies.isEmpty ? (existingSnapshot?.trendingMovies ?? []) : trendingMovies
-        let savedSeries = trendingSeries.isEmpty ? (existingSnapshot?.trendingSeries ?? []) : trendingSeries
+        if !trendingMovies.isEmpty { cachedSnapshotMovies = trendingMovies }
+        if !trendingSeries.isEmpty { cachedSnapshotSeries = trendingSeries }
+        let savedMovies = trendingMovies.isEmpty ? cachedSnapshotMovies : trendingMovies
+        let savedSeries = trendingSeries.isEmpty ? cachedSnapshotSeries : trendingSeries
         let snapshot = AuraHomeSnapshot(
             spotlightItems: spotlightItems,
             spotlightLogos: spotlightLogos,
@@ -119,7 +126,9 @@ final class HomeViewModel {
             trendingSeries: savedSeries,
             addonCatalogs: addonCatalogs
         )
-        Task.detached(priority: .utility) {
+        let previousSave = snapshotSaveTask
+        snapshotSaveTask = Task.detached(priority: .utility) {
+            _ = await previousSave?.value
             AuraHomeSnapshotStore.save(snapshot)
         }
     }
@@ -174,11 +183,16 @@ final class HomeViewModel {
             }
 
             Self.logger.notice("Fetching TMDB trending movies and series...")
-            async let addonCatalogsDone: Void = self.refreshAddonCatalogs(force: force)
+            let addonCatalogTask = Task { @MainActor [weak self] in
+                await self?.refreshAddonCatalogs(force: force, persistAfterUpdate: false)
+            }
 
             do {
                 let (movies, series) = try await Self.fetchTrendingPair(service: self.service)
                 try Task.checkCancellation()
+
+                self.cachedSnapshotMovies = movies.results
+                self.cachedSnapshotSeries = series.results
 
                 let currentRows = HomeCatalogRowConfig.reconcile(
                     saved: HomeCatalogRowConfig.load(from: .standard),
@@ -220,15 +234,22 @@ final class HomeViewModel {
                 let cwSeriesIds = Set(cwSlice.filter { $0.mediaType == "series" }.map(\.tmdbId))
                 let moviesForLogos = currentShowMovies ? Array(movies.results.prefix(10)) : []
                 let seriesForLogos = currentShowTV ? Array(series.results.prefix(10)) : []
-                async let spotlightDone: Void = self.enrichSpotlightItems(topSix)
-                async let rowLogosDone: Void = self.enrichRowLogos(
-                    movies: moviesForLogos,
-                    series: seriesForLogos,
-                    continueWatchingMovieIds: cwMovieIds,
-                    continueWatchingSeriesIds: cwSeriesIds
-                )
-                _ = await (spotlightDone, rowLogosDone)
-                self.persistHomeSnapshot()
+
+                // Structured task group replaces nested @MainActor async let to avoid task slab dealloc crashes.
+                await withTaskGroup(of: Void.self) { group in
+                    group.addTask { @MainActor [weak self] in
+                        await self?.enrichSpotlightItems(topSix)
+                    }
+                    group.addTask { @MainActor [weak self] in
+                        await self?.enrichRowLogos(
+                            movies: moviesForLogos,
+                            series: seriesForLogos,
+                            continueWatchingMovieIds: cwMovieIds,
+                            continueWatchingSeriesIds: cwSeriesIds
+                        )
+                    }
+                    await group.waitForAll()
+                }
             } catch {
                 if !DetailViewModel.isCancellationError(error), !Task.isCancelled, !self.hasAnyHomeContent {
                     self.error = error.localizedDescription
@@ -237,7 +258,7 @@ final class HomeViewModel {
                     Self.logger.error("TMDB fetch failed: \(error.localizedDescription, privacy: .public)")
                 }
             }
-            _ = await addonCatalogsDone
+            await addonCatalogTask.value
             self.persistHomeSnapshot()
         }
 
@@ -246,16 +267,36 @@ final class HomeViewModel {
         await checkNewEpisodesForTrackedSeriesIfNeeded(context: context, force: force)
     }
 
+    private enum TrendingPairPart: Sendable {
+        case movies(TMDBResponse<TMDBMovie>)
+        case series(TMDBResponse<TMDBSeries>)
+    }
+
     private nonisolated static func fetchTrendingPair(
         service: TMDBService
     ) async throws -> (TMDBResponse<TMDBMovie>, TMDBResponse<TMDBSeries>) {
-        async let movies = service.fetchTrendingMovies(page: 1)
-        async let series = service.fetchTrendingSeries(page: 1)
-        return try await (movies, series)
+        try await withThrowingTaskGroup(of: TrendingPairPart.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { .movies(try await service.fetchTrendingMovies(page: 1)) }
+            group.addTask { .series(try await service.fetchTrendingSeries(page: 1)) }
+
+            var movies: TMDBResponse<TMDBMovie>?
+            var series: TMDBResponse<TMDBSeries>?
+            for try await part in group {
+                switch part {
+                case .movies(let res): movies = res
+                case .series(let res): series = res
+                }
+            }
+            guard let movies, let series else {
+                throw CancellationError()
+            }
+            return (movies, series)
+        }
     }
 
     @MainActor
-    func refreshAddonCatalogs(force: Bool = false) async {
+    func refreshAddonCatalogs(force: Bool = false, persistAfterUpdate: Bool = true) async {
         let fetched = await AIOStreamsService.shared.fetchAllEnabledCatalogs(forceRefresh: force)
         let savedRows = HomeCatalogRowConfig.reconcile(
             saved: HomeCatalogRowConfig.load(from: .standard),
@@ -273,13 +314,19 @@ final class HomeViewModel {
         let ordered = HomeCatalogRowConfig.orderedAddonCatalogs(fetched, using: savedRows, includeHidden: true)
         if self.addonCatalogs != ordered {
             self.addonCatalogs = ordered
-            self.persistHomeSnapshot()
+            if persistAfterUpdate {
+                self.persistHomeSnapshot()
+            }
         }
         let visibleCatalogs = HomeCatalogRowConfig.orderedAddonCatalogs(ordered, using: savedRows, includeHidden: false)
-        let urls = visibleCatalogs.flatMap { catalog in
+        let urls = visibleCatalogs.prefix(2).flatMap { catalog in
             catalog.items.prefix(6).compactMap { URL(string: $0.background ?? $0.poster ?? "") }
         }
-        AuraImageCache.shared.prefetch(urls: urls, targetSize: CGSize(width: 415, height: 233))
+        AuraImageCache.shared.prefetchBatch(
+            key: "home_startup_addons",
+            urls: Array(urls.prefix(8)),
+            targetSize: CGSize(width: 415, height: 233)
+        )
     }
 
     @MainActor
@@ -332,6 +379,12 @@ final class HomeViewModel {
         let ratings: [Int: Double]
     }
 
+    private enum SpotlightItemPart: Sendable {
+        case logo(String?)
+        case detail(TMDBMovieDetail?)
+        case ratings(MDBListRatingsSummary?)
+    }
+
     private nonisolated static func fetchSpotlightEnrichmentBatch(
         items: [TMDBMovie],
         service: TMDBService
@@ -344,11 +397,23 @@ final class HomeViewModel {
         await withTaskGroup(of: (Int, String?, Int?, String?, Double?).self) { group in
             for item in items {
                 group.addTask {
-                    async let resolvedLogo = service.fetchBestLogoPath(mediaType: "movie", id: item.id)
-                    async let resolvedDetail: TMDBMovieDetail? = try? await service.fetchMovieDetails(id: item.id)
-                    async let resolvedRatings = MDBListService.shared.fetchRatings(tmdbId: item.id, mediaType: "movie")
+                    var logo: String?
+                    var detail: TMDBMovieDetail?
+                    var mdblist: MDBListRatingsSummary?
 
-                    let (logo, detail, mdblist) = await (resolvedLogo, resolvedDetail, resolvedRatings)
+                    await withTaskGroup(of: SpotlightItemPart.self) { itemGroup in
+                        itemGroup.addTask { .logo(await service.fetchBestLogoPath(mediaType: "movie", id: item.id)) }
+                        itemGroup.addTask { .detail(try? await service.fetchMovieDetails(id: item.id)) }
+                        itemGroup.addTask { .ratings(await MDBListService.shared.fetchRatings(tmdbId: item.id, mediaType: "movie")) }
+                        for await part in itemGroup {
+                            switch part {
+                            case .logo(let val): logo = val
+                            case .detail(let val): detail = val
+                            case .ratings(let val): mdblist = val
+                            }
+                        }
+                    }
+
                     let runtime = detail?.runtime
                     let cert = Self.extractUSCertification(from: detail)
                     let movieRating: Double? = {
@@ -789,7 +854,9 @@ final class HomeViewModel {
             continueWatching: cwEntries,
             featured: featuredEntries
         )
-        Task.detached(priority: .background) {
+        let previousTopShelf = topShelfSaveTask
+        topShelfSaveTask = Task.detached(priority: .background) {
+            _ = await previousTopShelf?.value
             TopShelfSharedStore.save(snapshot)
         }
     }

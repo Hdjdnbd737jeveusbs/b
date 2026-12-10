@@ -94,23 +94,56 @@ final class DetailViewModel {
         let similarSeries: [TMDBSeries]
     }
 
+    private enum MoviePayloadPart: Sendable {
+        case detail(TMDBMovieDetail)
+        case logo(String?)
+        case ratings(MDBListRatingsSummary?)
+        case externalIds(TMDBExternalIds?)
+        case similar([TMDBMovie])
+    }
+
+    private enum SeriesPayloadPart: Sendable {
+        case detail(TMDBSeriesDetail)
+        case logo(String?)
+        case ratings(MDBListRatingsSummary?)
+        case externalIds(TMDBExternalIds?)
+        case similar([TMDBSeries])
+    }
+
     private nonisolated static func fetchMoviePayload(
         id: Int,
         service: TMDBService,
         hasMetaAddons: Bool
     ) async throws -> ResolvedMoviePayload {
-        async let detailTask = service.fetchMovieDetails(id: id)
-        async let logoTask = service.fetchBestLogoPath(mediaType: "movie", id: id)
-        async let ratingsTask = MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "movie")
-        async let extTask: TMDBExternalIds? = try? await service.fetchMovieExternalIds(id: id)
-        async let similarTask: [TMDBMovie] = (try? await service.fetchSimilarMovies(id: id)) ?? []
+        var resolvedDetail: TMDBMovieDetail?
+        var resolvedLogo: String?
+        var resolvedRatings: MDBListRatingsSummary?
+        var extIds: TMDBExternalIds?
+        var resolvedSimilar: [TMDBMovie] = []
 
-        let detail = try await detailTask
+        try await withThrowingTaskGroup(of: MoviePayloadPart.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { .detail(try await service.fetchMovieDetails(id: id)) }
+            group.addTask { .logo(await service.fetchBestLogoPath(mediaType: "movie", id: id)) }
+            group.addTask { .ratings(await MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "movie")) }
+            group.addTask { .externalIds(try? await service.fetchMovieExternalIds(id: id)) }
+            group.addTask { .similar((try? await service.fetchSimilarMovies(id: id)) ?? []) }
+
+            for try await part in group {
+                switch part {
+                case .detail(let val): resolvedDetail = val
+                case .logo(let val): resolvedLogo = val
+                case .ratings(let val): resolvedRatings = val
+                case .externalIds(let val): extIds = val
+                case .similar(let val): resolvedSimilar = val
+                }
+            }
+        }
+
         try Task.checkCancellation()
-        let resolvedLogo = await logoTask
-        let resolvedRatings = await ratingsTask
-        let extIds = await extTask
-        let resolvedSimilar = await similarTask
+        guard let detail = resolvedDetail else {
+            throw CancellationError()
+        }
         let cert = Self.extractMovieCertification(from: detail)
 
         var resolvedCollection: TMDBCollectionDetail? = nil
@@ -146,18 +179,35 @@ final class DetailViewModel {
         service: TMDBService,
         hasMetaAddons: Bool
     ) async throws -> ResolvedSeriesPayload {
-        async let detailTask = service.fetchSeriesDetails(id: id)
-        async let logoTask = service.fetchBestLogoPath(mediaType: "tv", id: id)
-        async let ratingsTask = MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "series")
-        async let extTask: TMDBExternalIds? = try? await service.fetchSeriesExternalIds(id: id)
-        async let similarTask: [TMDBSeries] = (try? await service.fetchSimilarSeries(id: id)) ?? []
+        var resolvedDetail: TMDBSeriesDetail?
+        var resolvedLogo: String?
+        var resolvedRatings: MDBListRatingsSummary?
+        var extIds: TMDBExternalIds?
+        var resolvedSimilar: [TMDBSeries] = []
 
-        let detail = try await detailTask
+        try await withThrowingTaskGroup(of: SeriesPayloadPart.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { .detail(try await service.fetchSeriesDetails(id: id)) }
+            group.addTask { .logo(await service.fetchBestLogoPath(mediaType: "tv", id: id)) }
+            group.addTask { .ratings(await MDBListService.shared.fetchRatings(tmdbId: id, mediaType: "series")) }
+            group.addTask { .externalIds(try? await service.fetchSeriesExternalIds(id: id)) }
+            group.addTask { .similar((try? await service.fetchSimilarSeries(id: id)) ?? []) }
+
+            for try await part in group {
+                switch part {
+                case .detail(let val): resolvedDetail = val
+                case .logo(let val): resolvedLogo = val
+                case .ratings(let val): resolvedRatings = val
+                case .externalIds(let val): extIds = val
+                case .similar(let val): resolvedSimilar = val
+                }
+            }
+        }
+
         try Task.checkCancellation()
-        let resolvedLogo = await logoTask
-        let resolvedRatings = await ratingsTask
-        let extIds = await extTask
-        let resolvedSimilar = await similarTask
+        guard let detail = resolvedDetail else {
+            throw CancellationError()
+        }
         let cert = Self.extractSeriesCertification(from: detail)
 
         var resolvedAddonMeta: (addonName: String, meta: StremioMeta)? = nil

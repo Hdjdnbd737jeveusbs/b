@@ -47,14 +47,40 @@ final class SeriesViewModel {
     private var loadGeneration: UInt64 = 0
     private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "Series")
 
+    private enum InitialSeriesCategoryPart: Sendable {
+        case popular(TMDBResponse<TMDBSeries>)
+        case topRated(TMDBResponse<TMDBSeries>)
+        case airingToday(TMDBResponse<TMDBSeries>)
+        case onTheAir(TMDBResponse<TMDBSeries>)
+    }
+
     private nonisolated static func fetchInitialCategories(
         service: TMDBService
     ) async throws -> (TMDBResponse<TMDBSeries>, TMDBResponse<TMDBSeries>, TMDBResponse<TMDBSeries>, TMDBResponse<TMDBSeries>) {
-        async let popular = service.fetchPopularSeries(page: 1)
-        async let topRated = service.fetchTopRatedSeries(page: 1)
-        async let airingToday = service.fetchAiringTodaySeries(page: 1)
-        async let onTheAir = service.fetchOnTheAirSeries(page: 1)
-        return try await (popular, topRated, airingToday, onTheAir)
+        try await withThrowingTaskGroup(of: InitialSeriesCategoryPart.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { .popular(try await service.fetchPopularSeries(page: 1)) }
+            group.addTask { .topRated(try await service.fetchTopRatedSeries(page: 1)) }
+            group.addTask { .airingToday(try await service.fetchAiringTodaySeries(page: 1)) }
+            group.addTask { .onTheAir(try await service.fetchOnTheAirSeries(page: 1)) }
+
+            var popular: TMDBResponse<TMDBSeries>?
+            var topRated: TMDBResponse<TMDBSeries>?
+            var airingToday: TMDBResponse<TMDBSeries>?
+            var onTheAir: TMDBResponse<TMDBSeries>?
+            for try await part in group {
+                switch part {
+                case .popular(let res): popular = res
+                case .topRated(let res): topRated = res
+                case .airingToday(let res): airingToday = res
+                case .onTheAir(let res): onTheAir = res
+                }
+            }
+            guard let popular, let topRated, let airingToday, let onTheAir else {
+                throw CancellationError()
+            }
+            return (popular, topRated, airingToday, onTheAir)
+        }
     }
 
     @MainActor
@@ -99,12 +125,15 @@ final class SeriesViewModel {
             }
 
             Self.logger.notice("Fetching TMDB series categories...")
-            async let addonCatalogDone: Void = self.refreshAddonCatalogs(force: force)
+            let addonCatalogTask = Task { @MainActor [weak self] in
+                await self?.refreshAddonCatalogs(force: force)
+            }
+            defer { addonCatalogTask.cancel() }
             do {
                 let (popularRes, topRatedRes, airingTodayRes, onTheAirRes) = try await Self.fetchInitialCategories(service: self.service)
                 try Task.checkCancellation()
                 guard self.loadGeneration == gen else {
-                    _ = await addonCatalogDone
+                    addonCatalogTask.cancel()
                     return
                 }
 
@@ -133,7 +162,7 @@ final class SeriesViewModel {
                     Self.logger.error("TMDB series fetch failed: \(error.localizedDescription, privacy: .public)")
                 }
             }
-            _ = await addonCatalogDone
+            await addonCatalogTask.value
         }
 
         activeLoadTask = task
