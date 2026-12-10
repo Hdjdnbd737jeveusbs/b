@@ -425,8 +425,12 @@ private struct PlayerVideoCommandBridgeView: View {
             }
             .onChange(of: viewModel.selectedSubtitleTrackId) { _, trackId in
                 #if canImport(AetherEngine)
-                if useAether { session.aetherCoordinator.selectSubtitleTrack(trackId) }
+                if useAether {
+                    session.aetherCoordinator.selectSubtitleTrack(trackId)
+                    return
+                }
                 #endif
+                session.avCoordinator.selectSubtitleTrack(trackId)
             }
             .onChange(of: viewModel.audioSyncOffsetMs) { _, offsetMs in
                 #if canImport(AetherEngine)
@@ -491,21 +495,22 @@ private struct SubtitleLayerHostView: View {
                 isHUDVisible: subtitleState.isHUDShifted,
                 suppressPlainText: isASSOverlayActive
             )
+            .equatable()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
         .onChange(of: viewModel.subtitleSyncSettings) { oldSettings, newSettings in
             viewModel.saveSubtitlePreferences()
-            viewModel.refreshActiveSubtitleAtCurrentTime()
-            onRefreshEmbeddedSubtitles()
-            viewModel.onSubtitleOffsetApplied?(newSettings.manualOffset)
-            if !oldSettings.autoSyncEnabled && newSettings.autoSyncEnabled && !viewModel.isPreviewMode {
-                Task { @MainActor in
-                    await viewModel.performSyncNow()
-                }
-            } else if oldSettings.autoSyncEnabled && !newSettings.autoSyncEnabled {
-                viewModel.stopTier2AudioTap?()
-                viewModel.clearTier1SecondaryTrack?()
+            if oldSettings.fixRTL != newSettings.fixRTL || oldSettings.fixReversedPunctuation != newSettings.fixReversedPunctuation {
+                viewModel.reprocessDisplayedCueForCurrentSettings()
+            }
+            if abs(oldSettings.manualOffset - newSettings.manualOffset) >= 0.001 {
+                viewModel.refreshActiveSubtitleAtCurrentTime()
+                onRefreshEmbeddedSubtitles()
+                viewModel.onSubtitleOffsetApplied?(newSettings.manualOffset)
+            }
+            if oldSettings.autoSyncEnabled && !newSettings.autoSyncEnabled {
+                viewModel.cancelActiveSync()
             }
         }
         .onChange(of: viewModel.subtitleStyle) { _, _ in
@@ -550,12 +555,10 @@ private struct PlayerChromeHostView: View {
                 .transition(.opacity)
             }
 
-            // Player HUD (only mounted while visible so hidden buttons never stay in focus tree)
+            // Player HUD stays visible underneath anchored popovers (disabled while modal open so focus never conflicts)
             if viewModel.hasStartedPlayback
                 && viewModel.isHUDVisible
                 && viewModel.playbackError == nil
-                && !viewModel.showSubtitleSyncSheet
-                && !viewModel.showSubtitleStyleSheet
                 && !viewModel.showSyncToLineSheet {
                 PlayerHUDView(viewModel: viewModel)
                     .transition(.opacity)
@@ -615,13 +618,29 @@ private struct PlayerChromeHostView: View {
 
             if viewModel.showSubtitleSyncSheet {
                 SubtitleSyncSheet(
-                    settings: $viewModel.subtitleSyncSettings,
+                    settings: viewModel.subtitleSyncSettings,
                     isSyncing: viewModel.isSyncingSubtitles,
+                    syncStatusKind: viewModel.syncStatusKind,
                     statusMessage: viewModel.syncStatusMessage,
+                    onAdjustOffset: { delta in
+                        viewModel.adjustManualSubtitleOffset(by: delta)
+                    },
+                    onResetOffset: {
+                        viewModel.resetManualSubtitleOffset()
+                    },
+                    onToggleAutoSync: { enabled in
+                        viewModel.setAutoSyncEnabled(enabled)
+                    },
                     onSyncNow: {
                         Task {
                             await viewModel.performSyncNow()
                         }
+                    },
+                    onToggleFixRTL: { enabled in
+                        viewModel.setFixRTL(enabled)
+                    },
+                    onToggleFixReversedPunctuation: { enabled in
+                        viewModel.setFixReversedPunctuation(enabled)
                     },
                     onDismiss: {
                         dismissSubtitleSyncSheet()
@@ -633,6 +652,14 @@ private struct PlayerChromeHostView: View {
             if viewModel.showSubtitleStyleSheet {
                 SubtitleStyleSheet(
                     style: $viewModel.subtitleStyle,
+                    currentOffsetText: SubtitleSyncEngine.formatOffset(viewModel.subtitleSyncSettings.manualOffset),
+                    isASSTrackActive: viewModel.isASSTrackActive,
+                    onOpenSync: {
+                        viewModel.lastOpenedModalControl = .subtitleStyle
+                        viewModel.showSubtitleStyleSheet = false
+                        viewModel.showSubtitleSyncSheet = true
+                        viewModel.refreshSubtitleHUDShift()
+                    },
                     onDismiss: {
                         dismissSubtitleStyleSheet()
                     }
@@ -2316,6 +2343,8 @@ final class AVPlayerCoordinator {
     private var mediaStatsTask: Task<Void, Never>?
     private var avAudioGroup: AVMediaSelectionGroup?
     private var avAudioOptions: [AVMediaSelectionOption] = []
+    private var avSubtitleGroup: AVMediaSelectionGroup?
+    private var avSubtitleOptions: [AVMediaSelectionOption] = []
     private var chapterLoader: AVChapterLoader?
     private var loadedURL: URL?
     private weak var boundViewModel: PlayerViewModel?
@@ -2540,6 +2569,24 @@ final class AVPlayerCoordinator {
         }
     }
 
+    /// Selects an AVPlayer embedded subtitle track (or turns subtitles off for trackId < 0)
+    /// in place without recreating AVPlayer or resetting playback position.
+    func selectSubtitleTrack(_ trackId: Int) {
+        guard let item = player.currentItem,
+              let group = avSubtitleGroup else { return }
+        if trackId < 0 {
+            if item.currentMediaSelection.selectedMediaOption(in: group) != nil {
+                item.select(nil, in: group)
+            }
+            return
+        }
+        guard avSubtitleOptions.indices.contains(trackId) else { return }
+        let option = avSubtitleOptions[trackId]
+        if item.currentMediaSelection.selectedMediaOption(in: group) != option {
+            item.select(option, in: group)
+        }
+    }
+
     func refreshTelemetrySnapshot() {
         guard let item = player.currentItem, let vm = boundViewModel else { return }
         inspectAVMediaStats(for: item, viewModel: vm)
@@ -2732,28 +2779,53 @@ final class AVPlayerCoordinator {
                     viewModel.selectedAudioTrackId = firstTrack.id
                 }
             }
-            if allowAutoSub, !Task.isCancelled, let legGroup = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
-                guard !Task.isCancelled else { return }
-                let subHint = seriesPref?.subtitleTrackNameHint?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let chosenSub = legGroup.options.first(where: { opt in
-                    guard let subHint, !subHint.isEmpty else { return false }
-                    let code = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
-                    return opt.displayName.localizedCaseInsensitiveCompare(subHint) == .orderedSame
-                        && SubtitleLanguageMatcher.matches(code: code, name: opt.displayName, preferred: targetSubtitle)
-                }) ?? legGroup.options.first(where: { opt in
-                    let code = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
-                    return SubtitleLanguageMatcher.matches(code: code, name: opt.displayName, preferred: targetSubtitle)
-                }) ?? ((seriesPref?.subtitleLanguage?.isEmpty ?? true)
-                    ? legGroup.options.first(where: { opt in
-                        let code = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
-                        return SubtitleLanguageMatcher.isArabic(code: code, name: opt.displayName)
-                    })
-                    : nil)
-                if let chosenSub {
-                    item.select(chosenSub, in: legGroup)
+            if !Task.isCancelled, let legGroup = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
+                guard !Task.isCancelled, self.player.currentItem === item else { return }
+                self.avSubtitleGroup = legGroup
+                self.avSubtitleOptions = legGroup.options
+
+                let mappedSubs: [MediaTrack] = legGroup.options.enumerated().map { idx, opt in
+                    let langCode = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
+                    let isSDH = opt.hasMediaCharacteristic(.describesMusicAndSoundForAccessibility)
+                        || opt.hasMediaCharacteristic(.transcribesSpokenDialogForAccessibility)
+                    let isForced = opt.hasMediaCharacteristic(.containsOnlyForcedSubtitles)
+                    return MediaTrack(
+                        id: idx,
+                        name: opt.displayName,
+                        language: langCode,
+                        isDefault: false,
+                        isHearingImpaired: isSDH,
+                        isForced: isForced,
+                        rawName: opt.displayName
+                    )
                 }
-            } else if explicitSubOff, !Task.isCancelled, let legGroup = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
-                item.select(nil, in: legGroup)
+                viewModel.availableSubtitleTracks = mappedSubs
+
+                if allowAutoSub {
+                    let subHint = seriesPref?.subtitleTrackNameHint?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let chosenSub = legGroup.options.first(where: { opt in
+                        guard let subHint, !subHint.isEmpty else { return false }
+                        let code = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
+                        return opt.displayName.localizedCaseInsensitiveCompare(subHint) == .orderedSame
+                            && SubtitleLanguageMatcher.matches(code: code, name: opt.displayName, preferred: targetSubtitle)
+                    }) ?? legGroup.options.first(where: { opt in
+                        let code = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
+                        return SubtitleLanguageMatcher.matches(code: code, name: opt.displayName, preferred: targetSubtitle)
+                    }) ?? ((seriesPref?.subtitleLanguage?.isEmpty ?? true)
+                        ? legGroup.options.first(where: { opt in
+                            let code = opt.locale?.language.languageCode?.identifier ?? opt.extendedLanguageTag
+                            return SubtitleLanguageMatcher.isArabic(code: code, name: opt.displayName)
+                        })
+                        : nil)
+                    if let chosenSub {
+                        item.select(chosenSub, in: legGroup)
+                        if let chosenIdx = legGroup.options.firstIndex(of: chosenSub) {
+                            viewModel.syncEngineSelectedEmbeddedTrack(chosenIdx)
+                        }
+                    }
+                } else if explicitSubOff || viewModel.selectedExternalSubtitle != nil {
+                    item.select(nil, in: legGroup)
+                }
             }
         }
     }
@@ -2808,6 +2880,8 @@ final class AVPlayerCoordinator {
         mediaStatsTask = nil
         avAudioGroup = nil
         avAudioOptions = []
+        avSubtitleGroup = nil
+        avSubtitleOptions = []
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
             self.timeObserver = nil

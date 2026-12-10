@@ -126,6 +126,34 @@ struct SubtitleColorPreset: Identifiable, Hashable {
     var id: String { name }
 }
 
+enum SubtitleEdgeStyle: String, Codable, CaseIterable, Hashable, Sendable {
+    case dropShadow = "Drop Shadow"
+    case outline = "Outline"
+    case none = "None"
+
+    static let defaultsKey = "com.auratv.subtitleEdgeStyle.v1"
+
+    static func loadPersisted() -> SubtitleEdgeStyle {
+        guard let raw = UserDefaults.standard.string(forKey: defaultsKey),
+              let parsed = SubtitleEdgeStyle(rawValue: raw) else {
+            return .dropShadow
+        }
+        return parsed
+    }
+
+    func persist() {
+        UserDefaults.standard.set(rawValue, forKey: Self.defaultsKey)
+    }
+}
+
+enum SubtitleSyncStatusKind: String, Equatable, Sendable {
+    case idle
+    case syncing
+    case succeeded
+    case failed
+    case unavailable
+}
+
 struct SubtitleStyle: Codable, Hashable {
     var fontSize: Double = 58.0
     var fontWeight: String = "Medium"
@@ -134,8 +162,14 @@ struct SubtitleStyle: Codable, Hashable {
     var textOpacity: Double = 0.80
     var backgroundOpacity: Double = 0.0
     var bottomOffset: Double = 56.0
+    var edgeStyle: SubtitleEdgeStyle = .dropShadow
 
     static let defaultStyle = SubtitleStyle()
+    static let sizeOptions: [Double] = [34, 44, 54, 58, 64]
+    static let weightOptions: [String] = ["Regular", "Medium", "Semibold", "Bold"]
+    static let textOpacityOptions: [Double] = [0.60, 0.70, 0.75, 0.80, 0.85, 0.90, 1.0]
+    static let backgroundOpacityOptions: [Double] = [0.0, 0.25, 0.50, 0.75]
+    static let bottomOffsetOptions: [Double] = [40, 56, 100, 140]
 
     static let miniLEDPresets: [SubtitleColorPreset] = [
         SubtitleColorPreset(
@@ -170,6 +204,7 @@ struct SubtitleStyle: Codable, Hashable {
         case textOpacity
         case backgroundOpacity
         case bottomOffset
+        case edgeStyle
     }
 
     init(
@@ -179,7 +214,8 @@ struct SubtitleStyle: Codable, Hashable {
         textColor: String = "Light Gray",
         textOpacity: Double = 0.80,
         backgroundOpacity: Double = 0.0,
-        bottomOffset: Double = 56.0
+        bottomOffset: Double = 56.0,
+        edgeStyle: SubtitleEdgeStyle = .dropShadow
     ) {
         self.fontSize = fontSize
         self.fontWeight = fontWeight
@@ -188,6 +224,7 @@ struct SubtitleStyle: Codable, Hashable {
         self.textOpacity = textOpacity
         self.backgroundOpacity = backgroundOpacity
         self.bottomOffset = bottomOffset
+        self.edgeStyle = edgeStyle
     }
 
     init(from decoder: Decoder) throws {
@@ -199,6 +236,32 @@ struct SubtitleStyle: Codable, Hashable {
         self.textOpacity = try c.decodeIfPresent(Double.self, forKey: .textOpacity) ?? 0.80
         self.backgroundOpacity = try c.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? 0.0
         self.bottomOffset = try c.decodeIfPresent(Double.self, forKey: .bottomOffset) ?? 56.0
+        self.edgeStyle = try c.decodeIfPresent(SubtitleEdgeStyle.self, forKey: .edgeStyle) ?? .dropShadow
+    }
+
+    var fontDisplayName: String {
+        if fontName.isEmpty || fontName == "System" {
+            return "San Francisco"
+        }
+        return fontName
+    }
+
+    var sizeDisplayLabel: String {
+        switch Int(fontSize.rounded()) {
+        case ...38: return "Small (\(Int(fontSize.rounded())) pt)"
+        case 39...48: return "Standard (\(Int(fontSize.rounded())) pt)"
+        case 49...55: return "Medium (\(Int(fontSize.rounded())) pt)"
+        case 56...60: return "Large (\(Int(fontSize.rounded())) pt)"
+        default: return "Extra Large (\(Int(fontSize.rounded())) pt)"
+        }
+    }
+
+    var backgroundDisplayLabel: String {
+        if backgroundOpacity <= 0.01 { return "Off" }
+        let pct = Int((backgroundOpacity * 100).rounded())
+        if pct <= 30 { return "Light (\(pct)%)" }
+        if pct <= 60 { return "Medium (\(pct)%)" }
+        return "Dark (\(pct)%)"
     }
 
     var baseColor: Color {

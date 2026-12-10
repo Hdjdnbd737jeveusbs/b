@@ -1,4 +1,5 @@
 import XCTest
+import SwiftData
 @testable import AuraTV
 
 final class SubtitleSyncTests: XCTestCase {
@@ -168,5 +169,309 @@ final class SubtitleSyncTests: XCTestCase {
             return AudioRMSBin(startTime: t, rmsDB: rmsDB, segmentID: 1)
         }
         XCTAssertNil(AudioDialogueSyncAnalyzer.correlate(bins: periodicBins, targetCues: cues))
+    }
+
+    // MARK: - Phase 10.3 Arabic Accuracy, Independent Controls & ASS Preservation Tests
+
+    func testPhase10_3ArabicRTLPunctuationIndependenceIdempotencyAndASS() {
+        // 1. Balanced parentheses & mixed Arabic/English/numerals MUST NOT be inverted or corrupted.
+        let validMixed = "يا (007) أنا ضابط الإعاشة في MI6 عام 2012!"
+        let processedBoth = SubtitleProcessor.process(
+            text: validMixed,
+            isArabic: true,
+            fixRTL: true,
+            fixReversedPunctuation: true
+        )
+        XCTAssertTrue(processedBoth.contains("(007)"), "Balanced parentheses must never be inverted to )007(: \(processedBoth)")
+        XCTAssertFalse(processedBoth.contains(")007("))
+        XCTAssertTrue(processedBoth.contains("MI6"))
+        XCTAssertTrue(processedBoth.contains("2012"))
+
+        // Strict idempotency: repeated processing never double-reverses or stacks BiDi marks
+        let processedTwice = SubtitleProcessor.process(
+            text: processedBoth,
+            isArabic: true,
+            fixRTL: true,
+            fixReversedPunctuation: true
+        )
+        XCTAssertEqual(processedBoth, processedTwice)
+
+        // 2. Genuinely inverted brackets )007( and ]موسيقى[ ARE repaired cleanly and idempotently.
+        let inverted = "مرحبا )007( في ]موسيقى["
+        let repaired = SubtitleProcessor.fixInvertedBracketsOnly(inverted)
+        XCTAssertEqual(repaired, "مرحبا (007) في [موسيقى]")
+        XCTAssertEqual(SubtitleProcessor.fixInvertedBracketsOnly(repaired), repaired)
+
+        // 3. Fix RTL and Fix Reversed Punctuation are strictly independent.
+        let rawArabic = "!هل سمعت هذا, يا (007)?"
+        let neither = SubtitleProcessor.process(text: rawArabic, isArabic: true, fixRTL: false, fixReversedPunctuation: false)
+        XCTAssertEqual(neither, rawArabic)
+        XCTAssertFalse(neither.contains("\u{202B}"))
+        XCTAssertFalse(neither.contains("\u{200F}"))
+
+        let rtlOnly = SubtitleProcessor.process(text: rawArabic, isArabic: true, fixRTL: true, fixReversedPunctuation: false)
+        XCTAssertTrue(rtlOnly.contains("\u{202B}"), "Fix RTL should wrap in RLE")
+        XCTAssertTrue(rtlOnly.contains("?"), "Fix RTL alone must NOT rewrite ASCII '?' when Fix Reversed Punctuation is Off")
+        XCTAssertTrue(rtlOnly.contains(","), "Fix RTL alone must NOT rewrite ASCII ',' when Fix Reversed Punctuation is Off")
+
+        let punctOnly = SubtitleProcessor.process(text: rawArabic, isArabic: true, fixRTL: false, fixReversedPunctuation: true)
+        XCTAssertFalse(punctOnly.contains("\u{202B}"), "Fix Reversed Punctuation alone must NOT inject RLE")
+        XCTAssertFalse(punctOnly.contains("\u{200F}"), "Fix Reversed Punctuation alone must NOT leak RLM")
+        XCTAssertTrue(punctOnly.contains("؟"), "Fix Reversed Punctuation must convert '?' to '؟'")
+        XCTAssertTrue(punctOnly.contains("،"), "Fix Reversed Punctuation must convert ',' to '،'")
+        XCTAssertTrue(punctOnly.contains("(007)"))
+        XCTAssertTrue(punctOnly.hasSuffix("!"), "Leading '!' in reversed Arabic line must move to trailing end")
+
+        // 4. Multiline dialogue & bilingual lines keep pure English lines untouched while anchoring Arabic lines.
+        let bilingual = "- هل هذا 100% حقيقي؟\nMI6 Headquarters (London)"
+        let bilingualOut = SubtitleProcessor.process(text: bilingual, isArabic: true, fixRTL: true, fixReversedPunctuation: true)
+        let outLines = bilingualOut.components(separatedBy: "\n")
+        XCTAssertEqual(outLines.count, 2)
+        XCTAssertTrue(outLines[0].contains("\u{202B}"))
+        XCTAssertTrue(outLines[0].contains("100%"))
+        XCTAssertEqual(outLines[1], "MI6 Headquarters (London)", "Pure English line in bilingual cue must remain unmodified")
+
+        // 5. SRT parser strips inline HTML while keeping raw punctuation intact for runtime Fix Punctuation control.
+        let srt = """
+        1
+        00:00:10,000 --> 00:00:13,500
+        <i>!مرحبا, كيف حالك?</i>
+        """
+        let srtCues = SubtitleService.shared.parseSRTorVTT(srt, isArabicHint: true)
+        XCTAssertEqual(srtCues.count, 1)
+        XCTAssertEqual(srtCues[0].text, "!مرحبا, كيف حالك?")
+        XCTAssertTrue(srtCues[0].isArabic)
+
+        // 6. ASS/SSA overrides and timestamps remain preserved intact.
+        let ass = """
+        [Script Info]
+        Title: Arabic Test
+
+        [Events]
+        Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+        Dialogue: 0,0:00:05.00,0:00:08.50,Default,,0,0,0,,{\\an8\\b1}<i>لا أعتقد أن هذا مجرد صدفة.</i>
+        """
+        let cleanASS = ArabicSubtitleSanitizer.sanitizeExternalASSContent(ass)
+        XCTAssertTrue(cleanASS.contains("{\\an8\\b1}"), "ASS override tags must be preserved")
+        XCTAssertTrue(cleanASS.contains("0:00:05.00,0:00:08.50"), "ASS timestamps must be preserved")
+        XCTAssertFalse(cleanASS.contains("<i>"))
+        let assCues = SubtitleService.shared.parseASS(cleanASS, isArabicHint: true)
+        XCTAssertEqual(assCues.count, 1)
+        XCTAssertEqual(assCues[0].startTime, 5.0, accuracy: 0.01)
+        XCTAssertEqual(assCues[0].endTime, 8.5, accuracy: 0.01)
+    }
+
+    // MARK: - Phase 10.3 Sync Confidence, Rapid Switching, Cancellation & Style Persistence Tests
+
+    func testPhase10_3SyncEngineRejectsAmbiguousPeriodicCadence() {
+        // Strictly periodic 4.0s repeating cues have multiple identical peaks >= 1.5s apart -> ambiguous -> reject
+        let periodicIntervals = (0..<12).map { i in
+            SubtitleTimeInterval(startTime: Double(i) * 4.0 + 10.0, endTime: Double(i) * 4.0 + 11.2)
+        }
+        let target = makeCues(from: periodicIntervals, shiftBy: -1.0)
+        let result = SubtitleSyncEngine.calculateAlignmentResult(targetCues: target, referenceIntervals: periodicIntervals)
+        XCTAssertNil(result, "Periodic ambiguous cadence with multiple equal peaks must be rejected rather than fabricating sync")
+    }
+
+    @MainActor
+    func testPhase10_3SyncPipelineSuccessUnavailableCancellationAndStaleGuard() async {
+        let vm = PlayerViewModel()
+        let streamURL = URL(string: "https://example.com/skyfall.mkv")!
+        vm.configure(
+            url: streamURL,
+            title: "Skyfall",
+            backdropPath: nil,
+            posterPath: nil,
+            tmdbId: 0,
+            mediaType: "movie",
+            resumeFrom: 250
+        )
+        vm.playerEngineName = "AVPlayer"
+        vm.onTransportPlaying(duration: 8589, hasFirstFrame: true)
+        vm.onTimeUpdate(current: 250, total: 8589)
+
+        let refIntervals = makeNonUniformDialogueIntervals(count: 25, startOffset: 20.0)
+        let earlyTargetCues = makeCues(from: refIntervals, shiftBy: -2.40)
+        let onTimeTargetCues = makeCues(from: refIntervals, shiftBy: 0.0)
+
+        let trackA = SubtitleTrackItem(
+            id: "test_ar_a",
+            name: "Arabic A",
+            language: "Arabic",
+            languageCode: "ar",
+            source: .subdl,
+            downloadURL: nil,
+            releaseInfo: "Release A",
+            hearingImpaired: false,
+            isEmbedded: false,
+            embeddedTrackId: nil
+        )
+        let trackB = SubtitleTrackItem(
+            id: "test_ar_b",
+            name: "Arabic B",
+            language: "Arabic",
+            languageCode: "ar",
+            source: .subdl,
+            downloadURL: nil,
+            releaseInfo: "Release B",
+            hearingImpaired: false,
+            isEmbedded: false,
+            embeddedTrackId: nil
+        )
+
+        vm.externalSubtitleLoader = { track in
+            if track.id == "test_ar_a" {
+                return SubtitleService.LoadedSubtitleTrack(cues: earlyTargetCues, rawASSContent: nil)
+            }
+            return SubtitleService.LoadedSubtitleTrack(cues: onTimeTargetCues, rawASSContent: nil)
+        }
+
+        // 1. Select Track A & sync successfully against Tier 1 embedded reference
+        await vm.selectExternalSubtitleTrack(trackA, userInitiated: true)
+        vm.fetchTier1EmbeddedReference = { _, _ in refIntervals }
+        await vm.performSyncNow()
+        XCTAssertEqual(vm.syncStatusKind, .succeeded)
+        XCTAssertEqual(vm.subtitleSyncSettings.manualOffset, 2.40, accuracy: 0.05)
+        XCTAssertEqual(vm.currentTime, 250, accuracy: 0.5, "Sync must preserve playback position")
+        XCTAssertEqual(vm.streamURL, streamURL, "Sync must never reload video stream")
+        XCTAssertEqual(vm.playerEngineName, "AVPlayer", "Sync must preserve active engine")
+
+        // 2. Manual offset adjustments & Reset preserve exact precision without drift
+        vm.adjustManualSubtitleOffset(by: -0.1)
+        XCTAssertEqual(vm.subtitleSyncSettings.manualOffset, 2.30, accuracy: 0.001)
+        vm.adjustManualSubtitleOffset(by: 0.1)
+        XCTAssertEqual(vm.subtitleSyncSettings.manualOffset, 2.40, accuracy: 0.001)
+        vm.adjustManualSubtitleOffset(by: -1.0)
+        XCTAssertEqual(vm.subtitleSyncSettings.manualOffset, 1.40, accuracy: 0.001)
+        vm.adjustManualSubtitleOffset(by: 1.0)
+        XCTAssertEqual(vm.subtitleSyncSettings.manualOffset, 2.40, accuracy: 0.001)
+
+        // 3. Unavailable reference preserves previous valid offset (+2.40 s) and exposes truthful unavailable state
+        vm.fetchTier1EmbeddedReference = { _, _ in [] }
+        await vm.performSyncNow()
+        XCTAssertEqual(vm.syncStatusKind, .unavailable)
+        XCTAssertEqual(vm.subtitleSyncSettings.manualOffset, 2.40, accuracy: 0.001, "Failed/unavailable sync must preserve prior valid offset")
+
+        // 4. Stale sync result discarded after switching track mid-sync
+        vm.fetchTier1EmbeddedReference = { _, _ in
+            try? await Task.sleep(for: .milliseconds(140))
+            return refIntervals
+        }
+        let staleSyncTask = Task { @MainActor in
+            await vm.performSyncNow()
+        }
+        try? await Task.sleep(for: .milliseconds(30))
+        await vm.selectExternalSubtitleTrack(trackB, userInitiated: true)
+        await staleSyncTask.value
+        XCTAssertEqual(vm.selectedExternalSubtitle?.id, "test_ar_b")
+        XCTAssertEqual(vm.subtitleSyncSettings.manualOffset, 0.0, accuracy: 0.001, "Stale sync from Track A must NEVER overwrite Track B offset")
+
+        // 5. Reset restores zero offset cleanly
+        vm.adjustManualSubtitleOffset(by: -0.5)
+        XCTAssertEqual(vm.subtitleSyncSettings.manualOffset, -0.5, accuracy: 0.001)
+        vm.resetManualSubtitleOffset()
+        XCTAssertEqual(vm.subtitleSyncSettings.manualOffset, 0.0, accuracy: 0.001)
+    }
+
+    @MainActor
+    func testPhase10_3RapidSubtitleSwitchingOffBehaviorAndStylePersistence() async throws {
+        let vm = PlayerViewModel()
+        let streamURL = URL(string: "https://example.com/movie.mkv")!
+        vm.configure(
+            url: streamURL,
+            title: "Skyfall",
+            backdropPath: nil,
+            posterPath: nil,
+            tmdbId: 37724,
+            mediaType: "movie",
+            resumeFrom: 600
+        )
+        vm.onTransportPlaying(duration: 8589, hasFirstFrame: true)
+        vm.onTimeUpdate(current: 600, total: 8589)
+
+        let slowTrack = SubtitleTrackItem(
+            id: "rapid_slow",
+            name: "Slow Track",
+            language: "Arabic",
+            languageCode: "ar",
+            source: .subdl,
+            downloadURL: nil,
+            releaseInfo: "Slow",
+            hearingImpaired: false,
+            isEmbedded: false,
+            embeddedTrackId: nil
+        )
+        let fastTrack = SubtitleTrackItem(
+            id: "rapid_fast",
+            name: "Fast Track",
+            language: "Arabic",
+            languageCode: "ar",
+            source: .subdl,
+            downloadURL: nil,
+            releaseInfo: "Fast",
+            hearingImpaired: false,
+            isEmbedded: false,
+            embeddedTrackId: nil
+        )
+
+        let fastCue = AuraSubtitleCue(id: 99, startTime: 590, endTime: 620, text: "لا أعتقد أن هذا مجرد صدفة.", processedText: nil, isArabic: true)
+        vm.externalSubtitleLoader = { track in
+            if track.id == "rapid_slow" {
+                // Deliberately slow + failing track to verify stale error never wipes fastTrack
+                await Task.detached {
+                    try? await Task.sleep(for: .milliseconds(160))
+                }.value
+                throw URLError(.timedOut)
+            }
+            try await Task.sleep(for: .milliseconds(15))
+            return SubtitleService.LoadedSubtitleTrack(cues: [fastCue], rawASSContent: nil)
+        }
+
+        // Rapid switch: slow -> fast
+        vm.requestExternalSubtitleTrack(slowTrack, userInitiated: true)
+        try? await Task.sleep(for: .milliseconds(25))
+        vm.requestExternalSubtitleTrack(fastTrack, userInitiated: true)
+        try? await Task.sleep(for: .milliseconds(220))
+
+        XCTAssertEqual(vm.selectedExternalSubtitle?.id, "rapid_fast")
+        XCTAssertEqual(vm.subtitleState.currentCue?.text, fastCue.text, "Late error from superseded slowTrack must not wipe fastTrack cue")
+        XCTAssertEqual(vm.currentTime, 600, accuracy: 0.5, "Rapid subtitle switch must preserve playback position")
+        XCTAssertEqual(vm.streamURL, streamURL, "Rapid subtitle switch must never reload stream")
+
+        // Turning subtitles Off clears cue & selection cleanly without affecting playback
+        vm.turnSubtitlesOff(userInitiated: true)
+        XCTAssertNil(vm.selectedExternalSubtitle)
+        XCTAssertEqual(vm.selectedSubtitleTrackId, -1)
+        XCTAssertNil(vm.subtitleState.currentCue)
+        XCTAssertEqual(vm.currentTime, 600, accuracy: 0.5)
+
+        // Subtitle Style persistence across isolated in-memory SwiftData container
+        let originalEdge = SubtitleEdgeStyle.loadPersisted()
+        defer { originalEdge.persist() }
+
+        let container = AuraTVApp.makeResilientModelContainer(inMemory: true)
+        let context = container.mainContext
+        vm.loadSubtitleSettingsFromPreferences(context: context)
+        vm.subtitleStyle.fontSize = 64
+        vm.subtitleStyle.fontName = "IBM Plex Sans Arabic"
+        vm.subtitleStyle.textColor = "White"
+        vm.subtitleStyle.backgroundOpacity = 0.50
+        vm.subtitleStyle.bottomOffset = 100
+        vm.subtitleStyle.edgeStyle = .outline
+        vm.saveSubtitlePreferences()
+
+        let reloadedVM = PlayerViewModel()
+        reloadedVM.loadSubtitleSettingsFromPreferences(context: context)
+        XCTAssertEqual(reloadedVM.subtitleStyle.fontSize, 64)
+        XCTAssertEqual(reloadedVM.subtitleStyle.fontName, "IBM Plex Sans Arabic")
+        XCTAssertEqual(reloadedVM.subtitleStyle.textColor, "White")
+        XCTAssertEqual(reloadedVM.subtitleStyle.backgroundOpacity, 0.50, accuracy: 0.001)
+        XCTAssertEqual(reloadedVM.subtitleStyle.bottomOffset, 100)
+        XCTAssertEqual(reloadedVM.subtitleStyle.edgeStyle, .outline)
+
+        // SubtitleOverlayView Equatable prevents redundant layout/render churn when cue & style are unchanged
+        let overlay1 = SubtitleOverlayView(currentCue: fastCue, style: reloadedVM.subtitleStyle, fixRTL: true, fixReversedPunctuation: true, isHUDVisible: true)
+        let overlay2 = SubtitleOverlayView(currentCue: fastCue, style: reloadedVM.subtitleStyle, fixRTL: true, fixReversedPunctuation: true, isHUDVisible: true)
+        XCTAssertEqual(overlay1, overlay2)
     }
 }

@@ -1,15 +1,43 @@
 import SwiftUI
 
-// MARK: - Subtitle Sync Panel (820pt Width, #18181A @ 0.94, Exact Pill & Grouped Row Spec)
+// MARK: - Native Compact Subtitle Sync Popover (Anchored Above Bottom-Right Subtitle Control)
 
 struct SubtitleSyncSheet: View {
-    @Binding var settings: SubtitleSyncSettings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    let settings: SubtitleSyncSettings
     var isSyncing: Bool = false
+    var syncStatusKind: SubtitleSyncStatusKind = .idle
     var statusMessage: String? = nil
+    let onAdjustOffset: (Double) -> Void
+    let onResetOffset: () -> Void
+    let onToggleAutoSync: (Bool) -> Void
     let onSyncNow: () -> Void
+    let onToggleFixRTL: (Bool) -> Void
+    let onToggleFixReversedPunctuation: (Bool) -> Void
     let onDismiss: () -> Void
 
-    private static let innerGroupFill = Color(red: 36 / 255, green: 36 / 255, blue: 38 / 255) // #242426
+    private enum SyncFocusTarget: Hashable {
+        case earlierPointOne
+        case laterPointOne
+        case earlierOne
+        case laterOne
+        case reset
+        case autoSync
+        case syncNow
+        case fixRTL
+        case fixPunctuation
+        case done
+    }
+
+    @FocusState private var focusedControl: SyncFocusTarget?
+
+    private var innerGroupFill: Color {
+        reduceTransparency
+            ? AuraColorSystem.reducedTransparencySurface
+            : Color.white.opacity(0.06)
+    }
 
     private var offsetDescriptionText: String {
         if abs(settings.manualOffset) < 0.005 {
@@ -26,263 +54,307 @@ struct SubtitleSyncSheet: View {
     }
 
     private var syncNowSubtitleText: String {
-        if let statusMessage, !statusMessage.isEmpty {
-            return statusMessage
+        switch syncStatusKind {
+        case .syncing:
+            return statusMessage ?? "Matching embedded English subtitle..."
+        case .succeeded, .failed, .unavailable:
+            return statusMessage ?? "Uses the video's embedded English subtitle as the reference"
+        case .idle:
+            return "Uses the video's embedded English subtitle as the reference"
         }
-        return isSyncing
-            ? "Fetching English reference..."
-            : "Uses embedded English text or fetches an English reference"
     }
 
-    private var referenceCaptionText: String {
-        "Matches the video's English subtitle timing: offset, frame rate and cuts"
+    private var syncStatusCaptionText: String {
+        switch syncStatusKind {
+        case .syncing:
+            return statusMessage ?? "Analyzing embedded reference timing..."
+        case .succeeded, .failed, .unavailable:
+            return statusMessage ?? "Matches the video's English subtitle: offset, frame rate and cuts"
+        case .idle:
+            return "Matches the video's English subtitle: offset, frame rate and cuts"
+        }
+    }
+
+    private var syncAccessibilityState: String {
+        switch syncStatusKind {
+        case .syncing: return "Syncing"
+        case .succeeded: return "Synced"
+        case .failed: return "Failed"
+        case .unavailable: return "Unavailable"
+        case .idle: return "Ready"
+        }
     }
 
     var body: some View {
         VStack(alignment: .trailing) {
             Spacer()
 
-            VStack(alignment: .leading, spacing: 18) {
-                // Header block: Title + 54pt Offset + 2-line Stacked Description
-                VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
+                // Header + Large Signed Offset + Compact Explanation
+                VStack(alignment: .leading, spacing: 10) {
                     Text("Subtitle Sync")
-                        .font(.system(size: 30, weight: .bold))
+                        .font(.system(size: 28, weight: .bold))
                         .foregroundStyle(.white)
 
-                    HStack(alignment: .center, spacing: 24) {
+                    HStack(alignment: .center, spacing: 22) {
                         Text(SubtitleSyncEngine.formatOffset(settings.manualOffset))
-                            .font(.system(size: 54, weight: .bold).monospacedDigit())
+                            .font(.system(size: 48, weight: .bold).monospacedDigit())
                             .foregroundStyle(.white)
                             .fixedSize()
+                            .accessibilityIdentifier("subtitle-sync-offset-value")
 
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(offsetDescriptionText)
-                                .font(.system(size: 20, weight: .regular))
-                                .foregroundStyle(Color.white.opacity(0.85))
+                                .font(.system(size: 19, weight: .regular))
+                                .foregroundStyle(Color.white.opacity(0.86))
                                 .lineLimit(1)
 
                             Text("Saved for this file and subtitle. Playback keeps going.")
-                                .font(.system(size: 17, weight: .regular))
-                                .foregroundStyle(Color.white.opacity(0.45))
+                                .font(.system(size: 16, weight: .regular))
+                                .foregroundStyle(Color.white.opacity(0.50))
                                 .lineLimit(1)
                         }
                     }
                 }
 
-                // Native Liquid Glass Quick-Adjust Row
-                AuraNativeGlassActionGroup(spacing: 12) {
-                    SubtitleSyncPillButton(title: "− Earlier 0.1 s", autoFocusOnAppear: true) {
-                        settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: -0.1)
+                // Native Liquid Glass Quick-Adjust Capsule Row
+                AuraNativeGlassActionGroup(spacing: 10) {
+                    syncPillButton(title: "− Earlier 0.1 s", target: .earlierPointOne, id: "subtitle-sync-earlier-01") {
+                        onAdjustOffset(-0.1)
                     }
-                    SubtitleSyncPillButton(title: "+ Later 0.1 s") {
-                        settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: 0.1)
+                    syncPillButton(title: "+ Later 0.1 s", target: .laterPointOne, id: "subtitle-sync-later-01") {
+                        onAdjustOffset(0.1)
                     }
-                    SubtitleSyncPillButton(title: "−1 s") {
-                        settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: -1.0)
+                    syncPillButton(title: "−1 s", target: .earlierOne, id: "subtitle-sync-earlier-1") {
+                        onAdjustOffset(-1.0)
                     }
-                    SubtitleSyncPillButton(title: "+1 s") {
-                        settings.manualOffset = SubtitleSyncEngine.adjustOffset(current: settings.manualOffset, delta: 1.0)
+                    syncPillButton(title: "+1 s", target: .laterOne, id: "subtitle-sync-later-1") {
+                        onAdjustOffset(1.0)
                     }
-                    SubtitleSyncPillButton(title: "↺ Reset", isDisabled: isResetDisabled) {
-                        settings.manualOffset = SubtitleSyncEngine.resetOffset()
+                    syncPillButton(
+                        title: "↺ Reset",
+                        target: .reset,
+                        id: "subtitle-sync-reset",
+                        isDisabled: isResetDisabled
+                    ) {
+                        onResetOffset()
+                        focusedControl = .earlierPointOne
                     }
                 }
+                .focusSection()
 
-                // Group 1 (#242426, cornerRadius 18): Auto Sync & Sync Now
-                VStack(spacing: 0) {
-                    SubtitleSyncToggleRow(
+                // Group 1: Auto Sync & Sync Now
+                VStack(spacing: 4) {
+                    syncToggleRow(
                         title: "Auto Sync",
                         subtitle: "For this title only: align a subtitle that is early, late or drifting",
                         icon: "wand.and.stars",
-                        isOn: $settings.autoSyncEnabled
-                    )
+                        isOn: settings.autoSyncEnabled,
+                        target: .autoSync,
+                        id: "subtitle-sync-auto-sync"
+                    ) {
+                        onToggleAutoSync(!settings.autoSyncEnabled)
+                    }
 
                     Divider()
-                        .background(Color.white.opacity(0.06))
-                        .padding(.horizontal, 18)
+                        .background(Color.white.opacity(0.08))
+                        .padding(.horizontal, 14)
 
-                    SubtitleSyncActionRow(
-                        title: isSyncing ? "Syncing..." : "Sync Now",
-                        subtitle: syncNowSubtitleText,
-                        icon: "wand.and.stars",
-                        isBusy: isSyncing,
-                        action: onSyncNow
-                    )
+                    Button(action: onSyncNow) {
+                        HStack(spacing: 14) {
+                            if isSyncing {
+                                ProgressView()
+                                    .frame(width: 28)
+                            } else {
+                                Image(systemName: "wand.and.stars")
+                                    .font(.system(size: 22, weight: .medium))
+                                    .foregroundStyle(.primary)
+                                    .frame(width: 28)
+                            }
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(isSyncing ? "Syncing..." : "Sync Now")
+                                    .font(.system(size: 22, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+
+                                Text(syncNowSubtitleText)
+                                    .font(.system(size: 16, weight: .regular))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .truncationMode(.tail)
+                            }
+
+                            Spacer(minLength: 12)
+
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: 54)
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.roundedRectangle)
+                    .controlSize(.small)
+                    .focused($focusedControl, equals: .syncNow)
+                    .accessibilityIdentifier("subtitle-sync-now")
+                    .accessibilityValue(syncAccessibilityState)
                 }
-                .background(Self.innerGroupFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(6)
+                .background(innerGroupFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .focusSection()
 
-                // Muted helper caption between groups
-                Text(referenceCaptionText)
-                    .font(.system(size: 17, weight: .regular))
-                    .foregroundStyle(Color.white.opacity(0.48))
-                    .lineLimit(1)
+                // Muted reference / live status caption
+                Text(syncStatusCaptionText)
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(syncStatusKind == .failed || syncStatusKind == .unavailable ? Color.white.opacity(0.78) : Color.white.opacity(0.50))
+                    .lineLimit(2)
                     .padding(.horizontal, 4)
+                    .accessibilityIdentifier("subtitle-sync-status-caption")
+                    .accessibilityValue(syncStatusKind.rawValue)
 
-                // Group 2 (#242426, cornerRadius 18): Fix RTL & Fix Reversed Punctuation
-                VStack(spacing: 0) {
-                    SubtitleSyncToggleRow(
+                // Group 2: Independent Arabic Controls (Fix RTL & Fix Reversed Punctuation)
+                VStack(spacing: 4) {
+                    syncToggleRow(
                         title: "Fix RTL",
                         subtitle: "For this title only: punctuation at the end of Arabic lines, as Subtitle Edit fix...",
                         icon: "text.alignright",
-                        isOn: $settings.fixRTL
-                    )
+                        isOn: settings.fixRTL,
+                        target: .fixRTL,
+                        id: "subtitle-sync-fix-rtl"
+                    ) {
+                        onToggleFixRTL(!settings.fixRTL)
+                    }
 
                     Divider()
-                        .background(Color.white.opacity(0.06))
-                        .padding(.horizontal, 18)
+                        .background(Color.white.opacity(0.08))
+                        .padding(.horizontal, 14)
 
-                    SubtitleSyncToggleRow(
+                    syncToggleRow(
                         title: "Fix Reversed Punctuation",
-                        subtitle: "For this title only: punctuation typed at the wrong end of Arabic lines...",
+                        subtitle: "For this title only: punctuation typed at the wrong end of Arabic lines move...",
                         icon: "arrow.left.arrow.right",
-                        isOn: $settings.fixReversedPunctuation
-                    )
+                        isOn: settings.fixReversedPunctuation,
+                        target: .fixPunctuation,
+                        id: "subtitle-sync-fix-punctuation"
+                    ) {
+                        onToggleFixReversedPunctuation(!settings.fixReversedPunctuation)
+                    }
                 }
-                .background(Self.innerGroupFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(6)
+                .background(innerGroupFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .focusSection()
 
-                // Bottom-left Done button
+                // Bottom-left Done control
                 HStack {
-                    SubtitleSyncDoneButton(onDismiss: onDismiss)
+                    AuraNativeCapsuleButton(title: "Done", action: onDismiss)
+                        .controlSize(.small)
+                        .focused($focusedControl, equals: .done)
+                        .accessibilityIdentifier("subtitle-sync-done")
                     Spacer()
                 }
-                .padding(.top, 2)
+                .focusSection()
             }
-            .padding(28)
+            .padding(22)
             .frame(width: 820)
-            .background(Color.auraPopoverSurface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
-            )
+            .auraNativeGlassContainerSurface(cornerRadius: 24)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("subtitle-sync-popover")
             .padding(.trailing, 80)
-            .padding(.bottom, 48)
+            .padding(.bottom, 184)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .focusSection()
+        .defaultFocus($focusedControl, .earlierPointOne)
+        .onAppear {
+            focusedControl = .earlierPointOne
+            DispatchQueue.main.async {
+                if focusedControl == nil {
+                    focusedControl = .earlierPointOne
+                }
+            }
+        }
+        .onChange(of: isResetDisabled) { _, disabled in
+            if disabled && focusedControl == .reset {
+                focusedControl = .earlierPointOne
+            }
+        }
         .onExitCommand {
             onDismiss()
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: syncStatusKind)
     }
-}
 
-// MARK: - Sync Leaf Controls (Genuine Native Liquid Glass & System Toggles)
-
-private struct SubtitleSyncPillButton: View {
-    let title: String
-    var isDisabled: Bool = false
-    var autoFocusOnAppear: Bool = false
-    let action: () -> Void
-
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
+    private func syncPillButton(
+        title: String,
+        target: SyncFocusTarget,
+        id: String,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             Text(title)
-                .font(AuraTypography.cardSubtitle.weight(.medium))
+                .font(.system(size: 19, weight: .semibold))
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, 8)
-                .frame(minHeight: 28)
+                .padding(.horizontal, 2)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
+        .controlSize(.small)
         .disabled(isDisabled)
-        .focused($isFocused)
-        .onAppear {
-            if autoFocusOnAppear && !isDisabled {
-                DispatchQueue.main.async {
-                    isFocused = true
-                }
-            }
-        }
+        .focused($focusedControl, equals: target)
+        .accessibilityIdentifier(id)
     }
-}
 
-private struct SubtitleSyncToggleRow: View {
-    let title: String
-    let subtitle: String
-    let icon: String
-    @Binding var isOn: Bool
-
-    var body: some View {
-        Toggle(isOn: $isOn) {
-            HStack(spacing: 16) {
-                Image(systemName: icon)
-                    .font(.system(size: 24, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .frame(width: 32)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-
-                    Text(subtitle)
-                        .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-            }
-        }
-        .padding(.horizontal, 18)
-        .frame(minHeight: 76)
-    }
-}
-
-private struct SubtitleSyncActionRow: View {
-    let title: String
-    let subtitle: String
-    let icon: String
-    let isBusy: Bool
-    let action: () -> Void
-
-    var body: some View {
+    private func syncToggleRow(
+        title: String,
+        subtitle: String,
+        icon: String,
+        isOn: Bool,
+        target: SyncFocusTarget,
+        id: String,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
-            HStack(spacing: 16) {
-                if isBusy {
-                    ProgressView()
-                        .frame(width: 32)
-                } else {
-                    Image(systemName: icon)
-                        .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: 32)
-                }
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .frame(width: 28)
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 24, weight: .semibold))
+                        .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
 
                     Text(subtitle)
-                        .font(.system(size: 18, weight: .regular))
+                        .font(.system(size: 16, weight: .regular))
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(1)
                         .truncationMode(.tail)
                 }
 
-                Spacer(minLength: 16)
+                Spacer(minLength: 12)
 
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 22, weight: .medium))
+                Text(isOn ? "On" : "Off")
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .fixedSize()
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .frame(minHeight: 54)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.roundedRectangle)
-    }
-}
-
-private struct SubtitleSyncDoneButton: View {
-    let onDismiss: () -> Void
-
-    var body: some View {
-        AuraNativeCapsuleButton(title: "Done", action: onDismiss)
-            .controlSize(.small)
+        .controlSize(.small)
+        .focused($focusedControl, equals: target)
+        .accessibilityIdentifier(id)
+        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

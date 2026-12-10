@@ -815,6 +815,7 @@ final class PlayerViewModel {
     var subtitleStyle: SubtitleStyle = .defaultStyle
     var isFetchingSubtitles: Bool = false
     var isSyncingSubtitles: Bool = false
+    var syncStatusKind: SubtitleSyncStatusKind = .idle
     var syncStatusMessage: String?
     let syncToastState = SubtitleSyncToastState()
     var showSubtitleStyleSheet: Bool = false
@@ -828,9 +829,13 @@ final class PlayerViewModel {
     @ObservationIgnored private var translationTask: Task<Void, Never>?
     @ObservationIgnored private var nextEpisodePrefetchTask: Task<Void, Never>?
     @ObservationIgnored private var subtitleFetchTask: Task<Void, Never>?
+    @ObservationIgnored private var externalSubtitleLoadTask: Task<Void, Never>?
+    @ObservationIgnored private var prewarmTier1Task: Task<Void, Never>?
+    @ObservationIgnored private var subtitleSelectionGeneration: UInt64 = 0
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
     @ObservationIgnored private var activeSyncRunID: UInt64 = 0
+    @ObservationIgnored var externalSubtitleLoader: (@Sendable (SubtitleTrackItem) async throws -> SubtitleService.LoadedSubtitleTrack)?
     @ObservationIgnored var fetchTier1EmbeddedReference: (@MainActor (_ excludingTrackId: Int?, _ anchorTime: Double) async -> [SubtitleTimeInterval])?
     @ObservationIgnored var clearTier1SecondaryTrack: (@MainActor () -> Void)?
     @ObservationIgnored var runTier2AudioDialogueSync: (@MainActor (_ targetCues: [AuraSubtitleCue]) async -> AudioDialogueSyncAnalyzer.AlignmentResult?)?
@@ -883,10 +888,32 @@ final class PlayerViewModel {
     func refreshSubtitleHUDShift() {
         let shifted = hasStartedPlayback
             && isHUDVisible
-            && !showSubtitleSyncSheet
-            && !showSubtitleStyleSheet
             && !showSyncToLineSheet
         subtitleState.updateHUDShifted(shifted)
+    }
+
+    /// Computes and caches `processedText` once per cue/setting change so `SubtitleOverlayView`
+    /// never re-runs `SubtitleProcessor` on unrelated SwiftUI redraws.
+    func prepareCueForDisplay(_ cue: AuraSubtitleCue) -> AuraSubtitleCue {
+        var prepared = cue
+        if cue.isArabic {
+            prepared.processedText = SubtitleProcessor.process(
+                text: cue.text,
+                isArabic: true,
+                fixRTL: subtitleSyncSettings.fixRTL,
+                fixReversedPunctuation: subtitleSyncSettings.fixReversedPunctuation
+            )
+        } else {
+            prepared.processedText = cue.text
+        }
+        return prepared
+    }
+
+    @MainActor
+    func reprocessDisplayedCueForCurrentSettings() {
+        if let current = subtitleState.currentCue {
+            subtitleState.updateCue(prepareCueForDisplay(current))
+        }
     }
 
     @MainActor
@@ -1575,11 +1602,11 @@ final class PlayerViewModel {
         self.externalSubtitleTracks = [track1, track2]
         self.selectedExternalSubtitle = track2
         self.availableSubtitleTracks = [
-            MediaTrack(id: 101, name: "PGS · ENG (pgssub)", language: "English", isDefault: false),
-            MediaTrack(id: 102, name: "PGS · SDH", language: "English", isDefault: false),
-            MediaTrack(id: 103, name: "PGS · ARA (pgssub)", language: "Arabic", isDefault: false),
-            MediaTrack(id: 104, name: "PGS", language: "English", isDefault: false),
-            MediaTrack(id: 105, name: "PGS ", language: "English", isDefault: false)
+            MediaTrack(id: 101, name: "PGS · ENG (pgssub)", language: "English", isDefault: false, codec: "pgs"),
+            MediaTrack(id: 102, name: "PGS · SDH", language: "English", isDefault: false, codec: "pgs", isHearingImpaired: true),
+            MediaTrack(id: 103, name: "PGS · ARA (pgssub)", language: "Arabic", isDefault: false, codec: "pgs"),
+            MediaTrack(id: 104, name: "SRT · Forced", language: "English", isDefault: false, codec: "srt", isForced: true),
+            MediaTrack(id: 105, name: "PGS", language: "English", isDefault: false, codec: "pgs")
         ]
         self.subtitleStyle.backgroundOpacity = 0.0
         self.subtitleSyncSettings = SubtitleSyncSettings(
@@ -1588,15 +1615,28 @@ final class PlayerViewModel {
             fixRTL: false,
             fixReversedPunctuation: false
         )
+        self.syncStatusKind = .idle
         self.syncStatusMessage = "Matches the video's English subtitle: offset, frame rate and cuts"
-        self.subtitleState.updateCue(AuraSubtitleCue(
-            id: 1,
-            startTime: 2340,
-            endTime: 2358,
-            text: "يا (007) أنا ضابط الإعاشة\nالجديد المكلف بكَ",
-            processedText: nil,
-            isArabic: true
-        ))
+        let useMixedCue = ProcessInfo.processInfo.arguments.contains("-previewMixedArabicSubtitle")
+        let initialCue = useMixedCue
+            ? AuraSubtitleCue(
+                id: 2,
+                startTime: 2340,
+                endTime: 2358,
+                text: "يا (007) أنا ضابط الإعاشة في MI6\n!هل هذا حقيقي?",
+                processedText: nil,
+                isArabic: true
+            )
+            : AuraSubtitleCue(
+                id: 1,
+                startTime: 2340,
+                endTime: 2358,
+                text: "لا أعتقد أن هذا مجرد صدفة.",
+                processedText: nil,
+                isArabic: true
+            )
+        self.activeCues = [initialCue]
+        self.subtitleState.updateCue(self.prepareCueForDisplay(initialCue))
         self.refreshSubtitleHUDShift()
         self.showSubtitlePicker = (mode == .subtitlesMenu)
         self.showSubtitleSyncSheet = (mode == .subtitleSync)
@@ -1779,9 +1819,10 @@ final class PlayerViewModel {
     func adjustManualSubtitleOffset(by delta: Double) {
         let updated = SubtitleSyncEngine.adjustOffset(current: subtitleSyncSettings.manualOffset, delta: delta)
         subtitleSyncSettings.manualOffset = updated
+        syncStatusKind = .idle
         syncStatusMessage = abs(updated) < 0.005
-            ? "Original timing (0.00s)"
-            : "Offset \(SubtitleSyncEngine.formatOffset(updated))"
+            ? "Subtitles are shown at their original times."
+            : "Manual offset \(SubtitleSyncEngine.formatOffset(updated))"
         refreshActiveSubtitleAtCurrentTime()
         onSubtitleOffsetApplied?(updated)
         saveSubtitlePreferences()
@@ -1790,10 +1831,87 @@ final class PlayerViewModel {
     @MainActor
     func resetManualSubtitleOffset() {
         subtitleSyncSettings.manualOffset = SubtitleSyncEngine.resetOffset()
-        syncStatusMessage = "Offset reset (0.00s)"
+        syncStatusKind = .idle
+        syncStatusMessage = "Subtitles are shown at their original times."
         refreshActiveSubtitleAtCurrentTime()
         onSubtitleOffsetApplied?(0.0)
         saveSubtitlePreferences()
+    }
+
+    @MainActor
+    func cancelActiveSync() {
+        syncTask?.cancel()
+        syncTask = nil
+        activeSyncRunID &+= 1
+        isSyncingSubtitles = false
+        stopTier2AudioTap?()
+        clearTier1SecondaryTrack?()
+        if syncStatusKind == .syncing {
+            syncStatusKind = .idle
+            syncStatusMessage = "Sync cancelled."
+        }
+    }
+
+    @MainActor
+    func setAutoSyncEnabled(_ enabled: Bool) {
+        guard subtitleSyncSettings.autoSyncEnabled != enabled else { return }
+        subtitleSyncSettings.autoSyncEnabled = enabled
+        saveSubtitlePreferences()
+        if enabled {
+            if !isSyncingSubtitles && (isPreviewMode || !hasSavedOffsetForCurrentSubtitle()) {
+                Task { @MainActor [weak self] in
+                    await self?.performSyncNow(isAutomatic: true)
+                }
+            }
+        } else {
+            cancelActiveSync()
+        }
+    }
+
+    @MainActor
+    func setFixRTL(_ enabled: Bool) {
+        guard subtitleSyncSettings.fixRTL != enabled else { return }
+        subtitleSyncSettings.fixRTL = enabled
+        reprocessDisplayedCueForCurrentSettings()
+        saveSubtitlePreferences()
+    }
+
+    @MainActor
+    func setFixReversedPunctuation(_ enabled: Bool) {
+        guard subtitleSyncSettings.fixReversedPunctuation != enabled else { return }
+        subtitleSyncSettings.fixReversedPunctuation = enabled
+        reprocessDisplayedCueForCurrentSettings()
+        saveSubtitlePreferences()
+    }
+
+    /// Cancellable entry point for UI track selection — guarantees rapid switching never races or leaves stale downloads running.
+    @MainActor
+    func requestExternalSubtitleTrack(_ track: SubtitleTrackItem?, userInitiated: Bool = false) {
+        externalSubtitleLoadTask?.cancel()
+        externalSubtitleLoadTask = Task { @MainActor [weak self] in
+            await self?.selectExternalSubtitleTrack(track, userInitiated: userInitiated)
+        }
+    }
+
+    @MainActor
+    func turnSubtitlesOff(userInitiated: Bool = true) {
+        externalSubtitleLoadTask?.cancel()
+        externalSubtitleLoadTask = nil
+        prewarmTier1Task?.cancel()
+        prewarmTier1Task = nil
+        subtitleSelectionGeneration &+= 1
+        cancelActiveSync()
+        selectedExternalSubtitle = nil
+        externalASSContent = nil
+        activeCues = []
+        activeEmbeddedTextCue = nil
+        lastEmbeddedRawText = nil
+        lastEmbeddedCueId = nil
+        lastSubtitleEvalTime = -1
+        subtitleState.updateCue(nil)
+        subtitleState.updateBitmap(nil)
+        onSubtitleOffsetApplied?(0.0)
+        selectSubtitleTrack(-1, userInitiated: userInitiated)
     }
 
     // MARK: - Stream Switching & Auto-Fallback
@@ -1828,8 +1946,14 @@ final class PlayerViewModel {
         }
         syncTask?.cancel()
         syncTask = nil
+        externalSubtitleLoadTask?.cancel()
+        externalSubtitleLoadTask = nil
+        prewarmTier1Task?.cancel()
+        prewarmTier1Task = nil
+        subtitleSelectionGeneration &+= 1
         activeSyncRunID &+= 1
         isSyncingSubtitles = false
+        syncStatusKind = .idle
         stopTier2AudioTap?()
         clearTier1SecondaryTrack?()
         syncToastState.reset()
@@ -2331,6 +2455,19 @@ final class PlayerViewModel {
     }
 
     func selectSubtitleTrack(_ trackId: Int, userInitiated: Bool = false) {
+        if trackId >= 0 {
+            externalSubtitleLoadTask?.cancel()
+            externalSubtitleLoadTask = nil
+            prewarmTier1Task?.cancel()
+            prewarmTier1Task = nil
+            subtitleSelectionGeneration &+= 1
+            if selectedExternalSubtitle != nil {
+                selectedExternalSubtitle = nil
+                externalASSContent = nil
+                activeCues = []
+            }
+            cancelActiveSync()
+        }
         let didChangeTrack = selectedSubtitleTrackId != trackId
         if didChangeTrack {
             selectedSubtitleTrackId = trackId
@@ -2375,10 +2512,9 @@ final class PlayerViewModel {
             activeEmbeddedTrackLanguageCode = nil
             if selectedExternalSubtitle == nil {
                 subtitleSyncSettings.manualOffset = 0.0
+                syncStatusKind = .idle
                 syncStatusMessage = nil
-                if !isPreviewMode {
-                    subtitleState.updateCue(nil)
-                }
+                subtitleState.updateCue(nil)
             }
         } else if selectedExternalSubtitle == nil && didChangeTrack {
             let savedOffset = currentSyncSubtitleKey.flatMap {
@@ -2386,11 +2522,28 @@ final class PlayerViewModel {
             }
             if let savedOffset {
                 subtitleSyncSettings.manualOffset = savedOffset
+                syncStatusKind = .idle
                 syncStatusMessage = "Saved offset (\(SubtitleSyncEngine.formatOffset(savedOffset)))"
             } else {
                 subtitleSyncSettings.manualOffset = 0.0
+                syncStatusKind = .idle
                 syncStatusMessage = nil
             }
+            #if DEBUG
+            if isPreviewMode, let track = availableSubtitleTracks.first(where: { $0.id == trackId }) {
+                let isArabicTrack = SubtitleLanguageMatcher.isArabic(code: track.language, name: track.name)
+                let previewCue = AuraSubtitleCue(
+                    id: 1000 + trackId,
+                    startTime: rawCurrentTime - 4,
+                    endTime: rawCurrentTime + 12,
+                    text: isArabicTrack ? "يا (007) أنا ضابط الإعاشة في MI6\n!هل هذا حقيقي?" : "Welcome to MI6, 007.",
+                    processedText: nil,
+                    isArabic: isArabicTrack
+                )
+                activeEmbeddedTextCue = previewCue
+                subtitleState.updateCue(prepareCueForDisplay(previewCue))
+            }
+            #endif
         }
     }
 
@@ -2418,16 +2571,13 @@ final class PlayerViewModel {
                lastEmbeddedCueId == resolvedId,
                let existing = activeEmbeddedTextCue {
                 let translated = applyTranslationIfAvailable(to: existing)
-                subtitleState.updateCue(translated)
+                subtitleState.updateCue(prepareCueForDisplay(translated))
                 return
             }
 
             lastEmbeddedRawText = text
             lastEmbeddedCueId = resolvedId
-            let cleanText = ArabicSubtitleSanitizer.sanitize(
-                text,
-                isArabicHint: SubtitleLanguageMatcher.isArabic(code: languageCode, name: nil)
-            )
+            let cleanText = ArabicSubtitleSanitizer.stripInlineFormattingTags(text)
             guard !cleanText.isEmpty else {
                 activeEmbeddedTextCue = nil
                 if activeCues.isEmpty && !isPreviewMode {
@@ -2435,7 +2585,7 @@ final class PlayerViewModel {
                 }
                 return
             }
-            let isArabic = ArabicSubtitleSanitizer.containsArabic(cleanText)
+            let isArabic = SubtitleLanguageMatcher.isArabic(code: languageCode, name: nil) || ArabicSubtitleSanitizer.containsArabic(cleanText)
             let cue = AuraSubtitleCue(
                 id: resolvedId,
                 startTime: currentTime,
@@ -2445,7 +2595,7 @@ final class PlayerViewModel {
                 isArabic: isArabic
             )
             activeEmbeddedTextCue = cue
-            subtitleState.updateCue(applyTranslationIfAvailable(to: cue))
+            subtitleState.updateCue(prepareCueForDisplay(applyTranslationIfAvailable(to: cue)))
             scheduleUpcomingTranslationIfNeeded(at: currentTime)
         } else {
             activeEmbeddedTextCue = nil
@@ -2824,11 +2974,11 @@ final class PlayerViewModel {
             if !activeCues.isEmpty {
                 let offset = subtitleSyncSettings.manualOffset
                 let resolvedCue: AuraSubtitleCue? = findActiveCue(in: activeCues, at: effectiveTime, offset: offset)
-                    .flatMap { externalASSContent == nil ? applyTranslationIfAvailable(to: $0) : nil }
+                    .flatMap { externalASSContent == nil ? prepareCueForDisplay(applyTranslationIfAvailable(to: $0)) : nil }
                 subtitleState.updateCue(resolvedCue)
                 scheduleUpcomingTranslationIfNeeded(at: effectiveTime)
             } else if let embeddedCue = activeEmbeddedTextCue {
-                let resolvedCue = isActiveEmbeddedASS ? nil : applyTranslationIfAvailable(to: embeddedCue)
+                let resolvedCue = isActiveEmbeddedASS ? nil : prepareCueForDisplay(applyTranslationIfAvailable(to: embeddedCue))
                 subtitleState.updateCue(resolvedCue)
                 scheduleUpcomingTranslationIfNeeded(at: effectiveTime)
             } else if !isPreviewMode {
@@ -2966,8 +3116,13 @@ final class PlayerViewModel {
     func selectExternalSubtitleTrack(_ track: SubtitleTrackItem?, userInitiated: Bool = false) async {
         syncTask?.cancel()
         syncTask = nil
+        prewarmTier1Task?.cancel()
+        prewarmTier1Task = nil
         activeSyncRunID &+= 1
+        subtitleSelectionGeneration &+= 1
+        let selectionGen = subtitleSelectionGeneration
         isSyncingSubtitles = false
+        syncStatusKind = .idle
         stopTier2AudioTap?()
 
         selectedExternalSubtitle = track
@@ -2999,7 +3154,7 @@ final class PlayerViewModel {
             syncStatusMessage = nil
             clearTier1SecondaryTrack?()
             onSubtitleOffsetApplied?(0.0)
-            if !isPreviewMode && activeEmbeddedTextCue == nil {
+            if activeEmbeddedTextCue == nil {
                 subtitleState.updateCue(nil)
             }
             selectedSubtitleTrackId = -1
@@ -3014,9 +3169,46 @@ final class PlayerViewModel {
         subtitleState.updateBitmap(nil)
         if isActiveEmbeddedASS { isActiveEmbeddedASS = false }
 
+        #if DEBUG
+        if isPreviewMode && externalSubtitleLoader == nil && track.downloadURL == nil {
+            let previewCue: AuraSubtitleCue
+            if track.id == "preview_ar_1" {
+                previewCue = AuraSubtitleCue(
+                    id: 2,
+                    startTime: rawCurrentTime - 8,
+                    endTime: rawCurrentTime + 20,
+                    text: "يا (007) أنا ضابط الإعاشة في MI6\n!هل هذا حقيقي?",
+                    processedText: nil,
+                    isArabic: true
+                )
+            } else {
+                previewCue = AuraSubtitleCue(
+                    id: 1,
+                    startTime: rawCurrentTime - 8,
+                    endTime: rawCurrentTime + 20,
+                    text: "لا أعتقد أن هذا مجرد صدفة.",
+                    processedText: nil,
+                    isArabic: true
+                )
+            }
+            self.activeCues = [previewCue]
+            self.subtitleState.updateCue(prepareCueForDisplay(previewCue))
+            self.syncStatusKind = .idle
+            self.syncStatusMessage = "Matches the video's English subtitle: offset, frame rate and cuts"
+            return
+        }
+        #endif
+
         do {
-            let loaded = try await SubtitleService.shared.loadSubtitleTrack(for: track)
-            guard selectedExternalSubtitle?.id == track.id else { return }
+            let loader = externalSubtitleLoader ?? { item in
+                try await SubtitleService.shared.loadSubtitleTrack(for: item)
+            }
+            let loaded = try await loader(track)
+            guard !Task.isCancelled,
+                  subtitleSelectionGeneration == selectionGen,
+                  selectedExternalSubtitle?.id == track.id else {
+                return
+            }
 
             self.activeCues = loaded.cues
             self.externalASSContent = loaded.rawASSContent
@@ -3049,16 +3241,25 @@ final class PlayerViewModel {
                 // Pre-warm Tier 1 embedded secondary reference silently if available
                 if let prewarm = fetchTier1EmbeddedReference {
                     let anchor = self.currentTime
-                    Task { @MainActor [weak self] in
+                    prewarmTier1Task?.cancel()
+                    prewarmTier1Task = Task { @MainActor [weak self] in
                         _ = await prewarm(nil, anchor)
-                        guard let self, !self.isSyncingSubtitles, !self.subtitleSyncSettings.autoSyncEnabled else { return }
+                        guard !Task.isCancelled, let self,
+                              !self.isSyncingSubtitles,
+                              !self.subtitleSyncSettings.autoSyncEnabled else { return }
                         self.clearTier1SecondaryTrack?()
                     }
                 }
             }
         } catch {
+            guard !Task.isCancelled,
+                  subtitleSelectionGeneration == selectionGen,
+                  selectedExternalSubtitle?.id == track.id else {
+                return
+            }
             self.activeCues = []
             self.externalASSContent = nil
+            self.syncStatusKind = .failed
             self.syncStatusMessage = "Could not load subtitle track."
         }
     }
@@ -3256,6 +3457,7 @@ final class PlayerViewModel {
     private func applyResolvedSyncOffset(_ offset: Double, sourceLabel: String) {
         subtitleSyncSettings.manualOffset = offset
         let formatted = SubtitleSyncEngine.formatOffset(offset)
+        syncStatusKind = .succeeded
         syncStatusMessage = "Synced (\(formatted)) · \(sourceLabel)"
         showSyncToast(
             message: "Auto-synced (\(formatted))",
@@ -3270,11 +3472,18 @@ final class PlayerViewModel {
 
     @MainActor
     private func runSyncPipeline(runID: UInt64, isAutomatic: Bool) async {
+        let expectedTrackKey = currentSyncSubtitleKey
+        let expectedFileKey = currentSyncFileKey
+
         func isCurrentRunActive() -> Bool {
-            !Task.isCancelled && self.activeSyncRunID == runID
+            !Task.isCancelled
+                && self.activeSyncRunID == runID
+                && self.currentSyncSubtitleKey == expectedTrackKey
+                && self.currentSyncFileKey == expectedFileKey
         }
 
         isSyncingSubtitles = true
+        syncStatusKind = .syncing
         syncStatusMessage = "Analyzing timing offset..."
         showSyncToast(message: "Syncing subtitles...", isBusy: true, isError: false, autoDismissSeconds: nil)
 
@@ -3283,16 +3492,54 @@ final class PlayerViewModel {
                 self.isSyncingSubtitles = false
                 self.stopTier2AudioTap?()
                 self.clearTier1SecondaryTrack?()
-                if self.syncTask != nil && Task.isCancelled {
+                if Task.isCancelled && self.syncStatusKind == .syncing {
+                    self.syncStatusKind = .idle
                     self.syncStatusMessage = "Sync cancelled."
                 }
             }
         }
 
+        #if DEBUG
         if isPreviewMode {
-            applyResolvedSyncOffset(subtitleSyncSettings.manualOffset, sourceLabel: "Preview")
+            let simulateUnavailable = ProcessInfo.processInfo.arguments.contains("-previewSyncUnavailable")
+            syncStatusMessage = "Matching embedded English subtitle..."
+            try? await Task.sleep(for: .milliseconds(1800))
+            guard isCurrentRunActive() else { return }
+            if simulateUnavailable {
+                syncStatusKind = .unavailable
+                syncStatusMessage = "No embedded reference available — adjust manually."
+                showSyncToast(message: "Auto-sync unavailable — adjust manually", isBusy: false, isError: true, autoDismissSeconds: 3.0)
+                return
+            }
+            // Run real SubtitleSyncEngine cadence alignment on deterministic Skyfall preview timing fixtures (+1.20 s).
+            let refDurations: [Double] = [1.4, 2.3, 0.9, 3.1, 1.8, 2.7, 1.1, 2.0, 3.6, 1.5]
+            let refGaps: [Double] = [0.6, 2.4, 0.4, 4.2, 1.3, 0.8, 5.5, 1.9, 0.5, 3.3]
+            var refIntervals: [SubtitleTimeInterval] = []
+            var cursor = 20.0
+            for idx in 0..<24 {
+                let dur = refDurations[idx % refDurations.count]
+                refIntervals.append(SubtitleTimeInterval(startTime: cursor, endTime: cursor + dur))
+                cursor += dur + refGaps[(idx * 3 + 1) % refGaps.count]
+            }
+            let previewTargetCues = refIntervals.enumerated().map { idx, interval in
+                AuraSubtitleCue(
+                    id: idx + 1,
+                    startTime: interval.startTime - 1.20,
+                    endTime: interval.endTime - 1.20,
+                    text: "Cue \(idx + 1)",
+                    processedText: nil,
+                    isArabic: true
+                )
+            }
+            if let aligned = SubtitleSyncEngine.calculateAlignmentResult(targetCues: previewTargetCues, referenceIntervals: refIntervals) {
+                applyResolvedSyncOffset(aligned.offset, sourceLabel: "Embedded Track")
+            } else {
+                syncStatusKind = .failed
+                syncStatusMessage = "Could not correlate dialogue timing — adjust manually."
+            }
             return
         }
+        #endif
 
         // Wait briefly during initial load so AetherEngine finishes probing embedded tracks and opening audio pipeline.
         if !hasPlaybackEverStarted && playbackError == nil {
@@ -3313,6 +3560,7 @@ final class PlayerViewModel {
         } else if selectedExternalSubtitle == nil && selectedSubtitleTrackId >= 0 {
             let activeEmbedded = availableSubtitleTracks.first(where: { $0.id == selectedSubtitleTrackId })
             if SubtitleLanguageMatcher.isBitmapCodec(activeEmbedded?.codec) {
+                syncStatusKind = .unavailable
                 syncStatusMessage = "Bitmap subtitles (PGS/VobSub) cannot be auto-aligned."
                 showSyncToast(message: "Auto-sync failed — adjust manually", isBusy: false, isError: true, autoDismissSeconds: 3.0)
                 return
@@ -3326,12 +3574,14 @@ final class PlayerViewModel {
             }
             guard isCurrentRunActive() else { return }
             guard embeddedPlainCuesForSync.count >= 6 else {
+                syncStatusKind = .unavailable
                 syncStatusMessage = "Waiting for embedded dialogue cues to buffer..."
                 showSyncToast(message: "Auto-sync failed — adjust manually", isBusy: false, isError: true, autoDismissSeconds: 3.0)
                 return
             }
             targetCues = embeddedPlainCuesForSync
         } else {
+            syncStatusKind = .unavailable
             syncStatusMessage = "Select a subtitle track first."
             showSyncToast(message: "Auto-sync failed — select subtitle", isBusy: false, isError: true, autoDismissSeconds: 3.0)
             return
@@ -3442,6 +3692,7 @@ final class PlayerViewModel {
         guard isCurrentRunActive() else { return }
 
         guard externalRefCues.count >= 6 else {
+            syncStatusKind = .unavailable
             syncStatusMessage = isAutomatic
                 ? "Auto-sync unavailable — adjust manually."
                 : ((imdbId.isEmpty && tmdbId == 0)
@@ -3465,6 +3716,7 @@ final class PlayerViewModel {
         guard isCurrentRunActive() else { return }
 
         guard let tier3Result else {
+            syncStatusKind = .failed
             syncStatusMessage = "Could not correlate dialogue timing — adjust manually."
             showSyncToast(message: "Auto-sync failed — adjust manually", isBusy: false, isError: true, autoDismissSeconds: 3.0)
             return
@@ -3488,6 +3740,7 @@ final class PlayerViewModel {
             subtitleStyle.textOpacity = settings.subtitleTextOpacity
             subtitleStyle.backgroundOpacity = settings.subtitleBackgroundOpacity
             subtitleStyle.bottomOffset = settings.subtitleBottomOffset
+            subtitleStyle.edgeStyle = SubtitleEdgeStyle.loadPersisted()
 
             subtitleSyncSettings.fixRTL = settings.fixArabicRTL
             subtitleSyncSettings.fixReversedPunctuation = settings.fixReversedPunctuation
@@ -3605,6 +3858,7 @@ final class PlayerViewModel {
         settings.subtitleTextOpacity = subtitleStyle.textOpacity
         settings.subtitleBackgroundOpacity = subtitleStyle.backgroundOpacity
         settings.subtitleBottomOffset = subtitleStyle.bottomOffset
+        subtitleStyle.edgeStyle.persist()
 
         settings.fixArabicRTL = subtitleSyncSettings.fixRTL
         settings.fixReversedPunctuation = subtitleSyncSettings.fixReversedPunctuation
@@ -3768,6 +4022,11 @@ final class PlayerViewModel {
         cancelExitConfirmation()
         subtitleFetchTask?.cancel()
         subtitleFetchTask = nil
+        externalSubtitleLoadTask?.cancel()
+        externalSubtitleLoadTask = nil
+        prewarmTier1Task?.cancel()
+        prewarmTier1Task = nil
+        subtitleSelectionGeneration &+= 1
         translationTask?.cancel()
         translationTask = nil
         nextEpisodePrefetchTask?.cancel()

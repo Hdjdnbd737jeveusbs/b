@@ -403,18 +403,34 @@ private struct PlayerHUDIconButton: View {
     }
 }
 
-// MARK: - Subtitle Picker Popover (600pt Width, 62pt Rows, #18181A @ 0.94, #ECECEE Focus Pill)
+// MARK: - Subtitle Selection Compact Popover (Anchored Above Bottom-Right Subtitle Control)
 
 private struct SubtitlePickerPopover: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var viewModel: PlayerViewModel
     @State private var isSearchFieldActive: Bool = false
-    @State private var searchFocusNonce: UInt = 0
 
-    private var estimatedContentHeight: CGFloat {
-        let trackRows = viewModel.isFetchingSubtitles ? 1 : viewModel.filteredSubtitleTracks.count
-        let totalRows = 7 + trackRows + viewModel.availableSubtitleTracks.count // Search + Off + Auto Sync + Offset + 3 actions + tracks
-        let spacingHeight = CGFloat(max(0, totalRows)) * 4
-        return min(620, CGFloat(totalRows) * 62 + spacingHeight + 14)
+    private enum FocusTarget: Hashable {
+        case search
+        case off
+        case external(String)
+        case embedded(Int)
+        case subtitleSync
+        case autoSync
+        case fixRTL
+        case fixPunctuation
+        case subtitleStyle
+        case syncToLine
+    }
+
+    @FocusState private var focusedRow: FocusTarget?
+
+    private var dismissAnimation: Animation? {
+        reduceMotion ? nil : AuraFocusStyle.overlaySpring
+    }
+
+    private var isOffSelected: Bool {
+        viewModel.selectedExternalSubtitle == nil && viewModel.selectedSubtitleTrackId < 0
     }
 
     var body: some View {
@@ -425,114 +441,149 @@ private struct SubtitlePickerPopover: View {
         VStack(alignment: .trailing) {
             Spacer()
 
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    if isSearchFieldActive {
-                        HStack(spacing: 12) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 22, weight: .medium))
-                                .foregroundStyle(.white)
-                                .frame(width: 24)
-                            TextField("Search Subtitles...", text: $viewModel.subtitleSearchText)
-                                .font(.system(size: 25, weight: .medium))
-                                .foregroundStyle(.white)
-                                .onSubmit {
-                                    isSearchFieldActive = false
-                                    if viewModel.externalSubtitleTracks.isEmpty {
-                                        Task { await viewModel.fetchSubtitles() }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Image(systemName: "captions.bubble")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.76))
+
+                    Text("Subtitles")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(.white)
+
+                    Spacer()
+
+                    if abs(viewModel.subtitleSyncSettings.manualOffset) >= 0.005 {
+                        Text(SubtitleSyncEngine.formatOffset(viewModel.subtitleSyncSettings.manualOffset))
+                            .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.76))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3)
+                            .background(Color.white.opacity(0.12), in: Capsule())
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 2)
+
+                Divider()
+                    .background(Color.white.opacity(0.12))
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: 5) {
+                        if isSearchFieldActive {
+                            HStack(spacing: 12) {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 20, weight: .medium))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 24)
+                                TextField("Search Subtitles...", text: $viewModel.subtitleSearchText)
+                                    .font(.system(size: 22, weight: .medium))
+                                    .foregroundStyle(.white)
+                                    .onSubmit {
+                                        isSearchFieldActive = false
+                                        if viewModel.externalSubtitleTracks.isEmpty {
+                                            Task { await viewModel.fetchSubtitles() }
+                                        }
+                                        focusedRow = .search
                                     }
-                                    searchFocusNonce &+= 1
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 48)
+                        } else {
+                            Button {
+                                isSearchFieldActive = true
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "magnifyingglass")
+                                        .font(.system(size: 20, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                        .frame(width: 24)
+
+                                    Text("Search Subtitles...")
+                                        .font(.system(size: 22, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+
+                                    Spacer()
                                 }
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 44)
+                            }
+                            .buttonStyle(.glass)
+                            .buttonBorderShape(.roundedRectangle)
+                            .controlSize(.small)
+                            .focused($focusedRow, equals: .search)
+                            .accessibilityIdentifier("search-subtitles")
                         }
-                        .padding(.horizontal, 20)
-                        .frame(minHeight: 62, maxHeight: 62)
-                    } else {
-                        PlayerMenuSearchRow(
-                            restoreFocusNonce: searchFocusNonce,
-                            autoFocusOnAppear: true
+
+                        subtitleTrackButton(
+                            title: "Off",
+                            badge: nil,
+                            isSelected: isOffSelected,
+                            target: .off,
+                            identifier: "Off"
                         ) {
-                            isSearchFieldActive = true
+                            viewModel.turnSubtitlesOff(userInitiated: true)
                         }
-                    }
 
-                    PlayerMenuTrackRow(
-                        name: "Off",
-                        isSelected: viewModel.selectedExternalSubtitle == nil && viewModel.selectedSubtitleTrackId == -1
-                    ) {
-                        Task {
-                            await viewModel.selectExternalSubtitleTrack(nil, userInitiated: false)
-                            viewModel.selectSubtitleTrack(-1, userInitiated: true)
-                        }
-                    }
-
-                    if viewModel.isFetchingSubtitles {
-                        HStack(spacing: 12) {
-                            Spacer().frame(width: 24)
-                            ProgressView().tint(.white)
-                            Text("Searching subtitles...")
-                                .font(.system(size: 25, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.70))
-                        }
-                        .padding(.horizontal, 20)
-                        .frame(minHeight: 62, maxHeight: 62)
-                    } else {
-                        ForEach(viewModel.filteredSubtitleTracks) { track in
-                            PlayerMenuTrackRow(
-                                name: Self.subtitleRowLabel(for: track),
-                                isSelected: viewModel.selectedExternalSubtitle?.id == track.id
-                            ) {
-                                Task {
-                                    await viewModel.selectExternalSubtitleTrack(track, userInitiated: true)
+                        if viewModel.isFetchingSubtitles {
+                            HStack(spacing: 12) {
+                                Spacer().frame(width: 24)
+                                ProgressView().tint(.white)
+                                Text("Searching subtitles...")
+                                    .font(.system(size: 21, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.70))
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 46)
+                        } else {
+                            ForEach(viewModel.filteredSubtitleTracks) { track in
+                                let isSelected = viewModel.selectedExternalSubtitle?.id == track.id
+                                let badge = track.hearingImpaired ? "\(track.source.badgeName) · HI" : track.source.badgeName
+                                subtitleTrackButton(
+                                    title: Self.subtitleRowLabel(for: track),
+                                    badge: badge,
+                                    isSelected: isSelected,
+                                    target: .external(track.id),
+                                    identifier: "subtitle-ext-\(track.id)"
+                                ) {
+                                    viewModel.requestExternalSubtitleTrack(track, userInitiated: true)
                                 }
                             }
                         }
-                    }
 
-                    if !viewModel.availableSubtitleTracks.isEmpty {
-                        ForEach(viewModel.availableSubtitleTracks) { embeddedTrack in
-                            PlayerMenuTrackRow(
-                                name: embeddedTrack.displayName,
-                                isSelected: viewModel.selectedSubtitleTrackId == embeddedTrack.id && viewModel.selectedExternalSubtitle == nil
-                            ) {
-                                Task {
-                                    await viewModel.selectExternalSubtitleTrack(nil, userInitiated: false)
+                        if !viewModel.availableSubtitleTracks.isEmpty {
+                            ForEach(viewModel.availableSubtitleTracks) { embeddedTrack in
+                                let isSelected = viewModel.selectedSubtitleTrackId == embeddedTrack.id && viewModel.selectedExternalSubtitle == nil
+                                subtitleTrackButton(
+                                    title: Self.embeddedTrackLabel(for: embeddedTrack),
+                                    badge: "Embedded",
+                                    isSelected: isSelected,
+                                    target: .embedded(embeddedTrack.id),
+                                    identifier: "subtitle-emb-\(embeddedTrack.id)"
+                                ) {
                                     viewModel.selectSubtitleTrack(embeddedTrack.id, userInitiated: true)
                                 }
                             }
                         }
                     }
+                }
+                .frame(maxHeight: 290)
 
-                    Divider()
-                        .background(Color.white.opacity(0.10))
-                        .padding(.vertical, 6)
+                Divider()
+                    .background(Color.white.opacity(0.10))
+                    .padding(.vertical, 2)
 
-                    PlayerMenuOptionRow(
-                        icon: "wand.and.stars",
-                        title: viewModel.isSyncingSubtitles ? "Auto Sync (Syncing...)" : "Auto Sync",
-                        value: viewModel.subtitleSyncSettings.autoSyncEnabled ? "On" : "Off"
-                    ) {
-                        viewModel.subtitleSyncSettings.autoSyncEnabled.toggle()
-                        if viewModel.subtitleSyncSettings.autoSyncEnabled {
-                            Task {
-                                await viewModel.performSyncNow()
-                            }
-                        }
-                    }
-
-                    PlayerMenuSubtitleOffsetRow(
-                        manualOffset: viewModel.subtitleSyncSettings.manualOffset,
-                        onAdjust: { delta in
-                            viewModel.adjustManualSubtitleOffset(by: delta)
-                        },
-                        onReset: {
-                            viewModel.resetManualSubtitleOffset()
-                        }
-                    )
-
-                    PlayerMenuActionRow(
+                // Approved compact Subtitle settings rows pinned cleanly beneath tracks:
+                // Subtitle Sync (with offset), Auto Sync, Fix RTL, Fix Reversed Punctuation, plus Subtitle Style & Sync to a Line
+                VStack(alignment: .leading, spacing: 5) {
+                    subtitleSettingRow(
                         icon: "clock.arrow.circlepath",
                         title: "Subtitle Sync...",
-                        showChevron: true
+                        value: SubtitleSyncEngine.formatOffset(viewModel.subtitleSyncSettings.manualOffset),
+                        showChevron: true,
+                        target: .subtitleSync,
+                        identifier: "subtitle-open-sync"
                     ) {
                         viewModel.lastOpenedModalControl = .subtitles
                         viewModel.pauseHUDTimer()
@@ -541,22 +592,46 @@ private struct SubtitlePickerPopover: View {
                         viewModel.refreshSubtitleHUDShift()
                     }
 
-                    PlayerMenuActionRow(
-                        icon: "text.line.first.and.arrowtriangle.forward",
-                        title: "Sync to a Line...",
-                        showChevron: true
+                    subtitleSettingRow(
+                        icon: "wand.and.stars",
+                        title: viewModel.isSyncingSubtitles ? "Auto Sync (Syncing...)" : "Auto Sync",
+                        value: viewModel.subtitleSyncSettings.autoSyncEnabled ? "On" : "Off",
+                        showChevron: false,
+                        target: .autoSync,
+                        identifier: "subtitle-toggle-auto-sync"
                     ) {
-                        viewModel.lastOpenedModalControl = .subtitles
-                        viewModel.pauseHUDTimer()
-                        viewModel.showSyncToLineSheet = true
-                        viewModel.showSubtitlePicker = false
-                        viewModel.refreshSubtitleHUDShift()
+                        viewModel.setAutoSyncEnabled(!viewModel.subtitleSyncSettings.autoSyncEnabled)
                     }
 
-                    PlayerMenuActionRow(
+                    subtitleSettingRow(
+                        icon: "text.alignright",
+                        title: "Fix RTL",
+                        value: viewModel.subtitleSyncSettings.fixRTL ? "On" : "Off",
+                        showChevron: false,
+                        target: .fixRTL,
+                        identifier: "subtitle-toggle-fix-rtl"
+                    ) {
+                        viewModel.setFixRTL(!viewModel.subtitleSyncSettings.fixRTL)
+                    }
+
+                    subtitleSettingRow(
+                        icon: "arrow.left.arrow.right",
+                        title: "Fix Reversed Punctuation",
+                        value: viewModel.subtitleSyncSettings.fixReversedPunctuation ? "On" : "Off",
+                        showChevron: false,
+                        target: .fixPunctuation,
+                        identifier: "subtitle-toggle-fix-punctuation"
+                    ) {
+                        viewModel.setFixReversedPunctuation(!viewModel.subtitleSyncSettings.fixReversedPunctuation)
+                    }
+
+                    subtitleSettingRow(
                         icon: "textformat.size",
-                        title: "Subtitle Appearance...",
-                        showChevron: true
+                        title: "Subtitle Style...",
+                        value: nil,
+                        showChevron: true,
+                        target: .subtitleStyle,
+                        identifier: "subtitle-open-style"
                     ) {
                         viewModel.lastOpenedModalControl = .subtitles
                         viewModel.pauseHUDTimer()
@@ -564,35 +639,150 @@ private struct SubtitlePickerPopover: View {
                         viewModel.showSubtitlePicker = false
                         viewModel.refreshSubtitleHUDShift()
                     }
+
+                    if !viewModel.syncableCueCandidates.isEmpty {
+                        subtitleSettingRow(
+                            icon: "text.line.first.and.arrowtriangle.forward",
+                            title: "Sync to a Line...",
+                            value: nil,
+                            showChevron: true,
+                            target: .syncToLine,
+                            identifier: "subtitle-open-sync-to-line"
+                        ) {
+                            viewModel.lastOpenedModalControl = .subtitles
+                            viewModel.pauseHUDTimer()
+                            viewModel.showSyncToLineSheet = true
+                            viewModel.showSubtitlePicker = false
+                            viewModel.refreshSubtitleHUDShift()
+                        }
+                    }
                 }
             }
-            .frame(height: estimatedContentHeight)
             .padding(18)
-            .frame(width: 600)
-            .frame(maxHeight: 620)
-            .background(Color.auraPopoverSurface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
-            )
+            .frame(width: 580)
+            .auraNativeGlassContainerSurface(cornerRadius: 24)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("subtitle-popover")
             .padding(.trailing, 80)
-            .padding(.bottom, 240)
+            .padding(.bottom, 192)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .focusSection()
+        .defaultFocus($focusedRow, .search)
         .onAppear {
             viewModel.pauseHUDTimer()
+            focusedRow = .search
+            DispatchQueue.main.async {
+                if focusedRow == nil {
+                    focusedRow = .search
+                }
+            }
         }
         .onExitCommand {
             if isSearchFieldActive {
                 isSearchFieldActive = false
-                searchFocusNonce &+= 1
+                focusedRow = .search
             } else {
-                withAnimation(AuraFocusStyle.overlaySpring) {
+                withAnimation(dismissAnimation) {
                     viewModel.dismissHUDPopover(defaultControl: .subtitles)
                 }
             }
         }
+    }
+
+    private func subtitleTrackButton(
+        title: String,
+        badge: String?,
+        isSelected: Bool,
+        target: FocusTarget,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 24)
+                } else {
+                    Spacer().frame(width: 24)
+                }
+
+                Text(title)
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 8)
+
+                if let badge, !badge.isEmpty {
+                    Text(badge)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.roundedRectangle)
+        .controlSize(.small)
+        .focused($focusedRow, equals: target)
+        .accessibilityIdentifier(identifier)
+        .accessibilityLabel(title)
+        .accessibilityValue(isSelected ? "Selected" : "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func subtitleSettingRow(
+        icon: String,
+        title: String,
+        value: String?,
+        showChevron: Bool,
+        target: FocusTarget,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .frame(width: 24)
+
+                Text(title)
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 10)
+
+                if let value, !value.isEmpty {
+                    Text(value)
+                        .font(.system(size: 19, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                if showChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.roundedRectangle)
+        .controlSize(.small)
+        .focused($focusedRow, equals: target)
+        .accessibilityIdentifier(identifier)
+        .accessibilityValue(value ?? "")
     }
 
     private static func subtitleRowLabel(for track: SubtitleTrackItem) -> String {
@@ -600,6 +790,29 @@ private struct SubtitlePickerPopover: View {
             return "\(track.language) · \(rel)"
         }
         return track.displayName
+    }
+
+    private static func embeddedTrackLabel(for track: MediaTrack) -> String {
+        let lang = AuraAudioTrackFormatter.localizedLanguageName(for: track.language)
+        let cleanName = track.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var base: String
+        if let lang, !cleanName.isEmpty,
+           !cleanName.lowercased().hasPrefix(lang.lowercased()) {
+            base = "\(lang) · \(cleanName)"
+        } else if !cleanName.isEmpty {
+            base = cleanName
+        } else if let lang {
+            base = lang
+        } else {
+            base = "Subtitle \(track.id)"
+        }
+        if track.isHearingImpaired && !base.localizedCaseInsensitiveContains("SDH") {
+            base += " · SDH"
+        }
+        if track.isForced && !base.localizedCaseInsensitiveContains("Forced") {
+            base += " · Forced"
+        }
+        return base
     }
 }
 
@@ -1286,239 +1499,6 @@ private struct InfoPanelPopover: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 2)
-    }
-}
-
-// MARK: - Leaf Popover Rows (Genuine Native tvOS Glass & System Contrast)
-
-private struct PlayerMenuSearchRow: View {
-    let restoreFocusNonce: UInt
-    var autoFocusOnAppear: Bool = false
-    let action: () -> Void
-
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .frame(width: 24)
-
-                Text("Search Subtitles...")
-                    .font(.system(size: 25, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                Spacer()
-            }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 46)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle)
-        .accessibilityIdentifier("search-subtitles")
-        .focused($isFocused)
-        .onAppear {
-            if autoFocusOnAppear {
-                DispatchQueue.main.async {
-                    isFocused = true
-                }
-            }
-        }
-        .onChange(of: restoreFocusNonce) { _, _ in
-            DispatchQueue.main.async {
-                isFocused = true
-            }
-        }
-    }
-}
-
-private struct PlayerMenuActionRow: View {
-    let icon: String
-    let title: String
-    var showChevron: Bool = false
-    let action: () -> Void
-
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .frame(width: 24)
-
-                Text(title)
-                    .font(.system(size: 25, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer()
-
-                if showChevron {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 46)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle)
-        .focused($isFocused)
-    }
-}
-
-private struct PlayerMenuOptionRow: View {
-    let icon: String
-    let title: String
-    let value: String
-    var autoFocusOnAppear: Bool = false
-    let action: () -> Void
-
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .frame(width: 24)
-
-                Text(title)
-                    .font(.system(size: 25, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 12)
-
-                Text(value)
-                    .font(.system(size: 23, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 46)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle)
-        .focused($isFocused)
-        .onAppear {
-            if autoFocusOnAppear {
-                DispatchQueue.main.async {
-                    isFocused = true
-                }
-            }
-        }
-    }
-}
-
-private struct PlayerMenuSubtitleOffsetRow: View {
-    let manualOffset: Double
-    let onAdjust: (Double) -> Void
-    let onReset: () -> Void
-
-    private enum OffsetPillFocus: Hashable {
-        case minusHalf
-        case minusQuarter
-        case valueReset
-        case plusQuarter
-        case plusHalf
-    }
-
-    @FocusState private var focusedPill: OffsetPillFocus?
-
-    var body: some View {
-        GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                offsetButton(title: "-0.5s", target: .minusHalf) { onAdjust(-0.5) }
-                offsetButton(title: "-0.25s", target: .minusQuarter) { onAdjust(-0.25) }
-
-                Button(action: onReset) {
-                    Text(SubtitleSyncEngine.formatOffset(manualOffset))
-                        .font(.system(size: 19, weight: .bold).monospacedDigit())
-                        .frame(maxWidth: .infinity, minHeight: 30)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-                .focused($focusedPill, equals: .valueReset)
-
-                offsetButton(title: "+0.25s", target: .plusQuarter) { onAdjust(0.25) }
-                offsetButton(title: "+0.5s", target: .plusHalf) { onAdjust(0.5) }
-            }
-        }
-        .controlSize(.small)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .focusSection()
-    }
-
-    private func offsetButton(
-        title: String,
-        target: OffsetPillFocus,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 18, weight: .semibold).monospacedDigit())
-                .padding(.horizontal, 6)
-                .frame(minHeight: 30)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .focused($focusedPill, equals: target)
-    }
-}
-
-private struct PlayerMenuTrackRow: View {
-    let name: String
-    let isSelected: Bool
-    var autoFocusOnAppear: Bool = false
-    let action: () -> Void
-
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 24)
-                } else {
-                    Spacer().frame(width: 24)
-                }
-
-                Text(name)
-                    .font(.system(size: 25, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 46)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle)
-        .focused($isFocused)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .onAppear {
-            if autoFocusOnAppear {
-                DispatchQueue.main.async {
-                    isFocused = true
-                }
-            }
-        }
     }
 }
 

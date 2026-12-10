@@ -47,16 +47,22 @@ final class SubtitleProcessor {
         var str = ArabicSubtitleSanitizer.stripBidiControlCharacters(line)
             .trimmingCharacters(in: .whitespaces)
         guard !str.isEmpty else { return "" }
+        // Preserve pure Latin/English lines in bilingual cues untouched
+        guard ArabicSubtitleSanitizer.containsArabic(str) else { return str }
 
-        // 1. Fix reversed punctuation (dialogue dash, Arabic comma/question mark, trailing RTL anchor)
+        // 1. Independently fix reversed punctuation & inverted brackets without leaking RTL marks
         if fixReversedPunctuation {
             str = fixPunctuationForArabic(str)
         }
 
-        // 2. Fix RTL wrapping & embedding
+        // 2. Independently anchor RTL flow & line-edge marks without altering punctuation choices
         if fixRTL {
-            // Prepend RLE + ALM and terminate with PDF + RLM
-            // This forces Apple TV SwiftUI Text engine to render in strictly RTL flow
+            str = ArabicSubtitleSanitizer.normalizeRTLPunctuation(
+                str,
+                fixRTL: true,
+                fixPunctuation: false
+            )
+            // Prepend RLE + ALM and terminate with PDF + RLM so CoreText/SwiftUI renders strict RTL flow
             str = "\(RLE)\(ALM)\(str)\(PDF)\(RLM)"
         }
 
@@ -68,37 +74,54 @@ final class SubtitleProcessor {
     private static func fixPunctuationForArabic(_ line: String) -> String {
         var text = ArabicSubtitleSanitizer.normalizeRTLPunctuation(
             line,
-            fixRTL: true,
+            fixRTL: false,
             fixPunctuation: true
         )
-        // Swap mirrored brackets only when line doesn't already end with swapped form at outer layer
-        text = fixMirroredBrackets(text)
+        text = fixInvertedBracketsOnly(text)
         return text
     }
 
-    /// Swap parentheses and brackets if they appear inverted in Arabic context
-    private static func fixMirroredBrackets(_ text: String) -> String {
-        // Only swap if both or one bracket is used in an Arabic line
-        var result = ""
-        for char in text {
-            switch char {
-            case "(":
-                result.append(")")
-            case ")":
-                result.append("(")
-            case "[":
-                result.append("]")
-            case "]":
-                result.append("[")
-            case "{":
-                result.append("}")
-            case "}":
-                result.append("{")
-            default:
-                result.append(char)
+    /// Fixes genuinely inverted bracket pairs (e.g. `)007(` -> `(007)` or `]موسيقى[` -> `[موسيقى]`)
+    /// without corrupting already-balanced parentheses/brackets and remains strictly idempotent.
+    static func fixInvertedBracketsOnly(_ text: String) -> String {
+        var chars = Array(text)
+        let pairs: [(open: Character, close: Character)] = [
+            ("(", ")"),
+            ("[", "]"),
+            ("{", "}")
+        ]
+
+        for pair in pairs {
+            var openStack: [Int] = []
+            var unmatchedClosers: [Int] = []
+
+            for idx in chars.indices {
+                if chars[idx] == pair.open {
+                    openStack.append(idx)
+                } else if chars[idx] == pair.close {
+                    if !openStack.isEmpty {
+                        openStack.removeLast()
+                    } else {
+                        unmatchedClosers.append(idx)
+                    }
+                }
+            }
+
+            // Pair each leading unmatched closer with a following unmatched opener (e.g. `)text(` -> `(text)`)
+            var openCursor = 0
+            for closeIdx in unmatchedClosers {
+                while openCursor < openStack.count && openStack[openCursor] < closeIdx {
+                    openCursor += 1
+                }
+                guard openCursor < openStack.count else { break }
+                let openIdx = openStack[openCursor]
+                chars[closeIdx] = pair.open
+                chars[openIdx] = pair.close
+                openCursor += 1
             }
         }
-        return result
+
+        return String(chars)
     }
 
     // MARK: - Arabic Characters Check

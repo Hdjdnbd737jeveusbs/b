@@ -222,6 +222,8 @@ struct SubtitleSyncEngine: Sendable {
 
         // Stage 3: Full-timeline O(N + M) two-pointer dialogue-interval verification & trimmed-median refinement
         var bestResult: AlignmentResult?
+        var secondBestConfidence: Double = 0
+        var distinctCandidates: [AlignmentResult] = []
         let minStreamCount = min(target.count, reference.count)
 
         for candidate in fineCandidates {
@@ -248,12 +250,25 @@ struct SubtitleSyncEngine: Sendable {
                 confidence: pass2.totalScore,
                 matchedCueCount: pass2.matchedCount
             )
+            distinctCandidates.append(candidateResult)
             if bestResult == nil || candidateResult.confidence > bestResult!.confidence {
                 bestResult = candidateResult
             }
         }
 
-        return bestResult
+        guard let winner = bestResult else { return nil }
+
+        // Reject ambiguous multi-peak cadences where a distant offset (> 1.5s away) nearly ties the top peak.
+        for candidate in distinctCandidates where abs(candidate.offset - winner.offset) >= 1.5 {
+            if candidate.confidence > secondBestConfidence {
+                secondBestConfidence = candidate.confidence
+            }
+        }
+        if secondBestConfidence >= winner.confidence * 0.90 && winner.matchedCueCount < 18 {
+            return nil
+        }
+
+        return winner
     }
 
     private struct OverlapEvaluation {

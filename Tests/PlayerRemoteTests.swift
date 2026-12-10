@@ -1678,4 +1678,361 @@ final class PlayerRemoteTests: XCTestCase {
         print(summary)
         XCTContext.runActivity(named: summary) { _ in }
     }
+
+    func testPhase10_3SubtitlesStyleSyncAndArabicRendering() {
+        let app = XCUIApplication()
+        let remote = XCUIRemote.shared
+
+        // =========================================================================
+        // Session A: Subtitle Selection, Off, Arabic/Mixed Playback & Subtitle Style
+        // =========================================================================
+        app.launchArguments = ["-screenshotTab", "PlayerHUD"]
+        app.launch()
+
+        let subtitlesBtn = app.buttons["hud-subtitles"]
+        let styleBtn = app.buttons["hud-subtitleStyle"]
+        let overlayText = app.staticTexts["subtitle-overlay-text"]
+
+        if !waitForFocusResult(subtitlesBtn, in: app, context: "Phase10_3->InitialSubtitlesFocus") {
+            XCTFail("Expected initial focus on hud-subtitles")
+        }
+        XCTAssertTrue(overlayText.waitForExistence(timeout: 8), "Expected visible Arabic subtitle during playback")
+        XCTAssertTrue(overlayText.label.contains("صدفة"), "Expected Skyfall Arabic subtitle visible, got: \(overlayText.label)")
+        settleArtwork(seconds: 1.2)
+        attachScreenshot(named: "Phase10_3_18_Playback_ArabicSubtitleVisible", in: app)
+
+        // 1. Open Subtitle Selection Popover
+        remote.press(.select)
+        let subtitlePopover = app.descendants(matching: .any).matching(identifier: "subtitle-popover").firstMatch
+        let searchRow = app.buttons["search-subtitles"]
+        let offRow = app.buttons["Off"]
+        let extTrack1 = app.buttons["subtitle-ext-preview_ar_1"]
+        let extTrack2 = app.buttons["subtitle-ext-preview_ar_2"]
+        let embTrack101 = app.buttons["subtitle-emb-101"]
+
+        XCTAssertTrue(subtitlePopover.waitForExistence(timeout: 8), "Expected compact Subtitle Selection popover")
+        if !waitForFocusResult(searchRow, in: app, context: "Phase10_3->SubtitlePopoverSearchFocus") {
+            XCTFail("Expected initial focus on search-subtitles inside Subtitle Selection popover")
+        }
+        XCTAssertTrue(extTrack2.waitForExistence(timeout: 6))
+        XCTAssertEqual(extTrack2.value as? String, "Selected", "Expected Arabic track 2 pre-selected")
+        XCTAssertTrue(app.buttons["subtitle-open-sync"].exists)
+        XCTAssertTrue(app.buttons["subtitle-toggle-auto-sync"].exists)
+        XCTAssertTrue(app.buttons["subtitle-toggle-fix-rtl"].exists)
+        XCTAssertTrue(app.buttons["subtitle-toggle-fix-punctuation"].exists)
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_3_01_Subtitles_SelectionOpened", in: app)
+
+        // 2. Select Off -> clears subtitle from screen
+        remote.press(.down)
+        if !waitForFocusResult(offRow, in: app, context: "Phase10_3->FocusOffRow") {
+            XCTFail("Expected D-Pad down to focus Off row")
+        }
+        remote.press(.select)
+        let offSelectedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (offRow.value as? String) == "Selected" && !overlayText.exists
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [offSelectedExp], timeout: 5), .completed, "Selecting Off must mark Off selected and hide subtitle overlay")
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_3_04_Subtitles_OffSelected", in: app)
+
+        // 3. Re-select Arabic track 2 -> subtitle reappears
+        remote.press(.down)
+        if !waitForFocusResult(extTrack1, in: app, context: "Phase10_3->FocusExtAr1") {
+            XCTFail("Expected D-Pad down from Off to focus first external Arabic track")
+        }
+        remote.press(.down)
+        if !waitForFocusResult(extTrack2, in: app, context: "Phase10_3->FocusExtAr2") {
+            XCTFail("Expected D-Pad down to focus second external Arabic track")
+        }
+        remote.press(.select)
+        let ar2SelectedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (extTrack2.value as? String) == "Selected" && overlayText.exists
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ar2SelectedExp], timeout: 5), .completed, "Selecting Arabic track 2 must show Arabic subtitle")
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_3_02_Subtitles_ArabicSelected", in: app)
+
+        // 4. Focus alternative embedded track
+        remote.press(.down)
+        if !waitForFocusResult(embTrack101, in: app, context: "Phase10_3->FocusAltEmbeddedTrack") {
+            XCTFail("Expected D-Pad down to focus embedded English PGS track")
+        }
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_3_03_Subtitles_AltTrackFocused", in: app)
+
+        // 5. Switch to mixed Arabic/English external track 1 and dismiss via Menu -> verify focus restored & mixed rendering
+        remote.press(.up)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        remote.press(.up)
+        if !waitForFocusResult(extTrack1, in: app, context: "Phase10_3->ReturnFocusExtAr1") {
+            XCTFail("Expected D-Pad up x2 to focus mixed Arabic/English track 1")
+        }
+        remote.press(.select)
+        let mixedCueExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            overlayText.exists && overlayText.label.contains("MI6") && overlayText.label.contains("(007)")
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [mixedCueExp], timeout: 5), .completed, "Selecting mixed Arabic/English track must render balanced (007) and MI6")
+
+        remote.press(.menu)
+        let subPopoverClosedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !subtitlePopover.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [subPopoverClosedExp], timeout: 6), .completed, "Menu must close Subtitle Selection popover")
+        if !waitForFocusResult(subtitlesBtn, in: app, context: "Phase10_3->SubtitlesFocusRestored") {
+            XCTFail("Closing Subtitle Selection popover must restore focus strictly to hud-subtitles")
+        }
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_3_19_Playback_MixedArabicEnglishSubtitle", in: app)
+
+        // 6. Open Subtitle Style Popover (Aa) & verify immediate Size, Color, Font, Background updates
+        remote.press(.right)
+        if !waitForFocusResult(styleBtn, in: app, context: "Phase10_3->StyleButtonFocused") {
+            XCTFail("Expected D-Pad right to focus hud-subtitleStyle")
+        }
+        remote.press(.select)
+
+        let stylePopover = app.descendants(matching: .any).matching(identifier: "subtitle-style-popover").firstMatch
+        let sizeRow = app.buttons["subtitle-style-size"]
+        let colorRow = app.buttons["subtitle-style-color"]
+        let fontRow = app.buttons["subtitle-style-font"]
+        let bgRow = app.buttons["subtitle-style-background"]
+
+        XCTAssertTrue(stylePopover.waitForExistence(timeout: 8), "Expected compact Subtitle Style popover")
+        if !waitForFocusResult(sizeRow, in: app, context: "Phase10_3->StyleSizeInitialFocus") {
+            XCTFail("Expected initial Subtitle Style focus on Size row")
+        }
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_3_05_SubtitleStyle_Opened", in: app)
+
+        let initialSizeVal = (sizeRow.value as? String) ?? ""
+        remote.press(.select)
+        let sizeChangedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let v = (sizeRow.value as? String) ?? ""
+            return !v.isEmpty && v != initialSizeVal
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [sizeChangedExp], timeout: 5), .completed, "Activating Size must update live subtitle size")
+        let updatedSizeVal = (sizeRow.value as? String) ?? ""
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_3_06_SubtitleStyle_SizeSelection", in: app)
+
+        remote.press(.down)
+        if !waitForFocusResult(colorRow, in: app, context: "Phase10_3->StyleColorFocused") {
+            XCTFail("Expected D-Pad down to focus Color row")
+        }
+        let initialColorVal = (colorRow.value as? String) ?? ""
+        remote.press(.select)
+        let colorChangedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let v = (colorRow.value as? String) ?? ""
+            return !v.isEmpty && v != initialColorVal
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [colorChangedExp], timeout: 5), .completed, "Activating Color must update live subtitle color")
+
+        remote.press(.down)
+        if !waitForFocusResult(fontRow, in: app, context: "Phase10_3->StyleFontFocused") {
+            XCTFail("Expected D-Pad down to focus Font row")
+        }
+        let initialFontVal = (fontRow.value as? String) ?? ""
+        remote.press(.select)
+        let fontChangedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let v = (fontRow.value as? String) ?? ""
+            return !v.isEmpty && v != initialFontVal
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [fontChangedExp], timeout: 5), .completed, "Activating Font must update live subtitle font")
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_3_07_SubtitleStyle_FontSelection", in: app)
+
+        remote.press(.down)
+        if !waitForFocusResult(bgRow, in: app, context: "Phase10_3->StyleBackgroundFocused") {
+            XCTFail("Expected D-Pad down to focus Background row")
+        }
+        let initialBgVal = (bgRow.value as? String) ?? ""
+        remote.press(.select)
+        let bgChangedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let v = (bgRow.value as? String) ?? ""
+            return !v.isEmpty && v != initialBgVal
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [bgChangedExp], timeout: 5), .completed, "Activating Background must update background opacity")
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_3_08_SubtitleStyle_ColorAndBackground", in: app)
+
+        // Dismiss Subtitle Style via Menu & verify focus restored strictly to hud-subtitleStyle
+        remote.press(.menu)
+        let styleClosedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !stylePopover.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [styleClosedExp], timeout: 6), .completed, "Menu must close Subtitle Style popover")
+        if !waitForFocusResult(styleBtn, in: app, context: "Phase10_3->StyleDismissFocusRestored") {
+            XCTFail("Closing Subtitle Style popover must restore focus strictly to hud-subtitleStyle")
+        }
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_3_20_Subtitles_FocusRestored", in: app)
+        app.terminate()
+
+        // =========================================================================
+        // Session B: Subtitle Sync (+0.00 s, Earlier, Later, Reset, Auto Sync, Sync Now, Fix RTL & Punctuation)
+        // =========================================================================
+        app.launchArguments = ["-screenshotTab", "SubtitleSync", "-previewMixedArabicSubtitle"]
+        app.launch()
+
+        let syncPopover = app.descendants(matching: .any).matching(identifier: "subtitle-sync-popover").firstMatch
+        let offsetLabel = app.staticTexts["subtitle-sync-offset-value"]
+        let earlier01 = app.buttons["subtitle-sync-earlier-01"]
+        let later1 = app.buttons["subtitle-sync-later-1"]
+        let resetBtn = app.buttons["subtitle-sync-reset"]
+        let autoSyncBtn = app.buttons["subtitle-sync-auto-sync"]
+        let syncNowBtn = app.buttons["subtitle-sync-now"]
+        let fixRTLBtn = app.buttons["subtitle-sync-fix-rtl"]
+        let fixPunctBtn = app.buttons["subtitle-sync-fix-punctuation"]
+        let doneBtn = app.buttons["subtitle-sync-done"]
+        let syncOverlayText = app.staticTexts["subtitle-overlay-text"]
+
+        XCTAssertTrue(syncPopover.waitForExistence(timeout: 10), "Expected compact Subtitle Sync popover")
+        XCTAssertTrue(offsetLabel.waitForExistence(timeout: 6))
+        XCTAssertEqual(offsetLabel.label, "+0.00 s")
+        if !waitForFocusResult(earlier01, in: app, context: "Phase10_3->SyncInitialFocus") {
+            XCTFail("Expected initial focus on Earlier 0.1 s inside Subtitle Sync")
+        }
+        settleArtwork(seconds: 0.6)
+        attachScreenshot(named: "Phase10_3_09_SubtitleSync_Initial", in: app)
+
+        // Earlier 0.1 s
+        remote.press(.select)
+        let earlierExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in offsetLabel.label == "-0.10 s" }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [earlierExp], timeout: 5), .completed, "Earlier 0.1 s must set offset to -0.10 s")
+        settleArtwork(seconds: 0.3)
+        attachScreenshot(named: "Phase10_3_10_SubtitleSync_EarlierOffset", in: app)
+
+        // Move right to +1 s and press select -> +0.90 s
+        for _ in 0..<4 {
+            if elementOrDescendantHasFocus(later1) { break }
+            remote.press(.right)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        if !waitForFocusResult(later1, in: app, context: "Phase10_3->FocusLater1s") {
+            XCTFail("Expected D-Pad right to reach +1 s capsule")
+        }
+        remote.press(.select)
+        let laterExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in offsetLabel.label == "+0.90 s" }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [laterExp], timeout: 5), .completed, "+1 s from -0.10 s must set offset to +0.90 s")
+        settleArtwork(seconds: 0.3)
+        attachScreenshot(named: "Phase10_3_11_SubtitleSync_LaterOffset", in: app)
+
+        // Reset -> +0.00 s and safely returns focus to Earlier 0.1 s
+        remote.press(.right)
+        if !waitForFocusResult(resetBtn, in: app, context: "Phase10_3->FocusReset") {
+            XCTFail("Expected D-Pad right to reach Reset capsule")
+        }
+        remote.press(.select)
+        let resetExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in offsetLabel.label == "+0.00 s" }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [resetExp], timeout: 5), .completed, "Reset must restore +0.00 s")
+        _ = waitForFocusResult(earlier01, in: app, context: "Phase10_3->ResetReturnsFocusToEarlier")
+
+        // Enable Auto Sync
+        remote.press(.down)
+        if !waitForFocusResult(autoSyncBtn, in: app, context: "Phase10_3->FocusAutoSync") {
+            XCTFail("Expected D-Pad down from offset row to focus Auto Sync")
+        }
+        remote.press(.select)
+        let autoSyncOnExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (autoSyncBtn.value as? String) == "On" && (syncNowBtn.value as? String) == "Synced"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [autoSyncOnExp], timeout: 8), .completed, "Enabling Auto Sync must run alignment cleanly")
+        settleArtwork(seconds: 0.3)
+        attachScreenshot(named: "Phase10_3_12_SubtitleSync_AutoSyncEnabled", in: app)
+
+        // Activate Sync Now -> capture In Progress AND Completed (+1.20 s)
+        remote.press(.down)
+        if !waitForFocusResult(syncNowBtn, in: app, context: "Phase10_3->FocusSyncNow") {
+            XCTFail("Expected D-Pad down to focus Sync Now")
+        }
+        remote.press(.select)
+        let syncingExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (syncNowBtn.value as? String) == "Syncing" }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [syncingExp], timeout: 4), .completed, "Activating Sync Now must expose clear Syncing in-progress state")
+        attachScreenshot(named: "Phase10_3_13_SubtitleSync_SyncNowInProgress", in: app)
+
+        let syncedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (syncNowBtn.value as? String) == "Synced" && offsetLabel.label == "+1.20 s"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [syncedExp], timeout: 8), .completed, "Sync Now must align to +1.20 s and expose Synced state")
+        settleArtwork(seconds: 0.3)
+        attachScreenshot(named: "Phase10_3_14_SubtitleSync_Success", in: app)
+
+        // Toggle Fix RTL independently
+        remote.press(.down)
+        if !waitForFocusResult(fixRTLBtn, in: app, context: "Phase10_3->FocusFixRTL") {
+            XCTFail("Expected D-Pad down from Sync Now to focus Fix RTL")
+        }
+        remote.press(.select)
+        let rtlOnExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (fixRTLBtn.value as? String) == "On" && (fixPunctBtn.value as? String) == "Off"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [rtlOnExp], timeout: 5), .completed, "Fix RTL must toggle independently of Fix Reversed Punctuation")
+        settleArtwork(seconds: 0.3)
+        attachScreenshot(named: "Phase10_3_16_SubtitleSync_FixRTLEnabled", in: app)
+
+        // Toggle Fix Reversed Punctuation independently and confirm Arabic cue punctuation updates cleanly
+        remote.press(.down)
+        if !waitForFocusResult(fixPunctBtn, in: app, context: "Phase10_3->FocusFixPunctuation") {
+            XCTFail("Expected D-Pad down from Fix RTL to focus Fix Reversed Punctuation")
+        }
+        remote.press(.select)
+        let punctOnExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (fixPunctBtn.value as? String) == "On"
+                && syncOverlayText.exists
+                && syncOverlayText.label.contains("؟")
+                && syncOverlayText.label.contains("(007)")
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [punctOnExp], timeout: 5), .completed, "Fix Reversed Punctuation must fix Arabic '?' while keeping (007) balanced")
+        settleArtwork(seconds: 0.3)
+        attachScreenshot(named: "Phase10_3_17_SubtitleSync_FixPunctuationEnabled", in: app)
+
+        // Dismiss Subtitle Sync via Done button -> restores focus to hud-subtitles
+        remote.press(.down)
+        if !waitForFocusResult(doneBtn, in: app, context: "Phase10_3->FocusDoneButton") {
+            XCTFail("Expected D-Pad down to focus Done button")
+        }
+        remote.press(.select)
+        let syncClosedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !syncPopover.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [syncClosedExp], timeout: 6), .completed, "Done must dismiss Subtitle Sync popover")
+        if !waitForFocusResult(app.buttons["hud-subtitles"], in: app, context: "Phase10_3->SyncDoneRestoresSubtitlesFocus") {
+            XCTFail("Dismissing Subtitle Sync via Done must restore focus to hud-subtitles")
+        }
+        app.terminate()
+
+        // =========================================================================
+        // Session C: Synchronization Unavailable State Preserves Prior Valid Offset
+        // =========================================================================
+        app.launchArguments = ["-screenshotTab", "SubtitleSync", "-previewSyncUnavailable"]
+        app.launch()
+        let unavailOffset = app.staticTexts["subtitle-sync-offset-value"]
+        let unavailLater1 = app.buttons["subtitle-sync-later-1"]
+        let unavailSyncNow = app.buttons["subtitle-sync-now"]
+        XCTAssertTrue(unavailOffset.waitForExistence(timeout: 10))
+        for _ in 0..<4 {
+            if elementOrDescendantHasFocus(unavailLater1) { break }
+            remote.press(.right)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        remote.press(.select)
+        let priorOffsetExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in unavailOffset.label == "+1.00 s" }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [priorOffsetExp], timeout: 5), .completed)
+
+        for _ in 0..<4 {
+            if elementOrDescendantHasFocus(unavailSyncNow) { break }
+            remote.press(.down)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        if !waitForFocusResult(unavailSyncNow, in: app, context: "Phase10_3->UnavailableSyncNowFocus") {
+            XCTFail("Expected navigation to Sync Now in unavailable sync preview")
+        }
+        remote.press(.select)
+        let unavailExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (unavailSyncNow.value as? String) == "Unavailable"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [unavailExp], timeout: 8), .completed, "Unavailable reference must expose truthful Unavailable sync state")
+        XCTAssertEqual(unavailOffset.label, "+1.00 s", "Unavailable sync must preserve previous valid +1.00 s offset")
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_3_15_SubtitleSync_Unavailable", in: app)
+
+        let summary = "Phase10_3 Checks — StyleSize=\(initialSizeVal)->\(updatedSizeVal), SyncSuccess=+1.20 s, UnavailablePreserved=+1.00 s"
+        print(summary)
+        XCTContext.runActivity(named: summary) { _ in }
+    }
 }

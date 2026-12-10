@@ -323,7 +323,7 @@ jobs:
           retention-days: 30
 
   screenshots:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections' || github.ref_name == 'phase09-native-menus-stream-picker-artwork' || github.ref_name == 'phase10-1-native-search-settings' || github.ref_name == 'phase10-2-native-player-audio'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections' || github.ref_name == 'phase09-native-menus-stream-picker-artwork' || github.ref_name == 'phase10-1-native-search-settings' || github.ref_name == 'phase10-2-native-player-audio' || github.ref_name == 'phase10-3-native-subtitles-sync'
     name: Simulator Screenshots (tvOS)
     runs-on: xcode-27
     timeout-minutes: 45
@@ -490,7 +490,7 @@ jobs:
             fi
             exit 1
           fi
-          grep -E "Gallery Frames|Production MovieDetail|Series Season|Media Card|MovieDetail Sheet|Sidebar Navigation|Phase08 Details|Phase09 Checks|Phase10_1 Checks|Phase10_2 Checks|Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/ui_test.log" | tail -n 30 | while IFS= read -r line; do
+          grep -E "Gallery Frames|Production MovieDetail|Series Season|Media Card|MovieDetail Sheet|Sidebar Navigation|Phase08 Details|Phase09 Checks|Phase10_1 Checks|Phase10_2 Checks|Phase10_3 Checks|Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/ui_test.log" | tail -n 30 | while IFS= read -r line; do
             echo "::notice title=PlayerRemoteTests::$line"
           done || true
 
@@ -669,6 +669,26 @@ jobs:
               "Phase10_2_15_Player_StreamPicker": ["screenshots/08o_Player_StreamPicker.png"],
               "Phase10_2_16_StreamPicker_ProgressiveFocusRetention": ["screenshots/18g_StreamPicker_ProgressiveFocusRetention.png"],
               "Phase10_2_17_PlayerHUD_Dismissed": ["screenshots/08p_PlayerHUD_Dismissed.png"],
+              "Phase10_3_01_Subtitles_SelectionOpened": ["screenshots/09_SubtitlesMenu.png", "screenshots/09a_Subtitles_SelectionOpened.png"],
+              "Phase10_3_02_Subtitles_ArabicSelected": ["screenshots/09b_Subtitles_ArabicSelected.png"],
+              "Phase10_3_03_Subtitles_AltTrackFocused": ["screenshots/09c_Subtitles_AltTrackFocused.png"],
+              "Phase10_3_04_Subtitles_OffSelected": ["screenshots/09d_Subtitles_OffSelected.png"],
+              "Phase10_3_05_SubtitleStyle_Opened": ["screenshots/09e_SubtitleStyle_Opened.png"],
+              "Phase10_3_06_SubtitleStyle_SizeSelection": ["screenshots/09f_SubtitleStyle_SizeSelection.png"],
+              "Phase10_3_07_SubtitleStyle_FontSelection": ["screenshots/09g_SubtitleStyle_FontSelection.png"],
+              "Phase10_3_08_SubtitleStyle_ColorAndBackground": ["screenshots/09h_SubtitleStyle_ColorAndBackground.png"],
+              "Phase10_3_09_SubtitleSync_Initial": ["screenshots/10_SubtitleSync.png", "screenshots/10a_SubtitleSync_Initial.png"],
+              "Phase10_3_10_SubtitleSync_EarlierOffset": ["screenshots/10b_SubtitleSync_EarlierOffset.png"],
+              "Phase10_3_11_SubtitleSync_LaterOffset": ["screenshots/10c_SubtitleSync_LaterOffset.png"],
+              "Phase10_3_12_SubtitleSync_AutoSyncEnabled": ["screenshots/10d_SubtitleSync_AutoSyncEnabled.png"],
+              "Phase10_3_13_SubtitleSync_SyncNowInProgress": ["screenshots/10e_SubtitleSync_SyncNowInProgress.png"],
+              "Phase10_3_14_SubtitleSync_Success": ["screenshots/10f_SubtitleSync_Success.png"],
+              "Phase10_3_15_SubtitleSync_Unavailable": ["screenshots/10g_SubtitleSync_Unavailable.png"],
+              "Phase10_3_16_SubtitleSync_FixRTLEnabled": ["screenshots/10h_SubtitleSync_FixRTLEnabled.png"],
+              "Phase10_3_17_SubtitleSync_FixPunctuationEnabled": ["screenshots/10i_SubtitleSync_FixPunctuationEnabled.png"],
+              "Phase10_3_18_Playback_ArabicSubtitleVisible": ["screenshots/10j_Playback_ArabicSubtitleVisible.png"],
+              "Phase10_3_19_Playback_MixedArabicEnglishSubtitle": ["screenshots/10k_Playback_MixedArabicEnglishSubtitle.png"],
+              "Phase10_3_20_Subtitles_FocusRestored": ["screenshots/10l_Subtitles_FocusRestored.png"],
           }
           exported = []
           missing = []
@@ -696,7 +716,7 @@ jobs:
                       missing.append(key)
           else:
               missing = sorted(mapping.keys())
-          print(f"::notice title=Phase08+09+10_1+10_2 Verified Screenshots::exported={len(exported)}/{len(mapping)}, missing={missing}")
+          print(f"::notice title=Phase08+09+10_1+10_2+10_3 Verified Screenshots::exported={len(exported)}/{len(mapping)}, missing={missing}")
           if missing:
               sys.exit(f"Missing required verified attachments: {missing}")
           '

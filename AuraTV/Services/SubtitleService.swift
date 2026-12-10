@@ -346,8 +346,12 @@ final class SubtitleService: Sendable {
         let rawContent: String
         if isFromDisk {
             try Task.checkCancellation()
-            let cachedData = try Data(contentsOf: cacheFile)
-            rawContent = ArabicSubtitleSanitizer.decodeText(from: cachedData)
+            let diskPath = cacheFile
+            rawContent = try await Task.detached(priority: .userInitiated) {
+                try Task.checkCancellation()
+                let cachedData = try Data(contentsOf: diskPath)
+                return ArabicSubtitleSanitizer.decodeText(from: cachedData)
+            }.value
         } else {
             var downloadData: Data
 
@@ -398,25 +402,35 @@ final class SubtitleService: Sendable {
                 downloadData = data
             }
 
-            if downloadData.count > 4 && downloadData.prefix(4) == Data([0x50, 0x4B, 0x03, 0x04]),
-               let extractedData = extractSrtFromZip(downloadData) {
-                downloadData = extractedData
-            }
-
-            let decoded = ArabicSubtitleSanitizer.decodeText(from: downloadData)
-            try? decoded.write(to: cacheFile, atomically: true, encoding: .utf8)
-            rawContent = decoded
+            let rawPayload = downloadData
+            let destCacheFile = cacheFile
+            rawContent = try await Task.detached(priority: .userInitiated) { [weak self] in
+                try Task.checkCancellation()
+                var payload = rawPayload
+                if payload.count > 4 && payload.prefix(4) == Data([0x50, 0x4B, 0x03, 0x04]),
+                   let extractedData = self?.extractSrtFromZip(payload) {
+                    payload = extractedData
+                }
+                try Task.checkCancellation()
+                let decoded = ArabicSubtitleSanitizer.decodeText(from: payload)
+                try? decoded.write(to: destCacheFile, atomically: true, encoding: .utf8)
+                return decoded
+            }.value
         }
 
         try Task.checkCancellation()
-        if isASSScript(rawContent) {
-            let sanitizedASS = ArabicSubtitleSanitizer.sanitizeExternalASSContent(rawContent)
-            let cues = parseASS(sanitizedASS, isArabicHint: isArabicHint)
-            return LoadedSubtitleTrack(cues: cues, rawASSContent: sanitizedASS)
-        } else {
-            let cues = parseSRTorVTT(rawContent, isArabicHint: isArabicHint)
-            return LoadedSubtitleTrack(cues: cues, rawASSContent: nil)
-        }
+        return try await Task.detached(priority: .userInitiated) { [weak self] in
+            try Task.checkCancellation()
+            guard let self else { return LoadedSubtitleTrack(cues: [], rawASSContent: nil) }
+            if self.isASSScript(rawContent) {
+                let sanitizedASS = ArabicSubtitleSanitizer.sanitizeExternalASSContent(rawContent)
+                let cues = self.parseASS(sanitizedASS, isArabicHint: isArabicHint)
+                return LoadedSubtitleTrack(cues: cues, rawASSContent: sanitizedASS)
+            } else {
+                let cues = self.parseSRTorVTT(rawContent, isArabicHint: isArabicHint)
+                return LoadedSubtitleTrack(cues: cues, rawASSContent: nil)
+            }
+        }.value
     }
 
     // MARK: - Zip Extraction Helper (SubDL ZIP Support)
@@ -542,10 +556,11 @@ final class SubtitleService: Sendable {
             guard let startTime = parseTimestamp(startStr),
                   let endTime = parseTimestamp(endStr) else { continue }
 
-            // Content lines (all lines after timestamp line)
+            // Content lines (all lines after timestamp line) — strip inline formatting markup while preserving raw
+            // punctuation so Fix RTL and Fix Reversed Punctuation remain independently controllable at render time.
             let textLines = lines.dropFirst(tIndex + 1)
             let rawText = textLines.joined(separator: "\n")
-            let cleanedText = ArabicSubtitleSanitizer.sanitize(rawText, isArabicHint: isArabicHint)
+            let cleanedText = ArabicSubtitleSanitizer.stripInlineFormattingTags(rawText)
 
             guard !cleanedText.isEmpty else { continue }
 
@@ -618,7 +633,7 @@ final class SubtitleService: Sendable {
                 continue
             }
 
-            let cleanedText = ArabicSubtitleSanitizer.sanitize(fields[textIdx], isArabicHint: isArabicHint)
+            let cleanedText = ArabicSubtitleSanitizer.stripInlineFormattingTags(fields[textIdx])
             guard !cleanedText.isEmpty else { continue }
 
             cues.append(AuraSubtitleCue(
