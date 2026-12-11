@@ -20,6 +20,7 @@ struct ContentView: View {
         case playbackLoading
         case changeArtwork
         case nativeControlGallery
+        case nativeControlLab
         #endif
 
         var isStandard: Bool {
@@ -65,6 +66,8 @@ struct ContentView: View {
             return .changeArtwork
         case "nativecontrolgallery":
             return .nativeControlGallery
+        case "nativecontrollab":
+            return .nativeControlLab
         default:
             if let tab = AppTab.allCases.first(where: { $0.rawValue.lowercased() == value.lowercased() }) {
                 return .standard(tab)
@@ -160,6 +163,8 @@ struct ContentView: View {
                     ChangeArtworkPreviewHostView()
                 case .nativeControlGallery:
                     NativeControlGalleryView()
+                case .nativeControlLab:
+                    NativeControlLaboratoryRootView()
                 #endif
                 case .standard:
                     TabView(selection: $selectedTab) {

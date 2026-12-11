@@ -156,6 +156,13 @@ jobs:
           otool -hv "$APP_PATH/AuraTV"
           VTOOL_SUMMARY=$(vtool -show-build "$APP_PATH/AuraTV" | tr '\n' ' ' | sed 's/  */ /g')
           echo "::notice title=Binary Mach-O::$VTOOL_SUMMARY"
+          LAB_SYMBOLS=$(strings "$APP_PATH/AuraTV" | grep -c 'NativeControlLaboratory' || true)
+          echo "Production Release NativeControlLaboratory symbol count: $LAB_SYMBOLS"
+          echo "::notice title=Production Lab Isolation::NativeControlLaboratory symbols=$LAB_SYMBOLS"
+          if [ "$LAB_SYMBOLS" -ne 0 ]; then
+            echo "::error::Diagnostic NativeControlLaboratory symbols leaked into production Release binary (count=$LAB_SYMBOLS)"
+            exit 1
+          fi
           if [ -f "$APP_PATH/PlugIns/AuraTVTopShelf.appex/AuraTVTopShelf" ]; then
             vtool -show-build "$APP_PATH/PlugIns/AuraTVTopShelf.appex/AuraTVTopShelf"
           fi
@@ -192,6 +199,135 @@ jobs:
         with:
           name: AuraTV-tvOS-IPA
           path: AuraTV.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+  build-control-lab-ipa:
+    if: github.event_name == 'workflow_dispatch' || github.ref_name == 'phase12-1a-native-control-laboratory'
+    name: Build Control Laboratory IPA (tvOS)
+    runs-on: xcode-27
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Select Xcode 27.2
+        run: |
+          XCODE_APP=""
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app" ] || continue
+            VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null || true)
+            if [[ "$VER" == 27.2* ]]; then
+              XCODE_APP="$app"
+              break
+            fi
+          done
+          if [ -z "$XCODE_APP" ]; then
+            echo "::error::Xcode 27.2 is required by TVOS_DEPLOYMENT_TARGET = 27.2, but no Xcode 27.2 app was found."
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          TVOS_SDK_VER=$(xcrun --sdk appletvos --show-sdk-version)
+          if [[ "$TVOS_SDK_VER" != 27.2* ]]; then
+            echo "::error::tvOS 27.2 SDK is required (found ${TVOS_SDK_VER:-none})."
+            exit 1
+          fi
+
+      - name: Resolve Swift Package Manager dependencies
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project AuraTV.xcodeproj \
+            -scheme AuraTV \
+            -destination 'generic/platform=tvOS'
+
+      - name: Build isolated Control Laboratory (Release, unsigned, AURATV_CONTROL_LAB)
+        run: |
+          set -o pipefail
+          SYMROOT_DIR="$PWD/build/ControlLabSym"
+          BUILD_OUT_DIR="$SYMROOT_DIR/Release-appletvos"
+          if ! xcodebuild build \
+            -project AuraTV.xcodeproj \
+            -scheme AuraTV \
+            -configuration Release \
+            -destination 'generic/platform=tvOS' \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS=AURATV_CONTROL_LAB \
+            SYMROOT="$SYMROOT_DIR" \
+            CONFIGURATION_BUILD_DIR="$BUILD_OUT_DIR" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO 2>&1 | tee "$PWD/build_control_lab.log"; then
+            MATCHES=$(grep -nE "error:|fatal error:|Undefined symbols|ld: |BUILD FAILED" "$PWD/build_control_lab.log" | head -n 40 || true)
+            if [ -n "$MATCHES" ]; then
+              printf '%s\n' "$MATCHES" | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+            else
+              tail -n 25 "$PWD/build_control_lab.log" | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+            fi
+            exit 1
+          fi
+          LAB_WARN_COUNT=$(grep -cE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/build_control_lab.log" || true)
+          echo "::notice title=Control Lab Build Warnings::count=$LAB_WARN_COUNT"
+          echo "LAB_SYMROOT_DIR=$SYMROOT_DIR" >> $GITHUB_ENV
+          echo "LAB_BUILD_OUT_DIR=$BUILD_OUT_DIR" >> $GITHUB_ENV
+          echo "LAB_WARN_COUNT=$LAB_WARN_COUNT" >> $GITHUB_ENV
+
+      - name: Package isolated unsigned AuraTV-ControlLab.ipa
+        run: |
+          APP_PATH="$LAB_BUILD_OUT_DIR/AuraTV.app"
+          if [ ! -d "$APP_PATH" ]; then
+            APP_PATH=$(find "$LAB_SYMROOT_DIR" -name 'AuraTV.app' -type d | head -n 1 || true)
+          fi
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+            echo "::error::Built Control Laboratory app not found under $LAB_SYMROOT_DIR"
+            exit 1
+          fi
+
+          LAB_SYMBOLS=$(strings "$APP_PATH/AuraTV" | grep -c 'NativeControlLaboratory' || true)
+          echo "Control Lab NativeControlLaboratory symbol count: $LAB_SYMBOLS"
+          if [ "$LAB_SYMBOLS" -eq 0 ]; then
+            echo "::error::Control Laboratory binary is missing NativeControlLaboratory symbols"
+            exit 1
+          fi
+          vtool -show-build "$APP_PATH/AuraTV"
+
+          rm -rf lab_ipa_staging AuraTV-ControlLab.ipa
+          mkdir -p lab_ipa_staging/Payload
+          ditto "$APP_PATH" lab_ipa_staging/Payload/AuraTVLab.app
+
+          # Strip TopShelf extension so side-by-side Windows sideloading never conflicts with com.auratv.AuraTV.TopShelf
+          rm -rf lab_ipa_staging/Payload/AuraTVLab.app/PlugIns
+
+          # Isolate Bundle ID & Display Name so AuraTV Lab installs side-by-side alongside production AuraTV
+          LAB_PLIST="lab_ipa_staging/Payload/AuraTVLab.app/Info.plist"
+          plutil -replace CFBundleIdentifier -string "com.auratv.ControlLab" "$LAB_PLIST"
+          plutil -replace CFBundleName -string "AuraTV Lab" "$LAB_PLIST"
+          plutil -replace CFBundleDisplayName -string "AuraTV Lab" "$LAB_PLIST"
+
+          echo "=== Isolated Control Lab Info.plist ==="
+          /usr/libexec/PlistBuddy \
+            -c "Print :CFBundleIdentifier" \
+            -c "Print :CFBundleDisplayName" \
+            -c "Print :CFBundleName" \
+            -c "Print :MinimumOSVersion" \
+            "$LAB_PLIST"
+
+          (cd lab_ipa_staging && zip -r -y ../AuraTV-ControlLab.ipa Payload)
+          if [ ! -s AuraTV-ControlLab.ipa ]; then
+            echo "::error::AuraTV-ControlLab.ipa is missing or empty"
+            exit 1
+          fi
+          LAB_IPA_BYTES=$(stat -f%z AuraTV-ControlLab.ipa)
+          ls -lh AuraTV-ControlLab.ipa
+          echo "::notice title=Control Lab IPA::bundleId=com.auratv.ControlLab | displayName=AuraTV Lab | bytes=$LAB_IPA_BYTES | labSymbols=$LAB_SYMBOLS | warnings=$LAB_WARN_COUNT"
+
+      - name: Upload AuraTV-ControlLab.ipa as artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: AuraTV-ControlLab-IPA
+          path: AuraTV-ControlLab.ipa
           if-no-files-found: error
           retention-days: 30
 
@@ -347,7 +483,7 @@ jobs:
           retention-days: 30
 
   screenshots:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections' || github.ref_name == 'phase09-native-menus-stream-picker-artwork' || github.ref_name == 'phase10-1-native-search-settings' || github.ref_name == 'phase10-2-native-player-audio' || github.ref_name == 'phase10-3-native-subtitles-sync' || github.ref_name == 'phase11-performance-stability' || github.ref_name == 'phase12-final-native-audit'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections' || github.ref_name == 'phase09-native-menus-stream-picker-artwork' || github.ref_name == 'phase10-1-native-search-settings' || github.ref_name == 'phase10-2-native-player-audio' || github.ref_name == 'phase10-3-native-subtitles-sync' || github.ref_name == 'phase11-performance-stability' || github.ref_name == 'phase12-final-native-audit' || github.ref_name == 'phase12-1a-native-control-laboratory'
     name: Simulator Screenshots (tvOS)
     runs-on: xcode-27
     timeout-minutes: 45
@@ -514,7 +650,7 @@ jobs:
             fi
             exit 1
           fi
-          grep -E "Gallery Frames|Production MovieDetail|Series Season|Media Card|MovieDetail Sheet|Sidebar Navigation|Phase08 Details|Phase09 Checks|Phase10_1 Checks|Phase10_2 Checks|Phase10_3 Checks|Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/ui_test.log" | tail -n 30 | while IFS= read -r line; do
+          grep -E "Gallery Frames|Production MovieDetail|Series Season|Media Card|MovieDetail Sheet|Sidebar Navigation|Phase08 Details|Phase09 Checks|Phase10_1 Checks|Phase10_2 Checks|Phase10_3 Checks|Phase12_1A|Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/ui_test.log" | tail -n 35 | while IFS= read -r line; do
             echo "::notice title=PlayerRemoteTests::$line"
           done || true
 
@@ -771,6 +907,210 @@ jobs:
         with:
           name: AuraTV-Screenshots
           path: screenshots/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Export Control Laboratory screenshots & side-by-side comparison sheets
+        run: |
+          rm -rf lab_screenshots
+          mkdir -p lab_screenshots/individual lab_screenshots/comparisons
+          python3 -c '
+          import json, os, shutil, sys
+          manifest = os.path.join("build/exported_ui_attachments", "manifest.json")
+          mapping = {
+              "Phase12_1A_A1_CircularHUD_Dark": "lab_screenshots/individual/A1_01_CircularHUD_Dark.png",
+              "Phase12_1A_A1_CircularHUD_Bright": "lab_screenshots/individual/A1_02_CircularHUD_Bright.png",
+              "Phase12_1A_A2_MenuRows_Comparison": "lab_screenshots/individual/A2_01_MenuRows_Comparison.png",
+              "Phase12_1A_A2_NativeMenu_Opened": "lab_screenshots/individual/A2_02_NativeMenu_Opened.png",
+              "Phase12_1A_A3_Materials_Dark": "lab_screenshots/individual/A3_01_Materials_Dark.png",
+              "Phase12_1A_A3_Materials_Bright": "lab_screenshots/individual/A3_02_Materials_Bright.png",
+              "Phase12_1A_A3_Materials_Saturated": "lab_screenshots/individual/A3_03_Materials_Saturated.png",
+              "Phase12_1A_A3_Materials_LiveVideo": "lab_screenshots/individual/A3_04_Materials_LiveVideo.png",
+              "Phase12_1A_A4_PlayCapsules_Dark": "lab_screenshots/individual/A4_01_PlayCapsules_Dark.png",
+              "Phase12_1A_A5_Seasons_8": "lab_screenshots/individual/A5_01_Seasons_8.png",
+              "Phase12_1A_A5_Seasons_38": "lab_screenshots/individual/A5_02_Seasons_38.png",
+              "Phase12_1A_A6_CardsAndCast_Dark": "lab_screenshots/individual/A6_01_CardsAndCast_Dark.png",
+              "Phase12_1A_A7_Artwork_Mode1_ShallowBaseline": "lab_screenshots/individual/A7_01_Artwork_Mode1_ShallowBaseline.png",
+              "Phase12_1A_A7_Artwork_Mode3_TallBackdrop": "lab_screenshots/individual/A7_02_Artwork_Mode3_TallBackdrop.png",
+              "Phase12_1A_A7_Artwork_Mode5_Density": "lab_screenshots/individual/A7_03_Artwork_Mode5_Density.png",
+              "Phase12_1A_A8_Placement_CurrentCollision": "lab_screenshots/individual/A8_01_Placement_CurrentCollision.png",
+              "Phase12_1A_A8_Placement_ProposedClearance": "lab_screenshots/individual/A8_02_Placement_ProposedClearance.png",
+              "Phase12_1A_A8_Placement_ProposedLargeInventory": "lab_screenshots/individual/A8_03_Placement_ProposedLargeInventory.png",
+              "Phase12_1A_A9_TypeA11y_Large": "lab_screenshots/individual/A9_01_TypeA11y_Large.png",
+              "Phase12_1A_A9_TypeA11y_AX1": "lab_screenshots/individual/A9_02_TypeA11y_AX1.png",
+              "Phase12_1A_A9_TypeA11y_ReduceTransHighContrast": "lab_screenshots/individual/A9_03_TypeA11y_ReduceTransHighContrast.png",
+          }
+          missing = []
+          exported = 0
+          if os.path.exists(manifest):
+              data = json.load(open(manifest))
+              found = {}
+              for entry in data:
+                  for att in entry.get("attachments", []):
+                      human = att.get("suggestedHumanReadableName", "")
+                      exp = att.get("exportedFileName", "")
+                      if not human or not exp:
+                          continue
+                      for key in mapping:
+                          if key in human:
+                              src = os.path.join("build/exported_ui_attachments", exp)
+                              if os.path.exists(src):
+                                  found[key] = src
+              for key, dst in mapping.items():
+                  src = found.get(key)
+                  if src:
+                      shutil.copy2(src, dst)
+                      exported += 1
+                  else:
+                      missing.append(key)
+          else:
+              missing = sorted(mapping.keys())
+          print(f"::notice title=Control Lab Individual Exports::exported={exported}/{len(mapping)}, missing={missing}")
+          if missing:
+              sys.exit(f"Missing Control Laboratory screenshots: {missing}")
+          '
+
+          # Composite labeled 3840x2160 side-by-side comparison sheets using zero-dependency headless macOS AppKit
+          /usr/bin/swift - <<'SWIFT'
+          import Foundation
+          import AppKit
+
+          func renderSheet(title: String, tiles: [(String, String)], outPath: String) {
+              let sheetW = 3840
+              let sheetH = 2160
+              let cols = 3
+              let rows = 2
+              let margin = 24
+              let topBarH = 74
+              let labelH = 40
+              let cellW = (sheetW - margin * (cols + 1)) / cols
+              let cellH = (sheetH - topBarH - margin * (rows + 1)) / rows
+              let imgAreaH = cellH - labelH
+
+              guard let rep = NSBitmapImageRep(
+                  bitmapDataPlanes: nil,
+                  pixelsWide: sheetW,
+                  pixelsHigh: sheetH,
+                  bitsPerSample: 8,
+                  samplesPerPixel: 4,
+                  hasAlpha: true,
+                  isPlanar: false,
+                  colorSpaceName: .deviceRGB,
+                  bytesPerRow: 0,
+                  bitsPerPixel: 0
+              ), let ctx = NSGraphicsContext(bitmapImageRep: rep) else {
+                  fputs("Failed to allocate bitmap context for \(outPath)\n", stderr)
+                  exit(1)
+              }
+
+              NSGraphicsContext.saveGraphicsState()
+              NSGraphicsContext.current = ctx
+              NSColor(calibratedWhite: 0.05, alpha: 1.0).setFill()
+              NSRect(x: 0, y: 0, width: sheetW, height: sheetH).fill()
+
+              let titleAttrs: [NSAttributedString.Key: Any] = [
+                  .font: NSFont.boldSystemFont(ofSize: 30),
+                  .foregroundColor: NSColor.white
+              ]
+              (title as NSString).draw(at: NSPoint(x: margin, y: sheetH - 54), withAttributes: titleAttrs)
+
+              let labelAttrs: [NSAttributedString.Key: Any] = [
+                  .font: NSFont.monospacedSystemFont(ofSize: 20, weight: .semibold),
+                  .foregroundColor: NSColor(calibratedWhite: 0.94, alpha: 1.0)
+              ]
+
+              for (idx, tile) in tiles.prefix(cols * rows).enumerated() {
+                  let col = idx % cols
+                  let row = idx / cols
+                  let x = margin + col * (cellW + margin)
+                  let yTop = sheetH - topBarH - margin - row * (cellH + margin)
+                  let cellRect = NSRect(x: x, y: yTop - cellH, width: cellW, height: cellH)
+
+                  NSColor(calibratedWhite: 0.12, alpha: 1.0).setFill()
+                  NSBezierPath(roundedRect: cellRect, xRadius: 12, yRadius: 12).fill()
+
+                  (tile.0 as NSString).draw(at: NSPoint(x: x + 12, y: yTop - labelH + 10), withAttributes: labelAttrs)
+
+                  if let srcImg = NSImage(contentsOfFile: tile.1) {
+                      let maxW = CGFloat(cellW - 12)
+                      let maxH = CGFloat(imgAreaH - 12)
+                      let drawW = min(maxW, maxH * (16.0 / 9.0))
+                      let drawH = drawW * (9.0 / 16.0)
+                      let drawX = CGFloat(x) + (CGFloat(cellW) - drawW) * 0.5
+                      let drawY = CGFloat(yTop - cellH) + (CGFloat(imgAreaH) - drawH) * 0.5
+                      srcImg.draw(in: NSRect(x: drawX, y: drawY, width: drawW, height: drawH), from: .zero, operation: .sourceOver, fraction: 1.0)
+                  }
+              }
+
+              ctx.flushGraphics()
+              NSGraphicsContext.restoreGraphicsState()
+
+              guard let pngData = rep.representation(using: .png, properties: [:]) else {
+                  fputs("Failed to encode PNG for \(outPath)\n", stderr)
+                  exit(1)
+              }
+              try! pngData.write(to: URL(fileURLWithPath: outPath))
+          }
+
+          renderSheet(
+              title: "AuraTV Phase 12.1-A Control Lab — Experiments A1–A3 (HUD Circular Controls, Menus & Materials)",
+              tiles: [
+                  ("A1 · Circular HUD Controls (Dark Art)", "lab_screenshots/individual/A1_01_CircularHUD_Dark.png"),
+                  ("A1 · Circular HUD Controls (Bright Art)", "lab_screenshots/individual/A1_02_CircularHUD_Bright.png"),
+                  ("A2 · 5 Menu/Row Architectures Side-by-Side", "lab_screenshots/individual/A2_01_MenuRows_Comparison.png"),
+                  ("A2 · Genuine Native SwiftUI Menu Opened", "lab_screenshots/individual/A2_02_NativeMenu_Opened.png"),
+                  ("A3 · 6 Glass & Material Surfaces (Dark)", "lab_screenshots/individual/A3_01_Materials_Dark.png"),
+                  ("A3 · 6 Glass & Material Surfaces (Bright)", "lab_screenshots/individual/A3_02_Materials_Bright.png")
+              ],
+              outPath: "lab_screenshots/comparisons/Lab_Comparison_A1_A3.png"
+          )
+
+          renderSheet(
+              title: "AuraTV Phase 12.1-A Control Lab — Experiments A3 (Live/Sat), A4 (Play), A5 (Seasons), A6 (Cards/Cast)",
+              tiles: [
+                  ("A3 · Materials Over Saturated Art", "lab_screenshots/individual/A3_03_Materials_Saturated.png"),
+                  ("A3 · Materials Over Live AVPlayer Video", "lab_screenshots/individual/A3_04_Materials_LiveVideo.png"),
+                  ("A4 · Play/Resume/Rewatch Capsule Sweep", "lab_screenshots/individual/A4_01_PlayCapsules_Dark.png"),
+                  ("A5 · Season Selectors (8 Seasons)", "lab_screenshots/individual/A5_01_Seasons_8.png"),
+                  ("A5 · Season Selectors (38 Seasons Stress)", "lab_screenshots/individual/A5_02_Seasons_38.png"),
+                  ("A6 · .card vs .borderless & Cast Portraits", "lab_screenshots/individual/A6_01_CardsAndCast_Dark.png")
+              ],
+              outPath: "lab_screenshots/comparisons/Lab_Comparison_A4_A6.png"
+          )
+
+          renderSheet(
+              title: "AuraTV Phase 12.1-A Control Lab — Experiments A7 (Artwork), A8 (Player Placement), A9 (Type & A11y)",
+              tiles: [
+                  ("A7 · Mode 1: Shallow 492pt w780 Baseline", "lab_screenshots/individual/A7_01_Artwork_Mode1_ShallowBaseline.png"),
+                  ("A7 · Mode 3: Tall Top-Aligned 2x Backdrop", "lab_screenshots/individual/A7_02_Artwork_Mode3_TallBackdrop.png"),
+                  ("A8 · Current Fixed Offsets (Collision)", "lab_screenshots/individual/A8_01_Placement_CurrentCollision.png"),
+                  ("A8 · Proposed Dynamic Clearance", "lab_screenshots/individual/A8_02_Placement_ProposedClearance.png"),
+                  ("A9 · Dynamic Type (Large) & Arabic Stress", "lab_screenshots/individual/A9_01_TypeA11y_Large.png"),
+                  ("A9 · Dynamic Type (AX1) Unclamped", "lab_screenshots/individual/A9_02_TypeA11y_AX1.png")
+              ],
+              outPath: "lab_screenshots/comparisons/Lab_Comparison_A7_A9.png"
+          )
+          SWIFT
+
+          LAB_SUMMARY=$(python3 -c '
+          import glob, os, subprocess
+          parts = []
+          for p in sorted(glob.glob("lab_screenshots/*/*.png")):
+              sz = os.path.getsize(p)
+              sips = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", p], capture_output=True, text=True)
+              w = next((l.split(":")[-1].strip() for l in sips.stdout.splitlines() if "pixelWidth" in l), "?")
+              h = next((l.split(":")[-1].strip() for l in sips.stdout.splitlines() if "pixelHeight" in l), "?")
+              rel = os.path.relpath(p, "lab_screenshots")
+              parts.append(f"{rel}={w}x{h}({sz}B)")
+          print(f"count={len(parts)} | " + ", ".join(parts))
+          ' || true)
+          echo "::notice title=Control Lab Screenshots::$LAB_SUMMARY"
+
+      - name: Upload Control Laboratory screenshots & comparisons as artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: AuraTV-ControlLab-Screenshots
+          path: lab_screenshots/
           if-no-files-found: error
           retention-days: 30
 

@@ -124,6 +124,8 @@
 		1092 /* NativeControlGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2092 /* NativeControlGalleryView.swift */; };
 		1093 /* AuraCatalogLayoutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2093 /* AuraCatalogLayoutView.swift */; };
 		1094 /* AuraMediaDetailLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2094 /* AuraMediaDetailLayout.swift */; };
+		1095 /* NativeControlLaboratoryFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2095 /* NativeControlLaboratoryFixtures.swift */; };
+		1096 /* NativeControlLaboratoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2096 /* NativeControlLaboratoryView.swift */; };
 		B003 /* AetherEngine in Frameworks */ = {isa = PBXBuildFile; productRef = B002 /* AetherEngine */; };
 		B006 /* SwiftAssRenderer in Frameworks */ = {isa = PBXBuildFile; productRef = B005 /* SwiftAssRenderer */; };
 		B009 /* Nuke in Frameworks */ = {isa = PBXBuildFile; productRef = B008 /* Nuke */; };
@@ -247,6 +249,8 @@
 		2092 /* NativeControlGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeControlGalleryView.swift; sourceTree = "<group>"; };
 		2093 /* AuraCatalogLayoutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuraCatalogLayoutView.swift; sourceTree = "<group>"; };
 		2094 /* AuraMediaDetailLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuraMediaDetailLayout.swift; sourceTree = "<group>"; };
+		2095 /* NativeControlLaboratoryFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeControlLaboratoryFixtures.swift; sourceTree = "<group>"; };
+		2096 /* NativeControlLaboratoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeControlLaboratoryView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -538,6 +542,8 @@
 			children = (
 				2091 /* AuraDesignSystem.swift */,
 				2092 /* NativeControlGalleryView.swift */,
+				2095 /* NativeControlLaboratoryFixtures.swift */,
+				2096 /* NativeControlLaboratoryView.swift */,
 			);
 			path = DesignSystem;
 			sourceTree = "<group>";
@@ -738,6 +744,8 @@
 				1092 /* NativeControlGalleryView.swift in Sources */,
 				1093 /* AuraCatalogLayoutView.swift in Sources */,
 				1094 /* AuraMediaDetailLayout.swift in Sources */,
+				1095 /* NativeControlLaboratoryFixtures.swift in Sources */,
+				1096 /* NativeControlLaboratoryView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -20,7 +20,8 @@ struct AuraTVApp: App {
         "subtitlesync",
         "playbackloading",
         "changeartwork",
-        "nativecontrolgallery"
+        "nativecontrolgallery",
+        "nativecontrollab"
     ]
 
     nonisolated static func rawScreenshotTabArgument(
@@ -54,12 +55,16 @@ struct AuraTVApp: App {
     #endif
 
     var sharedModelContainer: ModelContainer = {
-        #if DEBUG
+        #if AURATV_CONTROL_LAB
+        return AuraTVApp.makeResilientModelContainer(inMemory: true)
+        #elseif DEBUG
         if AuraTVApp.isIsolatedPreviewFixtureLaunch {
             return AuraTVApp.makeResilientModelContainer(inMemory: true)
         }
-        #endif
         return AuraTVApp.makeResilientModelContainer()
+        #else
+        return AuraTVApp.makeResilientModelContainer()
+        #endif
     }()
 
     nonisolated static func makeResilientModelContainer(
@@ -131,6 +136,7 @@ struct AuraTVApp: App {
     }
 
     init() {
+        #if !AURATV_CONTROL_LAB
         #if DEBUG
         let isIsolatedPreview = Self.isIsolatedPreviewFixtureLaunch
         #else
@@ -145,19 +151,35 @@ struct AuraTVApp: App {
             // Load API key from persisted settings into the shared service.
             loadAPIKeyFromSettings()
         }
+        #endif
     }
 
     var body: some Scene {
         WindowGroup {
+            #if AURATV_CONTROL_LAB
+            NativeControlLaboratoryRootView()
+                .preferredColorScheme(.dark)
+            #elseif DEBUG
+            if Self.rawScreenshotTabArgument()?.lowercased() == "nativecontrollab" {
+                NativeControlLaboratoryRootView()
+                    .preferredColorScheme(.dark)
+            } else {
+                ContentView()
+                    .preferredColorScheme(.dark)
+                    .dynamicTypeSize(.small ... .large)
+            }
+            #else
             ContentView()
                 .preferredColorScheme(.dark)
                 .dynamicTypeSize(.small ... .large)
+            #endif
         }
         .modelContainer(sharedModelContainer)
     }
 
     // MARK: - Helpers
 
+    #if !AURATV_CONTROL_LAB
     private func loadAPIKeyFromSettings() {
         let context = sharedModelContainer.mainContext
         let descriptor = FetchDescriptor<AppSettings>()
@@ -212,4 +234,5 @@ struct AuraTVApp: App {
             Self.logger.error("Failed to load AppSettings: \(error.localizedDescription, privacy: .public)")
         }
     }
+    #endif
 }

@@ -3203,4 +3203,65 @@ final class Phase5Tests: XCTestCase {
             }
         }
     }
+
+    @MainActor
+    func testPhase12_1A_ControlLaboratoryTelemetryAndLaunchRouting() {
+        #if DEBUG
+        // 1. Exact shallow-header vertical crop telemetry matches Section 16 equations
+        let shallow = LabDiagnosticImageDecoder.computeTelemetry(
+            sourceSize: CGSize(width: 1920, height: 1080),
+            decodedSize: CGSize(width: 780, height: 200),
+            destinationSize: CGSize(width: 1920, height: 492),
+            preCroppedToDestinationAspect: true
+        )
+        XCTAssertEqual(shallow.verticalCropPercent, 54.44, accuracy: 0.25)
+        XCTAssertEqual(shallow.visibleAreaPercent, 45.56, accuracy: 0.25)
+        XCTAssertGreaterThan(shallow.effective4KUpscale, 4.8)
+
+        let full16x9 = LabDiagnosticImageDecoder.computeTelemetry(
+            sourceSize: CGSize(width: 1920, height: 1080),
+            decodedSize: CGSize(width: 1920, height: 1080),
+            destinationSize: CGSize(width: 1920, height: 1080),
+            preCroppedToDestinationAspect: false
+        )
+        XCTAssertEqual(full16x9.verticalCropPercent, 0.0, accuracy: 0.01)
+        XCTAssertEqual(full16x9.visibleAreaPercent, 100.0, accuracy: 0.01)
+        XCTAssertEqual(full16x9.effective4KUpscale, 2.0, accuracy: 0.05)
+
+        // 2. Diagnostic portrait decode proves 1x center-crop discards upper crown while 2x non-destructive preserves aspect & density
+        let portrait = LabArtworkStore.shared.calibratedFixture(for: .portraitCast)
+        XCTAssertFalse(portrait.jpegData.isEmpty)
+        let baseline1x = LabDiagnosticImageDecoder.decodeDiagnosticVariant(
+            jpegData: portrait.jpegData,
+            sourceLogicalSize: portrait.sourceSize,
+            targetSize: CGSize(width: 150, height: 150),
+            decodeScale: 1.0,
+            centerPreCrop: true
+        )
+        let native2x = LabDiagnosticImageDecoder.decodeDiagnosticVariant(
+            jpegData: portrait.jpegData,
+            sourceLogicalSize: portrait.sourceSize,
+            targetSize: CGSize(width: 150, height: 150),
+            decodeScale: 2.0,
+            centerPreCrop: false
+        )
+        XCTAssertNotNil(baseline1x.image)
+        XCTAssertNotNil(native2x.image)
+        XCTAssertLessThanOrEqual(baseline1x.telemetry.decodedWidth, 150)
+        XCTAssertEqual(baseline1x.telemetry.decodedWidth, baseline1x.telemetry.decodedHeight, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(native2x.telemetry.decodedWidth, 290)
+        XCTAssertGreaterThanOrEqual(native2x.telemetry.decodedHeight, 430)
+
+        // 3. Isolated diagnostic launch argument parsing & preview-fixture containment
+        XCTAssertEqual(LabExperimentID.initialFromProcessArguments(arguments: ["AuraTV", "-labExperiment", "A7"]), .a7ArtworkComposition)
+        XCTAssertEqual(LabExperimentID.initialFromProcessArguments(arguments: ["AuraTV"]), .a1CircularHUD)
+        XCTAssertEqual(LabBackdropEnvironment.initialFromProcessArguments(arguments: ["AuraTV", "-labBackdrop", "saturated"]), .saturatedArtwork)
+        XCTAssertEqual(LabBackdropEnvironment.initialFromProcessArguments(arguments: ["AuraTV"]), .darkCinematic)
+        XCTAssertTrue(AuraTVApp.isPreviewFixtureArgument("nativecontrollab"))
+        #endif
+
+        #if AURATV_CONTROL_LAB
+        XCTFail("Standard unit test host must never compile with AURATV_CONTROL_LAB enabled")
+        #endif
+    }
 }
