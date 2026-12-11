@@ -63,7 +63,6 @@ struct NativeControlLaboratoryRootView: View {
             .padding(.top, 28)
             .padding(.bottom, 24)
         }
-        .accessibilityIdentifier("native-control-laboratory-root")
         .task(id: backdropEnv) {
             if backdropEnv == .liveVideoPlayback && liveVideoURL == nil && !liveVideoAttempted {
                 liveVideoURL = await LabLoopingVideoAssetGenerator.ensureLocalLoopingVideoURL()
@@ -114,6 +113,7 @@ struct NativeControlLaboratoryRootView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(Color.black.opacity(0.72), in: Capsule())
+                    .accessibilityIdentifier("native-control-laboratory-root")
 
                 Text(selectedExperiment.fullTitle)
                     .font(.caption.weight(.semibold))
@@ -632,7 +632,7 @@ private struct LabExperimentA2MenuRowsView: View {
     @ViewBuilder
     private func flatMenuColumn(id: String, title: String, sub: String, usePlainStyle: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            candidateHeader(title, sub: sub)
+            candidateHeader(title, sub: sub, identifier: "lab-\(id.lowercased())-column")
             VStack(spacing: 0) {
                 flatRowButton(id: "\(id)-search", usePlainStyle: usePlainStyle) {
                     Label("Search Subtitles...", systemImage: "magnifyingglass")
@@ -702,7 +702,6 @@ private struct LabExperimentA2MenuRowsView: View {
         .padding(14)
         .frame(width: 356)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .accessibilityIdentifier("lab-\(id.lowercased())-column")
     }
 
     @ViewBuilder
@@ -732,7 +731,7 @@ private struct LabExperimentA2MenuRowsView: View {
 
     private var currentGlassInsideGlassBaselineColumn: some View {
         VStack(alignment: .leading, spacing: 6) {
-            candidateHeader("A2-5 · CURRENT BASELINE (Glass-In-Glass)", sub: "Exact mirror of IMG_5503: .glass rows inside tinted .glassEffect")
+            candidateHeader("A2-5 · CURRENT BASELINE (Glass-In-Glass)", sub: "Exact mirror of IMG_5503: .glass rows inside tinted .glassEffect", identifier: "lab-a2-5-baseline-column")
             VStack(spacing: 5) {
                 baselineGlassRow(id: "A2-5-search", title: "Search Subtitles...", icon: "magnifyingglass", trailing: nil) {
                     lastMenuAction = "Baseline Search"
@@ -756,7 +755,6 @@ private struct LabExperimentA2MenuRowsView: View {
         .padding(14)
         .frame(width: 356)
         .auraNativeGlassContainerSurface(cornerRadius: 22)
-        .accessibilityIdentifier("lab-a2-5-baseline-column")
     }
 
     @ViewBuilder
@@ -785,9 +783,16 @@ private struct LabExperimentA2MenuRowsView: View {
         .accessibilityIdentifier("lab-\(id.lowercased())")
     }
 
-    private func candidateHeader(_ title: String, sub: String) -> some View {
+    private func candidateHeader(_ title: String, sub: String, identifier: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption.weight(.bold)).foregroundStyle(.white)
+            if let identifier {
+                Text(title)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white)
+                    .accessibilityIdentifier(identifier)
+            } else {
+                Text(title).font(.caption.weight(.bold)).foregroundStyle(.white)
+            }
             Text(sub).font(.system(size: 13)).foregroundStyle(.white.opacity(0.68)).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.bottom, 4)
@@ -856,12 +861,15 @@ private struct LabExperimentA3GlassMaterialsView: View {
     @ViewBuilder
     private func materialColumn<Content: View>(id: String, title: String, subtitle: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.system(size: 16, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+            Text(title)
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .accessibilityIdentifier("lab-\(id.lowercased())")
             Text(subtitle).font(.system(size: 12)).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
             content()
                 .frame(width: 288)
                 .labMeasure(id, into: $measuredSizes)
-                .accessibilityIdentifier("lab-\(id.lowercased())")
         }
     }
 
@@ -1316,7 +1324,10 @@ private struct LabExperimentA5SeasonSelectorView: View {
     private func seasonCandidateBlock<Content: View>(id: String, title: String, note: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(title).font(.caption.weight(.bold)).foregroundStyle(.white)
+                Text(title)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white)
+                    .accessibilityIdentifier("lab-\(id.lowercased())-block")
                 Spacer()
                 Text(note).font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.80))
             }
@@ -1324,7 +1335,6 @@ private struct LabExperimentA5SeasonSelectorView: View {
         }
         .padding(16)
         .background(Color.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .accessibilityIdentifier("lab-\(id.lowercased())-block")
     }
 }
 
@@ -2014,6 +2024,7 @@ private struct LabExperimentA9TypographyA11yView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("A9-1 · Native Semantic Text Styles (Scales With Dynamic Type)")
                         .font(.caption.weight(.bold)).foregroundStyle(.green)
+                        .accessibilityIdentifier("lab-a9-comparison-grid")
 
                     Text("Section Header (.title3 bold)").font(.title3.weight(.bold))
                     Text("Primary Row / Stream (.headline)").font(.headline)
@@ -2076,7 +2087,6 @@ private struct LabExperimentA9TypographyA11yView: View {
                 )
             }
             .dynamicTypeSize(dynamicSize)
-            .accessibilityIdentifier("lab-a9-comparison-grid")
         }
         .defaultFocus($focusedBtn, "Large (Default)")
         .onAppear {

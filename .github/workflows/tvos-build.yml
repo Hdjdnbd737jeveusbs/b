@@ -932,6 +932,7 @@ jobs:
           mapping = {
               "Phase12_1A_A1_CircularHUD_Dark": "lab_screenshots/individual/A1_01_CircularHUD_Dark.png",
               "Phase12_1A_A1_CircularHUD_Bright": "lab_screenshots/individual/A1_02_CircularHUD_Bright.png",
+              "Phase12_1A_A1_CircularHUD_PopoverAndFocusRestored": "lab_screenshots/individual/A1_03_CircularHUD_PopoverAndFocusRestored.png",
               "Phase12_1A_A2_MenuRows_Comparison": "lab_screenshots/individual/A2_01_MenuRows_Comparison.png",
               "Phase12_1A_A2_NativeMenu_Opened": "lab_screenshots/individual/A2_02_NativeMenu_Opened.png",
               "Phase12_1A_A3_Materials_Dark": "lab_screenshots/individual/A3_01_Materials_Dark.png",
@@ -939,9 +940,11 @@ jobs:
               "Phase12_1A_A3_Materials_Saturated": "lab_screenshots/individual/A3_03_Materials_Saturated.png",
               "Phase12_1A_A3_Materials_LiveVideo": "lab_screenshots/individual/A3_04_Materials_LiveVideo.png",
               "Phase12_1A_A4_PlayCapsules_Dark": "lab_screenshots/individual/A4_01_PlayCapsules_Dark.png",
+              "Phase12_1A_A4_PlayCapsules_BaselineFocused": "lab_screenshots/individual/A4_02_PlayCapsules_BaselineFocused.png",
               "Phase12_1A_A5_Seasons_8": "lab_screenshots/individual/A5_01_Seasons_8.png",
               "Phase12_1A_A5_Seasons_38": "lab_screenshots/individual/A5_02_Seasons_38.png",
               "Phase12_1A_A6_CardsAndCast_Dark": "lab_screenshots/individual/A6_01_CardsAndCast_Dark.png",
+              "Phase12_1A_A6_CardsAndCast_StreamAndCastFocused": "lab_screenshots/individual/A6_02_CardsAndCast_StreamAndCastFocused.png",
               "Phase12_1A_A7_Artwork_Mode1_ShallowBaseline": "lab_screenshots/individual/A7_01_Artwork_Mode1_ShallowBaseline.png",
               "Phase12_1A_A7_Artwork_Mode3_TallBackdrop": "lab_screenshots/individual/A7_02_Artwork_Mode3_TallBackdrop.png",
               "Phase12_1A_A7_Artwork_Mode5_Density": "lab_screenshots/individual/A7_03_Artwork_Mode5_Density.png",
@@ -1065,40 +1068,53 @@ jobs:
           }
 
           renderSheet(
-              title: "AuraTV Phase 12.1-A Control Lab — Experiments A1–A3 (HUD Circular Controls, Menus & Materials)",
+              title: "AuraTV Phase 12.1-A Control Lab — Experiments A1 & A2 (Circular HUD Controls & Native Menu / Row Architectures)",
               tiles: [
-                  ("A1 · Circular HUD Controls (Dark Art)", "lab_screenshots/individual/A1_01_CircularHUD_Dark.png"),
-                  ("A1 · Circular HUD Controls (Bright Art)", "lab_screenshots/individual/A1_02_CircularHUD_Bright.png"),
+                  ("A1 · Circular HUD (Dark Art, Subtitles Focused)", "lab_screenshots/individual/A1_01_CircularHUD_Dark.png"),
+                  ("A1 · Circular HUD (Bright Art)", "lab_screenshots/individual/A1_02_CircularHUD_Bright.png"),
+                  ("A1 · Popover Close & Focus Restored", "lab_screenshots/individual/A1_03_CircularHUD_PopoverAndFocusRestored.png"),
                   ("A2 · 5 Menu/Row Architectures Side-by-Side", "lab_screenshots/individual/A2_01_MenuRows_Comparison.png"),
                   ("A2 · Genuine Native SwiftUI Menu Opened", "lab_screenshots/individual/A2_02_NativeMenu_Opened.png"),
-                  ("A3 · 6 Glass & Material Surfaces (Dark)", "lab_screenshots/individual/A3_01_Materials_Dark.png"),
-                  ("A3 · 6 Glass & Material Surfaces (Bright)", "lab_screenshots/individual/A3_02_Materials_Bright.png")
+                  ("A3 · 6 Glass & Material Surfaces (Dark)", "lab_screenshots/individual/A3_01_Materials_Dark.png")
               ],
-              outPath: "lab_screenshots/comparisons/Lab_Comparison_A1_A3.png"
+              outPath: "lab_screenshots/comparisons/Lab_Comparison_A1_A2.png"
           )
 
           renderSheet(
-              title: "AuraTV Phase 12.1-A Control Lab — Experiments A3 (Live/Sat), A4 (Play), A5 (Seasons), A6 (Cards/Cast)",
+              title: "AuraTV Phase 12.1-A Control Lab — Experiments A3 (Materials Across Environments) & A4 (Play/Resume/Rewatch)",
               tiles: [
+                  ("A3 · Materials Over Dark Cinematic Art", "lab_screenshots/individual/A3_01_Materials_Dark.png"),
+                  ("A3 · Materials Over Bright Art", "lab_screenshots/individual/A3_02_Materials_Bright.png"),
                   ("A3 · Materials Over Saturated Art", "lab_screenshots/individual/A3_03_Materials_Saturated.png"),
                   ("A3 · Materials Over Live AVPlayer Video", "lab_screenshots/individual/A3_04_Materials_LiveVideo.png"),
-                  ("A4 · Play/Resume/Rewatch Capsule Sweep", "lab_screenshots/individual/A4_01_PlayCapsules_Dark.png"),
-                  ("A5 · Season Selectors (8 Seasons)", "lab_screenshots/individual/A5_01_Seasons_8.png"),
-                  ("A5 · Season Selectors (38 Seasons Stress)", "lab_screenshots/individual/A5_02_Seasons_38.png"),
-                  ("A6 · .card vs .borderless & Cast Portraits", "lab_screenshots/individual/A6_01_CardsAndCast_Dark.png")
+                  ("A4 · Compact Play Focused (Baseline Unfocused)", "lab_screenshots/individual/A4_01_PlayCapsules_Dark.png"),
+                  ("A4 · Baseline Focused (Compact Unfocused)", "lab_screenshots/individual/A4_02_PlayCapsules_BaselineFocused.png")
               ],
-              outPath: "lab_screenshots/comparisons/Lab_Comparison_A4_A6.png"
+              outPath: "lab_screenshots/comparisons/Lab_Comparison_A3_A4.png"
           )
 
           renderSheet(
-              title: "AuraTV Phase 12.1-A Control Lab — Experiments A7 (Artwork), A8 (Player Placement), A9 (Type & A11y)",
+              title: "AuraTV Phase 12.1-A Control Lab — Experiments A5 (Season Selectors), A6 (Cards/Cast) & A7 (Artwork)",
               tiles: [
+                  ("A5 · Season Selectors (8 Seasons)", "lab_screenshots/individual/A5_01_Seasons_8.png"),
+                  ("A5 · Season Selectors (38 Seasons Stress)", "lab_screenshots/individual/A5_02_Seasons_38.png"),
+                  ("A6 · 16:9 Media .borderless Focused", "lab_screenshots/individual/A6_01_CardsAndCast_Dark.png"),
+                  ("A6 · Stream .card & Circular Cast Focused", "lab_screenshots/individual/A6_02_CardsAndCast_StreamAndCastFocused.png"),
                   ("A7 · Mode 1: Shallow 492pt w780 Baseline", "lab_screenshots/individual/A7_01_Artwork_Mode1_ShallowBaseline.png"),
-                  ("A7 · Mode 3: Tall Top-Aligned 2x Backdrop", "lab_screenshots/individual/A7_02_Artwork_Mode3_TallBackdrop.png"),
+                  ("A7 · Mode 3: Tall Top-Aligned 2x Backdrop", "lab_screenshots/individual/A7_02_Artwork_Mode3_TallBackdrop.png")
+              ],
+              outPath: "lab_screenshots/comparisons/Lab_Comparison_A5_A6.png"
+          )
+
+          renderSheet(
+              title: "AuraTV Phase 12.1-A Control Lab — Experiments A7 (1x vs 2x), A8 (Player Placement) & A9 (Typography / A11y)",
+              tiles: [
+                  ("A7 · Mode 5: 1x Center vs 2x Top-Aligned & Fit", "lab_screenshots/individual/A7_03_Artwork_Mode5_Density.png"),
                   ("A8 · Current Fixed Offsets (Collision)", "lab_screenshots/individual/A8_01_Placement_CurrentCollision.png"),
-                  ("A8 · Proposed Dynamic Clearance", "lab_screenshots/individual/A8_02_Placement_ProposedClearance.png"),
-                  ("A9 · Dynamic Type (Large) & Arabic Stress", "lab_screenshots/individual/A9_01_TypeA11y_Large.png"),
-                  ("A9 · Dynamic Type (AX1) Unclamped", "lab_screenshots/individual/A9_02_TypeA11y_AX1.png")
+                  ("A8 · Proposed Dynamic Clearance (4 Tracks)", "lab_screenshots/individual/A8_02_Placement_ProposedClearance.png"),
+                  ("A8 · Proposed Clearance (18-Track Stress)", "lab_screenshots/individual/A8_03_Placement_ProposedLargeInventory.png"),
+                  ("A9 · Dynamic Type Large & Arabic Stress", "lab_screenshots/individual/A9_01_TypeA11y_Large.png"),
+                  ("A9 · Dynamic Type AX1 + ReduceTrans/Contrast", "lab_screenshots/individual/A9_03_TypeA11y_ReduceTransHighContrast.png")
               ],
               outPath: "lab_screenshots/comparisons/Lab_Comparison_A7_A9.png"
           )

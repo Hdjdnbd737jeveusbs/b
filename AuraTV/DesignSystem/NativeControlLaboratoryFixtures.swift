@@ -630,20 +630,12 @@ enum LabLoopingVideoAssetGenerator {
                 AVVideoHeightKey: height
             ]
             let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-            input.expectsMediaDataInRealTime = false
-
-            let pixelAttrs: [String: Any] = [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: width,
-                kCVPixelBufferHeightKey as String: height
-            ]
-            let adaptor = AVAssetWriterInputPixelBufferAdaptor(
-                assetWriterInput: input,
-                sourcePixelBufferAttributes: pixelAttrs
-            )
-            guard writer.canAdd(input) else { return nil }
-            writer.add(input)
-            guard writer.startWriting() else { return nil }
+            let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: nil)
+            do {
+                try writer.start()
+            } catch {
+                return nil
+            }
             writer.startSession(atSourceTime: .zero)
 
             let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -653,60 +645,92 @@ enum LabLoopingVideoAssetGenerator {
                     try? FileManager.default.removeItem(at: outputURL)
                     return nil
                 }
-                while !input.isReadyForMoreMediaData {
-                    try? await Task.sleep(for: .milliseconds(5))
-                }
-                guard let pool = adaptor.pixelBufferPool else { break }
-                var pixelBufferOut: CVPixelBuffer?
-                guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pixelBufferOut) == kCVReturnSuccess,
-                      let pixelBuffer = pixelBufferOut else {
+                guard let readOnlyBuffer = Self.renderFrameBuffer(
+                    frameIndex: frameIndex,
+                    totalFrames: totalFrames,
+                    width: width,
+                    height: height,
+                    colorSpace: colorSpace
+                ) else {
                     break
                 }
-
-                _ = CVPixelBufferLockBaseAddress(pixelBuffer, [])
-                if let baseAddr = CVPixelBufferGetBaseAddress(pixelBuffer) {
-                    let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
-                    if let ctx = CGContext(
-                        data: baseAddr,
-                        width: width,
-                        height: height,
-                        bitsPerComponent: 8,
-                        bytesPerRow: bytesPerRow,
-                        space: colorSpace,
-                        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-                    ) {
-                        let phase = CGFloat(frameIndex) / CGFloat(totalFrames)
-                        let sweepX = CGFloat(width) * (0.2 + 0.6 * sin(phase * .pi))
-                        let colors = [
-                            UIColor(red: 0.07, green: 0.09, blue: 0.14, alpha: 1).cgColor,
-                            UIColor(red: 0.18, green: 0.15, blue: 0.22, alpha: 1).cgColor,
-                            UIColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 1).cgColor
-                        ] as CFArray
-                        if let bgGrad = CGGradient(colorsSpace: colorSpace, colors: colors, locations: nil) {
-                            ctx.drawLinearGradient(bgGrad, start: .zero, end: CGPoint(x: width, y: height), options: [])
-                        }
-                        let glowColors = [
-                            UIColor(red: 0.90, green: 0.56, blue: 0.24, alpha: 0.55).cgColor,
-                            UIColor(red: 0.90, green: 0.56, blue: 0.24, alpha: 0.0).cgColor
-                        ] as CFArray
-                        if let glow = CGGradient(colorsSpace: colorSpace, colors: glowColors, locations: [0, 1]) {
-                            let c = CGPoint(x: sweepX, y: CGFloat(height) * 0.45)
-                            ctx.drawRadialGradient(glow, startCenter: c, startRadius: 0, endCenter: c, endRadius: 340, options: [])
-                        }
-                        // Subtle moving light bar to make live Liquid Glass refraction unmistakable
-                        ctx.setFillColor(UIColor(red: 0.30, green: 0.72, blue: 0.96, alpha: 0.35).cgColor)
-                        ctx.fill(CGRect(x: sweepX - 18, y: 0, width: 36, height: CGFloat(height)))
-                    }
-                }
-                _ = CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
                 let pts = CMTime(value: CMTimeValue(frameIndex), timescale: fps)
-                _ = adaptor.append(pixelBuffer, withPresentationTime: pts)
+                do {
+                    try await receiver.append(readOnlyBuffer, with: pts)
+                } catch {
+                    writer.cancelWriting()
+                    try? FileManager.default.removeItem(at: outputURL)
+                    return nil
+                }
             }
 
-            input.markAsFinished()
+            receiver.finish()
             await writer.finishWriting()
             return writer.status == .completed ? outputURL : nil
         }
+    }
+
+    private nonisolated static func renderFrameBuffer(
+        frameIndex: Int,
+        totalFrames: Int,
+        width: Int,
+        height: Int,
+        colorSpace: CGColorSpace
+    ) -> CVReadOnlyPixelBuffer? {
+        let pixelAttrs: [String: Any] = [
+            kCVPixelBufferCGImageCompatibilityKey as String: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey as String: true
+        ]
+        var pixelBufferOut: CVPixelBuffer?
+        let status = CVPixelBufferCreate(
+            kCFAllocatorDefault,
+            width,
+            height,
+            kCVPixelFormatType_32BGRA,
+            pixelAttrs as CFDictionary,
+            &pixelBufferOut
+        )
+        guard status == kCVReturnSuccess, let pixelBuffer = pixelBufferOut else {
+            return nil
+        }
+
+        _ = CVPixelBufferLockBaseAddress(pixelBuffer, [])
+        if let baseAddr = CVPixelBufferGetBaseAddress(pixelBuffer) {
+            let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+            if let ctx = CGContext(
+                data: baseAddr,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            ) {
+                let phase = CGFloat(frameIndex) / CGFloat(totalFrames)
+                let sweepX = CGFloat(width) * (0.2 + 0.6 * sin(phase * .pi))
+                let colors = [
+                    UIColor(red: 0.07, green: 0.09, blue: 0.14, alpha: 1).cgColor,
+                    UIColor(red: 0.18, green: 0.15, blue: 0.22, alpha: 1).cgColor,
+                    UIColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 1).cgColor
+                ] as CFArray
+                if let bgGrad = CGGradient(colorsSpace: colorSpace, colors: colors, locations: nil) {
+                    ctx.drawLinearGradient(bgGrad, start: .zero, end: CGPoint(x: width, y: height), options: [])
+                }
+                let glowColors = [
+                    UIColor(red: 0.90, green: 0.56, blue: 0.24, alpha: 0.55).cgColor,
+                    UIColor(red: 0.90, green: 0.56, blue: 0.24, alpha: 0.0).cgColor
+                ] as CFArray
+                if let glow = CGGradient(colorsSpace: colorSpace, colors: glowColors, locations: [0, 1]) {
+                    let c = CGPoint(x: sweepX, y: CGFloat(height) * 0.45)
+                    ctx.drawRadialGradient(glow, startCenter: c, startRadius: 0, endCenter: c, endRadius: 340, options: [])
+                }
+                // Subtle moving light bar to make live Liquid Glass refraction unmistakable
+                ctx.setFillColor(UIColor(red: 0.30, green: 0.72, blue: 0.96, alpha: 0.35).cgColor)
+                ctx.fill(CGRect(x: sweepX - 18, y: 0, width: 36, height: CGFloat(height)))
+            }
+        }
+        _ = CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
+        return CVReadOnlyPixelBuffer(unsafeBuffer: pixelBuffer)
     }
 }
 

@@ -2064,7 +2064,24 @@ final class PlayerRemoteTests: XCTestCase {
 
         remote.press(.right)
         _ = waitForFocusResult(a1Aa, in: app, context: "Phase12_1A->A1StyleFocused")
-        let a1Metrics = "A1-1=\(app.buttons["lab-a1-1-subtitles"].value as? String ?? "?") A1-2=\(a1Sub.value as? String ?? "?") A1-3=\(app.buttons["lab-a1-3-subtitles"].value as? String ?? "?") A1-5=\(app.buttons["lab-a1-5-subtitles"].value as? String ?? "?")"
+        let a1TogglePopover = app.buttons["lab-a1-toggle-popover"]
+        if a1TogglePopover.exists {
+            remote.press(.up)
+            for _ in 0..<4 {
+                if elementOrDescendantHasFocus(a1TogglePopover) { break }
+                remote.press(.up)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            }
+            if elementOrDescendantHasFocus(a1TogglePopover) {
+                remote.press(.select)
+                settleArtwork(seconds: 0.3)
+                remote.press(.select)
+                _ = waitForFocusResult(a1Sub, in: app, context: "Phase12_1A->A1PopoverDismissFocusRestore")
+            }
+        }
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase12_1A_A1_CircularHUD_PopoverAndFocusRestored", in: app)
+        let a1Metrics = "A1-1=\(app.buttons["lab-a1-1-subtitles"].value as? String ?? "?") A1-2=\(a1Sub.value as? String ?? "?") A1-3=\(app.buttons["lab-a1-3-subtitles"].value as? String ?? "?") A1-4=\(app.buttons["lab-a1-4-subtitles"].value as? String ?? "?") A1-5=\(app.buttons["lab-a1-5-subtitles"].value as? String ?? "?")"
         app.terminate()
 
         app.launchArguments = ["-screenshotTab", "nativecontrollab", "-labExperiment", "A1", "-labBackdrop", "bright"]
@@ -2134,6 +2151,15 @@ final class PlayerRemoteTests: XCTestCase {
         let a4Metrics = "A4-1=\(app.buttons["lab-a4-1-play"].value as? String ?? "?") A4-40=\(app.buttons["lab-a4-2-40"].value as? String ?? "?") A4-52=\(a4Min52.value as? String ?? "?") A4-64=\(app.buttons["lab-a4-2-64"].value as? String ?? "?") Baseline=\(a4BaselinePlay.value as? String ?? "?")"
         settleArtwork(seconds: 0.5)
         attachScreenshot(named: "Phase12_1A_A4_PlayCapsules_Dark", in: app)
+
+        // Move focus down to Current AuraTV Baseline Play so compact candidates render unfocused and baseline focused
+        for _ in 0..<4 {
+            if elementOrDescendantHasFocus(a4BaselinePlay) { break }
+            remote.press(.down)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.18))
+        }
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase12_1A_A4_PlayCapsules_BaselineFocused", in: app)
         app.terminate()
 
         // 5. Experiment A5: Season Selector (8 Seasons + 38 Seasons Stress)
@@ -2180,6 +2206,18 @@ final class PlayerRemoteTests: XCTestCase {
         _ = waitForFocusResult(a6Media, in: app, context: "Phase12_1A->A6InitialFocus")
         settleArtwork(seconds: 0.5)
         attachScreenshot(named: "Phase12_1A_A6_CardsAndCast_Dark", in: app)
+
+        // Navigate down to native .card Stream Card & Circular Cast Portrait
+        let a6StreamCard = app.buttons["lab-a6-native-stream-card"]
+        for _ in 0..<3 {
+            if elementOrDescendantHasFocus(a6StreamCard) { break }
+            remote.press(.down)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.18))
+        }
+        remote.press(.down)
+        _ = waitForFocusResult(a6CastNative, in: app, context: "Phase12_1A->A6CastNativeFocus")
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase12_1A_A6_CardsAndCast_StreamAndCastFocused", in: app)
         app.terminate()
 
         // 2. Experiment A7: Artwork Composition & Density (Mode 1 Shallow Baseline -> Mode 3 Tall Backdrop -> Mode 5 1x vs 2x)
