@@ -663,7 +663,7 @@ enum LabLoopingVideoAssetGenerator {
                     break
                 }
 
-                CVPixelBufferLockBaseAddress(pixelBuffer, [])
+                _ = CVPixelBufferLockBaseAddress(pixelBuffer, [])
                 if let baseAddr = CVPixelBufferGetBaseAddress(pixelBuffer) {
                     let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
                     if let ctx = CGContext(
@@ -698,9 +698,9 @@ enum LabLoopingVideoAssetGenerator {
                         ctx.fill(CGRect(x: sweepX - 18, y: 0, width: 36, height: CGFloat(height)))
                     }
                 }
-                CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
+                _ = CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
                 let pts = CMTime(value: CMTimeValue(frameIndex), timescale: fps)
-                adaptor.append(pixelBuffer, withPresentationTime: pts)
+                _ = adaptor.append(pixelBuffer, withPresentationTime: pts)
             }
 
             input.markAsFinished()

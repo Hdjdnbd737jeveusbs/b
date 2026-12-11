@@ -270,6 +270,18 @@ jobs:
           fi
           LAB_WARN_COUNT=$(grep -cE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/build_control_lab.log" || true)
           echo "::notice title=Control Lab Build Warnings::count=$LAB_WARN_COUNT"
+          python3 -c '
+          import re, sys
+          lines = [l.strip() for l in open(sys.argv[1], errors="replace") if re.search(r"(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:", l)]
+          seen, s = [], set()
+          for l in lines:
+              short = re.sub(r"^/Users/runner/work/[^/]+/[^/]+/", "", l)
+              if short not in s:
+                  s.add(short)
+                  seen.append(short)
+          if seen:
+              print("::warning title=Control Lab Source Warnings::" + " || ".join(seen[:20]))
+          ' "$PWD/build_control_lab.log" || true
           echo "LAB_SYMROOT_DIR=$SYMROOT_DIR" >> $GITHUB_ENV
           echo "LAB_BUILD_OUT_DIR=$BUILD_OUT_DIR" >> $GITHUB_ENV
           echo "LAB_WARN_COUNT=$LAB_WARN_COUNT" >> $GITHUB_ENV

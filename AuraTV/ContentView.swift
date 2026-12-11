@@ -259,6 +259,7 @@ struct ContentView: View {
             case .playbackLoading: activeMode = "PlaybackLoading"
             case .changeArtwork: activeMode = "ChangeArtwork"
             case .nativeControlGallery: activeMode = "NativeControlGallery"
+            case .nativeControlLab: activeMode = "NativeControlLab"
             #endif
             case .standard(let tab): activeMode = tab.rawValue
             }

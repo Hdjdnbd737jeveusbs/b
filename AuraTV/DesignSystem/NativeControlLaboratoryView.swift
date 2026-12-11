@@ -1640,7 +1640,7 @@ private struct LabExperimentA7ArtworkCompositionView: View {
             }
 
             HStack(spacing: 10) {
-                ForEach(Array(modes.enumerated()), id: \.offset) { idx, label in
+                ForEach(Array(modes.enumerated()), id: \.offset) { idx, _ in
                     Button("Mode \(idx + 1)") {
                         selectedModeIndex = idx
                     }
@@ -1957,7 +1957,7 @@ private struct LabExperimentA8PlayerPlacementView: View {
                     .padding(.trailing, 52)
                     .padding(.bottom, popoverBottom)
                 }
-                .coordinateSpace(name: "a8Stage")
+                .coordinateSpace(.named("a8Stage"))
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
         }
