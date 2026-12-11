@@ -2191,6 +2191,9 @@ final class PlayerRemoteTests: XCTestCase {
         let a7Telemetry = app.staticTexts["lab-a7-telemetry"]
         XCTAssertTrue(mode1Btn.waitForExistence(timeout: 10))
         XCTAssertTrue(a7Telemetry.waitForExistence(timeout: 8))
+        if !elementOrDescendantHasFocus(mode1Btn) {
+            _ = waitForFocusResult(mode1Btn, in: app, context: "Phase12_1A->A7InitialMode1")
+        }
         let mode1Summary = a7Telemetry.label
         settleArtwork(seconds: 0.5)
         attachScreenshot(named: "Phase12_1A_A7_Artwork_Mode1_ShallowBaseline", in: app)
@@ -2225,7 +2228,11 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertTrue(strategyBtn.waitForExistence(timeout: 10))
         XCTAssertTrue(a8Telemetry.waitForExistence(timeout: 8))
         _ = waitForFocusResult(strategyBtn, in: app, context: "Phase12_1A->A8StrategyFocus")
-        settleArtwork(seconds: 0.5)
+        let negativeGapExp = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in a8Telemetry.label.contains("Menu->HUD Gap: -") },
+            object: nil
+        )
+        _ = XCTWaiter.wait(for: [negativeGapExp], timeout: 5)
         let collisionReading = a8Telemetry.label
         XCTAssertTrue(collisionReading.contains("-"), "Baseline A8 placement must demonstrate negative collision gap, got: \(collisionReading)")
         attachScreenshot(named: "Phase12_1A_A8_Placement_CurrentCollision", in: app)

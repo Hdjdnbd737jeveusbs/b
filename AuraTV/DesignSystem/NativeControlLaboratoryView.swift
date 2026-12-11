@@ -38,7 +38,9 @@ struct NativeControlLaboratoryRootView: View {
     @State private var liveVideoURL: URL? = nil
     @State private var liveVideoAttempted: Bool = false
     @State private var measuredSizes: [String: CGSize] = [:]
+    #if DEBUG
     @State private var showLegacyPhase04Gallery: Bool = false
+    #endif
     @FocusState private var headerFocus: String?
     @Namespace private var labNamespace
 
@@ -1495,7 +1497,7 @@ private struct LabExperimentA6CardsAndCastView: View {
                                 Text("AetherEngine (.card)")
                                     .font(.callout.weight(.semibold))
                             }
-                            .frame(width: 320, minHeight: 84, alignment: .leading)
+                            .frame(minWidth: 320, maxWidth: 320, minHeight: 84, alignment: .leading)
                             .padding(18)
                         }
                         .buttonStyle(.card)
