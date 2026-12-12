@@ -60,43 +60,49 @@ jobs:
             exit 1
           fi
 
+      - name: Execution mode notice
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'fast-dev'
+        run: |
+          echo "::notice title=Execution Mode::fast-dev (INCOMPLETE CERTIFICATION: production build + unit tests only; Control Lab IPA, UI tests, and screenshots intentionally skipped)"
+
       - name: Cache Swift Package Manager checkouts & artifacts
         id: spm-cache
         uses: actions/cache@v5
         with:
-          path: |
-            build/SourcePackages
-            AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-          key: tvos-spm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.xcode_build }}-${{ hashFiles('AuraTV.xcodeproj/project.pbxproj') }}
+          path: build/SourcePackages
+          key: tvos-spm-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.xcode_build }}-${{ hashFiles('AuraTV.xcodeproj/project.pbxproj', 'AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
 
       - name: Resolve Swift Package Manager dependencies
         run: |
           set -e
           mkdir -p build
           RESOLVED_PATH="AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-          if [ "${{ steps.spm-cache.outputs.cache-hit }}" = "true" ] && [ -f "$RESOLVED_PATH" ] && [ -d "build/SourcePackages/checkouts" ]; then
-            echo "SPM cache hit (verified Package.resolved + checkouts); skipping remote resolution."
+          if [ ! -f "$RESOLVED_PATH" ]; then
+            echo "::error::Authoritative lockfile missing at $RESOLVED_PATH"
+            exit 1
+          fi
+          EXPECTED_LOCK_SHA=$(shasum -a 256 "$RESOLVED_PATH" | awk '{print $1}')
+          if [ "${{ steps.spm-cache.outputs.cache-hit }}" = "true" ] && [ -d "build/SourcePackages/checkouts" ] && [ -f "build/SourcePackages/workspace-state.json" ]; then
+            echo "SPM cache hit (key includes Package.resolved SHA $EXPECTED_LOCK_SHA); skipping remote resolution."
             CACHE_STATE="hit"
           else
-            echo "SPM cache miss (or incomplete restore); resolving packages into build/SourcePackages..."
+            echo "SPM cache miss (or incomplete restore); resolving pinned dependencies from $RESOLVED_PATH..."
             xcodebuild -resolvePackageDependencies \
               -project AuraTV.xcodeproj \
               -scheme AuraTV \
               -destination 'generic/platform=tvOS' \
-              -clonedSourcePackagesDirPath "$PWD/build/SourcePackages"
+              -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+              -onlyUsePackageVersionsFromResolvedFile
             CACHE_STATE="miss"
           fi
-          if [ ! -f "$RESOLVED_PATH" ]; then
-            RESOLVED_PATH=$(find AuraTV.xcodeproj -name 'Package.resolved' | head -n 1 || true)
-          fi
-          if [ -n "$RESOLVED_PATH" ] && [ -f "$RESOLVED_PATH" ]; then
-            cp "$RESOLVED_PATH" build/Package.resolved
-            PINS=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(', '.join(f\"{p['identity']}@{p.get('state',{}).get('version') or p.get('state',{}).get('branch') or p.get('state',{}).get('revision','')[:8]}\" for p in d.get('pins',[])))" build/Package.resolved 2>/dev/null || true)
-            echo "::notice title=Package.resolved (cache=$CACHE_STATE)::${PINS:-resolved}"
-          else
-            echo "::error::Package.resolved was not emitted inside AuraTV.xcodeproj"
+          ACTUAL_LOCK_SHA=$(shasum -a 256 "$RESOLVED_PATH" | awk '{print $1}')
+          if [ "$ACTUAL_LOCK_SHA" != "$EXPECTED_LOCK_SHA" ]; then
+            echo "::error::Package.resolved mutated during SPM resolution (expected $EXPECTED_LOCK_SHA, got $ACTUAL_LOCK_SHA)"
             exit 1
           fi
+          cp "$RESOLVED_PATH" build/Package.resolved
+          PINS=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(', '.join(f\"{p['identity']}@{p.get('state',{}).get('version') or p.get('state',{}).get('branch') or p.get('state',{}).get('revision','')[:8]}\" for p in d.get('pins',[])))" build/Package.resolved 2>/dev/null || true)
+          echo "::notice title=Package.resolved (cache=$CACHE_STATE, sha256=${EXPECTED_LOCK_SHA:0:12})::${PINS:-resolved}"
 
       - name: Upload Package.resolved as artifact
         uses: actions/upload-artifact@v7
@@ -204,7 +210,7 @@ jobs:
           retention-days: 30
 
   build-control-lab-ipa:
-    if: (github.event_name == 'workflow_dispatch' && inputs.mode != 'fast-dev') || github.ref_name == 'phase12-1a-native-control-laboratory'
+    if: github.event_name != 'workflow_dispatch' || inputs.mode != 'fast-dev'
     name: Build Control Laboratory IPA (tvOS)
     runs-on: xcode-27
     timeout-minutes: 30
@@ -243,23 +249,32 @@ jobs:
         id: spm-cache
         uses: actions/cache@v5
         with:
-          path: |
-            build/SourcePackages
-            AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-          key: tvos-spm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.xcode_build }}-${{ hashFiles('AuraTV.xcodeproj/project.pbxproj') }}
+          path: build/SourcePackages
+          key: tvos-spm-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.xcode_build }}-${{ hashFiles('AuraTV.xcodeproj/project.pbxproj', 'AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
 
       - name: Resolve Swift Package Manager dependencies
         run: |
           set -e
           RESOLVED_PATH="AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-          if [ "${{ steps.spm-cache.outputs.cache-hit }}" = "true" ] && [ -f "$RESOLVED_PATH" ] && [ -d "build/SourcePackages/checkouts" ]; then
-            echo "SPM cache hit; skipping remote resolution."
+          if [ ! -f "$RESOLVED_PATH" ]; then
+            echo "::error::Authoritative lockfile missing at $RESOLVED_PATH"
+            exit 1
+          fi
+          EXPECTED_LOCK_SHA=$(shasum -a 256 "$RESOLVED_PATH" | awk '{print $1}')
+          if [ "${{ steps.spm-cache.outputs.cache-hit }}" = "true" ] && [ -d "build/SourcePackages/checkouts" ] && [ -f "build/SourcePackages/workspace-state.json" ]; then
+            echo "SPM cache hit (Package.resolved SHA $EXPECTED_LOCK_SHA); skipping remote resolution."
           else
             xcodebuild -resolvePackageDependencies \
               -project AuraTV.xcodeproj \
               -scheme AuraTV \
               -destination 'generic/platform=tvOS' \
-              -clonedSourcePackagesDirPath "$PWD/build/SourcePackages"
+              -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+              -onlyUsePackageVersionsFromResolvedFile
+          fi
+          ACTUAL_LOCK_SHA=$(shasum -a 256 "$RESOLVED_PATH" | awk '{print $1}')
+          if [ "$ACTUAL_LOCK_SHA" != "$EXPECTED_LOCK_SHA" ]; then
+            echo "::error::Package.resolved mutated during SPM resolution (expected $EXPECTED_LOCK_SHA, got $ACTUAL_LOCK_SHA)"
+            exit 1
           fi
 
       - name: Build isolated Control Laboratory (Release, unsigned, AURATV_CONTROL_LAB)
@@ -394,23 +409,32 @@ jobs:
         id: spm-cache
         uses: actions/cache@v5
         with:
-          path: |
-            build/SourcePackages
-            AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-          key: tvos-spm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.xcode_build }}-${{ hashFiles('AuraTV.xcodeproj/project.pbxproj') }}
+          path: build/SourcePackages
+          key: tvos-spm-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.xcode_build }}-${{ hashFiles('AuraTV.xcodeproj/project.pbxproj', 'AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
 
       - name: Resolve Swift Package Manager dependencies
         run: |
           set -e
           RESOLVED_PATH="AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-          if [ "${{ steps.spm-cache.outputs.cache-hit }}" = "true" ] && [ -f "$RESOLVED_PATH" ] && [ -d "build/SourcePackages/checkouts" ]; then
-            echo "SPM cache hit; skipping remote resolution."
+          if [ ! -f "$RESOLVED_PATH" ]; then
+            echo "::error::Authoritative lockfile missing at $RESOLVED_PATH"
+            exit 1
+          fi
+          EXPECTED_LOCK_SHA=$(shasum -a 256 "$RESOLVED_PATH" | awk '{print $1}')
+          if [ "${{ steps.spm-cache.outputs.cache-hit }}" = "true" ] && [ -d "build/SourcePackages/checkouts" ] && [ -f "build/SourcePackages/workspace-state.json" ]; then
+            echo "SPM cache hit (Package.resolved SHA $EXPECTED_LOCK_SHA); skipping remote resolution."
           else
             xcodebuild -resolvePackageDependencies \
               -project AuraTV.xcodeproj \
               -scheme AuraTV \
               -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
-              -clonedSourcePackagesDirPath "$PWD/build/SourcePackages"
+              -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+              -onlyUsePackageVersionsFromResolvedFile
+          fi
+          ACTUAL_LOCK_SHA=$(shasum -a 256 "$RESOLVED_PATH" | awk '{print $1}')
+          if [ "$ACTUAL_LOCK_SHA" != "$EXPECTED_LOCK_SHA" ]; then
+            echo "::error::Package.resolved mutated during SPM resolution (expected $EXPECTED_LOCK_SHA, got $ACTUAL_LOCK_SHA)"
+            exit 1
           fi
 
       - name: Run Subtitle Sync Unit Tests
@@ -481,7 +505,7 @@ jobs:
           retention-days: 30
 
   ui-tests-core:
-    if: (github.event_name != 'workflow_dispatch' || inputs.mode != 'fast-dev') && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections' || github.ref_name == 'phase09-native-menus-stream-picker-artwork' || github.ref_name == 'phase10-1-native-search-settings' || github.ref_name == 'phase10-2-native-player-audio' || github.ref_name == 'phase10-3-native-subtitles-sync' || github.ref_name == 'phase11-performance-stability' || github.ref_name == 'phase12-final-native-audit' || github.ref_name == 'phase12-1a-native-control-laboratory')
+    if: github.event_name != 'workflow_dispatch' || inputs.mode != 'fast-dev'
     name: "UI Tests: Core, Catalog & Details (tvOS)"
     runs-on: xcode-27
     timeout-minutes: 35
@@ -532,23 +556,32 @@ jobs:
         id: spm-cache
         uses: actions/cache@v5
         with:
-          path: |
-            build/SourcePackages
-            AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-          key: tvos-spm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.xcode_build }}-${{ hashFiles('AuraTV.xcodeproj/project.pbxproj') }}
+          path: build/SourcePackages
+          key: tvos-spm-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.xcode_build }}-${{ hashFiles('AuraTV.xcodeproj/project.pbxproj', 'AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
 
       - name: Resolve Swift Package Manager dependencies
         run: |
           set -e
           RESOLVED_PATH="AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-          if [ "${{ steps.spm-cache.outputs.cache-hit }}" = "true" ] && [ -f "$RESOLVED_PATH" ] && [ -d "build/SourcePackages/checkouts" ]; then
-            echo "SPM cache hit; skipping remote resolution."
+          if [ ! -f "$RESOLVED_PATH" ]; then
+            echo "::error::Authoritative lockfile missing at $RESOLVED_PATH"
+            exit 1
+          fi
+          EXPECTED_LOCK_SHA=$(shasum -a 256 "$RESOLVED_PATH" | awk '{print $1}')
+          if [ "${{ steps.spm-cache.outputs.cache-hit }}" = "true" ] && [ -d "build/SourcePackages/checkouts" ] && [ -f "build/SourcePackages/workspace-state.json" ]; then
+            echo "SPM cache hit (Package.resolved SHA $EXPECTED_LOCK_SHA); skipping remote resolution."
           else
             xcodebuild -resolvePackageDependencies \
               -project AuraTV.xcodeproj \
               -scheme AuraTV \
               -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
-              -clonedSourcePackagesDirPath "$PWD/build/SourcePackages"
+              -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+              -onlyUsePackageVersionsFromResolvedFile
+          fi
+          ACTUAL_LOCK_SHA=$(shasum -a 256 "$RESOLVED_PATH" | awk '{print $1}')
+          if [ "$ACTUAL_LOCK_SHA" != "$EXPECTED_LOCK_SHA" ]; then
+            echo "::error::Package.resolved mutated during SPM resolution (expected $EXPECTED_LOCK_SHA, got $ACTUAL_LOCK_SHA)"
+            exit 1
           fi
 
       - name: Build AuraTV & PlayerRemoteTests once (build-for-testing)
@@ -682,7 +715,7 @@ jobs:
           retention-days: 30
 
   ui-tests-player-lab:
-    if: (github.event_name != 'workflow_dispatch' || inputs.mode != 'fast-dev') && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections' || github.ref_name == 'phase09-native-menus-stream-picker-artwork' || github.ref_name == 'phase10-1-native-search-settings' || github.ref_name == 'phase10-2-native-player-audio' || github.ref_name == 'phase10-3-native-subtitles-sync' || github.ref_name == 'phase11-performance-stability' || github.ref_name == 'phase12-final-native-audit' || github.ref_name == 'phase12-1a-native-control-laboratory')
+    if: github.event_name != 'workflow_dispatch' || inputs.mode != 'fast-dev'
     name: "UI Tests: Player, Subtitles & Control Lab (tvOS)"
     runs-on: xcode-27
     timeout-minutes: 35
@@ -730,23 +763,32 @@ jobs:
         id: spm-cache
         uses: actions/cache@v5
         with:
-          path: |
-            build/SourcePackages
-            AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-          key: tvos-spm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.xcode_build }}-${{ hashFiles('AuraTV.xcodeproj/project.pbxproj') }}
+          path: build/SourcePackages
+          key: tvos-spm-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.xcode_build }}-${{ hashFiles('AuraTV.xcodeproj/project.pbxproj', 'AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
 
       - name: Resolve Swift Package Manager dependencies
         run: |
           set -e
           RESOLVED_PATH="AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-          if [ "${{ steps.spm-cache.outputs.cache-hit }}" = "true" ] && [ -f "$RESOLVED_PATH" ] && [ -d "build/SourcePackages/checkouts" ]; then
-            echo "SPM cache hit; skipping remote resolution."
+          if [ ! -f "$RESOLVED_PATH" ]; then
+            echo "::error::Authoritative lockfile missing at $RESOLVED_PATH"
+            exit 1
+          fi
+          EXPECTED_LOCK_SHA=$(shasum -a 256 "$RESOLVED_PATH" | awk '{print $1}')
+          if [ "${{ steps.spm-cache.outputs.cache-hit }}" = "true" ] && [ -d "build/SourcePackages/checkouts" ] && [ -f "build/SourcePackages/workspace-state.json" ]; then
+            echo "SPM cache hit (Package.resolved SHA $EXPECTED_LOCK_SHA); skipping remote resolution."
           else
             xcodebuild -resolvePackageDependencies \
               -project AuraTV.xcodeproj \
               -scheme AuraTV \
               -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
-              -clonedSourcePackagesDirPath "$PWD/build/SourcePackages"
+              -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+              -onlyUsePackageVersionsFromResolvedFile
+          fi
+          ACTUAL_LOCK_SHA=$(shasum -a 256 "$RESOLVED_PATH" | awk '{print $1}')
+          if [ "$ACTUAL_LOCK_SHA" != "$EXPECTED_LOCK_SHA" ]; then
+            echo "::error::Package.resolved mutated during SPM resolution (expected $EXPECTED_LOCK_SHA, got $ACTUAL_LOCK_SHA)"
+            exit 1
           fi
 
       - name: Build AuraTV & PlayerRemoteTests once (build-for-testing)
@@ -877,7 +919,7 @@ jobs:
           retention-days: 30
 
   screenshots:
-    if: (github.event_name != 'workflow_dispatch' || inputs.mode != 'fast-dev') && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections' || github.ref_name == 'phase09-native-menus-stream-picker-artwork' || github.ref_name == 'phase10-1-native-search-settings' || github.ref_name == 'phase10-2-native-player-audio' || github.ref_name == 'phase10-3-native-subtitles-sync' || github.ref_name == 'phase11-performance-stability' || github.ref_name == 'phase12-final-native-audit' || github.ref_name == 'phase12-1a-native-control-laboratory')
+    if: github.event_name != 'workflow_dispatch' || inputs.mode != 'fast-dev'
     name: Simulator Screenshots (tvOS)
     runs-on: ubuntu-latest
     needs: [ui-tests-core, ui-tests-player-lab]
