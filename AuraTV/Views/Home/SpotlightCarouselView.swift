@@ -37,6 +37,7 @@ struct SpotlightCarouselView: View {
     @State private var metadataRevealTask: Task<Void, Never>? = nil
     @State private var heroNavigationTarget: HeroNavDestination? = nil
     @State private var previewStore = HeroTrailerPreviewStore.shared
+    @State private var resolvedHeroState: AuraArtworkResolvedState? = nil
 
     private struct HeroNavDestination: Identifiable, Hashable {
         let id = UUID()
@@ -67,13 +68,19 @@ struct SpotlightCarouselView: View {
         if items.isEmpty && trailerPreview == nil {
             heroPlaceholder
         } else {
-            Group {
-                switch style {
-                case .ambient:
-                    ambientHero
-                case .spotlight:
-                    spotlightHero
+            ZStack(alignment: .topLeading) {
+                Group {
+                    switch style {
+                    case .ambient:
+                        ambientHero
+                    case .spotlight:
+                        spotlightHero
+                    }
                 }
+                AuraUITestArtworkProbeView(
+                    identifier: "hero-artwork-probe-home",
+                    state: resolvedHeroState
+                )
             }
             .navigationDestination(item: $heroNavigationTarget) { target in
                 if target.mediaType == "series" {
@@ -441,9 +448,32 @@ struct SpotlightCarouselView: View {
         }
     }
 
+    private enum ActiveHeroPresentation {
+        case preview(HomeFocusedTrailerPreview)
+        case spotlight(TMDBMovie)
+
+        var presentationIdentity: String {
+            switch self {
+            case .preview(let preview):
+                let asset = preview.backdropPath ?? preview.posterPath ?? "none"
+                return "preview:\(preview.mediaType.lowercased()):\(preview.tmdbId):\(asset)"
+            case .spotlight(let movie):
+                return "spotlight:movie:\(movie.id)"
+            }
+        }
+    }
+
+    private var activePresentation: ActiveHeroPresentation {
+        if let preview = trailerPreview {
+            return .preview(preview)
+        }
+        return .spotlight(currentItem)
+    }
+
     @ViewBuilder
     private func activeTitleView(maxWidth: CGFloat, maxHeight: CGFloat, fallbackSize: CGFloat) -> some View {
-        if let preview = trailerPreview {
+        switch activePresentation {
+        case .preview(let preview):
             TitleLogoView(
                 title: preview.title,
                 mediaType: preview.mediaType == "series" ? "tv" : "movie",
@@ -454,14 +484,15 @@ struct SpotlightCarouselView: View {
                 fallbackFontSize: fallbackSize,
                 alignment: .leading
             )
-        } else {
-            heroTitleView(for: currentItem, maxWidth: maxWidth, maxHeight: maxHeight, fallbackSize: fallbackSize)
+        case .spotlight(let movie):
+            heroTitleView(for: movie, maxWidth: maxWidth, maxHeight: maxHeight, fallbackSize: fallbackSize)
         }
     }
 
     @ViewBuilder
     private var activeMetadataRow: some View {
-        if let preview = trailerPreview {
+        switch activePresentation {
+        case .preview(let preview):
             let displayVote = (preview.mediaType == "movie" ? ratings[preview.tmdbId] : nil) ?? preview.voteAverage
             AuraMediaMetadataLineView(
                 year: preview.releaseYear,
@@ -474,18 +505,23 @@ struct SpotlightCarouselView: View {
                 starColor: AuraColorSystem.metadataGray,
                 ratingColor: Color.white.opacity(0.86)
             )
-        } else {
-            metadataRow(for: currentItem)
+        case .spotlight(let movie):
+            metadataRow(for: movie)
         }
     }
 
     @ViewBuilder
     private func heroBackdropLayer(width: CGFloat?, height: CGFloat) -> some View {
-        if let preview = trailerPreview {
+        switch activePresentation {
+        case .preview(let preview):
+            // Strictly scope preview backdrop candidates to the focused preview title ONLY —
+            // NEVER mix `currentItem` (e.g. Skyfall) into another title's fallback list.
+            let previewPaths = [preview.backdropPath, preview.posterPath].compactMap { $0 }
+            let previewIdentity = activePresentation.presentationIdentity
             ZStack {
                 backdropPathImage(
-                    path: preview.backdropPath ?? preview.posterPath,
-                    fallbackPaths: [preview.posterPath, currentItem.backdropPath, currentItem.posterPath].compactMap { $0 },
+                    paths: previewPaths,
+                    presentationIdentity: previewIdentity,
                     width: width,
                     height: height
                 )
@@ -496,8 +532,8 @@ struct SpotlightCarouselView: View {
                         .clipped()
                 }
             }
-        } else {
-            backdropImage(for: currentItem, width: width, height: height)
+        case .spotlight(let movie):
+            backdropImage(for: movie, width: width, height: height)
         }
     }
 
@@ -539,21 +575,28 @@ struct SpotlightCarouselView: View {
 
     @ViewBuilder
     private func backdropImage(for item: TMDBMovie, width: CGFloat?, height: CGFloat) -> some View {
+        // Strictly scope spotlight backdrop candidates to `item` ONLY (override -> backdrop -> poster).
         let primaryPath = customBackdrops[item.id] ?? item.backdropPath ?? item.posterPath
-        let alternates = [item.posterPath] + items.compactMap { $0.backdropPath }
+        let sameTitlePaths = [customBackdrops[item.id], item.backdropPath, item.posterPath].compactMap { $0 }
+        let identity = "spotlight:movie:\(item.id):\(primaryPath ?? "none")"
         backdropPathImage(
-            path: primaryPath,
-            fallbackPaths: alternates.compactMap { $0 },
+            paths: sameTitlePaths,
+            presentationIdentity: identity,
             width: width,
             height: height
         )
     }
 
     @ViewBuilder
-    private func backdropPathImage(path: String?, fallbackPaths: [String] = [], width: CGFloat?, height: CGFloat) -> some View {
+    private func backdropPathImage(
+        paths: [String],
+        presentationIdentity: String,
+        width: CGFloat?,
+        height: CGFloat
+    ) -> some View {
         let shouldKenBurns = trailerPreview?.trailerStreamURL == nil
         let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
-            paths: [path] + fallbackPaths.map { Optional($0) },
+            paths: paths.map { Optional($0) },
             role: .homeBackdrop
         )
         if let url = candidateURLs.first {
@@ -563,7 +606,13 @@ struct SpotlightCarouselView: View {
                 targetSize: CGSize(width: width ?? 1920, height: height),
                 keepPreviousWhileLoading: true,
                 crossfadeDuration: 0.28,
-                fallbackURLs: Array(candidateURLs.dropFirst())
+                fallbackURLs: Array(candidateURLs.dropFirst()),
+                presentationIdentity: presentationIdentity,
+                onPresentationResolved: { state in
+                    if resolvedHeroState != state {
+                        resolvedHeroState = state
+                    }
+                }
             ) { image in
                 image
                     .resizable()
@@ -576,6 +625,16 @@ struct SpotlightCarouselView: View {
             }
         } else {
             backdropPlaceholder(width: width, height: height)
+                .onAppear {
+                    resolvedHeroState = AuraArtworkResolvedState(
+                        presentationIdentity: presentationIdentity,
+                        resolvedURL: nil,
+                        candidateIndex: nil,
+                        isProvisional: false,
+                        isFinal: true,
+                        isExhausted: true
+                    )
+                }
         }
     }
 

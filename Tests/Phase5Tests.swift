@@ -3558,7 +3558,38 @@ final class StageBArtworkPipelineTests: XCTestCase {
             "https://image.tmdb.org/t/p/w342/actor.jpg"
         ])
         let catalogHeroTMDB = AuraArtworkURLBuilder.candidateURLs(paths: ["/rings.jpg"], role: .catalogBackdrop)
-        XCTAssertEqual(catalogHeroTMDB.first?.absoluteString, "https://image.tmdb.org/t/p/w1280/rings.jpg")
+        XCTAssertEqual(catalogHeroTMDB.map(\.absoluteString), [
+            "https://image.tmdb.org/t/p/original/rings.jpg",
+            "https://image.tmdb.org/t/p/w1280/rings.jpg",
+            "https://image.tmdb.org/t/p/w780/rings.jpg"
+        ])
+
+        // 5. Clamp-after-bucket-rounding invariant across ALL roles at 1x and 2x (including Up Next 176x99 and legacy paths).
+        for scale in [CGFloat(1.0), CGFloat(2.0)] {
+            for role in AuraArtworkRole.allCases {
+                let cap = role.maxPixelDimensions(forDisplayScale: scale)
+                let req = AuraArtworkRequest.make(url: url, role: role, displayScale: scale)
+                XCTAssertLessThanOrEqual(req.targetPixelWidth, Int(cap.width), "\(role) @\(scale)x width exceeded cap")
+                XCTAssertLessThanOrEqual(req.targetPixelHeight, Int(cap.height), "\(role) @\(scale)x height exceeded cap")
+
+                let extremeReq = AuraArtworkRequest.make(
+                    url: url,
+                    role: role,
+                    logicalSize: CGSize(width: 9999, height: 9999),
+                    displayScale: scale
+                )
+                XCTAssertLessThanOrEqual(extremeReq.targetPixelWidth, Int(cap.width), "\(role) extreme width exceeded cap")
+                XCTAssertLessThanOrEqual(extremeReq.targetPixelHeight, Int(cap.height), "\(role) extreme height exceeded cap")
+            }
+        }
+        let upNext1x = AuraArtworkRequest.make(url: url, role: .upNextCard, logicalSize: CGSize(width: 176, height: 99), displayScale: 1.0)
+        let upNext2x = AuraArtworkRequest.make(url: url, role: .upNextCard, logicalSize: CGSize(width: 176, height: 99), displayScale: 2.0)
+        XCTAssertLessThanOrEqual(upNext1x.targetPixelHeight, 108, "Up Next 1x height must clamp after rounding (<= 108, not 128)")
+        XCTAssertLessThanOrEqual(upNext2x.targetPixelHeight, 216, "Up Next 2x height must clamp after rounding (<= 216, not 224)")
+        let legacyUpNext1x = AuraArtworkRequest.legacy(url: url, targetSize: CGSize(width: 176, height: 99), displayScale: 1.0)
+        let legacyUpNext2x = AuraArtworkRequest.legacy(url: url, targetSize: CGSize(width: 176, height: 99), displayScale: 2.0)
+        XCTAssertLessThanOrEqual(legacyUpNext1x.targetPixelHeight, 108)
+        XCTAssertLessThanOrEqual(legacyUpNext2x.targetPixelHeight, 216)
     }
 
     // MARK: - 2. Image I/O Downsampling, EXIF Orientation, Alpha, Crown Preservation & No Upscale (Section 26.1)
@@ -3649,7 +3680,7 @@ final class StageBArtworkPipelineTests: XCTestCase {
         ))
         XCTAssertEqual(smallDecoded.decodedPixelSize, CGSize(width: 160, height: 90), "Small source must never be wastefully upscaled")
 
-        // F. Square source (800x800) scales cleanly to 352x352 for castAvatar @ 2x
+        // F. Square source (800x800) scales cleanly to 384x384 for castAvatar @ 2x (matching measured 382px focused diameter).
         let squareData = try makeEncodedImageData(width: 800, height: 800, format: .jpeg) { ctx, w, h in
             ctx.setFillColor(UIColor.purple.cgColor)
             ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
@@ -3658,8 +3689,93 @@ final class StageBArtworkPipelineTests: XCTestCase {
             data: squareData,
             request: AuraArtworkRequest.make(url: baseURL, role: .castAvatar, logicalSize: CGSize(width: 150, height: 150), displayScale: 2.0)
         ))
-        XCTAssertEqual(Int(squareDecoded.decodedPixelSize.width), 352, accuracy: 2)
-        XCTAssertEqual(Int(squareDecoded.decodedPixelSize.height), 352, accuracy: 2)
+        XCTAssertEqual(Int(squareDecoded.decodedPixelSize.width), 384, accuracy: 2)
+        XCTAssertEqual(Int(squareDecoded.decodedPixelSize.height), 384, accuracy: 2)
+
+        // G. Multi-format support (GIF + TIFF in addition to JPEG + PNG above).
+        for fmt in [UTType.gif, UTType.tiff] {
+            let fmtData = try makeEncodedImageData(width: 320, height: 180, format: fmt) { ctx, w, h in
+                ctx.setFillColor(UIColor.systemTeal.cgColor)
+                ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            }
+            let decoded = try XCTUnwrap(AuraArtworkDecoder.decode(
+                data: fmtData,
+                request: AuraArtworkRequest.make(url: baseURL, role: .shelfCard, displayScale: 2.0)
+            ))
+            XCTAssertEqual(Int(decoded.decodedPixelSize.width), 320, accuracy: 2)
+            XCTAssertEqual(Int(decoded.decodedPixelSize.height), 180, accuracy: 2)
+        }
+
+        // H. Extreme aspect ratio (2560x16000 math + real tall 400x4000 PNG) stays strictly within decoded byte budget!
+        let extremeHeroReq = AuraArtworkRequest.make(url: baseURL, role: .detailBackdrop, displayScale: 2.0)
+        let extremeMaxDim = AuraArtworkDecoder.requiredThumbnailMaxPixelSize(
+            sourcePixelSize: CGSize(width: 2560, height: 16_000),
+            targetPixelSize: extremeHeroReq.targetPixelSize,
+            contentMode: .aspectFill,
+            maxDecodedBitmapBytes: extremeHeroReq.maxDecodedBitmapBytes
+        )
+        let extremeScale = CGFloat(extremeMaxDim) / 16_000.0
+        let estBytes = Int((2560.0 * extremeScale).rounded(.up)) * Int((16_000.0 * extremeScale).rounded(.up)) * 4
+        XCTAssertLessThanOrEqual(estBytes, extremeHeroReq.maxDecodedBitmapBytes, "Extreme 2560x16000 decode must never blow past 20 MiB hero budget")
+
+        let tallData = try makeEncodedImageData(width: 400, height: 4000, format: .png) { ctx, w, h in
+            ctx.setFillColor(UIColor.yellow.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        let tallReq = AuraArtworkRequest.make(url: baseURL, role: .shelfCard, displayScale: 2.0)
+        let tallOutcome = AuraArtworkDecoder.decodeDetailed(data: tallData, request: tallReq)
+        let tallDecoded = try XCTUnwrap(tallOutcome.result)
+        XCTAssertLessThanOrEqual(tallDecoded.estimatedBitmapBytes, tallReq.maxDecodedBitmapBytes)
+        XCTAssertGreaterThan(tallDecoded.decodedPixelSize.height, tallDecoded.decodedPixelSize.width * 8)
+
+        // I. Hard safety rejections: empty data, corrupt bytes, and oversized encoded payload.
+        if case .failure(.emptyData) = AuraArtworkDecoder.decodeDetailed(data: Data(), request: tallReq) {} else {
+            XCTFail("Expected .emptyData rejection")
+        }
+        if case .failure(.invalidMetadata) = AuraArtworkDecoder.decodeDetailed(data: Data([0xDE, 0xAD, 0xBE, 0xEF]), request: tallReq) {} else {
+            XCTFail("Expected .invalidMetadata rejection")
+        }
+        if case .failure(.exceededEncodedByteLimit) = AuraArtworkDecoder.decodeDetailed(data: smallData, request: tallReq, maxEncodedBytes: 64) {} else {
+            XCTFail("Expected .exceededEncodedByteLimit rejection")
+        }
+
+        // J. Production bounded same-bytes compatibility fallback (exercised via forcePrimaryThumbnailFailureForTesting):
+        //    Preserves EXIF orientation, preserves alpha, enforces decoded byte budget, and avoids any second download.
+        let smallRotated = try makeEncodedImageData(width: 240, height: 160, format: .jpeg, exifOrientation: 6) { ctx, w, h in
+            ctx.setFillColor(UIColor.green.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        let fallbackOriented = try XCTUnwrap(AuraArtworkDecoder.decodeDetailed(
+            data: smallRotated,
+            request: AuraArtworkRequest.make(url: baseURL, role: .shelfCard, displayScale: 2.0),
+            forcePrimaryThumbnailFailureForTesting: true
+        ).result)
+        XCTAssertTrue(fallbackOriented.usedCompatibilityFallback)
+        XCTAssertEqual(fallbackOriented.image.imageOrientation, .right)
+
+        let smallAlphaPNG = try makeEncodedImageData(width: 120, height: 60, format: .png) { ctx, w, h in
+            ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.setFillColor(UIColor.white.cgColor)
+            ctx.fill(CGRect(x: 30, y: 15, width: 60, height: 30))
+        }
+        let fallbackAlpha = try XCTUnwrap(AuraArtworkDecoder.decodeDetailed(
+            data: smallAlphaPNG,
+            request: AuraArtworkRequest.make(url: baseURL, role: .titleLogo, displayScale: 2.0),
+            forcePrimaryThumbnailFailureForTesting: true
+        ).result)
+        XCTAssertTrue(fallbackAlpha.usedCompatibilityFallback)
+        let fbCorner = try XCTUnwrap(sampleRGBA(from: try XCTUnwrap(fallbackAlpha.image.cgImage), x: 2, yFromTop: 2))
+        XCTAssertEqual(fbCorner.a, 0)
+
+        // Full-frame 4K (31.6 MiB RGBA) MUST be refused by compatibility fallback when budget is 4 MiB (never unbounded decode!).
+        let refused4KFallback = AuraArtworkDecoder.decodeDetailed(
+            data: data4K,
+            request: AuraArtworkRequest.make(url: baseURL, role: .shelfCard, displayScale: 2.0),
+            forcePrimaryThumbnailFailureForTesting: true
+        )
+        if case .failure(.thumbnailDecodeFailed) = refused4KFallback {} else {
+            XCTFail("Compatibility fallback must refuse full-frame 4K payload exceeding 4 MiB shelfCard byte budget")
+        }
     }
 
     // MARK: - 3. Cache Identity Compatibility, Historical 6-Site Reconciliation & Collision Protection (Section 26.2)
@@ -3749,13 +3865,21 @@ final class StageBArtworkPipelineTests: XCTestCase {
         XCTAssertNotEqual(visibleHero.memoryCacheKey, revB.memoryCacheKey)
         XCTAssertNotEqual(catalogView.memoryCacheKey, homeView.memoryCacheKey)
 
-        // 5. Catalog Card & Catalog Backdrop share identical encoded disk sourceCacheKey (w1280) with distinct memoryCacheKeys!
-        let catalogHero = AuraArtworkRequest.make(
-            url: AuraArtworkURLBuilder.primaryURL(path: cardPath, role: .catalogBackdrop)!,
+        // 5. Catalog Card (w1280) matches Catalog Backdrop's provisional fallback URL (w1280) for instant warm display,
+        //    while settled Catalog Backdrop upgrades to original (1920x1080) with a distinct memoryCacheKey!
+        let catalogHeroCandidates = AuraArtworkURLBuilder.candidateURLs(paths: [cardPath], role: .catalogBackdrop)
+        XCTAssertEqual(catalogHeroCandidates.count, 3)
+        let catalogHeroProvisional = AuraArtworkRequest.make(
+            url: catalogHeroCandidates[1],
             role: .catalogBackdrop, displayScale: 2.0
         )
-        XCTAssertEqual(catalogView.sourceCacheKey, catalogHero.sourceCacheKey, "Catalog Card and Catalog Hero must reuse the exact same w1280 disk entry")
-        XCTAssertNotEqual(catalogView.memoryCacheKey, catalogHero.memoryCacheKey, "Card thumbnail and full Hero must not share the same decoded memory bitmap")
+        let catalogHeroPrimary = AuraArtworkRequest.make(
+            url: catalogHeroCandidates[0],
+            role: .catalogBackdrop, displayScale: 2.0
+        )
+        XCTAssertEqual(catalogView.sourceCacheKey, catalogHeroProvisional.sourceCacheKey, "Catalog Card and Catalog Hero provisional fallback must share the w1280 disk entry")
+        XCTAssertNotEqual(catalogView.memoryCacheKey, catalogHeroProvisional.memoryCacheKey, "Card thumbnail and full Hero must not share the same decoded memory bitmap")
+        XCTAssertEqual(catalogHeroPrimary.targetPixelSize, CGSize(width: 1920, height: 1080))
     }
 
     // MARK: - 4. Prefetch Reuse, Coalescing & Cross-Role Disk Sharing (Section 26.3)
@@ -3814,8 +3938,8 @@ final class StageBArtworkPipelineTests: XCTestCase {
         let cardReqC = cache.makeRequest(url: urlC, role: .catalogCard)
         let cardImgC = await cache.loadUIImage(for: cardReqC)
         XCTAssertNotNil(cardImgC)
-        // Flush Nuke DataCache async write by giving a brief yield if needed, then verify disk hit.
-        try? await Task.sleep(for: .milliseconds(80))
+        // Flush Nuke DataCache deterministically off-MainActor before cross-role disk lookup.
+        await cache.flushDiskCache()
         let heroReqC = cache.makeRequest(url: urlC, role: .catalogBackdrop)
         let heroImgC = await cache.loadUIImage(for: heroReqC)
         XCTAssertNotNil(heroImgC)
@@ -4009,33 +4133,77 @@ final class StageBArtworkPipelineTests: XCTestCase {
         }
 
         let heroReq = AuraArtworkRequest.make(url: URL(string: "https://bench.local/hero4k.jpg")!, role: .detailBackdrop, displayScale: 2.0)
+        let catalogHeroReq = AuraArtworkRequest.make(url: URL(string: "https://bench.local/catalog4k.jpg")!, role: .catalogBackdrop, displayScale: 2.0)
         let cardReq = AuraArtworkRequest.make(url: URL(string: "https://bench.local/card1280.jpg")!, role: .catalogCard, displayScale: 2.0)
 
+        func nearestRankPercentile(_ sorted: [Double], p: Double) -> Double {
+            guard !sorted.isEmpty else { return 0 }
+            let idx = min(sorted.count - 1, max(0, Int(ceil(p * Double(sorted.count))) - 1))
+            return sorted[idx]
+        }
+
+        let sampleCount = 11
         var heroSamplesMs: [Double] = []
+        var catalogHeroSamplesMs: [Double] = []
         var cardSamplesMs: [Double] = []
+        var prepareSamplesMs: [Double] = []
         var heroBytes = 0
+        var catalogHeroBytes = 0
         var cardBytes = 0
 
-        for _ in 0..<11 {
+        for _ in 0..<sampleCount {
             let hRes = try XCTUnwrap(AuraArtworkDecoder.decode(data: data4K, request: heroReq))
             heroSamplesMs.append(hRes.decodeDurationMs)
             heroBytes = hRes.estimatedBitmapBytes
 
+            let chRes = try XCTUnwrap(AuraArtworkDecoder.decode(data: data4K, request: catalogHeroReq))
+            catalogHeroSamplesMs.append(chRes.decodeDurationMs)
+            catalogHeroBytes = chRes.estimatedBitmapBytes
+
             let cRes = try XCTUnwrap(AuraArtworkDecoder.decode(data: data1280, request: cardReq))
             cardSamplesMs.append(cRes.decodeDurationMs)
             cardBytes = cRes.estimatedBitmapBytes
+
+            let prepStart = ContinuousClock.now
+            _ = await cRes.image.byPreparingForDisplay()
+            let prepDur = ContinuousClock.now - prepStart
+            prepareSamplesMs.append(Double(prepDur.components.seconds) * 1000.0 + Double(prepDur.components.attoseconds) / 1e15)
         }
 
         heroSamplesMs.sort()
+        catalogHeroSamplesMs.sort()
         cardSamplesMs.sort()
-        let heroMedianMs = heroSamplesMs[heroSamplesMs.count / 2]
-        let heroP95Ms = heroSamplesMs[Int(Double(heroSamplesMs.count - 1) * 0.95)]
-        let cardMedianMs = cardSamplesMs[cardSamplesMs.count / 2]
+        prepareSamplesMs.sort()
 
-        // Measure warm memory-cache lookup latency over 200 hits.
-        let cache = AuraImageCache(memoryCostLimit: 32 * 1024 * 1024, memoryCountLimit: 32, diskCacheDirectory: nil, dataFetcher: { _ in data1280 })
+        let heroMedianMs = nearestRankPercentile(heroSamplesMs, p: 0.50)
+        let heroP95Ms = nearestRankPercentile(heroSamplesMs, p: 0.95)
+        let catalogHeroMedianMs = nearestRankPercentile(catalogHeroSamplesMs, p: 0.50)
+        let cardMedianMs = nearestRankPercentile(cardSamplesMs, p: 0.50)
+        let prepMedianMs = nearestRankPercentile(prepareSamplesMs, p: 0.50)
+
+        // Separate warm memory hit vs warm disk read + decode measurements + accurate resetMetrics() check.
+        let diskDir = makeTempDiskDir(name: "BenchDisk")
+        let cache = AuraImageCache(
+            memoryCostLimit: 32 * 1024 * 1024,
+            memoryCountLimit: 32,
+            diskCacheDirectory: diskDir,
+            diskSizeLimit: 32 * 1024 * 1024,
+            dataFetcher: { _ in data1280 }
+        )
         cache.updateDisplayScale(2.0)
         _ = await cache.loadUIImage(for: cardReq)
+        await cache.flushDiskCache()
+
+        // Verify customFetcherReads vs networkFetches separation & resetMetrics().
+        let initialSnap = cache.metricsSnapshot()
+        XCTAssertEqual(initialSnap.customFetcherReads, 1)
+        XCTAssertEqual(initialSnap.networkFetches, 0)
+        cache.resetMetrics()
+        let resetSnap = cache.metricsSnapshot()
+        XCTAssertEqual(resetSnap.customFetcherReads, 0)
+        XCTAssertEqual(resetSnap.evictionCount, 0)
+        XCTAssertEqual(resetSnap.peakMemoryCostBytes, resetSnap.currentMemoryCostBytes)
+
         let warmStart = ContinuousClock.now
         for _ in 0..<200 {
             _ = cache.cachedUIImage(for: cardReq, markPresentationAccess: true)
@@ -4043,13 +4211,847 @@ final class StageBArtworkPipelineTests: XCTestCase {
         let warmElapsed = ContinuousClock.now - warmStart
         let warmAvgUs = (Double(warmElapsed.components.seconds) * 1_000_000.0 + Double(warmElapsed.components.attoseconds) / 1e12) / 200.0
 
+        var diskReadSamplesMs: [Double] = []
+        for _ in 0..<sampleCount {
+            cache.handleMemoryPressure()
+            let t0 = ContinuousClock.now
+            let img = await cache.loadUIImage(for: cardReq)
+            XCTAssertNotNil(img)
+            let dt = ContinuousClock.now - t0
+            diskReadSamplesMs.append(Double(dt.components.seconds) * 1000.0 + Double(dt.components.attoseconds) / 1e15)
+        }
+        diskReadSamplesMs.sort()
+        let diskReadMedianMs = nearestRankPercentile(diskReadSamplesMs, p: 0.50)
+
         XCTAssertLessThan(heroBytes, 16 * 1024 * 1024)
+        XCTAssertLessThan(catalogHeroBytes, 10 * 1024 * 1024)
         XCTAssertLessThan(cardBytes, 3 * 1024 * 1024)
-        XCTAssertEqual(cache.metricsSnapshot().memoryHits, 200)
+        let finalSnap = cache.metricsSnapshot()
+        XCTAssertEqual(finalSnap.memoryHits, 200)
+        XCTAssertEqual(finalSnap.diskHits, sampleCount)
+        XCTAssertEqual(finalSnap.customFetcherReads, 0, "Disk reads after flush must not re-fetch from source")
 
         let heroMiB = Double(heroBytes) / (1024.0 * 1024.0)
+        let catalogHeroMiB = Double(catalogHeroBytes) / (1024.0 * 1024.0)
         let cardMiB = Double(cardBytes) / (1024.0 * 1024.0)
-        print(String(format: "[Phase11Metric] StageBHero4KTo2560Med=%.2fms(p95=%.2fms,%.2fMiB) Card1280To960Med=%.2fms(%.2fMiB) WarmMemHit=%.2fus",
-                     heroMedianMs, heroP95Ms, heroMiB, cardMedianMs, cardMiB, warmAvgUs))
+        print(String(format: "[StageB1Metric] n=%d(nearestRank) Decode4KTo2560=%.2fms(p95=%.2fms,%.2fMiB) Decode4KTo1920=%.2fms(%.2fMiB) Decode1280To960=%.2fms(%.2fMiB) Prepare=%.2fms WarmMemHit(n=200)=%.2fus WarmDiskReadAndDecode=%.2fms",
+                     sampleCount, heroMedianMs, heroP95Ms, heroMiB, catalogHeroMedianMs, catalogHeroMiB, cardMedianMs, cardMiB, prepMedianMs, warmAvgUs, diskReadMedianMs))
+    }
+
+    // MARK: - 8. Stage B1: Owner-Guarded Cancellation, Replacement, Coalescing & Surface-Scoped Batches
+
+    @MainActor
+    func testStageB1OwnerGuardedCancellationReplacementAndCoalescing() async throws {
+        let imgV1 = try makeEncodedImageData(width: 320, height: 180, format: .jpeg) { ctx, w, h in
+            ctx.setFillColor(UIColor.red.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        let imgV2 = try makeEncodedImageData(width: 320, height: 180, format: .jpeg) { ctx, w, h in
+            ctx.setFillColor(UIColor.green.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        }
+
+        // Per-invocation barrier actor that intentionally ignores cancellation on invocation 1
+        // so we can deterministically complete late T1 AFTER T2 has replaced it!
+        actor InvocationBarrierFetcher {
+            private var invocationCount: Int = 0
+            private var startWaiters: [Int: CheckedContinuation<Void, Never>] = [:]
+            private var releaseContinuations: [Int: CheckedContinuation<Data, Error>] = [:]
+            private var startedInvocations: Set<Int> = []
+            private var perURLCount: [String: Int] = [:]
+
+            func fetch(url: URL, nonCooperativeOnFirst: Bool = true) async throws -> Data {
+                invocationCount += 1
+                let id = invocationCount
+                perURLCount[url.absoluteString, default: 0] += 1
+                startedInvocations.insert(id)
+                if let waiter = startWaiters.removeValue(forKey: id) {
+                    waiter.resume()
+                }
+                if nonCooperativeOnFirst && id == 1 {
+                    return try await withCheckedThrowingContinuation { cont in
+                        releaseContinuations[id] = cont
+                    }
+                }
+                return try await withTaskCancellationHandler {
+                    try await withCheckedThrowingContinuation { cont in
+                        if Task.isCancelled {
+                            cont.resume(throwing: CancellationError())
+                        } else {
+                            releaseContinuations[id] = cont
+                        }
+                    }
+                } onCancel: {
+                    Task { await self.cancelInvocation(id) }
+                }
+            }
+
+            private func cancelInvocation(_ id: Int) {
+                if let cont = releaseContinuations.removeValue(forKey: id) {
+                    cont.resume(throwing: CancellationError())
+                }
+            }
+
+            func waitForInvocation(_ id: Int) async {
+                if startedInvocations.contains(id) { return }
+                await withCheckedContinuation { cont in
+                    if startedInvocations.contains(id) {
+                        cont.resume()
+                    } else {
+                        startWaiters[id] = cont
+                    }
+                }
+            }
+
+            func release(_ id: Int, data: Data) {
+                if let cont = releaseContinuations.removeValue(forKey: id) {
+                    cont.resume(returning: data)
+                }
+            }
+
+            func count(for url: URL) -> Int {
+                perURLCount[url.absoluteString] ?? 0
+            }
+        }
+
+        let barrier = InvocationBarrierFetcher()
+        let cache = AuraImageCache(
+            memoryCostLimit: 32 * 1024 * 1024,
+            memoryCountLimit: 32,
+            diskCacheDirectory: nil,
+            dataFetcher: { url in
+                try await barrier.fetch(url: url, nonCooperativeOnFirst: true)
+            }
+        )
+        cache.updateDisplayScale(2.0)
+
+        let url = URL(string: "https://fixture.local/owner_race.jpg")!
+        let req = cache.makeRequest(url: url, role: .shelfCard)
+
+        // 1. Start T1 -> enters invocation 1 (non-cooperative).
+        let t1 = Task { @MainActor in await cache.loadUIImage(for: req) }
+        await barrier.waitForInvocation(1)
+
+        // 2. Cancel T1 -> T1 detaches immediately, clearing the map slot while invocation 1 is still running!
+        t1.cancel()
+        _ = await t1.value
+
+        // 3. Start replacement T2 for the exact same key -> enters invocation 2.
+        let t2 = Task { @MainActor in await cache.loadUIImage(for: req) }
+        await barrier.waitForInvocation(2)
+
+        // 4. Complete LATE cancelled T1 (invocation 1) while T2 is in flight!
+        //    Owner-guarded defer MUST NOT remove T2 from inFlightDecodes or inFlightSourceLoads.
+        await barrier.release(1, data: imgV1)
+        await Task.yield()
+        await Task.yield()
+
+        // 5. T3 joins the SAME key -> MUST coalesce onto T2 (zero 3rd invocation!).
+        let t3 = Task { @MainActor in await cache.loadUIImage(for: req) }
+        await Task.yield()
+        let countBeforeT2Completes = await barrier.count(for: url)
+        XCTAssertEqual(countBeforeT2Completes, 2, "Late T1 cleanup must never evict replacement T2; T3 must coalesce onto T2")
+
+        // 6. Release T2 -> both T2 and T3 receive green V2 image!
+        await barrier.release(2, data: imgV2)
+        let img2 = try XCTUnwrap(await t2.value)
+        let img3 = try XCTUnwrap(await t3.value)
+        let pixel2 = try XCTUnwrap(sampleRGBA(from: try XCTUnwrap(img2.cgImage), x: 16, yFromTop: 16))
+        XCTAssertGreaterThan(pixel2.g, 180)
+        XCTAssertNotNil(img3.cgImage)
+        XCTAssertEqual(cache.debugActiveDecodeCount, 0)
+        XCTAssertEqual(cache.debugActiveSourceLoadCount, 0)
+
+        // 7. Delayed disk-lookup coalescing across DIFFERENT roles sharing the same URL:
+        let diskDir = makeTempDiskDir(name: "DiskCoalesce")
+        let crossCounter = StageBFetchCounter()
+        let crossBarrier = StageBControlledFetcher()
+        let diskCache = AuraImageCache(
+            memoryCostLimit: 32 * 1024 * 1024,
+            memoryCountLimit: 32,
+            diskCacheDirectory: diskDir,
+            diskSizeLimit: 32 * 1024 * 1024,
+            dataFetcher: { url in
+                _ = await crossCounter.increment(for: url)
+                return try await crossBarrier.fetch(url: url)
+            }
+        )
+        let sharedURL = URL(string: "https://fixture.local/t/p/w1280/disk_coalesce.jpg")!
+        let roleA = diskCache.makeRequest(url: sharedURL, role: .catalogCard)
+        let roleB = diskCache.makeRequest(url: sharedURL, role: .shelfCard)
+        let loadA = Task { @MainActor in await diskCache.loadUIImage(for: roleA) }
+        let loadB = Task { @MainActor in await diskCache.loadUIImage(for: roleB) }
+        await crossBarrier.waitUntilStarted(url: sharedURL)
+        await Task.yield()
+        await crossBarrier.complete(url: sharedURL, with: imgV2)
+        let resA = await loadA.value
+        let resB = await loadB.value
+        XCTAssertNotNil(resA)
+        XCTAssertNotNil(resB)
+        let crossFetches = await crossCounter.count(for: sharedURL)
+        XCTAssertEqual(crossFetches, 1, "Two concurrent different-role consumers must coalesce disk check + fetch into 1 source read")
+
+        // 8. Batch replacement cleanup, stable signature deduplication & surface-scoped cancellation isolation:
+        let batchBarrier = StageBControlledFetcher()
+        let batchCache = AuraImageCache(
+            memoryCostLimit: 32 * 1024 * 1024,
+            memoryCountLimit: 32,
+            diskCacheDirectory: nil,
+            dataFetcher: { url in try await batchBarrier.fetch(url: url) }
+        )
+        let uHome1 = URL(string: "https://fixture.local/home_batch_1.jpg")!
+        let uHome2 = URL(string: "https://fixture.local/home_batch_2.jpg")!
+        let uSearch = URL(string: "https://fixture.local/search_batch_1.jpg")!
+
+        batchCache.prefetchBatch(scope: "home", key: "row_1", urls: [uHome1], role: .shelfCard)
+        batchCache.prefetchBatch(scope: "search", key: "search_results", urls: [uSearch], role: .catalogCard)
+        await batchBarrier.waitUntilStarted(url: uHome1)
+        await batchBarrier.waitUntilStarted(url: uSearch)
+
+        // Identical signature does NOT cancel or restart an already-running stable batch.
+        batchCache.prefetchBatch(scope: "home", key: "row_1", urls: [uHome1], role: .shelfCard)
+        let home1CancelledOnSameSig = await batchBarrier.didCancel(url: uHome1)
+        XCTAssertFalse(home1CancelledOnSameSig)
+
+        // Replacing same key with new URLs cancels old batch cleanly and keeps new registration active.
+        batchCache.prefetchBatch(scope: "home", key: "row_1", urls: [uHome2], role: .shelfCard)
+        await batchBarrier.waitUntilStarted(url: uHome2)
+        let home1CancelledOnReplace = await batchBarrier.didCancel(url: uHome1)
+        XCTAssertTrue(home1CancelledOnReplace)
+        XCTAssertTrue(batchCache.debugActiveBatchKeys.contains("home::row_1"))
+
+        // Home scope cleanup MUST NOT cancel Search scope batch!
+        batchCache.cancelPrefetchBatches(scope: "home", except: [])
+        XCTAssertFalse(batchCache.debugActiveBatchKeys.contains("home::row_1"))
+        XCTAssertTrue(batchCache.debugActiveBatchKeys.contains("search::search_results"))
+        let searchCancelledByHome = await batchBarrier.didCancel(url: uSearch)
+        XCTAssertFalse(searchCancelledByHome, "Home batch cleanup must never cancel Search batches")
+        batchCache.cancelPrefetchBatch(scope: "search", key: "search_results")
+        XCTAssertTrue(batchCache.debugActiveBatchKeys.isEmpty)
+    }
+
+    // MARK: - 9. Stage B1: Invalidation During Display Preparation, Failure Race, Memory Pressure & External Revision Reload
+
+    @MainActor
+    func testStageB1InvalidationDisplayPreparationMemoryPressureAndRevisionReload() async throws {
+        let redData = try makeEncodedImageData(width: 320, height: 180, format: .jpeg) { ctx, w, h in
+            ctx.setFillColor(UIColor.red.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        let greenData = try makeEncodedImageData(width: 320, height: 180, format: .jpeg) { ctx, w, h in
+            ctx.setFillColor(UIColor.green.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        }
+
+        // A. Invalidation DURING byPreparingForDisplay() must prevent stale decoded image from repopulating RAM!
+        actor PrepareBarrier {
+            private var entered = false
+            private var enterWaiter: CheckedContinuation<Void, Never>?
+            private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+            func pauseForPrepare() async {
+                entered = true
+                enterWaiter?.resume()
+                enterWaiter = nil
+                await withCheckedContinuation { cont in
+                    releaseWaiter = cont
+                }
+            }
+
+            func waitUntilEntered() async {
+                if entered { return }
+                await withCheckedContinuation { cont in
+                    if entered { cont.resume() } else { enterWaiter = cont }
+                }
+            }
+
+            func release() {
+                releaseWaiter?.resume()
+                releaseWaiter = nil
+            }
+        }
+
+        let prepBarrier = PrepareBarrier()
+        let revStore = AuraArtworkRevisionStore()
+        let diskDir = makeTempDiskDir(name: "InvalidatePrep")
+        let payloadLock = OSAllocatedUnfairLock<Data>(initialState: redData)
+        let prepCache = AuraImageCache(
+            memoryCostLimit: 32 * 1024 * 1024,
+            memoryCountLimit: 32,
+            diskCacheDirectory: diskDir,
+            diskSizeLimit: 32 * 1024 * 1024,
+            dataFetcher: { _ in payloadLock.withLock { $0 } },
+            displayPreparer: { image in
+                await prepBarrier.pauseForPrepare()
+                return image
+            },
+            revisionStore: revStore
+        )
+        let extURL = URL(string: "https://custom.example.com/user_backdrop.jpg")!
+        let reqV1 = prepCache.makeRequest(url: extURL, role: .shelfCard)
+        let loadV1 = Task { @MainActor in await prepCache.loadUIImage(for: reqV1) }
+        await prepBarrier.waitUntilEntered()
+
+        // Invalidate while V1 is suspended inside display preparation!
+        prepCache.invalidateArtwork(urls: [extURL], includeDisk: true)
+        await prepBarrier.release()
+        let resultV1 = await loadV1.value
+        XCTAssertNil(resultV1, "Invalidated load suspended in display preparation must discard result")
+        XCTAssertNil(prepCache.cachedUIImage(for: reqV1), "Invalidated image must never repopulate memory cache")
+
+        // A2. Invalidation DURING failure (including late non-cooperative corrupt/throwing failure AFTER a newer reload succeeded)
+        //     must NEVER poison failure cooldown or delete newer disk bytes!
+        actor LateFailureBarrier {
+            private var invocation = 0
+            private var startedFirst = false
+            private var firstStartWaiter: CheckedContinuation<Void, Never>?
+            private var firstRelease: CheckedContinuation<Data, Error>?
+
+            func fetch(url: URL, freshData: Data) async throws -> Data {
+                invocation += 1
+                if invocation == 1 {
+                    startedFirst = true
+                    firstStartWaiter?.resume()
+                    firstStartWaiter = nil
+                    return try await withCheckedThrowingContinuation { cont in
+                        firstRelease = cont
+                    }
+                }
+                return freshData
+            }
+
+            func waitForFirstStart() async {
+                if startedFirst { return }
+                await withCheckedContinuation { cont in
+                    if startedFirst { cont.resume() } else { firstStartWaiter = cont }
+                }
+            }
+
+            func finishFirstWithCorruptBytes() {
+                firstRelease?.resume(returning: Data([0xDE, 0xAD, 0xBE, 0xEF]))
+                firstRelease = nil
+            }
+        }
+
+        let lateFailBarrier = LateFailureBarrier()
+        let failRaceDisk = makeTempDiskDir(name: "InvalidateDuringFailure")
+        let failRaceCache = AuraImageCache(
+            memoryCostLimit: 16 * 1024 * 1024,
+            memoryCountLimit: 16,
+            diskCacheDirectory: failRaceDisk,
+            diskSizeLimit: 16 * 1024 * 1024,
+            dataFetcher: { url in try await lateFailBarrier.fetch(url: url, freshData: greenData) }
+        )
+        let failRaceURL = URL(string: "https://fixture.local/invalidate_during_fail.jpg")!
+        let failRaceReq1 = failRaceCache.makeRequest(url: failRaceURL, role: .shelfCard)
+        let failTask1 = Task { @MainActor in await failRaceCache.loadUIImage(for: failRaceReq1) }
+        await lateFailBarrier.waitForFirstStart()
+
+        // Invalidate while attempt 1 is in flight, then load fresh greenData at the SAME URL!
+        failRaceCache.invalidateArtwork(urls: [failRaceURL], includeDisk: true)
+        let failRaceReq2 = failRaceCache.makeRequest(url: failRaceURL, role: .shelfCard)
+        let okImg2 = await failRaceCache.loadUIImage(for: failRaceReq2)
+        XCTAssertNotNil(okImg2)
+        await failRaceCache.flushDiskCache()
+
+        // Now complete late attempt 1 with corrupt bytes AFTER req2 succeeded and persisted to disk!
+        await lateFailBarrier.finishFirstWithCorruptBytes()
+        let resFail1 = await failTask1.value
+        XCTAssertNil(resFail1)
+        XCTAssertEqual(failRaceCache.debugFailureCooldownCount, 0, "Late invalidated failure must never enter failure cooldown")
+        XCTAssertTrue(failRaceCache.debugHasDiskData(forKey: failRaceReq2.sourceCacheKey), "Late invalidated failure must never delete newer disk bytes")
+        XCTAssertNotNil(failRaceCache.cachedUIImage(for: failRaceReq2), "Late invalidated failure must never evict newer RAM entry")
+
+        // B. External URL content update via revision store reloads fresh green bytes with a new revision token!
+        payloadLock.withLock { $0 = greenData }
+        let fastCache = AuraImageCache(
+            memoryCostLimit: 32 * 1024 * 1024,
+            memoryCountLimit: 32,
+            diskCacheDirectory: diskDir,
+            diskSizeLimit: 32 * 1024 * 1024,
+            dataFetcher: { _ in payloadLock.withLock { $0 } },
+            revisionStore: revStore
+        )
+        let reqV2 = fastCache.makeRequest(url: extURL, role: .shelfCard)
+        XCTAssertNotEqual(reqV1.revisionToken, reqV2.revisionToken, "Invalidation must bump content revision for stable external URLs")
+        let imgV2 = try XCTUnwrap(await fastCache.loadUIImage(for: reqV2))
+        let greenPx = try XCTUnwrap(sampleRGBA(from: try XCTUnwrap(imgV2.cgImage), x: 16, yFromTop: 16))
+        XCTAssertGreaterThan(greenPx.g, 180)
+
+        // C. Memory pressure vs clearAllCaches:
+        //    handleMemoryPressure() clears RAM + cancels prefetches while PRESERVING active visible load and disk cache!
+        let mpFetcher = StageBControlledFetcher()
+        let mpDiskDir = makeTempDiskDir(name: "MemoryPressure")
+        let mpCache = AuraImageCache(
+            memoryCostLimit: 32 * 1024 * 1024,
+            memoryCountLimit: 32,
+            diskCacheDirectory: mpDiskDir,
+            diskSizeLimit: 32 * 1024 * 1024,
+            dataFetcher: { url in try await mpFetcher.fetch(url: url) }
+        )
+        let cachedURL = URL(string: "https://fixture.local/mp_cached.jpg")!
+        let visibleURL = URL(string: "https://fixture.local/mp_visible.jpg")!
+        let prefetchURL = URL(string: "https://fixture.local/mp_prefetch.jpg")!
+
+        let preloadTask = Task { @MainActor in await mpCache.loadUIImage(for: mpCache.makeRequest(url: cachedURL, role: .shelfCard)) }
+        await mpFetcher.waitUntilStarted(url: cachedURL)
+        await mpFetcher.complete(url: cachedURL, with: redData)
+        _ = await preloadTask.value
+        await mpCache.flushDiskCache()
+
+        let visibleTask = Task { @MainActor in
+            await mpCache.loadUIImage(for: mpCache.makeRequest(url: visibleURL, role: .detailBackdrop, priority: .critical), isPrefetch: false)
+        }
+        mpCache.prefetch(urls: [prefetchURL], role: .shelfCard, limit: 1)
+        await mpFetcher.waitUntilStarted(url: visibleURL)
+        await mpFetcher.waitUntilStarted(url: prefetchURL)
+
+        mpCache.handleMemoryPressure()
+        XCTAssertEqual(mpCache.metricsSnapshot().cachedImageCount, 0, "Memory pressure must clear RAM")
+        XCTAssertTrue(mpCache.debugActivePrefetchKeys.isEmpty, "Memory pressure must cancel speculative prefetches")
+        XCTAssertTrue(mpCache.debugHasDiskData(forKey: mpCache.makeRequest(url: cachedURL, role: .shelfCard).sourceCacheKey), "Memory pressure must preserve disk cache")
+
+        await mpFetcher.complete(url: visibleURL, with: greenData)
+        let visibleRes = await visibleTask.value
+        XCTAssertNotNil(visibleRes, "Memory pressure must NOT abort active visible foreground loads")
+
+        // clearAllCaches() DOES clear disk cache too.
+        mpCache.clearAllCaches()
+        await mpCache.flushDiskCache()
+        XCTAssertFalse(mpCache.debugHasDiskData(forKey: mpCache.makeRequest(url: cachedURL, role: .shelfCard).sourceCacheKey))
+
+        // D. Compatibility fallback via AuraImageCache performs zero second downloads!
+        let fallbackCounter = StageBFetchCounter()
+        let fallbackCache = AuraImageCache(
+            memoryCostLimit: 32 * 1024 * 1024,
+            memoryCountLimit: 32,
+            diskCacheDirectory: nil,
+            dataFetcher: { url in
+                _ = await fallbackCounter.increment(for: url)
+                return greenData
+            },
+            forcePrimaryThumbnailFailureForTesting: true
+        )
+        let fbURL = URL(string: "https://fixture.local/fallback_only.jpg")!
+        let fbImg = await fallbackCache.loadUIImage(for: fallbackCache.makeRequest(url: fbURL, role: .shelfCard))
+        XCTAssertNotNil(fbImg)
+        let fbFetches = await fallbackCounter.count(for: fbURL)
+        XCTAssertEqual(fbFetches, 1, "Same-bytes compatibility fallback must never perform a second download")
+        XCTAssertEqual(fallbackCache.metricsSnapshot().compatibilityFallbackDecodes, 1)
+    }
+
+    // MARK: - 10. Stage B1: Priority Promotion, Monotonic Cooldown Expiry & Disk Reopen + Bounded Sweep
+
+    @MainActor
+    func testStageB1PriorityPromotionMonotonicCooldownAndDiskReopenSweep() async throws {
+        let sampleData = try makeEncodedImageData(width: 640, height: 360, format: .jpeg) { ctx, w, h in
+            ctx.setFillColor(UIColor.systemIndigo.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        }
+
+        // A. Priority promotion on a saturated prefetch network gate (maxConcurrentPrefetchDownloads = 1):
+        actor OrderRecorder {
+            var startedOrder: [String] = []
+            func record(_ name: String) { startedOrder.append(name) }
+            func order() -> [String] { startedOrder }
+        }
+        let orderRecorder = OrderRecorder()
+        let gateFetcher = StageBControlledFetcher()
+        let promoCache = AuraImageCache(
+            memoryCostLimit: 32 * 1024 * 1024,
+            memoryCountLimit: 32,
+            diskCacheDirectory: nil,
+            maxConcurrentDecodes: 1,
+            maxConcurrentPrefetchDownloads: 1,
+            dataFetcher: { url in
+                await orderRecorder.record(url.lastPathComponent)
+                return try await gateFetcher.fetch(url: url)
+            }
+        )
+
+        let blockerURL = URL(string: "https://fixture.local/blocker.jpg")!
+        let otherPrefetchURL = URL(string: "https://fixture.local/other_prefetch.jpg")!
+        let targetPrefetchURL = URL(string: "https://fixture.local/promoted_target.jpg")!
+
+        // Saturate the single prefetch download slot with blocker.
+        let tBlocker = Task { @MainActor in
+            await promoCache.loadUIImage(for: promoCache.makeRequest(url: blockerURL, role: .shelfCard, priority: .low), isPrefetch: true)
+        }
+        await gateFetcher.waitUntilStarted(url: blockerURL)
+
+        // Queue other_prefetch FIRST, wait deterministically until it is queued behind blocker,
+        // then queue promoted_target SECOND and wait until both waiters are queued!
+        let tOther = Task { @MainActor in
+            await promoCache.loadUIImage(for: promoCache.makeRequest(url: otherPrefetchURL, role: .shelfCard, priority: .low), isPrefetch: true)
+        }
+        for _ in 0..<200 {
+            let snap = await promoCache.debugPrefetchGateSnapshot()
+            if snap.waiting >= 1 { break }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        let tTargetPrefetch = Task { @MainActor in
+            await promoCache.loadUIImage(for: promoCache.makeRequest(url: targetPrefetchURL, role: .shelfCard, priority: .low), isPrefetch: true)
+        }
+        for _ in 0..<200 {
+            let snap = await promoCache.debugPrefetchGateSnapshot()
+            if snap.waiting >= 2 { break }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+
+        // Visible .critical consumer joins promoted_target -> wait deterministically until promoted_target reaches front of gate!
+        let tVisible = Task { @MainActor in
+            await promoCache.loadUIImage(for: promoCache.makeRequest(url: targetPrefetchURL, role: .shelfCard, priority: .critical), isPrefetch: false)
+        }
+        for _ in 0..<200 {
+            let snap = await promoCache.debugPrefetchGateSnapshot()
+            if snap.topPriority == .critical { break }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        XCTAssertGreaterThanOrEqual(promoCache.metricsSnapshot().priorityPromotions, 1)
+
+        // Release blocker -> promoted_target must enter BEFORE other_prefetch!
+        await gateFetcher.complete(url: blockerURL, with: sampleData)
+        await gateFetcher.waitUntilStarted(url: targetPrefetchURL)
+        await gateFetcher.complete(url: targetPrefetchURL, with: sampleData)
+        await gateFetcher.waitUntilStarted(url: otherPrefetchURL)
+        await gateFetcher.complete(url: otherPrefetchURL, with: sampleData)
+        _ = await (tBlocker.value, tOther.value, tTargetPrefetch.value, tVisible.value)
+
+        let started = await orderRecorder.order()
+        XCTAssertEqual(started, ["blocker.jpg", "promoted_target.jpg", "other_prefetch.jpg"])
+
+        // B. Monotonic clock cooldown expiry WITHOUT manual invalidation + bounded cooldown table + cancellation exemption:
+        let virtualClock = OSAllocatedUnfairLock<ContinuousClock.Instant>(initialState: ContinuousClock.now)
+        let shouldFail = OSAllocatedUnfairLock<Bool>(initialState: true)
+        let cooldownCounter = StageBFetchCounter()
+        let cooldownCache = AuraImageCache(
+            memoryCostLimit: 16 * 1024 * 1024,
+            memoryCountLimit: 32,
+            diskCacheDirectory: nil,
+            failureCooldownDuration: .seconds(15),
+            dataFetcher: { url in
+                _ = await cooldownCounter.increment(for: url)
+                if url.lastPathComponent.hasPrefix("bulk_fail_") || shouldFail.withLock({ $0 }) {
+                    throw URLError(.cannotConnectToHost)
+                }
+                return sampleData
+            },
+            clock: { virtualClock.withLock { $0 } }
+        )
+
+        let retryURL = URL(string: "https://fixture.local/cooldown_expiry.jpg")!
+        let retryReq = cooldownCache.makeRequest(url: retryURL, role: .shelfCard)
+        let attempt1 = await cooldownCache.loadUIImage(for: retryReq)
+        XCTAssertNil(attempt1)
+        let attempt2 = await cooldownCache.loadUIImage(for: retryReq)
+        XCTAssertNil(attempt2)
+        let countDuringCooldown = await cooldownCounter.count(for: retryURL)
+        XCTAssertEqual(countDuringCooldown, 1)
+
+        // Advance virtual monotonic clock past 15s WITHOUT calling invalidateArtwork!
+        shouldFail.withLock { $0 = false }
+        virtualClock.withLock { $0 = $0.advanced(by: .seconds(16)) }
+        let attempt3 = await cooldownCache.loadUIImage(for: retryReq)
+        XCTAssertNotNil(attempt3, "Cooldown must expire automatically via monotonic clock without manual invalidation")
+        let countAfterExpiry = await cooldownCounter.count(for: retryURL)
+        XCTAssertEqual(countAfterExpiry, 2)
+
+        // Bounded cooldown table cap (<= 256 entries even after 270 distinct failures).
+        for idx in 0..<270 {
+            let u = URL(string: "https://fixture.local/bulk_fail_\(idx).jpg")!
+            _ = await cooldownCache.loadUIImage(for: cooldownCache.makeRequest(url: u, role: .shelfCard))
+        }
+        XCTAssertLessThanOrEqual(cooldownCache.debugFailureCooldownCount, 256)
+
+        // Cancelled loads NEVER poison failure cooldown!
+        let cancelFetcher = StageBControlledFetcher()
+        let cancelCache = AuraImageCache(
+            memoryCostLimit: 16 * 1024 * 1024,
+            memoryCountLimit: 16,
+            diskCacheDirectory: nil,
+            dataFetcher: { url in try await cancelFetcher.fetch(url: url) }
+        )
+        let cancelURL = URL(string: "https://fixture.local/cancel_no_cooldown.jpg")!
+        let cTask = Task { @MainActor in await cancelCache.loadUIImage(for: cancelCache.makeRequest(url: cancelURL, role: .shelfCard)) }
+        await cancelFetcher.waitUntilStarted(url: cancelURL)
+        cTask.cancel()
+        _ = await cTask.value
+        XCTAssertEqual(cancelCache.debugFailureCooldownCount, 0, "Cancellation must never enter failure cooldown")
+
+        // C. Real disk persistence across reopened DataCache + bounded post-sweep disk behavior:
+        let reopenDir = makeTempDiskDir(name: "DiskReopenAndSweep")
+        let cacheWriter = AuraImageCache(
+            memoryCostLimit: 16 * 1024 * 1024,
+            memoryCountLimit: 16,
+            diskCacheDirectory: reopenDir,
+            diskSizeLimit: 32 * 1024 * 1024,
+            dataFetcher: { _ in sampleData }
+        )
+        let persistURL = URL(string: "https://fixture.local/persist_reopen.jpg")!
+        let written = await cacheWriter.loadUIImage(for: cacheWriter.makeRequest(url: persistURL, role: .shelfCard))
+        XCTAssertNotNil(written)
+        await cacheWriter.flushDiskCache()
+
+        // Reopen fresh cache instance pointing at the SAME directory with a failing network fetcher -> MUST hit disk!
+        let reopenCounter = StageBFetchCounter()
+        let cacheReader = AuraImageCache(
+            memoryCostLimit: 16 * 1024 * 1024,
+            memoryCountLimit: 16,
+            diskCacheDirectory: reopenDir,
+            diskSizeLimit: 32 * 1024 * 1024,
+            dataFetcher: { url in
+                _ = await reopenCounter.increment(for: url)
+                throw URLError(.notConnectedToInternet)
+            }
+        )
+        let reopenedImg = await cacheReader.loadUIImage(for: cacheReader.makeRequest(url: persistURL, role: .shelfCard))
+        XCTAssertNotNil(reopenedImg, "Reopened DataCache must serve persisted artwork from disk")
+        let reopenedFetches = await reopenCounter.count(for: persistURL)
+        XCTAssertEqual(reopenedFetches, 0)
+        XCTAssertGreaterThanOrEqual(cacheReader.metricsSnapshot().diskHits, 1)
+
+        // Tight disk limit sweep verification:
+        let sweepDir = makeTempDiskDir(name: "DiskSweepBound")
+        let bigPayload = try makeEncodedImageData(width: 1920, height: 1080, format: .png) { ctx, w, h in
+            for stripe in 0..<24 {
+                ctx.setFillColor(UIColor(hue: CGFloat(stripe) / 24.0, saturation: 0.85, brightness: 0.85, alpha: 1.0).cgColor)
+                ctx.fill(CGRect(x: stripe * (w / 24), y: 0, width: w / 24, height: h))
+            }
+        }
+        let sweepLimit = max(bigPayload.count * 2, 128 * 1024)
+        let sweepCache = AuraImageCache(
+            memoryCostLimit: 16 * 1024 * 1024,
+            memoryCountLimit: 16,
+            diskCacheDirectory: sweepDir,
+            diskSizeLimit: sweepLimit,
+            dataFetcher: { _ in bigPayload }
+        )
+        for idx in 0..<8 {
+            let u = URL(string: "https://fixture.local/sweep_\(idx).png")!
+            _ = await sweepCache.loadUIImage(for: sweepCache.makeRequest(url: u, role: .shelfCard))
+        }
+        await sweepCache.flushDiskCache()
+        let dirSizeBefore = directoryAllocatedBytes(at: sweepDir)
+        await sweepCache.flushAndSweepDiskCache()
+        let dirSizeAfter = directoryAllocatedBytes(at: sweepDir)
+        XCTAssertGreaterThanOrEqual(sweepCache.metricsSnapshot().diskSweepCount, 1)
+        XCTAssertLessThan(dirSizeAfter, dirSizeBefore, "Explicit DataCache sweep must evict excess entries beyond diskSizeLimit")
+    }
+
+    private func directoryAllocatedBytes(at dir: URL) -> Int {
+        guard let enumerator = FileManager.default.enumerator(
+            at: dir,
+            includingPropertiesForKeys: [.fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        var total = 0
+        for case let fileURL as URL in enumerator {
+            if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                total += size
+            }
+        }
+        return total
+    }
+
+    // MARK: - 11. Stage B1: Presentation Identity, Provisional Upgrade, Theme A->B->A Race, TitleLogo & Real ViewModel Prefetch Ownership
+
+    @MainActor
+    func testStageB1PresentationIdentityThemeRaceTitleLogoAndViewModelPrefetch() async throws {
+        // A. Catalog Hero Candidate Plan strictly scopes to the active item (NEVER leaks previous/neighbor items!).
+        let skyfall = AuraCatalogCardModel(
+            id: "movie_37724", tmdbId: 37724, mediaType: "movie", title: "Skyfall",
+            year: "2012", rating: 7.3, genre: "Action", fallbackSubtitle: "Movie",
+            posterPath: "/d0IVecFQvsGdSbnMAHqiYsNYaJT.jpg",
+            backdropPath: "/wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
+            accessibilityId: "card-movie-37724", isWatched: false, placeholderIcon: "film"
+        )
+        let bladeRunner = AuraCatalogCardModel(
+            id: "movie_335984", tmdbId: 335984, mediaType: "movie", title: "Blade Runner 2049",
+            year: "2017", rating: 7.6, genre: "Sci-Fi", fallbackSubtitle: "Movie",
+            posterPath: "/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg",
+            backdropPath: "/gNdLJU9TxrpGx4dkZidjys3fyy0.jpg",
+            accessibilityId: "card-movie-335984", isWatched: false, placeholderIcon: "film"
+        )
+        let skyfallHeroURL = AuraArtworkURLBuilder.primaryURL(path: skyfall.backdropPath, role: .catalogBackdrop)!
+        let focusedPlan = AuraCatalogHeroFallback.candidatePlan(
+            activeItem: bladeRunner,
+            items: [skyfall, bladeRunner],
+            lastValidHeroURL: skyfallHeroURL
+        )
+        XCTAssertFalse(focusedPlan.isNoSelectionRecovery)
+        XCTAssertTrue(focusedPlan.urls.allSatisfy { !$0.absoluteString.contains("wkA622CCN2X0uwpgqYEOnUYEDf5") },
+                      "Focused Blade Runner hero plan must NEVER contain unrelated Skyfall backdrop or lastValidHeroURL")
+        XCTAssertTrue(focusedPlan.urls.contains(where: { $0.absoluteString.contains("gNdLJU9TxrpGx4dkZidjys3fyy0") }))
+        XCTAssertTrue(focusedPlan.urls.contains(where: { $0.absoluteString.contains("gajva2L0rPYkEWjzgFlBXCAVBE5") }))
+
+        let noSelectionPlan = AuraCatalogHeroFallback.candidatePlan(
+            activeItem: nil,
+            items: [skyfall, bladeRunner],
+            lastValidHeroURL: skyfallHeroURL
+        )
+        XCTAssertTrue(noSelectionPlan.isNoSelectionRecovery)
+        XCTAssertFalse(noSelectionPlan.urls.isEmpty)
+
+        // B. AuraImageLoadResolver.resolveOrderedWithProvisional:
+        //    Warm fallback renders provisionally while primary upgrades; failed primary commits warm fallback; all-fail returns nil.
+        let primaryURL = URL(string: "https://image.tmdb.org/t/p/original/br2049.jpg")!
+        let warmFallbackURL = URL(string: "https://image.tmdb.org/t/p/w1280/br2049.jpg")!
+        var provisionalEvents: [URL] = []
+        var asyncAttempts: [URL] = []
+        let upgraded = await AuraImageLoadResolver.resolveOrderedWithProvisional(
+            candidates: [primaryURL, warmFallbackURL],
+            warmLookup: { $0 == warmFallbackURL ? "WARM_W1280" : nil },
+            asyncLoader: { url in
+                asyncAttempts.append(url)
+                return url == primaryURL ? "FINAL_ORIGINAL" : nil
+            },
+            onProvisional: { url, _, _ in provisionalEvents.append(url) }
+        )
+        XCTAssertEqual(provisionalEvents, [warmFallbackURL], "Warm same-title w1280 should display provisionally")
+        XCTAssertEqual(asyncAttempts, [primaryURL], "Cold primary original must still be fetched")
+        XCTAssertEqual(upgraded?.url, primaryURL)
+        XCTAssertEqual(upgraded?.image, "FINAL_ORIGINAL")
+
+        provisionalEvents.removeAll()
+        let committedFallback = await AuraImageLoadResolver.resolveOrderedWithProvisional(
+            candidates: [primaryURL, warmFallbackURL],
+            warmLookup: { $0 == warmFallbackURL ? "WARM_W1280" : nil },
+            asyncLoader: { _ in nil },
+            onProvisional: { url, _, _ in provisionalEvents.append(url) }
+        )
+        XCTAssertEqual(committedFallback?.url, warmFallbackURL)
+        XCTAssertEqual(committedFallback?.image, "WARM_W1280")
+
+        let exhausted = await AuraImageLoadResolver.resolveOrderedWithProvisional(
+            candidates: [primaryURL, warmFallbackURL],
+            warmLookup: { _ in nil as String? },
+            asyncLoader: { _ in nil as String? },
+            onProvisional: { _, _, _ in }
+        )
+        XCTAssertNil(exhausted, "Total candidate exhaustion must return nil so stale unrelated titles never persist")
+
+        // C. AppThemeCoordinator A -> B -> A race before debounce expires cancels B and keeps A (and uses w1280, never original).
+        let themeData = try makeEncodedImageData(width: 160, height: 90, format: .jpeg) { ctx, w, h in
+            ctx.setFillColor(UIColor.systemBlue.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        let themeCache = AuraImageCache(memoryCostLimit: 8 * 1024 * 1024, memoryCountLimit: 8, diskCacheDirectory: nil, dataFetcher: { _ in themeData })
+        let coordinator = AppThemeCoordinator(imageCache: themeCache)
+        coordinator.updateFocusedArtwork(posterPath: "/posterA.jpg", backdropPath: "/backdropA.jpg", debounceNanoseconds: 0)
+        try? await Task.sleep(for: .milliseconds(25))
+        XCTAssertEqual(coordinator.focusedBackdropURL?.absoluteString, "https://image.tmdb.org/t/p/w1280/backdropA.jpg")
+
+        // Focus B with a debounce window, then return to A before B fires!
+        coordinator.updateFocusedArtwork(posterPath: "/posterB.jpg", backdropPath: "/backdropB.jpg", debounceNanoseconds: 60_000_000)
+        coordinator.updateFocusedArtwork(posterPath: "/posterA.jpg", backdropPath: "/backdropA.jpg", debounceNanoseconds: 60_000_000)
+        try? await Task.sleep(for: .milliseconds(90))
+        XCTAssertEqual(coordinator.focusedBackdropURL?.absoluteString, "https://image.tmdb.org/t/p/w1280/backdropA.jpg",
+                       "Returning A -> B -> A before debounce must cancel B and never overwrite A")
+
+        // D. TitleLogoIdentity separates identical numeric TMDB IDs across movie vs tv and guards preloaded overrides.
+        XCTAssertNotEqual(
+            AuraTitleLogoIdentity.mediaKey(mediaType: "movie", tmdbId: 550),
+            AuraTitleLogoIdentity.mediaKey(mediaType: "tv", tmdbId: 550)
+        )
+        XCTAssertNil(
+            AuraTitleLogoIdentity.resolvedLogoPath(
+                mediaType: "tv",
+                tmdbId: 550,
+                preloadedLogoPath: nil,
+                fetchedPath: "/fight_club_logo.png",
+                fetchedMediaKey: "movie:550"
+            ),
+            "Fetched movie logo must never leak onto TV series with identical numeric TMDB ID"
+        )
+        XCTAssertEqual(
+            AuraTitleLogoIdentity.resolvedLogoPath(
+                mediaType: "movie",
+                tmdbId: 550,
+                preloadedLogoPath: "/custom_logo.png",
+                fetchedPath: "/old_logo.png",
+                fetchedMediaKey: "movie:550"
+            ),
+            "/custom_logo.png"
+        )
+
+        // E. Sparse prefetchWindow(items:...) slices BEFORE compactMap so missing artwork never shifts lookahead!
+        let sparseFetcher = StageBControlledFetcher()
+        let sparseCache = AuraImageCache(
+            memoryCostLimit: 16 * 1024 * 1024,
+            memoryCountLimit: 16,
+            diskCacheDirectory: nil,
+            dataFetcher: { url in try await sparseFetcher.fetch(url: url) }
+        )
+        let sparseItems: [String?] = [nil, "/itemA.jpg", "/itemB.jpg", "/itemC.jpg"]
+        let startedSparse = sparseCache.prefetchWindow(
+            items: sparseItems,
+            currentIndex: 1,
+            lookahead: 2,
+            role: .shelfCard
+        ) { path in
+            AuraArtworkURLBuilder.primaryURL(path: path, role: .shelfCard)
+        }
+        XCTAssertEqual(startedSparse.map(\.url.lastPathComponent), ["itemB.jpg", "itemC.jpg"],
+                       "Sparse list with leading nil must slice original indices [2..<4] and never skip itemB")
+        sparseCache.stopPrefetchRequests(startedSparse)
+        XCTAssertTrue(sparseCache.debugActivePrefetchKeys.isEmpty)
+
+        // F. Real ViewModel prefetch/stop key matching across Movies (grid + list), Series, Detail (override mismatch) & Home/Search scopes!
+        let vmFetcher = StageBControlledFetcher()
+        let vmCache = AuraImageCache(
+            memoryCostLimit: 16 * 1024 * 1024,
+            memoryCountLimit: 16,
+            diskCacheDirectory: nil,
+            dataFetcher: { url in try await vmFetcher.fetch(url: url) }
+        )
+        let sampleMovie = TMDBMovie(
+            id: 37724, title: "Skyfall", overview: "", posterPath: "/sky_poster.jpg",
+            backdropPath: "/sky_backdrop.jpg", releaseDate: "2012-10-25", voteAverage: 7.3,
+            genreIds: [28], adult: false, popularity: 80.0
+        )
+        let moviesVM = MoviesViewModel(imageCache: vmCache)
+        moviesVM.prefetchMovies([sampleMovie], useListMode: true, customPosters: [37724: "/custom_sky_poster.jpg"])
+        XCTAssertEqual(vmCache.debugActivePrefetchKeys.count, 1)
+        moviesVM.stopPrefetchingCurrent()
+        XCTAssertTrue(vmCache.debugActivePrefetchKeys.isEmpty, "MoviesViewModel list-mode stop must cancel the exact custom-override listRowPoster prefetch")
+
+        let sampleShow = TMDBSeries(
+            id: 1396, name: "Breaking Bad", overview: "", posterPath: "/bb_poster.jpg",
+            backdropPath: "/bb_backdrop.jpg", firstAirDate: "2008-01-20", voteAverage: 9.0,
+            genreIds: [18], popularity: 95.0, originCountry: ["US"]
+        )
+        let seriesVM = SeriesViewModel(imageCache: vmCache)
+        seriesVM.prefetchSeries([sampleShow], customBackdrops: [1396: "/custom_bb_backdrop.jpg"])
+        XCTAssertEqual(vmCache.debugActivePrefetchKeys.count, 1)
+        seriesVM.stopPrefetchingCurrent()
+        XCTAssertTrue(vmCache.debugActivePrefetchKeys.isEmpty)
+
+        let detailVM = DetailViewModel(imageCache: vmCache)
+        detailVM.prefetchDetailAssets(backdropPath: "/tmdb_default_bg.jpg", similarMovieParts: [sampleMovie])
+        XCTAssertGreaterThanOrEqual(vmCache.debugActivePrefetchKeys.count, 2)
+        // Even when the View passes a DIFFERENT custom override backdrop path on disappear, tracked requests are cancelled!
+        detailVM.stopPrefetchingDetailAssets(backdropPath: "/custom_override_bg.jpg")
+        XCTAssertTrue(vmCache.debugActivePrefetchKeys.isEmpty, "DetailViewModel stop must cancel all tracked requests regardless of custom override path")
+
+        let homeVM = HomeViewModel(hydrateFromDiskSnapshot: false, imageCache: vmCache)
+        let searchVM = SearchViewModel(imageCache: vmCache)
+        homeVM.trendingMovies = [sampleMovie]
+        searchVM.prefetchResults([
+            TMDBSearchResult(id: 37724, mediaType: "movie", title: "Skyfall", name: nil, overview: nil, posterPath: "/sky_poster.jpg", backdropPath: "/sky_backdrop.jpg", releaseDate: "2012-10-25", firstAirDate: nil, voteAverage: 7.3, genreIds: [28])
+        ])
+        homeVM.prefetchVerticalRowsAhead(
+            currentRowIndex: 0,
+            visibleRows: [HomeCatalogRowConfig(id: HomeCatalogRowConfig.moviesID, kind: .builtIn, defaultTitle: "Movies", isVisible: true)],
+            catalogsByConfigID: [:],
+            customMovieBackdrops: [:],
+            customSeriesBackdrops: [:]
+        )
+        XCTAssertTrue(vmCache.debugActiveBatchKeys.contains("search::search_results"))
+        XCTAssertTrue(vmCache.debugActiveBatchKeys.contains("home::home_row_\(HomeCatalogRowConfig.moviesID)"))
+        homeVM.stopPrefetchingHomeImages()
+        XCTAssertFalse(vmCache.debugActiveBatchKeys.contains("home::home_row_\(HomeCatalogRowConfig.moviesID)"))
+        XCTAssertTrue(vmCache.debugActiveBatchKeys.contains("search::search_results"), "HomeViewModel.stopPrefetchingHomeImages must not cancel SearchViewModel batches")
+        searchVM.stopPrefetching()
+        XCTAssertTrue(vmCache.debugActiveBatchKeys.isEmpty)
     }
 }

@@ -605,9 +605,6 @@ struct SeriesDetailView: View {
                 }
 
                 if let episodes = viewModel.seasonDetail?.episodes, !episodes.isEmpty {
-                    let episodeURLs = episodes.compactMap {
-                        AuraArtworkURLBuilder.primaryURL(path: $0.stillPath, role: .episodeStill)
-                    }
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: AuraDesignMetrics.detailShelfCardSpacing) {
                             ForEach(Array(episodes.enumerated()), id: \.element.id) { idx, episode in
@@ -662,11 +659,13 @@ struct SeriesDetailView: View {
                                 .equatable()
                                 .onAppear {
                                     AuraImageCache.shared.prefetchWindow(
-                                        urls: episodeURLs,
+                                        items: episodes,
                                         currentIndex: idx,
                                         lookahead: 6,
                                         role: .episodeStill
-                                    )
+                                    ) { candidate in
+                                        AuraArtworkURLBuilder.primaryURL(path: candidate.stillPath, role: .episodeStill)
+                                    }
                                 }
                             }
                         }
@@ -694,9 +693,6 @@ struct SeriesDetailView: View {
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
                 let castList = Array(viewModel.cast.prefix(20))
-                let castURLs: [URL] = castList.compactMap {
-                    AuraArtworkURLBuilder.primaryURL(path: $0.profilePath, role: .castAvatar)
-                }
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 32) {
@@ -718,11 +714,13 @@ struct SeriesDetailView: View {
                             .accessibilityLabel(member.character.map { "\(member.name) as \($0)" } ?? member.name)
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
-                                    urls: castURLs,
+                                    items: castList,
                                     currentIndex: idx,
                                     lookahead: 6,
                                     role: .castAvatar
-                                )
+                                ) { candidate in
+                                    AuraArtworkURLBuilder.primaryURL(path: candidate.profilePath, role: .castAvatar)
+                                }
                             }
                         }
                     }
@@ -740,9 +738,6 @@ struct SeriesDetailView: View {
     private var similarSeriesSection: some View {
         let similar = viewModel.similarSeries.filter { $0.id != tmdbId }
         if !similar.isEmpty {
-            let urls: [URL] = similar.compactMap {
-                AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .shelfCard)
-            }
             VStack(alignment: .leading, spacing: 18) {
                 Text("More Like This")
                     .font(.system(size: sectionHeaderFontSize, weight: .bold))
@@ -774,11 +769,13 @@ struct SeriesDetailView: View {
                             }
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
-                                    urls: urls,
+                                    items: similar,
                                     currentIndex: idx,
                                     lookahead: 6,
                                     role: .shelfCard
-                                )
+                                ) { candidate in
+                                    AuraArtworkURLBuilder.primaryURL(path: candidate.backdropPath ?? candidate.posterPath, role: .shelfCard)
+                                }
                             }
                         }
                     }

@@ -166,15 +166,14 @@ struct CollectionsView: View {
             items: models,
             backgroundStyle: backgroundStyle,
             onAppearPrefetch: { allModels, index, _ in
-                let urls: [URL] = allModels.compactMap {
-                    AuraArtworkURLBuilder.primaryURL(path: $0.heroImagePath, role: .catalogCard)
-                }
                 AuraImageCache.shared.prefetchWindow(
-                    urls: urls,
+                    items: allModels,
                     currentIndex: index,
                     lookahead: 6,
                     role: .catalogCard
-                )
+                ) { model in
+                    AuraArtworkURLBuilder.primaryURL(path: model.heroImagePath, role: .catalogCard)
+                }
             },
             cardBuilder: { model, _, cardSize, focusedBinding in
                 AuraLandscapeMediaCard(

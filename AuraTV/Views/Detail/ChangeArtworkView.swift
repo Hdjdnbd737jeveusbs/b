@@ -418,6 +418,7 @@ struct ChangeArtworkView: View {
     @State private var errorMessage: String?
     @State private var saveErrorMessage: String?
     @State private var showSaveErrorAlert: Bool = false
+    @State private var resolvedPreviewState: AuraArtworkResolvedState?
 
     @State private var showFromLinkAlert: Bool = false
     @State private var customLinkInput: String = ""
@@ -539,6 +540,17 @@ struct ChangeArtworkView: View {
                     .padding(.horizontal, 48)
                     .padding(.bottom, 40)
             }
+
+            VStack {
+                HStack {
+                    AuraUITestArtworkProbeView(
+                        identifier: "hero-artwork-probe-changeartwork",
+                        state: resolvedPreviewState
+                    )
+                    Spacer()
+                }
+                Spacer()
+            }
         }
         .ignoresSafeArea()
         .task {
@@ -611,7 +623,13 @@ struct ChangeArtworkView: View {
                         targetSize: CGSize(width: 1920, height: 1080),
                         keepPreviousWhileLoading: true,
                         crossfadeDuration: reduceMotion ? 0.0 : 0.25,
-                        fallbackURLs: Array(heroBackdropURLs.dropFirst())
+                        fallbackURLs: Array(heroBackdropURLs.dropFirst()),
+                        presentationIdentity: "changeArtwork:\(recordKey):\(previewedBackdropPath ?? "none")",
+                        onPresentationResolved: { state in
+                            if resolvedPreviewState != state {
+                                resolvedPreviewState = state
+                            }
+                        }
                     ) { image in
                         image
                             .resizable()

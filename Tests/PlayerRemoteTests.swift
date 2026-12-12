@@ -382,7 +382,13 @@ final class PlayerRemoteTests: XCTestCase {
             logAccessibilitySnapshot(in: app, context: "Phase72_SeriesGrid_First")
             XCTFail("Expected first Series card (card-series-1396) to receive focus after collapsing sidebar")
         }
-        settleArtwork(seconds: 2.0)
+        waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-series",
+            expectedAssetSubstring: "tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg",
+            in: app,
+            context: "Phase72_03_Series"
+        )
+        settleArtwork(seconds: 0.4)
         XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when snapping Series")
         attachScreenshot(named: "Phase72_03_Series", in: app)
 
@@ -392,7 +398,14 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected second Series card (Rings of Power, card-series-84773) to receive focus")
         }
         XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when Series card #2 is focused")
-        settleArtwork(seconds: 2.4)
+        waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-series",
+            expectedAssetSubstring: "uVOcz7JBOuZxsx9IYpx6Ah174LX.jpg",
+            forbiddenAssetSubstrings: ["tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg"],
+            in: app,
+            context: "Phase72_03b_Series_CardFocused"
+        )
+        settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase72_03b_Series_CardFocused", in: app)
         let fourthSeriesCard = app.buttons["card-series-100088"]
         let fifthSeriesCard = app.buttons["card-series-60059"]
@@ -415,7 +428,13 @@ final class PlayerRemoteTests: XCTestCase {
             logAccessibilitySnapshot(in: app, context: "Phase72_MoviesGrid_First")
             XCTFail("Expected first Movies card (card-movie-37724) to receive focus after collapsing sidebar")
         }
-        settleArtwork(seconds: 2.0)
+        waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-movies",
+            expectedAssetSubstring: "wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
+            in: app,
+            context: "Phase72_04_Movies"
+        )
+        settleArtwork(seconds: 0.4)
         XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when snapping Movies")
         attachScreenshot(named: "Phase72_04_Movies", in: app)
 
@@ -425,7 +444,14 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected second Movies card (card-movie-335984) to receive focus")
         }
         XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when Movies card #2 is focused")
-        settleArtwork(seconds: 2.4)
+        waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-movies",
+            expectedAssetSubstring: "gNdLJU9TxrpGx4dkZidjys3fyy0.jpg",
+            forbiddenAssetSubstrings: ["wkA622CCN2X0uwpgqYEOnUYEDf5.jpg"],
+            in: app,
+            context: "Phase72_04b_Movies_CardFocused"
+        )
+        settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase72_04b_Movies_CardFocused", in: app)
         let fourthMovieCard = app.buttons["card-movie-438631"]
         let fifthMovieCard = app.buttons["card-movie-693134"]
@@ -448,7 +474,13 @@ final class PlayerRemoteTests: XCTestCase {
             logAccessibilitySnapshot(in: app, context: "Phase72_CollectionsGrid_First")
             XCTFail("Expected first Collections card (card-watchlist-movie-37724) to receive focus after collapsing sidebar")
         }
-        settleArtwork(seconds: 2.0)
+        waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-collections",
+            expectedAssetSubstring: "wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
+            in: app,
+            context: "Phase72_05_Collections"
+        )
+        settleArtwork(seconds: 0.4)
         XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when snapping Collections")
         attachScreenshot(named: "Phase72_05_Collections", in: app)
 
@@ -458,7 +490,14 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected second Collections card (card-watchlist-series-1396) to receive focus")
         }
         XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when Collections card #2 is focused")
-        settleArtwork(seconds: 2.4)
+        waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-collections",
+            expectedAssetSubstring: "tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg",
+            forbiddenAssetSubstrings: ["wkA622CCN2X0uwpgqYEOnUYEDf5.jpg"],
+            in: app,
+            context: "Phase72_05b_Collections_CardFocused"
+        )
+        settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase72_05b_Collections_CardFocused", in: app)
         let fourthCollectionCard = app.buttons["card-watchlist-series-100088"]
         let fifthCollectionCard = app.buttons["card-watchlist-movie-157336"]
@@ -549,7 +588,13 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertLessThanOrEqual(heroElement.frame.minY, 8)
         XCTAssertEqual(heroElement.frame.height, 690, accuracy: 20)
         XCTAssertGreaterThan(firstCWCard.frame.minY, heroElement.frame.maxY, "Continue Watching row must sit cleanly below hero")
-        settleArtwork(seconds: 2.5)
+        waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-home",
+            expectedAssetSubstring: "wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
+            in: app,
+            context: "Phase72_01_Home_HeroFocused"
+        )
+        settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase72_01_Home_HeroFocused", in: app)
 
         remote.press(.down)
@@ -559,7 +604,25 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertFalse(elementOrDescendantHasFocus(heroElement), "Home hero must be unfocused after moving down to Continue Watching")
         XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when Continue Watching is focused")
         XCTAssertGreaterThan(heroElement.frame.maxY, 450, "Hero must stay visible above Continue Watching without jumping off-screen")
-        settleArtwork(seconds: 2.2)
+        let cwBackdropById: [String: String] = [
+            "card-cw-movie-37724": "wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
+            "card-cw-series-1396": "tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg",
+            "card-cw-movie-335984": "gNdLJU9TxrpGx4dkZidjys3fyy0.jpg",
+            "card-cw-series-95396": "ixgFmf1X59PUZam2qbAfskx2gQr.jpg",
+            "card-cw-movie-157336": "8sNiAPPYU14PUepFNeSNGUTiHW.jpg"
+        ]
+        let focusedCWId = focusedCWCard.identifier
+        let expectedCWAsset = cwBackdropById[focusedCWId]
+        let forbiddenCWAssets = (focusedCWId == "card-cw-movie-37724") ? [] : ["wkA622CCN2X0uwpgqYEOnUYEDf5.jpg"]
+        waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-home",
+            expectedAssetSubstring: expectedCWAsset,
+            forbiddenAssetSubstrings: forbiddenCWAssets,
+            in: app,
+            timeout: 16,
+            context: "Phase72_01b_Home_ContinueWatchingFocused(\(focusedCWId))"
+        )
+        settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase72_01b_Home_ContinueWatchingFocused", in: app)
 
         remote.press(.down)
@@ -571,7 +634,7 @@ final class PlayerRemoteTests: XCTestCase {
 
         app.terminate()
 
-        // Verify broken backdrop falls back gracefully on catalog card #2 without black hero or crash.
+        // Verify broken backdrop falls back gracefully on catalog card #2 to its OWN same-title poster without leaking neighbor title.
         app.launchArguments = ["-screenshotTab", "Series", "-previewCatalogSeed", "-catalogFocus", "second", "-catalogFallback"]
         app.launch()
 
@@ -587,7 +650,14 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected card-series-84773 to receive focus during artwork fallback validation")
         }
         XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must be collapsed during fallback verification")
-        settleArtwork(seconds: 2.6)
+        waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-series",
+            expectedAssetSubstring: "bMXWXKM9ydUmMTNvDnYo9QtCBRt.jpg",
+            forbiddenAssetSubstrings: ["tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg", "nonexistent_broken_backdrop_phase072.jpg"],
+            in: app,
+            context: "Phase72_05c_Catalog_ArtworkFallback"
+        )
+        settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase72_05c_Catalog_ArtworkFallback", in: app)
     }
 
@@ -952,6 +1022,80 @@ final class PlayerRemoteTests: XCTestCase {
         return nil
     }
 
+    private func heroProbeSummary(identifier: String, in app: XCUIApplication) -> String? {
+        let staticMatch = app.staticTexts[identifier]
+        if staticMatch.exists {
+            if let val = staticMatch.value as? String, !val.isEmpty { return val }
+            if !staticMatch.label.isEmpty { return staticMatch.label }
+        }
+        let anyMatch = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+        if anyMatch.exists {
+            if let val = anyMatch.value as? String, !val.isEmpty { return val }
+            if !anyMatch.label.isEmpty { return anyMatch.label }
+        }
+        return nil
+    }
+
+    private func extractProbeField(_ field: String, from summary: String) -> String? {
+        for part in summary.split(separator: "|") {
+            let prefix = "\(field)="
+            if part.hasPrefix(prefix) {
+                return String(part.dropFirst(prefix.count))
+            }
+        }
+        return nil
+    }
+
+    @discardableResult
+    private func waitForHeroArtworkProbe(
+        identifier: String,
+        expectedAssetSubstring: String? = nil,
+        forbiddenAssetSubstrings: [String] = [],
+        requireFinal: Bool = true,
+        in app: XCUIApplication,
+        timeout: TimeInterval = 14,
+        context: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> String {
+        var latestSummary = "<missing>"
+        let predicate = NSPredicate { _, _ in
+            guard let summary = self.heroProbeSummary(identifier: identifier, in: app) else {
+                return false
+            }
+            latestSummary = summary
+            if requireFinal && !summary.contains("final=1") {
+                return false
+            }
+            guard let asset = self.extractProbeField("asset", from: summary),
+                  !asset.isEmpty,
+                  asset != "loading",
+                  asset != "exhausted" else {
+                return false
+            }
+            if let expected = expectedAssetSubstring, !asset.contains(expected) {
+                return false
+            }
+            for forbidden in forbiddenAssetSubstrings where !forbidden.isEmpty {
+                if asset.contains(forbidden) {
+                    return false
+                }
+            }
+            return true
+        }
+        let condition = XCTNSPredicateExpectation(predicate: predicate, object: nil)
+        let result = XCTWaiter.wait(for: [condition], timeout: timeout)
+        XCTAssertEqual(
+            result,
+            .completed,
+            "[\(context)] Hero probe '\(identifier)' failed (expected=\(expectedAssetSubstring ?? "<any>"), forbidden=\(forbiddenAssetSubstrings)). Last: \(latestSummary)",
+            file: file,
+            line: line
+        )
+        print("[HeroProbe] \(context): \(latestSummary)")
+        return latestSummary
+    }
+
     private func logAccessibilitySnapshot(in app: XCUIApplication, context: String) {
         let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).allElementsBoundByIndex
         let focusedSummary = focused.map { "\($0.elementType.rawValue)(\($0.identifier)|\($0.label)|frame=\($0.frame))" }.joined(separator: "; ")
@@ -1063,6 +1207,13 @@ final class PlayerRemoteTests: XCTestCase {
         let moreMenu = focusableControl(identifier: "detail-more-menu", fallbackLabel: "More Options", in: app)
 
         waitForFocus(playButton)
+        let initialDetailSummary = waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-detail",
+            in: app,
+            context: "Phase09_Detail_Initial"
+        )
+        let initialDetailAsset = extractProbeField("asset", from: initialDetailSummary) ?? ""
+        XCTAssertFalse(initialDetailAsset.isEmpty, "Detail hero probe must report resolved initial backdrop asset")
         remote.press(.right)
         waitForFocus(rewatchButton)
         remote.press(.right)
@@ -1113,7 +1264,13 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected Change Artwork to initially focus committed artwork-option-0")
         }
         XCTAssertEqual(option0.value as? String, "Committed")
-        settleArtwork(seconds: 2.0)
+        let option0Summary = waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-changeartwork",
+            in: app,
+            context: "Phase09_ChangeArtwork_Option0"
+        )
+        let option0Asset = extractProbeField("asset", from: option0Summary) ?? ""
+        settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase09_08_ChangeArtwork_Initial", in: app)
 
         // Focus updates live preview WITHOUT saving yet
@@ -1122,7 +1279,16 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected right move to focus artwork-option-1")
         }
         XCTAssertEqual(applyButton.value as? String, "Uncommitted Preview", "Focusing alt artwork must stage uncommitted preview before Apply")
-        settleArtwork(seconds: 1.5)
+        let option1Summary = waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-changeartwork",
+            forbiddenAssetSubstrings: option0Asset.isEmpty ? [] : [option0Asset],
+            in: app,
+            context: "Phase09_ChangeArtwork_Option1Preview"
+        )
+        let option1Asset = extractProbeField("asset", from: option1Summary) ?? ""
+        XCTAssertFalse(option1Asset.isEmpty)
+        XCTAssertNotEqual(option1Asset, option0Asset, "Previewing option1 must load a distinct artwork asset")
+        settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase09_09_ChangeArtwork_AltPreview", in: app)
 
         // Menu/Back dismisses WITHOUT saving and restores focus to detail-artwork-button
@@ -1130,6 +1296,13 @@ final class PlayerRemoteTests: XCTestCase {
         if !waitForFocusResult(artworkButton, in: app, context: "Phase09->DismissArtworkDiscardsToButton") {
             XCTFail("Expected Menu dismiss from Change Artwork to restore focus to detail-artwork-button")
         }
+        waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-detail",
+            expectedAssetSubstring: initialDetailAsset,
+            forbiddenAssetSubstrings: [option1Asset],
+            in: app,
+            context: "Phase09_Detail_AfterCancelPreservesInitial"
+        )
 
         // Reopen to prove Menu discarded uncommitted preview
         remote.press(.select)
@@ -1153,25 +1326,78 @@ final class PlayerRemoteTests: XCTestCase {
         settleArtwork(seconds: 0.6)
         attachScreenshot(named: "Phase09_10_ChangeArtwork_ApplyFocused", in: app)
 
-        // Commit via Apply -> dismisses & restores focus to originating artworkButton
+        // Commit via Apply -> dismisses & restores focus to originating artworkButton AND updates Detail hero asset!
         remote.press(.select)
         if !waitForFocusResult(artworkButton, in: app, context: "Phase09->ApplyDismissRestoresFocus") {
             XCTFail("Expected Apply dismissal to restore focus to detail-artwork-button")
         }
-        settleArtwork(seconds: 1.5)
+        waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-detail",
+            expectedAssetSubstring: option1Asset,
+            forbiddenAssetSubstrings: initialDetailAsset == option1Asset ? [] : [initialDetailAsset],
+            in: app,
+            context: "Phase09_Detail_AfterApplyUpdatesHero"
+        )
+        settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase09_11_DismissFocusRestored", in: app)
 
-        // Final reopen check proves Apply persisted to SwiftData
+        // Reopen check proves Apply persisted to SwiftData AND preview matches committed option1
         remote.press(.select)
         XCTAssertTrue(option1.waitForExistence(timeout: 12))
         if !waitForFocusResult(option1, in: app, context: "Phase09->ReopenAfterApplyFocusesOption1") {
             XCTFail("Expected committed option1 to remain selected upon reopening")
         }
         XCTAssertEqual(option1.value as? String, "Committed")
+        waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-changeartwork",
+            expectedAssetSubstring: option1Asset,
+            in: app,
+            context: "Phase09_ChangeArtwork_ReopenAfterApply"
+        )
+
+        // Reset / Restore Default Artwork via native Artwork Options menu -> restores option0 on both picker and Detail!
+        remote.press(.select)
+        if waitForFocusResult(applyButton, in: app, context: "Phase09->FocusApplyBeforeRestoreMenu") {
+            remote.press(.left)
+            let artworkMoreMenu = focusableControl(identifier: "artwork-more-menu", fallbackLabel: "Artwork Options", in: app)
+            if waitForFocusResult(artworkMoreMenu, in: app, context: "Phase09->FocusArtworkMoreMenu") {
+                remote.press(.select)
+                if let restoreOption = waitForMenuOption(titled: "Restore Default Artwork", exactMatch: false, in: app, timeout: 8) {
+                    for _ in 0..<4 {
+                        if elementOrDescendantHasFocus(restoreOption) { break }
+                        remote.press(.down)
+                    }
+                    XCTAssertTrue(elementOrDescendantHasFocus(restoreOption), "Expected focus on Restore Default Artwork menu item")
+                    remote.press(.select)
+                    waitForHeroArtworkProbe(
+                        identifier: "hero-artwork-probe-changeartwork",
+                        expectedAssetSubstring: option0Asset,
+                        forbiddenAssetSubstrings: [option1Asset],
+                        in: app,
+                        context: "Phase09_ChangeArtwork_AfterRestoreDefault"
+                    )
+                    XCTAssertEqual(option0.value as? String, "Committed", "Restore Default Artwork must recommit option0")
+                } else {
+                    XCTFail("Expected 'Restore Default Artwork' action inside artwork-more-menu")
+                }
+            } else {
+                XCTFail("Expected left navigation from Apply to focus artwork-more-menu")
+            }
+        } else {
+            XCTFail("Expected Select on option1 to move focus to artwork-apply-button")
+        }
+
         remote.press(.menu)
         if !waitForFocusResult(artworkButton, in: app, context: "Phase09->FinalDismissFocus") {
             XCTFail("Expected final Menu dismiss to restore focus to detail-artwork-button")
         }
+        waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-detail",
+            expectedAssetSubstring: initialDetailAsset,
+            forbiddenAssetSubstrings: [option1Asset],
+            in: app,
+            context: "Phase09_Detail_AfterRestoreDefault"
+        )
 
         let summary = "Phase09 Checks — Card0=\(card0Frame), PlayBest=\(playBestFrame), Status=\(statusCaptionText)"
         print(summary)

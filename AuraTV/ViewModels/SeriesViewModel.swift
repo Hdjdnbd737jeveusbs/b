@@ -43,9 +43,15 @@ final class SeriesViewModel {
     // MARK: - Dependencies
 
     private let service = TMDBService.shared
+    private let imageCache: AuraImageCache
+    private var startedPrefetchRequests: [AuraArtworkRequest] = []
     private var activeLoadTask: Task<Void, Never>?
     private var loadGeneration: UInt64 = 0
     private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "Series")
+
+    init(imageCache: AuraImageCache = .shared) {
+        self.imageCache = imageCache
+    }
 
     private enum InitialSeriesCategoryPart: Sendable {
         case popular(TMDBResponse<TMDBSeries>)
@@ -243,19 +249,27 @@ final class SeriesViewModel {
     }
 
     @MainActor
-    func prefetchSeries(_ items: [TMDBSeries]) {
-        let backdropURLs = items.prefix(12).compactMap {
-            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .catalogCard)
+    func prefetchSeries(
+        _ items: [TMDBSeries],
+        customBackdrops: [Int: String] = [:]
+    ) {
+        stopPrefetchingCurrent()
+        let backdropURLs = items.prefix(12).compactMap { show in
+            let path = customBackdrops[show.id] ?? show.backdropPath ?? show.posterPath
+            return AuraArtworkURLBuilder.primaryURL(path: path, role: .catalogCard)
         }
-        AuraImageCache.shared.prefetch(urls: backdropURLs, role: .catalogCard, limit: 8)
+        startedPrefetchRequests = imageCache.prefetch(
+            urls: backdropURLs,
+            role: .catalogCard,
+            limit: 8
+        )
     }
 
     @MainActor
     func stopPrefetchingCurrent() {
-        let backdropURLs = series(for: selectedCategory).prefix(12).compactMap {
-            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .catalogCard)
-        }
-        AuraImageCache.shared.stopPrefetching(urls: backdropURLs, role: .catalogCard)
+        guard !startedPrefetchRequests.isEmpty else { return }
+        imageCache.stopPrefetchRequests(startedPrefetchRequests)
+        startedPrefetchRequests.removeAll()
     }
 
     // MARK: - Helpers

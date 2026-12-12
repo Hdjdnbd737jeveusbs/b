@@ -3,7 +3,9 @@ import SwiftUI
 import UIKit
 import ImageIO
 import CoreImage
+import Observation
 import Nuke
+import os
 
 // MARK: - Canonical Artwork Presentation Roles & Adaptive Pixel Policy
 
@@ -41,7 +43,7 @@ enum AuraArtworkPriority: Int, Comparable, Hashable, Sendable {
 }
 
 /// Presentation roles driving source variant selection, adaptive pixel-density budgeting,
-/// focus headroom, content mode, framing, and default request priority.
+/// focus headroom, decoded bitmap byte ceilings, content mode, framing, and default priority.
 enum AuraArtworkRole: String, CaseIterable, Hashable, Sendable {
     case homeBackdrop
     case catalogBackdrop
@@ -66,13 +68,17 @@ enum AuraArtworkRole: String, CaseIterable, Hashable, Sendable {
     case glowColorSample
     case nowPlayingArtwork
 
-    /// Smallest documented TMDB `/t/p/<size>` variant capable of supplying real detail
-    /// for this role on Apple TV 4K without blindly forcing `original` everywhere.
+    /// Preferred TMDB `/t/p/<size>` variant for this role.
+    /// - Full-screen / settled visible hero backdrops (`homeBackdrop`, `detailBackdrop`,
+    ///   `catalogBackdrop`, `personHeroBackdrop`, etc.) request `original` bounded directly in
+    ///   Image I/O while showing already-cached `w1280` provisionally during upgrade.
+    /// - Grid cards (`catalogCard`) remain at `w1280` so browsing never downloads `original` per card.
     var preferredTMDBSize: String {
         switch self {
-        case .homeBackdrop, .detailBackdrop, .streamPickerBackdrop, .changeArtworkPreview, .playerBackdrop:
+        case .homeBackdrop, .detailBackdrop, .streamPickerBackdrop, .changeArtworkPreview, .playerBackdrop,
+             .catalogBackdrop, .personHeroBackdrop:
             return "original"
-        case .catalogBackdrop, .catalogCard, .personHeroBackdrop, .settingsBackdrop:
+        case .catalogCard, .settingsBackdrop:
             return "w1280"
         case .shelfCard, .episodeStill, .posterCard, .changeArtworkThumb, .upNextThumbnail, .ambientThemeBackdrop, .glowColorSample:
             return "w780"
@@ -84,31 +90,36 @@ enum AuraArtworkRole: String, CaseIterable, Hashable, Sendable {
             return "w342"
         case .titleLogo:
             return "original"
-        case .compactTitleLogo:
-            return "w500"
-        case .nowPlayingArtwork:
+        case .compactTitleLogo, .nowPlayingArtwork:
             return "w500"
         }
     }
 
-    /// Graceful TMDB fallback size if `preferredTMDBSize` is unavailable or fails.
-    var fallbackTMDBSize: String? {
+    /// Ordered graceful TMDB fallback sizes if `preferredTMDBSize` is unavailable or fails.
+    /// For `.catalogBackdrop` and `.personHeroBackdrop`, `w1280` serves as both an immediate
+    /// warm provisional representation (shared with `.catalogCard`) and a fallback if `original` fails.
+    var fallbackTMDBSizes: [String] {
         switch self {
         case .homeBackdrop, .detailBackdrop, .streamPickerBackdrop, .changeArtworkPreview, .playerBackdrop:
-            return "w1280"
-        case .catalogBackdrop, .catalogCard, .personHeroBackdrop, .settingsBackdrop:
-            return "w780"
+            return ["w1280"]
+        case .catalogBackdrop, .personHeroBackdrop:
+            return ["w1280", "w780"]
+        case .catalogCard, .settingsBackdrop:
+            return ["w780"]
         case .castAvatar:
-            return "w342"
+            return ["w342"]
         case .personHeroPortrait:
-            return "h632"
-        case .titleLogo:
-            return "w500"
-        case .posterCard:
-            return "w500"
+            return ["h632"]
+        case .titleLogo, .posterCard:
+            return ["w500"]
         default:
-            return nil
+            return []
         }
+    }
+
+    /// Primary fallback size accessor preserved for source compatibility.
+    var fallbackTMDBSize: String? {
+        fallbackTMDBSizes.first
     }
 
     /// Whether this role scales its pixel target with the active display scale (`2×` on Apple TV 4K).
@@ -123,12 +134,13 @@ enum AuraArtworkRole: String, CaseIterable, Hashable, Sendable {
     }
 
     /// Bounded native focus enlargement headroom where cards scale visually on Siri Remote focus.
+    /// Cast circles measured at ~382px physical width vs 298px unfocused (`1.28×` on tvOS 27.2 `.borderless`).
     var focusScaleAllowance: CGFloat {
         switch self {
         case .catalogCard, .shelfCard, .episodeStill, .posterCard, .changeArtworkThumb:
             return 1.08
         case .castAvatar:
-            return 1.10
+            return 1.28
         case .listRowPoster, .upNextThumbnail:
             return 1.05
         default:
@@ -145,7 +157,6 @@ enum AuraArtworkRole: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// Default framing alignment in SwiftUI containers.
     var preferredAlignment: Alignment {
         switch self {
         case .homeBackdrop, .catalogBackdrop, .detailBackdrop, .streamPickerBackdrop,
@@ -171,8 +182,6 @@ enum AuraArtworkRole: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// Canonical logical destination size (in points) for consistent prefetch and presentation
-    /// across screens without scattering magic dimensions.
     var defaultLogicalSize: CGSize {
         switch self {
         case .homeBackdrop:
@@ -214,8 +223,9 @@ enum AuraArtworkRole: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// Upper pixel bound preventing 4K/8K originals from allocating excessive multi-tens-of-MiB bitmaps
-    /// while retaining high detail on Apple TV 4K (`2560×1440px` hero cap = ~14.1 MiB vs 31.6 MiB raw 4K).
+    /// Hard upper pixel dimension cap per role and display density.
+    /// Bucket rounding is ALWAYS clamped to these bounds afterwards so non-32-aligned caps
+    /// (such as Up Next `108` @1× / `216` @2×) are never overshot.
     func maxPixelDimensions(forDisplayScale displayScale: CGFloat) -> CGSize {
         let isHighDensity = displayScale >= 1.5 && usesDisplayScale
         switch self {
@@ -228,7 +238,7 @@ enum AuraArtworkRole: String, CaseIterable, Hashable, Sendable {
         case .shelfCard, .episodeStill, .changeArtworkThumb:
             return isHighDensity ? CGSize(width: 768, height: 432) : CGSize(width: 384, height: 216)
         case .castAvatar:
-            return isHighDensity ? CGSize(width: 352, height: 352) : CGSize(width: 192, height: 192)
+            return isHighDensity ? CGSize(width: 384, height: 384) : CGSize(width: 192, height: 192)
         case .personHeroPortrait:
             return isHighDensity ? CGSize(width: 768, height: 1152) : CGSize(width: 384, height: 576)
         case .posterCard:
@@ -252,9 +262,36 @@ enum AuraArtworkRole: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// Canonical normalized target pixel size so equivalent roles share identical memory cache entries
-    /// (e.g. Home/Detail/StreamPicker/ChangeArtwork heroes share one decoded bitmap, and minor fractional
-    /// layout shifts never fragment the memory cache).
+    /// Strict per-role decoded bitmap memory ceiling (in bytes) preventing extreme aspect-ratio inputs
+    /// (e.g. `2560×16000` aspect-fill -> `156.25 MiB`) from allocating oversized buffers while preserving
+    /// normal portrait headroom (e.g. `384×576` = `0.84 MiB` for `.castAvatar`).
+    func maxDecodedBitmapBytes(forDisplayScale displayScale: CGFloat) -> Int {
+        let isHighDensity = displayScale >= 1.5 && usesDisplayScale
+        let mib = 1024 * 1024
+        switch self {
+        case .homeBackdrop, .detailBackdrop, .streamPickerBackdrop, .changeArtworkPreview, .playerBackdrop:
+            return (isHighDensity ? 20 : 12) * mib
+        case .catalogBackdrop, .personHeroBackdrop:
+            return (isHighDensity ? 12 : 6) * mib
+        case .catalogCard, .personHeroPortrait, .posterCard:
+            return (isHighDensity ? 6 : 3) * mib
+        case .shelfCard, .episodeStill, .changeArtworkThumb, .settingsBackdrop:
+            return (isHighDensity ? 4 : 2) * mib
+        case .castAvatar:
+            return (isHighDensity ? 2 : 1) * mib
+        case .titleLogo:
+            return (isHighDensity ? 3 : 2) * mib
+        case .compactTitleLogo, .listRowPoster, .upNextThumbnail, .nowPlayingArtwork:
+            return (isHighDensity ? 2 : 1) * mib
+        case .ambientThemeBackdrop:
+            return 1 * mib
+        case .glowColorSample:
+            return 256 * 1024
+        }
+    }
+
+    /// Canonical normalized target pixel size. Always clamps AFTER bucket rounding so non-32-aligned
+    /// caps (such as Up Next `108`/`216`) are strictly respected.
     func canonicalTargetPixelSize(
         logicalSize: CGSize? = nil,
         displayScale: CGFloat
@@ -263,8 +300,6 @@ enum AuraArtworkRole: String, CaseIterable, Hashable, Sendable {
         let effectiveScale: CGFloat = usesDisplayScale ? clampedScale : 1.0
         let cap = maxPixelDimensions(forDisplayScale: clampedScale)
 
-        // Hero centerpieces, catalog cards, shelves, episodes, and change-artwork backdrop thumbs
-        // snap to explicit shared buckets so prefetch and cross-screen presentation hit 100%.
         switch self {
         case .homeBackdrop, .detailBackdrop, .streamPickerBackdrop, .changeArtworkPreview, .playerBackdrop:
             return cap
@@ -281,8 +316,8 @@ enum AuraArtworkRole: String, CaseIterable, Hashable, Sendable {
             guard base.width > 0, base.height > 0 else { return cap }
             let rawW = base.width * effectiveScale * focusScaleAllowance
             let rawH = base.height * effectiveScale * focusScaleAllowance
-            let bucketedW = Self.snapToBucket(min(rawW, cap.width), step: 32)
-            let bucketedH = Self.snapToBucket(min(rawH, cap.height), step: 32)
+            let bucketedW = min(Self.snapToBucket(rawW, step: 32), cap.width)
+            let bucketedH = min(Self.snapToBucket(rawH, step: 32), cap.height)
             return CGSize(width: bucketedW, height: bucketedH)
         }
     }
@@ -302,6 +337,7 @@ struct AuraArtworkRequest: Hashable, Sendable {
     let targetPixelWidth: Int
     let targetPixelHeight: Int
     let effectiveScale: CGFloat
+    let maxDecodedBitmapBytes: Int
     let contentMode: AuraArtworkContentMode
     let cropMode: AuraArtworkCropMode
     let revisionToken: String?
@@ -313,7 +349,12 @@ struct AuraArtworkRequest: Hashable, Sendable {
         CGSize(width: targetPixelWidth, height: targetPixelHeight)
     }
 
-    /// Canonical encoded disk cache identity (shared across all decoded sizes/roles for this URL).
+    /// Bare URL identity independent of revision token (used for cross-revision surgical invalidation).
+    var bareSourceKey: String {
+        url.absoluteString
+    }
+
+    /// Canonical encoded disk cache identity (shared across decoded sizes/roles for this URL & revision).
     var sourceCacheKey: String {
         if let revisionToken, !revisionToken.isEmpty {
             return "\(url.absoluteString)#rev=\(revisionToken)"
@@ -342,12 +383,14 @@ struct AuraArtworkRequest: Hashable, Sendable {
         let clampedScale = max(displayScale, 1.0)
         let effectiveScale: CGFloat = role.usesDisplayScale ? clampedScale : 1.0
         let pixelSize = role.canonicalTargetPixelSize(logicalSize: logicalSize, displayScale: clampedScale)
+        let byteCap = role.maxDecodedBitmapBytes(forDisplayScale: clampedScale)
         return AuraArtworkRequest(
             url: url,
             role: role,
             targetPixelWidth: max(1, Int(pixelSize.width.rounded())),
             targetPixelHeight: max(1, Int(pixelSize.height.rounded())),
             effectiveScale: effectiveScale,
+            maxDecodedBitmapBytes: byteCap,
             contentMode: role.contentMode,
             cropMode: cropMode,
             revisionToken: revisionToken,
@@ -356,8 +399,7 @@ struct AuraArtworkRequest: Hashable, Sendable {
     }
 
     /// Compatibility factory for legacy `(url, targetSize, cropToFill)` call sites.
-    /// Infers an appropriate role and preserves display-scale adaptive decoding without
-    /// destructive center pre-cropping unless explicitly needed.
+    /// Clamps AFTER bucket rounding just like the canonical path.
     static func legacy(
         url: URL,
         targetSize: CGSize?,
@@ -376,7 +418,7 @@ struct AuraArtworkRequest: Hashable, Sendable {
         } else if w <= 100 && h <= 150 {
             inferredRole = h > w ? .listRowPoster : .glowColorSample
         } else if w <= 260 && h <= 150 {
-            inferredRole = .ambientThemeBackdrop
+            inferredRole = w <= 200 ? .upNextThumbnail : .ambientThemeBackdrop
         } else if abs(w - h) <= 4 && w <= 200 {
             inferredRole = .castAvatar
         } else if w >= 1200 {
@@ -394,14 +436,17 @@ struct AuraArtworkRequest: Hashable, Sendable {
         let clampedScale = max(displayScale, 1.0)
         let effectiveScale: CGFloat = inferredRole.usesDisplayScale ? clampedScale : 1.0
         let cap = inferredRole.maxPixelDimensions(forDisplayScale: clampedScale)
-        let pxW = AuraArtworkRole.snapToBucket(min(w * effectiveScale * inferredRole.focusScaleAllowance, cap.width), step: 32)
-        let pxH = AuraArtworkRole.snapToBucket(min(h * effectiveScale * inferredRole.focusScaleAllowance, cap.height), step: 32)
+        let rawW = w * effectiveScale * inferredRole.focusScaleAllowance
+        let rawH = h * effectiveScale * inferredRole.focusScaleAllowance
+        let pxW = min(AuraArtworkRole.snapToBucket(rawW, step: 32), cap.width)
+        let pxH = min(AuraArtworkRole.snapToBucket(rawH, step: 32), cap.height)
         return AuraArtworkRequest(
             url: url,
             role: inferredRole,
             targetPixelWidth: max(1, Int(pxW.rounded())),
             targetPixelHeight: max(1, Int(pxH.rounded())),
             effectiveScale: effectiveScale,
+            maxDecodedBitmapBytes: inferredRole.maxDecodedBitmapBytes(forDisplayScale: clampedScale),
             contentMode: cropToFill ? .aspectFill : .aspectFit,
             cropMode: .none,
             revisionToken: nil,
@@ -415,7 +460,7 @@ struct AuraArtworkRequest: Hashable, Sendable {
 enum AuraArtworkURLBuilder {
     /// Builds an ordered, deduplicated list of URLs for the given paths and presentation role.
     /// - Full `http://` / `https://` URLs (including signed URLs with query parameters) are preserved verbatim.
-    /// - TMDB relative paths resolve to `role.preferredTMDBSize`, followed by `role.fallbackTMDBSize` when applicable.
+    /// - TMDB relative paths resolve to `role.preferredTMDBSize`, followed by `role.fallbackTMDBSizes` in order.
     nonisolated static func candidateURLs(
         paths: [String?],
         role: AuraArtworkRole,
@@ -445,7 +490,7 @@ enum AuraArtworkURLBuilder {
                 appendUnique(URL(string: path))
             } else {
                 appendUnique(tmdbURLBuilder(path, role.preferredTMDBSize))
-                if let fallbackSize = role.fallbackTMDBSize, fallbackSize != role.preferredTMDBSize {
+                for fallbackSize in role.fallbackTMDBSizes where fallbackSize != role.preferredTMDBSize {
                     appendUnique(tmdbURLBuilder(path, fallbackSize))
                 }
             }
@@ -464,7 +509,121 @@ enum AuraArtworkURLBuilder {
     }
 }
 
-// MARK: - Apple Image I/O Adaptive Off-MainActor Decoder
+// MARK: - Presentation Resolution State (Separates Transitional / Provisional / Final States)
+
+struct AuraArtworkResolvedState: Equatable, Sendable {
+    let presentationIdentity: String?
+    let resolvedURL: URL?
+    let candidateIndex: Int?
+    let isProvisional: Bool
+    let isFinal: Bool
+    let isExhausted: Bool
+
+    var diagnosticSummary: String {
+        let id = presentationIdentity ?? "none"
+        let asset = resolvedURL?.lastPathComponent ?? (isExhausted ? "exhausted" : "loading")
+        let tier = resolvedURL?.pathComponents.dropLast().last ?? "none"
+        return "id=\(id)|asset=\(asset)|tier=\(tier)|final=\(isFinal ? 1 : 0)|provisional=\(isProvisional ? 1 : 0)"
+    }
+}
+
+/// Zero-visual-impact UI-test probe reporting actual resolved `AuraCachedImage` state ONLY when
+/// launched with `-screenshotTab` in DEBUG builds. Compiles to EmptyView in Release and normal runs.
+struct AuraUITestArtworkProbeView: View {
+    let identifier: String
+    let state: AuraArtworkResolvedState?
+
+    var body: some View {
+        #if DEBUG
+        if AuraTVApp.rawScreenshotTabArgument() != nil {
+            let summary = state?.diagnosticSummary ?? "id=none|asset=loading|tier=none|final=0|provisional=0"
+            Text(summary)
+                .font(.system(size: 1))
+                .lineLimit(1)
+                .frame(width: 2, height: 2)
+                .opacity(0.01)
+                .clipped()
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier(identifier)
+                .accessibilityLabel(summary)
+                .accessibilityValue(summary)
+        }
+        #endif
+    }
+}
+
+// MARK: - Bounded Content Revision Store (Refreshes Stable External URLs on Invalidation)
+
+@Observable
+@MainActor
+final class AuraArtworkRevisionStore {
+    static let shared = AuraArtworkRevisionStore()
+
+    private static let maxTrackedSourceRevisions: Int = 256
+    private var sourceRevisions: [String: UInt64] = [:]
+    private var insertionOrder: [String] = []
+    private(set) var globalClearEpoch: UInt64 = 0
+
+    init() {}
+
+    func bumpRevision(for bareURLKey: String) {
+        let next = (sourceRevisions[bareURLKey] ?? 0) &+ 1
+        sourceRevisions[bareURLKey] = next
+        if let idx = insertionOrder.firstIndex(of: bareURLKey) {
+            insertionOrder.remove(at: idx)
+        }
+        insertionOrder.append(bareURLKey)
+        while insertionOrder.count > Self.maxTrackedSourceRevisions {
+            let evicted = insertionOrder.removeFirst()
+            sourceRevisions.removeValue(forKey: evicted)
+        }
+    }
+
+    func bumpGlobalEpoch() {
+        globalClearEpoch &+= 1
+        sourceRevisions.removeAll(keepingCapacity: false)
+        insertionOrder.removeAll(keepingCapacity: false)
+    }
+
+    func effectiveRevisionToken(for bareURLKey: String, explicit: String?) -> String? {
+        let rev = sourceRevisions[bareURLKey] ?? 0
+        let epoch = globalClearEpoch
+        if rev == 0 && epoch == 0 {
+            return explicit
+        }
+        if let explicit, !explicit.isEmpty {
+            return "\(explicit)#g\(epoch).r\(rev)"
+        }
+        return "g\(epoch).r\(rev)"
+    }
+}
+
+// MARK: - Apple Image I/O Bounded Off-MainActor Decoder
+
+enum AuraArtworkDecodeFailure: Equatable, Sendable {
+    case emptyData
+    case exceededEncodedByteLimit(actualBytes: Int, limitBytes: Int)
+    case invalidMetadata
+    case exceededDimensionLimit(width: Int, height: Int, maxDimension: Int)
+    case exceededSourcePixelAreaLimit(pixels: Int64, maxPixels: Int64)
+    case exceededDecodedByteBudget(estimatedBytes: Int, budgetBytes: Int)
+    case unsupportedFormat
+    case thumbnailDecodeFailed
+    case cancelled
+
+    /// True when the payload itself violated hard safety/metadata limits and must NEVER be
+    /// retried through any secondary decoder or persisted to disk.
+    var isHardPayloadRejection: Bool {
+        switch self {
+        case .emptyData, .exceededEncodedByteLimit, .invalidMetadata,
+             .exceededDimensionLimit, .exceededSourcePixelAreaLimit, .unsupportedFormat:
+            return true
+        case .exceededDecodedByteBudget, .thumbnailDecodeFailed, .cancelled:
+            return false
+        }
+    }
+}
 
 struct AuraArtworkDecodeResult: Sendable {
     let image: UIImage
@@ -472,21 +631,35 @@ struct AuraArtworkDecodeResult: Sendable {
     let decodedPixelSize: CGSize
     let estimatedBitmapBytes: Int
     let decodeDurationMs: Double
+    let usedCompatibilityFallback: Bool
+}
+
+enum AuraArtworkDecodeOutcome: Sendable {
+    case success(AuraArtworkDecodeResult)
+    case failure(AuraArtworkDecodeFailure)
+
+    var result: AuraArtworkDecodeResult? {
+        if case .success(let res) = self { return res }
+        return nil
+    }
 }
 
 enum AuraArtworkDecoder {
-    /// Safety cap against malformed/corrupted image headers declaring absurd pixel bounds.
-    nonisolated static let maxSupportedSourceDimension: CGFloat = 16_384
+    /// Safety cap for compressed image transfer & local file payloads (24 MiB).
+    nonisolated static let maxEncodedImageBytes: Int = 24 * 1024 * 1024
+    /// Safety cap for individual image width/height headers.
+    nonisolated static let maxSupportedSourceDimension: Int = 16_384
+    /// Safety cap for total source pixels (`64 MP`, e.g., `8192×8192`) checked with overflow safety.
+    nonisolated static let maxSupportedSourcePixels: Int64 = 67_108_864
 
-    /// Computes the exact Image I/O `kCGImageSourceThumbnailMaxPixelSize` given EXIF-oriented source
-    /// dimensions and destination pixel bounds.
-    /// - `.aspectFill`: `fillScale = max(Pw / Sw, Ph / Sh)`
-    /// - `.aspectFit`: `fitScale = min(Pw / Sw, Ph / Sh)`
-    /// Never upscales beyond `1.0` (`max(Sw, Sh)`).
+    /// Computes `kCGImageSourceThumbnailMaxPixelSize` bounded by BOTH aspect-preserving geometry
+    /// AND the decoded bitmap memory budget (accounting for extreme aspect ratios such as `2560×16000`
+    /// while preserving normal `2:3` portrait headroom). Never upscales beyond `1.0`.
     nonisolated static func requiredThumbnailMaxPixelSize(
         sourcePixelSize: CGSize,
         targetPixelSize: CGSize,
-        contentMode: AuraArtworkContentMode
+        contentMode: AuraArtworkContentMode,
+        maxDecodedBitmapBytes: Int? = nil
     ) -> CGFloat {
         let srcW = max(sourcePixelSize.width, 1)
         let srcH = max(sourcePixelSize.height, 1)
@@ -495,63 +668,133 @@ enum AuraArtworkDecoder {
         let targetW = max(targetPixelSize.width, 1)
         let targetH = max(targetPixelSize.height, 1)
 
-        let scaleFactor: CGFloat
+        let geometryScale: CGFloat
         switch contentMode {
         case .aspectFill:
-            scaleFactor = max(targetW / srcW, targetH / srcH)
+            geometryScale = max(targetW / srcW, targetH / srcH)
         case .aspectFit:
-            scaleFactor = min(targetW / srcW, targetH / srcH)
+            geometryScale = min(targetW / srcW, targetH / srcH)
         }
 
-        let clampedScale = min(1.0, scaleFactor)
-        return max(1, ceil(srcLongEdge * clampedScale))
+        var boundedScale = min(1.0, geometryScale)
+
+        if let maxDecodedBitmapBytes, maxDecodedBitmapBytes > 0 {
+            // Reserve ~6% headroom for CoreGraphics 64-byte row-stride padding.
+            let safeBudgetPixels = (Double(maxDecodedBitmapBytes) * 0.94) / 4.0
+            let srcPixels = Double(srcW) * Double(srcH)
+            if srcPixels > 0, safeBudgetPixels > 0 {
+                let budgetScale = CGFloat(sqrt(safeBudgetPixels / srcPixels))
+                boundedScale = min(boundedScale, budgetScale)
+            }
+        }
+
+        return max(1, floor(srcLongEdge * boundedScale))
+    }
+
+    /// Validates encoded payload headers (zero pixel decoding) to reject oversized, corrupt,
+    /// unsupported, or extreme-pixel-area payloads BEFORE writing to disk or allocating buffers.
+    nonisolated static func validateEncodedHeader(
+        data: Data,
+        maxEncodedBytes: Int = maxEncodedImageBytes
+    ) -> Result<(source: CGImageSource, orientedSize: CGSize, exifOrientation: UInt32), AuraArtworkDecodeFailure> {
+        guard !data.isEmpty else { return .failure(.emptyData) }
+        if data.count > maxEncodedBytes {
+            return .failure(.exceededEncodedByteLimit(actualBytes: data.count, limitBytes: maxEncodedBytes))
+        }
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
+            return .failure(.invalidMetadata)
+        }
+        guard CGImageSourceGetCount(source) > 0, CGImageSourceGetType(source) != nil else {
+            return .failure(.unsupportedFormat)
+        }
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let rawWNum = props[kCGImagePropertyPixelWidth] as? NSNumber,
+              let rawHNum = props[kCGImagePropertyPixelHeight] as? NSNumber else {
+            return .failure(.invalidMetadata)
+        }
+        let rawW = rawWNum.intValue
+        let rawH = rawHNum.intValue
+        guard rawW > 0, rawH > 0 else {
+            return .failure(.invalidMetadata)
+        }
+        if rawW > maxSupportedSourceDimension || rawH > maxSupportedSourceDimension {
+            return .failure(.exceededDimensionLimit(width: rawW, height: rawH, maxDimension: maxSupportedSourceDimension))
+        }
+        let (pixelArea, areaOverflow) = Int64(rawW).multipliedReportingOverflow(by: Int64(rawH))
+        if areaOverflow || pixelArea > maxSupportedSourcePixels {
+            return .failure(.exceededSourcePixelAreaLimit(pixels: areaOverflow ? Int64.max : pixelArea, maxPixels: maxSupportedSourcePixels))
+        }
+        let orientationRaw = (props[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1
+        let orientedSize: CGSize
+        if orientationRaw >= 5 && orientationRaw <= 8 {
+            orientedSize = CGSize(width: rawH, height: rawW)
+        } else {
+            orientedSize = CGSize(width: rawW, height: rawH)
+        }
+        return .success((source, orientedSize, orientationRaw))
     }
 
     /// Reads EXIF-oriented source pixel dimensions from encoded headers without decoding pixel buffers.
     nonisolated static func inspectOrientedPixelSize(data: Data) -> CGSize? {
-        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
-            return nil
+        switch validateEncodedHeader(data: data) {
+        case .success(let info): return info.orientedSize
+        case .failure: return nil
         }
-        return inspectOrientedPixelSize(source: source)
     }
 
-    private nonisolated static func inspectOrientedPixelSize(source: CGImageSource) -> CGSize? {
-        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let rawW = props[kCGImagePropertyPixelWidth] as? CGFloat,
-              let rawH = props[kCGImagePropertyPixelHeight] as? CGFloat,
-              rawW > 0, rawH > 0,
-              rawW <= maxSupportedSourceDimension, rawH <= maxSupportedSourceDimension else {
-            return nil
-        }
-        let orientationRaw = (props[kCGImagePropertyOrientation] as? UInt32) ?? 1
-        // EXIF orientations 5, 6, 7, 8 transpose width and height (90° / 270° rotation).
-        if orientationRaw >= 5 && orientationRaw <= 8 {
-            return CGSize(width: rawH, height: rawW)
-        }
-        return CGSize(width: rawW, height: rawH)
+    nonisolated static func safeBitmapByteCount(for cgImage: CGImage) -> Int? {
+        let (bytes, overflow) = cgImage.bytesPerRow.multipliedReportingOverflow(by: cgImage.height)
+        guard !overflow, bytes >= 0 else { return nil }
+        return bytes
     }
 
-    /// Downsamples encoded image bytes directly via Apple Image I/O off the main thread,
-    /// avoiding full-resolution intermediate bitmap allocation while preserving aspect ratio,
-    /// EXIF orientation, color profiles, and alpha transparency.
-    nonisolated static func decode(
+    nonisolated static func uiImageOrientation(fromEXIF exif: UInt32) -> UIImage.Orientation {
+        switch exif {
+        case 2: return .upMirrored
+        case 3: return .down
+        case 4: return .downMirrored
+        case 5: return .leftMirrored
+        case 6: return .right
+        case 7: return .rightMirrored
+        case 8: return .left
+        default: return .up
+        }
+    }
+
+    /// Bounded off-MainActor decode returning a classified outcome.
+    /// - Never retries hard-rejected metadata/dimension/byte-limit payloads.
+    /// - Optional bounded same-bytes compatibility fallback (`CGImageSourceCreateImageAtIndex`)
+    ///   executes ONLY when Image I/O thumbnailing failed on already-validated bytes whose full
+    ///   decoded footprint fits strictly within `request.maxDecodedBitmapBytes` (no second download).
+    nonisolated static func decodeDetailed(
         data: Data,
-        request: AuraArtworkRequest
-    ) -> AuraArtworkDecodeResult? {
-        guard !data.isEmpty else { return nil }
+        request: AuraArtworkRequest,
+        maxEncodedBytes: Int = maxEncodedImageBytes,
+        forcePrimaryThumbnailFailureForTesting: Bool = false
+    ) -> AuraArtworkDecodeOutcome {
+        if Task.isCancelled { return .failure(.cancelled) }
         let start = ContinuousClock.now
 
-        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary),
-              let orientedSourceSize = inspectOrientedPixelSize(source: source) else {
-            return nil
+        let headerResult = validateEncodedHeader(data: data, maxEncodedBytes: maxEncodedBytes)
+        let source: CGImageSource
+        let orientedSourceSize: CGSize
+        let exifOrientation: UInt32
+        switch headerResult {
+        case .success(let info):
+            source = info.source
+            orientedSourceSize = info.orientedSize
+            exifOrientation = info.exifOrientation
+        case .failure(let reason):
+            return .failure(reason)
         }
 
+        let budgetBytes = max(request.maxDecodedBitmapBytes, 64 * 1024)
         let maxPixelSize = requiredThumbnailMaxPixelSize(
             sourcePixelSize: orientedSourceSize,
             targetPixelSize: request.targetPixelSize,
-            contentMode: request.contentMode
+            contentMode: request.contentMode,
+            maxDecodedBitmapBytes: budgetBytes
         )
 
         let downsampleOptions: [CFString: Any] = [
@@ -561,14 +804,41 @@ enum AuraArtworkDecoder {
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
         ]
 
-        guard var cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, downsampleOptions as CFDictionary) else {
-            return nil
+        var usedCompatibilityFallback = false
+        var decodedCG: CGImage?
+        var resolvedOrientation: UIImage.Orientation = .up
+
+        if !forcePrimaryThumbnailFailureForTesting {
+            decodedCG = CGImageSourceCreateThumbnailAtIndex(source, 0, downsampleOptions as CFDictionary)
+        }
+
+        // Bounded same-bytes compatibility fallback ONLY if thumbnailing failed on already-validated bytes
+        // AND full-frame estimated RGBA footprint fits strictly inside the request's decoded byte budget.
+        if decodedCG == nil {
+            if Task.isCancelled { return .failure(.cancelled) }
+            let rawW = Int64(orientedSourceSize.width)
+            let rawH = Int64(orientedSourceSize.height)
+            let (rawPixels, ov1) = rawW.multipliedReportingOverflow(by: rawH)
+            let (rawRGBA, ov2) = rawPixels.multipliedReportingOverflow(by: 4)
+            if !ov1, !ov2, rawRGBA > 0, rawRGBA <= Int64(budgetBytes) {
+                let fullOpts: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
+                if let fallbackCG = CGImageSourceCreateImageAtIndex(source, 0, fullOpts as CFDictionary) {
+                    decodedCG = fallbackCG
+                    resolvedOrientation = uiImageOrientation(fromEXIF: exifOrientation)
+                    usedCompatibilityFallback = true
+                }
+            }
+        }
+
+        guard var cgImage = decodedCG else {
+            return .failure(.thumbnailDecodeFailed)
         }
 
         // Only crop when explicitly requested (`cropMode == .center`).
         // Default `.none` keeps the full aspect-preserving bitmap so SwiftUI alignment controls framing.
         if request.cropMode == .center,
            request.contentMode == .aspectFill,
+           resolvedOrientation == .up,
            request.targetPixelSize.width > 0,
            request.targetPixelSize.height > 0 {
             let srcW = CGFloat(cgImage.width)
@@ -590,56 +860,259 @@ enum AuraArtworkDecoder {
             }
         }
 
+        // Post-decode actual `bytesPerRow * height` verification (catches 16-bit HDR / wide-gamut spikes).
+        guard let actualBytes = safeBitmapByteCount(for: cgImage) else {
+            return .failure(.exceededDecodedByteBudget(estimatedBytes: Int.max, budgetBytes: budgetBytes))
+        }
+        if actualBytes > budgetBytes {
+            return .failure(.exceededDecodedByteBudget(estimatedBytes: actualBytes, budgetBytes: budgetBytes))
+        }
+
         let elapsed = ContinuousClock.now - start
         let durationMs = Double(elapsed.components.seconds) * 1000.0
             + Double(elapsed.components.attoseconds) / 1e15
-        let decodedSize = CGSize(width: cgImage.width, height: cgImage.height)
-        let bytes = cgImage.bytesPerRow * cgImage.height
-        let image = UIImage(cgImage: cgImage, scale: request.effectiveScale, orientation: .up)
+        let decodedSize: CGSize
+        switch resolvedOrientation {
+        case .left, .right, .leftMirrored, .rightMirrored:
+            decodedSize = CGSize(width: cgImage.height, height: cgImage.width)
+        default:
+            decodedSize = CGSize(width: cgImage.width, height: cgImage.height)
+        }
+        let image = UIImage(cgImage: cgImage, scale: request.effectiveScale, orientation: resolvedOrientation)
 
-        return AuraArtworkDecodeResult(
+        return .success(AuraArtworkDecodeResult(
             image: image,
             sourcePixelSize: orientedSourceSize,
             decodedPixelSize: decodedSize,
-            estimatedBitmapBytes: bytes,
-            decodeDurationMs: durationMs
-        )
+            estimatedBitmapBytes: actualBytes,
+            decodeDurationMs: durationMs,
+            usedCompatibilityFallback: usedCompatibilityFallback
+        ))
+    }
+
+    nonisolated static func decode(
+        data: Data,
+        request: AuraArtworkRequest
+    ) -> AuraArtworkDecodeResult? {
+        decodeDetailed(data: data, request: request).result
     }
 
     nonisolated static func estimatedBitmapBytes(for image: UIImage) -> Int {
-        if let cgImage = image.cgImage {
-            return cgImage.bytesPerRow * cgImage.height
+        if let cgImage = image.cgImage, let exact = safeBitmapByteCount(for: cgImage) {
+            return exact
         }
         let w = Int(ceil(image.size.width * image.scale))
         let h = Int(ceil(image.size.height * image.scale))
-        return max(0, w * h * 4)
+        let (pixels, ov1) = w.multipliedReportingOverflow(by: h)
+        let (bytes, ov2) = pixels.multipliedReportingOverflow(by: 4)
+        if ov1 || ov2 || bytes < 0 { return Int.max }
+        return bytes
     }
 }
 
-// MARK: - Priority-Aware Bounded Concurrency Gate (Leak-Free Continuation Lifecycle)
+// MARK: - Streaming Bounded HTTP Downloader (Enforces Byte Ceiling During Receipt)
+
+final class AuraBoundedHTTPDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private struct ActiveTransfer {
+        let task: URLSessionDataTask
+        let maxBytes: Int
+        var data: Data
+        var continuation: CheckedContinuation<Data?, Never>?
+        var finished: Bool
+    }
+
+    private struct LockState {
+        var active: [Int: ActiveTransfer] = [:]
+        var cancelledEarly: Set<Int> = []
+    }
+
+    private let lock = OSAllocatedUnfairLock<LockState>(initialState: LockState())
+    private let sessionLock = OSAllocatedUnfairLock<URLSession?>(initialState: nil)
+
+    let urlSessionConfiguration: URLSessionConfiguration
+
+    override init() {
+        let config = URLSessionConfiguration.default
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpMaximumConnectionsPerHost = 6
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 45
+        self.urlSessionConfiguration = config
+        super.init()
+    }
+
+    private func getSession() -> URLSession {
+        if let existing = sessionLock.withLock({ $0 }) {
+            return existing
+        }
+        let created = URLSession(configuration: urlSessionConfiguration, delegate: self, delegateQueue: nil)
+        let resolved: URLSession = sessionLock.withLock { current in
+            if let current { return current }
+            current = created
+            return created
+        }
+        if resolved !== created {
+            created.invalidateAndCancel()
+        }
+        return resolved
+    }
+
+    deinit {
+        let existing = sessionLock.withLock { s -> URLSession? in
+            let current = s
+            s = nil
+            return current
+        }
+        existing?.invalidateAndCancel()
+    }
+
+    func fetch(url: URL, maxBytes: Int) async -> Data? {
+        if Task.isCancelled { return nil }
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        let task = getSession().dataTask(with: request)
+        let taskID = task.taskIdentifier
+
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
+                let shouldStart: Bool = lock.withLock { state in
+                    if Task.isCancelled || state.cancelledEarly.remove(taskID) != nil {
+                        return false
+                    }
+                    state.active[taskID] = ActiveTransfer(
+                        task: task,
+                        maxBytes: maxBytes,
+                        data: Data(),
+                        continuation: continuation,
+                        finished: false
+                    )
+                    return true
+                }
+                if shouldStart {
+                    task.resume()
+                } else {
+                    task.cancel()
+                    continuation.resume(returning: nil)
+                }
+            }
+        } onCancel: {
+            let toCancel: (URLSessionDataTask?, CheckedContinuation<Data?, Never>?) = self.lock.withLock { state in
+                guard var t = state.active[taskID], !t.finished else {
+                    state.cancelledEarly.insert(taskID)
+                    return (nil, nil)
+                }
+                t.finished = true
+                let cont = t.continuation
+                t.continuation = nil
+                state.active.removeValue(forKey: taskID)
+                return (t.task, cont)
+            }
+            toCancel.0?.cancel()
+            toCancel.1?.resume(returning: nil)
+        }
+    }
+
+    private func finishTransfer(taskID: Int, result: Data?) {
+        let cont: CheckedContinuation<Data?, Never>? = lock.withLock { state in
+            state.cancelledEarly.remove(taskID)
+            guard var t = state.active[taskID], !t.finished else { return nil }
+            t.finished = true
+            let c = t.continuation
+            t.continuation = nil
+            state.active.removeValue(forKey: taskID)
+            return c
+        }
+        cont?.resume(returning: result)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        let taskID = dataTask.taskIdentifier
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            completionHandler(.cancel)
+            finishTransfer(taskID: taskID, result: nil)
+            return
+        }
+        let expected = response.expectedContentLength
+        let maxBytes: Int? = lock.withLock { $0.active[taskID]?.maxBytes }
+        if let maxBytes, expected > Int64(maxBytes) {
+            completionHandler(.cancel)
+            finishTransfer(taskID: taskID, result: nil)
+            return
+        }
+        if expected > 0, let maxBytes, expected <= Int64(maxBytes) {
+            lock.withLock { state in
+                state.active[taskID]?.data.reserveCapacity(Int(expected))
+            }
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let taskID = dataTask.taskIdentifier
+        let exceeded: Bool = lock.withLock { state in
+            guard var transfer = state.active[taskID], !transfer.finished else { return false }
+            let (nextSize, overflow) = transfer.data.count.addingReportingOverflow(data.count)
+            if overflow || nextSize > transfer.maxBytes {
+                transfer.data.removeAll(keepingCapacity: false)
+                state.active[taskID] = transfer
+                return true
+            }
+            transfer.data.append(data)
+            state.active[taskID] = transfer
+            return false
+        }
+        if exceeded {
+            dataTask.cancel()
+            finishTransfer(taskID: taskID, result: nil)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let taskID = task.taskIdentifier
+        if error != nil {
+            finishTransfer(taskID: taskID, result: nil)
+            return
+        }
+        let payload: Data? = lock.withLock { state in
+            guard let t = state.active[taskID], !t.finished else { return nil }
+            return t.data.isEmpty ? nil : t.data
+        }
+        finishTransfer(taskID: taskID, result: payload)
+    }
+}
+
+// MARK: - Priority-Aware Bounded Concurrency Gate (Dynamic Promotion + Single-Resume)
 
 actor AuraArtworkConcurrencyGate {
     private struct Waiter {
         let id: UUID
-        let priority: AuraArtworkPriority
+        let sequence: UInt64
+        var priority: AuraArtworkPriority
         let continuation: CheckedContinuation<Bool, Never>
     }
 
     private let maxConcurrent: Int
     private var activeCount: Int = 0
+    private var nextSequence: UInt64 = 0
     private var waiters: [Waiter] = []
 
     init(maxConcurrent: Int) {
         self.maxConcurrent = max(1, maxConcurrent)
     }
 
-    func acquire(priority: AuraArtworkPriority) async -> Bool {
+    func acquire(waiterID: UUID = UUID(), priority: AuraArtworkPriority) async -> Bool {
         if Task.isCancelled { return false }
         if activeCount < maxConcurrent {
             activeCount += 1
             return true
         }
-        let waiterID = UUID()
+        nextSequence &+= 1
+        let seq = nextSequence
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 if Task.isCancelled {
@@ -651,11 +1124,29 @@ actor AuraArtworkConcurrencyGate {
                     continuation.resume(returning: true)
                     return
                 }
-                waiters.append(Waiter(id: waiterID, priority: priority, continuation: continuation))
-                waiters.sort { $0.priority > $1.priority }
+                waiters.append(Waiter(id: waiterID, sequence: seq, priority: priority, continuation: continuation))
+                sortWaiters()
             }
         } onCancel: {
             Task { await self.cancelWaiter(id: waiterID) }
+        }
+    }
+
+    /// Promotes an already-queued waiter when higher-priority visible demand joins shared work.
+    func promote(waiterID: UUID, to newPriority: AuraArtworkPriority) {
+        guard let idx = waiters.firstIndex(where: { $0.id == waiterID }) else { return }
+        if newPriority > waiters[idx].priority {
+            waiters[idx].priority = newPriority
+            sortWaiters()
+        }
+    }
+
+    private func sortWaiters() {
+        waiters.sort { lhs, rhs in
+            if lhs.priority != rhs.priority {
+                return lhs.priority > rhs.priority
+            }
+            return lhs.sequence < rhs.sequence
         }
     }
 
@@ -674,6 +1165,104 @@ actor AuraArtworkConcurrencyGate {
         }
         activeCount = max(0, activeCount - 1)
     }
+
+    func snapshotCounts() -> (active: Int, waiting: Int) {
+        (activeCount, waiters.count)
+    }
+
+    func snapshotTopWaiterPriority() -> AuraArtworkPriority? {
+        waiters.first?.priority
+    }
+}
+
+// MARK: - Priority-Ordered Aggregate In-Flight Encoded Byte Budget
+
+actor AuraEncodedByteBudget {
+    private struct Waiter {
+        let id: UUID
+        let sequence: UInt64
+        let bytes: Int
+        var priority: AuraArtworkPriority
+        let continuation: CheckedContinuation<Bool, Never>
+    }
+
+    private let maxBytes: Int
+    private var reservedBytes: Int = 0
+    private var nextSequence: UInt64 = 0
+    private var waiters: [Waiter] = []
+
+    init(maxBytes: Int = 48 * 1024 * 1024) {
+        self.maxBytes = max(1, maxBytes)
+    }
+
+    /// Reserves encoded payload bytes while waiting behind the decode gate.
+    /// Allows a single valid payload up to `maxBytes` when empty so no legal item deadlocks.
+    func reserve(bytes: Int, waiterID: UUID = UUID(), priority: AuraArtworkPriority) async -> Int? {
+        let safeBytes = max(0, bytes)
+        guard safeBytes <= maxBytes else { return nil }
+        if Task.isCancelled { return nil }
+        if reservedBytes + safeBytes <= maxBytes || reservedBytes == 0 {
+            reservedBytes += safeBytes
+            return safeBytes
+        }
+        nextSequence &+= 1
+        let seq = nextSequence
+        let granted = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: false)
+                    return
+                }
+                if reservedBytes + safeBytes <= maxBytes || reservedBytes == 0 {
+                    reservedBytes += safeBytes
+                    continuation.resume(returning: true)
+                    return
+                }
+                waiters.append(Waiter(id: waiterID, sequence: seq, bytes: safeBytes, priority: priority, continuation: continuation))
+                sortWaiters()
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(id: waiterID) }
+        }
+        return granted ? safeBytes : nil
+    }
+
+    func promote(waiterID: UUID, to newPriority: AuraArtworkPriority) {
+        guard let idx = waiters.firstIndex(where: { $0.id == waiterID }) else { return }
+        if newPriority > waiters[idx].priority {
+            waiters[idx].priority = newPriority
+            sortWaiters()
+        }
+    }
+
+    func release(bytes: Int) {
+        reservedBytes = max(0, reservedBytes - max(0, bytes))
+        var i = 0
+        while i < waiters.count {
+            let candidate = waiters[i]
+            if reservedBytes + candidate.bytes <= maxBytes || reservedBytes == 0 {
+                waiters.remove(at: i)
+                reservedBytes += candidate.bytes
+                candidate.continuation.resume(returning: true)
+            } else {
+                i += 1
+            }
+        }
+    }
+
+    private func sortWaiters() {
+        waiters.sort { lhs, rhs in
+            if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
+            return lhs.sequence < rhs.sequence
+        }
+    }
+
+    private func cancelWaiter(id: UUID) {
+        if let idx = waiters.firstIndex(where: { $0.id == id }) {
+            let w = waiters.remove(at: idx)
+            w.continuation.resume(returning: false)
+        }
+    }
 }
 
 // MARK: - Bounded LRU Decoded Image Memory Cache (Single Authoritative Layer)
@@ -683,6 +1272,7 @@ final class AuraBoundedImageMemoryCache {
     private struct Entry {
         let image: UIImage
         let sourceKey: String
+        let bareURLKey: String
         let costBytes: Int
         var lastAccessTick: UInt64
         var placedByPrefetch: Bool
@@ -694,6 +1284,7 @@ final class AuraBoundedImageMemoryCache {
 
     private var entries: [String: Entry] = [:]
     private var keysBySourceKey: [String: Set<String>] = [:]
+    private var keysByBareURLKey: [String: Set<String>] = [:]
     private var accessTick: UInt64 = 0
 
     private(set) var totalCostBytes: Int = 0
@@ -728,25 +1319,23 @@ final class AuraBoundedImageMemoryCache {
         _ image: UIImage,
         forKey key: String,
         sourceKey: String,
+        bareURLKey: String,
         costBytes: Int,
         placedByPrefetch: Bool
     ) {
         let safeCost = max(costBytes, 0)
         if let previous = entries.removeValue(forKey: key) {
-            totalCostBytes = max(0, totalCostBytes - previous.costBytes)
-            keysBySourceKey[previous.sourceKey]?.remove(key)
-            if keysBySourceKey[previous.sourceKey]?.isEmpty == true {
-                keysBySourceKey.removeValue(forKey: previous.sourceKey)
-            }
+            removeIndices(forKey: key, entry: previous)
         }
 
-        // Reject single bitmaps larger than the entire cache limit so one giant image can't thrash everything.
+        // Reject single bitmaps larger than the entire cache limit so one giant image cannot thrash everything.
         guard safeCost <= costLimit else { return }
 
         accessTick &+= 1
         let entry = Entry(
             image: image,
             sourceKey: sourceKey,
+            bareURLKey: bareURLKey,
             costBytes: safeCost,
             lastAccessTick: accessTick,
             placedByPrefetch: placedByPrefetch,
@@ -754,12 +1343,15 @@ final class AuraBoundedImageMemoryCache {
         )
         entries[key] = entry
         keysBySourceKey[sourceKey, default: []].insert(key)
+        keysByBareURLKey[bareURLKey, default: []].insert(key)
         totalCostBytes += safeCost
+
+        evictIfNeeded(excludingKey: key)
+
+        // Record settled post-eviction peak (not transient pre-eviction overshoots).
         if totalCostBytes > peakCostBytes {
             peakCostBytes = totalCostBytes
         }
-
-        evictIfNeeded(excludingKey: key)
     }
 
     @discardableResult
@@ -769,6 +1361,28 @@ final class AuraBoundedImageMemoryCache {
         for key in keys {
             if let entry = entries.removeValue(forKey: key) {
                 totalCostBytes = max(0, totalCostBytes - entry.costBytes)
+                keysByBareURLKey[entry.bareURLKey]?.remove(key)
+                if keysByBareURLKey[entry.bareURLKey]?.isEmpty == true {
+                    keysByBareURLKey.removeValue(forKey: entry.bareURLKey)
+                }
+                removedCount += 1
+            }
+        }
+        return removedCount
+    }
+
+    /// Removes ALL decoded variants matching a bare URL across EVERY revision token.
+    @discardableResult
+    func removeAllVariants(forBareURLKey bareURLKey: String) -> Int {
+        guard let keys = keysByBareURLKey.removeValue(forKey: bareURLKey) else { return 0 }
+        var removedCount = 0
+        for key in keys {
+            if let entry = entries.removeValue(forKey: key) {
+                totalCostBytes = max(0, totalCostBytes - entry.costBytes)
+                keysBySourceKey[entry.sourceKey]?.remove(key)
+                if keysBySourceKey[entry.sourceKey]?.isEmpty == true {
+                    keysBySourceKey.removeValue(forKey: entry.sourceKey)
+                }
                 removedCount += 1
             }
         }
@@ -778,13 +1392,31 @@ final class AuraBoundedImageMemoryCache {
     func removeAll() {
         entries.removeAll(keepingCapacity: false)
         keysBySourceKey.removeAll(keepingCapacity: false)
+        keysByBareURLKey.removeAll(keepingCapacity: false)
         totalCostBytes = 0
+    }
+
+    func resetStats() {
+        peakCostBytes = totalCostBytes
+        evictionCount = 0
     }
 
     func trimToHalfBudget() {
         let targetCost = costLimit / 2
         let targetCount = countLimit / 2
         evict(untilCostAtMost: targetCost, countAtMost: targetCount, excludingKey: nil)
+    }
+
+    private func removeIndices(forKey key: String, entry: Entry) {
+        totalCostBytes = max(0, totalCostBytes - entry.costBytes)
+        keysBySourceKey[entry.sourceKey]?.remove(key)
+        if keysBySourceKey[entry.sourceKey]?.isEmpty == true {
+            keysBySourceKey.removeValue(forKey: entry.sourceKey)
+        }
+        keysByBareURLKey[entry.bareURLKey]?.remove(key)
+        if keysByBareURLKey[entry.bareURLKey]?.isEmpty == true {
+            keysByBareURLKey.removeValue(forKey: entry.bareURLKey)
+        }
     }
 
     private func evictIfNeeded(excludingKey: String?) {
@@ -802,24 +1434,26 @@ final class AuraBoundedImageMemoryCache {
         for victimKey in orderedKeys {
             guard totalCostBytes > maxCost || entries.count > maxCount else { break }
             if let victim = entries.removeValue(forKey: victimKey) {
-                totalCostBytes = max(0, totalCostBytes - victim.costBytes)
-                keysBySourceKey[victim.sourceKey]?.remove(victimKey)
-                if keysBySourceKey[victim.sourceKey]?.isEmpty == true {
-                    keysBySourceKey.removeValue(forKey: victim.sourceKey)
-                }
+                removeIndices(forKey: victimKey, entry: victim)
                 evictionCount += 1
             }
         }
     }
 }
 
-// MARK: - Lightweight Runtime Telemetry Snapshot
+// MARK: - Accurate Runtime Telemetry Snapshot
 
 struct AuraArtworkMetricsSnapshot: Equatable, Sendable {
     var memoryHits: Int = 0
     var diskHits: Int = 0
+    /// True HTTP/HTTPS network requests started.
     var networkFetches: Int = 0
+    /// Local `file://` reads started.
+    var localFileReads: Int = 0
+    /// Injected test/fixture fetcher invocations started.
+    var customFetcherReads: Int = 0
     var coalescedRequests: Int = 0
+    var priorityPromotions: Int = 0
     var prefetchRequestsStarted: Int = 0
     var prefetchReusedByPresentation: Int = 0
     var cancelledTasks: Int = 0
@@ -827,14 +1461,28 @@ struct AuraArtworkMetricsSnapshot: Equatable, Sendable {
     var decodeCount: Int = 0
     var totalDecodeDurationMs: Double = 0
     var maxDecodeDurationMs: Double = 0
+    var compatibilityFallbackDecodes: Int = 0
+    var decodeRejections: Int = 0
+    var preparationCount: Int = 0
+    var totalPreparationDurationMs: Double = 0
+    var maxPreparationDurationMs: Double = 0
     var currentMemoryCostBytes: Int = 0
     var peakMemoryCostBytes: Int = 0
     var cachedImageCount: Int = 0
     var evictionCount: Int = 0
+    var diskSweepCount: Int = 0
     var failureCount: Int = 0
+
+    var totalSourceReads: Int {
+        networkFetches + localFileReads + customFetcherReads
+    }
 
     var averageDecodeDurationMs: Double {
         decodeCount > 0 ? (totalDecodeDurationMs / Double(decodeCount)) : 0
+    }
+
+    var averagePreparationDurationMs: Double {
+        preparationCount > 0 ? (totalPreparationDurationMs / Double(preparationCount)) : 0
     }
 }
 
@@ -846,52 +1494,164 @@ final class AuraImageCache {
 
     /// Signature for injectable data fetching used by deterministic tests.
     typealias DataFetcher = @Sendable (URL) async throws -> Data
+    /// Signature for injectable display-preparation hook (defaults to `UIImage.byPreparingForDisplay()`).
+    typealias DisplayPreparer = @Sendable (UIImage) async -> UIImage?
+    /// Signature for injectable monotonic clock (defaults to `ContinuousClock.now`).
+    typealias MonotonicClock = @Sendable () -> ContinuousClock.Instant
 
-    private final class SharedDownload {
+    private final class SharedSourceLoad {
+        let ownerID: UUID
+        let bareURLKey: String
+        let sourceKey: String
+        let sourceGeneration: UInt64
+        let clearEpoch: UInt64
+        let prefetchWaiterID: UUID
         let task: Task<Data?, Never>
-        var consumerIDs: Set<UUID>
-        init(task: Task<Data?, Never>, initialConsumer: UUID) {
+        var consumerPriorities: [UUID: AuraArtworkPriority]
+        var hasVisibleConsumer: Bool
+
+        init(
+            ownerID: UUID,
+            bareURLKey: String,
+            sourceKey: String,
+            sourceGeneration: UInt64,
+            clearEpoch: UInt64,
+            prefetchWaiterID: UUID,
+            task: Task<Data?, Never>,
+            initialConsumer: UUID,
+            initialPriority: AuraArtworkPriority,
+            hasVisibleConsumer: Bool
+        ) {
+            self.ownerID = ownerID
+            self.bareURLKey = bareURLKey
+            self.sourceKey = sourceKey
+            self.sourceGeneration = sourceGeneration
+            self.clearEpoch = clearEpoch
+            self.prefetchWaiterID = prefetchWaiterID
             self.task = task
-            self.consumerIDs = [initialConsumer]
+            self.consumerPriorities = [initialConsumer: initialPriority]
+            self.hasVisibleConsumer = hasVisibleConsumer
+        }
+
+        var maxPriority: AuraArtworkPriority {
+            consumerPriorities.values.max() ?? .low
         }
     }
 
     private final class SharedDecode {
+        let ownerID: UUID
+        let bareURLKey: String
+        let sourceKey: String
+        let memoryKey: String
+        let sourceGeneration: UInt64
+        let clearEpoch: UInt64
+        let decodeWaiterID: UUID
+        let budgetWaiterID: UUID
         let task: Task<UIImage?, Never>
-        var consumerIDs: Set<UUID>
+        var consumerPriorities: [UUID: AuraArtworkPriority]
         var initiatedByPrefetch: Bool
-        init(task: Task<UIImage?, Never>, initialConsumer: UUID, initiatedByPrefetch: Bool) {
+
+        init(
+            ownerID: UUID,
+            bareURLKey: String,
+            sourceKey: String,
+            memoryKey: String,
+            sourceGeneration: UInt64,
+            clearEpoch: UInt64,
+            decodeWaiterID: UUID,
+            budgetWaiterID: UUID,
+            task: Task<UIImage?, Never>,
+            initialConsumer: UUID,
+            initialPriority: AuraArtworkPriority,
+            initiatedByPrefetch: Bool
+        ) {
+            self.ownerID = ownerID
+            self.bareURLKey = bareURLKey
+            self.sourceKey = sourceKey
+            self.memoryKey = memoryKey
+            self.sourceGeneration = sourceGeneration
+            self.clearEpoch = clearEpoch
+            self.decodeWaiterID = decodeWaiterID
+            self.budgetWaiterID = budgetWaiterID
             self.task = task
-            self.consumerIDs = [initialConsumer]
+            self.consumerPriorities = [initialConsumer: initialPriority]
             self.initiatedByPrefetch = initiatedByPrefetch
         }
+
+        var maxPriority: AuraArtworkPriority {
+            consumerPriorities.values.max() ?? .low
+        }
+    }
+
+    private struct PrefetchRegistration {
+        let ownerID: UUID
+        let bareURLKey: String
+        let task: Task<Void, Never>
+    }
+
+    private struct BatchRegistration {
+        let ownerID: UUID
+        let scope: String
+        let signature: String
+        let task: Task<Void, Never>
+    }
+
+    private struct FailureCooldownEntry {
+        let expiresAt: ContinuousClock.Instant
+        let bareURLKey: String
     }
 
     let pipeline: ImagePipeline
     private let nukeDiskCacheDir: URL?
     private let nukeDataCache: DataCache?
     private let legacyDownsampledCacheDir: URL?
-    private let session: URLSession
+    private let httpDownloader: AuraBoundedHTTPDownloader
     private let customDataFetcher: DataFetcher?
+    private let displayPreparer: DisplayPreparer
+    private let nowClock: MonotonicClock
+    private let maxEncodedImageBytes: Int
+    private let failureCooldownDuration: Duration
+    private let diskSweepWriteThreshold: Int
+    private let diskSweepByteThreshold: Int
+    private let diskSweepMinInterval: Duration
+    private let forcePrimaryThumbnailFailureForTesting: Bool
+
     private let memoryCache: AuraBoundedImageMemoryCache
     private let decodeGate: AuraArtworkConcurrencyGate
     private let prefetchNetworkGate: AuraArtworkConcurrencyGate
+    private let encodedByteBudget: AuraEncodedByteBudget
+    private let revisionStore: AuraArtworkRevisionStore?
 
-    private var inFlightDownloads: [String: SharedDownload] = [:]
+    private var inFlightSourceLoads: [String: SharedSourceLoad] = [:]
     private var inFlightDecodes: [String: SharedDecode] = [:]
-    private var prefetchTasks: [String: Task<Void, Never>] = [:]
-    private var batchTasks: [String: Task<Void, Never>] = [:]
+    private var prefetchTasks: [String: PrefetchRegistration] = [:]
+    private var batchTasks: [String: BatchRegistration] = [:]
     private var glowColorCache: [String: Color] = [:]
-    private var failedCooldownUntil: [String: Date] = [:]
-    private var memoryWarningObserver: NSObjectProtocol?
+    private var failureCooldowns: [String: FailureCooldownEntry] = [:]
+    private var failureCooldownOrder: [String] = []
+    private var sourceGenerations: [String: UInt64] = [:]
+    private var sourceGenerationOrder: [String] = []
+    private var knownDiskKeysByBareURL: [String: Set<String>] = [:]
+    private var clearEpoch: UInt64 = 0
+    private var diskWritesSinceSweep: Int = 0
+    private var diskBytesWrittenSinceSweep: Int = 0
+    private var lastDiskSweepInstant: ContinuousClock.Instant
+    private var diskSweepTask: Task<Void, Never>?
+    private struct ObserverBox: @unchecked Sendable {
+        var token: NSObjectProtocol?
+    }
+
+    private let memoryWarningObserverLock = OSAllocatedUnfairLock<ObserverBox>(initialState: ObserverBox(token: nil))
 
     private var metrics = AuraArtworkMetricsSnapshot()
     private(set) var activeDisplayScale: CGFloat
 
     private static let maxGlowColorEntries: Int = 128
-    private static let maxConcurrentPrefetchTasks: Int = 12
+    private static let maxSpeculativeWork: Int = 12
     private static let maxPrefetchBatchSize: Int = 8
-    private static let failureCooldownSeconds: TimeInterval = 15.0
+    private static let maxFailureCooldownEntries: Int = 256
+    private static let maxTrackedSourceGenerations: Int = 512
+    private static let maxTrackedDiskKeysPerURL: Int = 8
     private nonisolated static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
 
     private convenience init() {
@@ -905,13 +1665,24 @@ final class AuraImageCache {
             diskSizeLimit: 192 * 1024 * 1024,
             legacyCleanupDirectory: legacyDir,
             maxConcurrentDecodes: 4,
+            maxConcurrentPrefetchDownloads: 3,
+            encodedByteBudgetBytes: 48 * 1024 * 1024,
+            maxEncodedImageBytes: AuraArtworkDecoder.maxEncodedImageBytes,
+            failureCooldownDuration: .seconds(15),
+            diskSweepWriteThreshold: 40,
+            diskSweepByteThreshold: 24 * 1024 * 1024,
+            diskSweepMinInterval: .seconds(60),
             dataFetcher: nil,
-            observeMemoryWarnings: true
+            displayPreparer: nil,
+            clock: nil,
+            revisionStore: AuraArtworkRevisionStore.shared,
+            observeMemoryWarnings: true,
+            forcePrimaryThumbnailFailureForTesting: false
         )
     }
 
-    /// Designated initializer supporting isolated deterministic unit tests (with injectable network
-    /// fetcher and temporary disk cache directory) without touching the shared production singleton.
+    /// Designated initializer supporting isolated deterministic unit tests (with injectable fetcher,
+    /// clock, display preparer, limits, and temporary disk cache directory) without touching the singleton.
     init(
         memoryCostLimit: Int = 112 * 1024 * 1024,
         memoryCountLimit: Int = 220,
@@ -919,34 +1690,50 @@ final class AuraImageCache {
         diskSizeLimit: Int = 192 * 1024 * 1024,
         legacyCleanupDirectory: URL? = nil,
         maxConcurrentDecodes: Int = 4,
+        maxConcurrentPrefetchDownloads: Int = 3,
+        encodedByteBudgetBytes: Int = 48 * 1024 * 1024,
+        maxEncodedImageBytes: Int = AuraArtworkDecoder.maxEncodedImageBytes,
+        failureCooldownDuration: Duration = .seconds(15),
+        diskSweepWriteThreshold: Int = 40,
+        diskSweepByteThreshold: Int = 24 * 1024 * 1024,
+        diskSweepMinInterval: Duration = .seconds(60),
         dataFetcher: DataFetcher? = nil,
-        observeMemoryWarnings: Bool = false
+        displayPreparer: DisplayPreparer? = nil,
+        clock: MonotonicClock? = nil,
+        revisionStore: AuraArtworkRevisionStore? = nil,
+        observeMemoryWarnings: Bool = false,
+        forcePrimaryThumbnailFailureForTesting: Bool = false
     ) {
         self.memoryCache = AuraBoundedImageMemoryCache(
             costLimit: memoryCostLimit,
             countLimit: memoryCountLimit
         )
         self.decodeGate = AuraArtworkConcurrencyGate(maxConcurrent: maxConcurrentDecodes)
-        self.prefetchNetworkGate = AuraArtworkConcurrencyGate(maxConcurrent: 3)
+        self.prefetchNetworkGate = AuraArtworkConcurrencyGate(maxConcurrent: maxConcurrentPrefetchDownloads)
+        self.encodedByteBudget = AuraEncodedByteBudget(maxBytes: encodedByteBudgetBytes)
+        self.maxEncodedImageBytes = max(1024, maxEncodedImageBytes)
+        self.failureCooldownDuration = failureCooldownDuration
+        self.diskSweepWriteThreshold = max(1, diskSweepWriteThreshold)
+        self.diskSweepByteThreshold = max(1024, diskSweepByteThreshold)
+        self.diskSweepMinInterval = diskSweepMinInterval
         self.customDataFetcher = dataFetcher
+        self.displayPreparer = displayPreparer ?? { image in
+            await image.byPreparingForDisplay()
+        }
+        let resolvedClock: MonotonicClock = clock ?? { ContinuousClock.now }
+        self.nowClock = resolvedClock
+        self.lastDiskSweepInstant = resolvedClock()
+        self.revisionStore = revisionStore ?? AuraArtworkRevisionStore()
+        self.forcePrimaryThumbnailFailureForTesting = forcePrimaryThumbnailFailureForTesting
         self.activeDisplayScale = Self.resolveSceneDisplayScale()
         self.legacyDownsampledCacheDir = legacyCleanupDirectory
-
-        // Dedicated image URLSession with `urlCache = nil` so Nuke `DataCache` is the sole
-        // bounded encoded-image disk cache (eliminates triple RAM/disk duplication).
-        let urlConfig = URLSessionConfiguration.default
-        urlConfig.urlCache = nil
-        urlConfig.requestCachePolicy = .reloadIgnoringLocalCacheData
-        urlConfig.httpMaximumConnectionsPerHost = 6
-        urlConfig.timeoutIntervalForRequest = 20
-        urlConfig.timeoutIntervalForResource = 45
-        self.session = URLSession(configuration: urlConfig)
+        self.httpDownloader = AuraBoundedHTTPDownloader()
 
         var config = ImagePipeline.Configuration()
         // Disable Nuke's secondary ImageCache so AuraBoundedImageMemoryCache is the single
         // authoritative decoded memory cache (`0 B` duplicate storage in `ImageCache.shared`).
         config.imageCache = nil
-        config.dataLoader = DataLoader(configuration: urlConfig)
+        config.dataLoader = DataLoader(configuration: httpDownloader.urlSessionConfiguration)
         config.dataCachePolicy = .storeOriginalData
         config.isDecompressionEnabled = true
         config.isUsingPrepareForDisplay = true
@@ -968,7 +1755,7 @@ final class AuraImageCache {
         self.pipeline = ImagePipeline(configuration: config)
 
         if observeMemoryWarnings {
-            self.memoryWarningObserver = NotificationCenter.default.addObserver(
+            let token = NotificationCenter.default.addObserver(
                 forName: UIApplication.didReceiveMemoryWarningNotification,
                 object: nil,
                 queue: .main
@@ -977,6 +1764,18 @@ final class AuraImageCache {
                     self?.handleMemoryPressure()
                 }
             }
+            memoryWarningObserverLock.withLock { $0.token = token }
+        }
+    }
+
+    deinit {
+        let token = memoryWarningObserverLock.withLock { box -> NSObjectProtocol? in
+            let existing = box.token
+            box.token = nil
+            return existing
+        }
+        if let token {
+            NotificationCenter.default.removeObserver(token)
         }
     }
 
@@ -1011,20 +1810,181 @@ final class AuraImageCache {
 
     func resetMetrics() {
         metrics = AuraArtworkMetricsSnapshot()
+        memoryCache.resetStats()
     }
+
+    #if DEBUG
+    var debugActivePrefetchKeys: Set<String> { Set(prefetchTasks.keys) }
+    var debugActiveBatchKeys: Set<String> { Set(batchTasks.keys) }
+    var debugActiveDecodeCount: Int { inFlightDecodes.count }
+    var debugActiveSourceLoadCount: Int { inFlightSourceLoads.count }
+    var debugFailureCooldownCount: Int { failureCooldowns.count }
+
+    func debugHasDiskData(forKey key: String) -> Bool {
+        nukeDataCache?.cachedData(for: key) != nil
+    }
+
+    func debugPrefetchGateSnapshot() async -> (active: Int, waiting: Int, topPriority: AuraArtworkPriority?) {
+        let counts = await prefetchNetworkGate.snapshotCounts()
+        let top = await prefetchNetworkGate.snapshotTopWaiterPriority()
+        return (counts.active, counts.waiting, top)
+    }
+    #endif
 
     func recordStaleResponseDropped() {
         metrics.staleResponsesDropped += 1
     }
 
+    /// System memory pressure handler: cancels speculative prefetch/batch work and clears decoded RAM,
+    /// while intentionally preserving active visible foreground loads and encoded disk cache.
     func handleMemoryPressure() {
-        for task in prefetchTasks.values { task.cancel() }
+        for reg in prefetchTasks.values { reg.task.cancel() }
         prefetchTasks.removeAll()
-        for task in batchTasks.values { task.cancel() }
+        for reg in batchTasks.values { reg.task.cancel() }
         batchTasks.removeAll()
         memoryCache.removeAll()
         glowColorCache.removeAll()
         ImageCache.shared.removeAll()
+    }
+
+    // MARK: - Bounded Generation & Failure Cooldown Bookkeeping
+
+    private func currentSourceGeneration(forBareURLKey bareKey: String) -> UInt64 {
+        sourceGenerations[bareKey] ?? 0
+    }
+
+    private func bumpSourceGeneration(forBareURLKey bareKey: String) {
+        let next = (sourceGenerations[bareKey] ?? 0) &+ 1
+        sourceGenerations[bareKey] = next
+        if let idx = sourceGenerationOrder.firstIndex(of: bareKey) {
+            sourceGenerationOrder.remove(at: idx)
+        }
+        sourceGenerationOrder.append(bareKey)
+        while sourceGenerationOrder.count > Self.maxTrackedSourceGenerations {
+            let evicted = sourceGenerationOrder.removeFirst()
+            sourceGenerations.removeValue(forKey: evicted)
+        }
+    }
+
+    private func isWorkStillValid(
+        bareURLKey: String,
+        expectedSourceGen: UInt64,
+        expectedClearEpoch: UInt64
+    ) -> Bool {
+        !Task.isCancelled
+            && clearEpoch == expectedClearEpoch
+            && currentSourceGeneration(forBareURLKey: bareURLKey) == expectedSourceGen
+    }
+
+    private func pruneExpiredFailureCooldowns(now: ContinuousClock.Instant) {
+        guard !failureCooldowns.isEmpty else { return }
+        var remainingOrder: [String] = []
+        remainingOrder.reserveCapacity(failureCooldownOrder.count)
+        for key in failureCooldownOrder {
+            if let entry = failureCooldowns[key], now < entry.expiresAt {
+                remainingOrder.append(key)
+            } else {
+                failureCooldowns.removeValue(forKey: key)
+            }
+        }
+        failureCooldownOrder = remainingOrder
+    }
+
+    private func isInFailureCooldown(sourceKey: String, memoryKey: String) -> Bool {
+        let now = nowClock()
+        if let srcEntry = failureCooldowns[sourceKey] {
+            if now < srcEntry.expiresAt { return true }
+            failureCooldowns.removeValue(forKey: sourceKey)
+        }
+        if let memEntry = failureCooldowns[memoryKey] {
+            if now < memEntry.expiresAt { return true }
+            failureCooldowns.removeValue(forKey: memoryKey)
+        }
+        return false
+    }
+
+    private func recordFailureCooldown(key: String, bareURLKey: String) {
+        let now = nowClock()
+        pruneExpiredFailureCooldowns(now: now)
+        let expires = now.advanced(by: failureCooldownDuration)
+        failureCooldowns[key] = FailureCooldownEntry(expiresAt: expires, bareURLKey: bareURLKey)
+        if let idx = failureCooldownOrder.firstIndex(of: key) {
+            failureCooldownOrder.remove(at: idx)
+        }
+        failureCooldownOrder.append(key)
+        while failureCooldownOrder.count > Self.maxFailureCooldownEntries {
+            let victim = failureCooldownOrder.removeFirst()
+            failureCooldowns.removeValue(forKey: victim)
+        }
+    }
+
+    private func clearFailureCooldowns(forBareURLKey bareURLKey: String) {
+        let matchingKeys = failureCooldowns.compactMap { $0.value.bareURLKey == bareURLKey ? $0.key : nil }
+        for k in matchingKeys {
+            failureCooldowns.removeValue(forKey: k)
+        }
+        failureCooldownOrder.removeAll { failureCooldowns[$0] == nil }
+    }
+
+    var failureCooldownCountForTesting: Int {
+        pruneExpiredFailureCooldowns(now: nowClock())
+        return failureCooldowns.count
+    }
+
+    private func trackDiskKey(_ sourceKey: String, forBareURLKey bareURLKey: String) {
+        var set = knownDiskKeysByBareURL[bareURLKey] ?? []
+        if set.count >= Self.maxTrackedDiskKeysPerURL {
+            set.removeAll(keepingCapacity: true)
+        }
+        set.insert(sourceKey)
+        knownDiskKeysByBareURL[bareURLKey] = set
+    }
+
+    private func scheduleDiskSweepIfNeeded(bytesWritten: Int) {
+        guard let diskCache = nukeDataCache else { return }
+        diskWritesSinceSweep += 1
+        diskBytesWrittenSinceSweep += max(0, bytesWritten)
+        let now = nowClock()
+        let elapsed = lastDiskSweepInstant.duration(to: now)
+        let hitVolumeThreshold = diskWritesSinceSweep >= diskSweepWriteThreshold
+            || diskBytesWrittenSinceSweep >= diskSweepByteThreshold
+        guard hitVolumeThreshold, elapsed >= diskSweepMinInterval, diskSweepTask == nil else {
+            return
+        }
+        diskWritesSinceSweep = 0
+        diskBytesWrittenSinceSweep = 0
+        lastDiskSweepInstant = now
+
+        diskSweepTask = Task(priority: .utility) { [weak self] in
+            await AuraBackgroundWork.runNonThrowing(priority: .utility) {
+                diskCache.flush()
+                diskCache.sweep()
+            }
+            guard let self else { return }
+            self.metrics.diskSweepCount += 1
+            self.diskSweepTask = nil
+        }
+    }
+
+    /// Synchronously flushes and sweeps Nuke's `DataCache` off the MainActor (used by maintenance & reopen tests).
+    func flushAndSweepDiskCache() async {
+        guard let diskCache = nukeDataCache else { return }
+        await AuraBackgroundWork.runNonThrowing(priority: .utility) {
+            diskCache.flush()
+            diskCache.sweep()
+        }
+        diskWritesSinceSweep = 0
+        diskBytesWrittenSinceSweep = 0
+        lastDiskSweepInstant = nowClock()
+        metrics.diskSweepCount += 1
+    }
+
+    /// Flushes pending Nuke `DataCache` writes to disk off the MainActor without sweeping.
+    func flushDiskCache() async {
+        guard let diskCache = nukeDataCache else { return }
+        await AuraBackgroundWork.runNonThrowing(priority: .utility) {
+            diskCache.flush()
+        }
     }
 
     // MARK: - Canonical Request API
@@ -1038,13 +1998,17 @@ final class AuraImageCache {
         revisionToken: String? = nil,
         priority: AuraArtworkPriority? = nil
     ) -> AuraArtworkRequest {
-        AuraArtworkRequest.make(
+        let effectiveRev = revisionStore?.effectiveRevisionToken(
+            for: url.absoluteString,
+            explicit: revisionToken
+        ) ?? revisionToken
+        return AuraArtworkRequest.make(
             url: url,
             role: role,
             logicalSize: logicalSize,
             displayScale: displayScale ?? activeDisplayScale,
             cropMode: cropMode,
-            revisionToken: revisionToken,
+            revisionToken: effectiveRev,
             priority: priority
         )
     }
@@ -1063,6 +2027,7 @@ final class AuraImageCache {
     }
 
     func loadUIImage(for request: AuraArtworkRequest, isPrefetch: Bool = false) async -> UIImage? {
+        if Task.isCancelled { return nil }
         let memKey = request.memoryCacheKey
         if let hit = memoryCache.image(forKey: memKey, markPresentationAccess: !isPrefetch) {
             if !isPrefetch {
@@ -1075,263 +2040,612 @@ final class AuraImageCache {
         }
 
         let sourceKey = request.sourceCacheKey
-        if let cooldownUntil = failedCooldownUntil[sourceKey] {
-            if Date() < cooldownUntil {
-                return nil
-            }
-            failedCooldownUntil.removeValue(forKey: sourceKey)
+        if isInFailureCooldown(sourceKey: sourceKey, memoryKey: memKey) {
+            return nil
         }
 
         let consumerID = UUID()
         let sharedDecode: SharedDecode
         if let existing = inFlightDecodes[memKey] {
-            existing.consumerIDs.insert(consumerID)
+            let previousMax = existing.maxPriority
+            existing.consumerPriorities[consumerID] = request.priority
             if !isPrefetch {
                 existing.initiatedByPrefetch = false
             }
             metrics.coalescedRequests += 1
+            let newMax = existing.maxPriority
+            if newMax > previousMax || (!isPrefetch && previousMax <= .low) {
+                metrics.priorityPromotions += 1
+                promoteQueuedWork(forDecode: existing, to: newMax, nowVisible: !isPrefetch)
+            }
             sharedDecode = existing
         } else {
+            let bareKey = request.bareSourceKey
+            let expectedSourceGen = currentSourceGeneration(forBareURLKey: bareKey)
+            let expectedClearEpoch = clearEpoch
+            let ownerID = UUID()
+            let decodeWaiterID = UUID()
+            let budgetWaiterID = UUID()
             let task = Task<UIImage?, Never>(priority: request.priority.taskPriority) { [weak self] in
+                await Task.yield()
                 guard let self else { return nil }
                 defer {
-                    self.inFlightDecodes.removeValue(forKey: memKey)
+                    if self.inFlightDecodes[memKey]?.ownerID == ownerID {
+                        self.inFlightDecodes.removeValue(forKey: memKey)
+                    }
                 }
-                return await self.executeDecodePipeline(for: request, isPrefetch: isPrefetch)
+                guard let registration = self.inFlightDecodes[memKey],
+                      registration.ownerID == ownerID else {
+                    return nil
+                }
+                return await self.executeDecodePipeline(
+                    for: request,
+                    registration: registration,
+                    isPrefetch: isPrefetch
+                )
             }
-            let created = SharedDecode(task: task, initialConsumer: consumerID, initiatedByPrefetch: isPrefetch)
+            let created = SharedDecode(
+                ownerID: ownerID,
+                bareURLKey: bareKey,
+                sourceKey: sourceKey,
+                memoryKey: memKey,
+                sourceGeneration: expectedSourceGen,
+                clearEpoch: expectedClearEpoch,
+                decodeWaiterID: decodeWaiterID,
+                budgetWaiterID: budgetWaiterID,
+                task: task,
+                initialConsumer: consumerID,
+                initialPriority: request.priority,
+                initiatedByPrefetch: isPrefetch
+            )
             inFlightDecodes[memKey] = created
             sharedDecode = created
         }
 
+        let registrationOwnerID = sharedDecode.ownerID
         return await withTaskCancellationHandler {
             await sharedDecode.task.value
         } onCancel: {
             Task { @MainActor [weak self] in
-                self?.detachDecodeConsumer(consumerID, forKey: memKey)
+                self?.detachDecodeConsumer(consumerID, ownerID: registrationOwnerID, forKey: memKey)
             }
         }
     }
 
-    private func detachDecodeConsumer(_ consumerID: UUID, forKey key: String) {
+    private func promoteQueuedWork(
+        forDecode shared: SharedDecode,
+        to priority: AuraArtworkPriority,
+        nowVisible: Bool
+    ) {
+        let dGate = self.decodeGate
+        let bGate = self.encodedByteBudget
+        let decodeWaiterID = shared.decodeWaiterID
+        let budgetWaiterID = shared.budgetWaiterID
+        Task {
+            await dGate.promote(waiterID: decodeWaiterID, to: priority)
+            await bGate.promote(waiterID: budgetWaiterID, to: priority)
+        }
+        if let sourceLoad = inFlightSourceLoads[shared.sourceKey] {
+            if nowVisible {
+                sourceLoad.hasVisibleConsumer = true
+            }
+            let pGate = self.prefetchNetworkGate
+            let pWaiterID = sourceLoad.prefetchWaiterID
+            Task {
+                await pGate.promote(waiterID: pWaiterID, to: priority)
+            }
+        }
+    }
+
+    private func detachDecodeConsumer(_ consumerID: UUID, ownerID: UUID, forKey key: String) {
         guard let shared = inFlightDecodes[key],
-              shared.consumerIDs.remove(consumerID) != nil else { return }
-        if shared.consumerIDs.isEmpty {
+              shared.ownerID == ownerID,
+              shared.consumerPriorities.removeValue(forKey: consumerID) != nil else {
+            return
+        }
+        if shared.consumerPriorities.isEmpty {
             shared.task.cancel()
             inFlightDecodes.removeValue(forKey: key)
             metrics.cancelledTasks += 1
         }
     }
 
-    private func executeDecodePipeline(for request: AuraArtworkRequest, isPrefetch: Bool) async -> UIImage? {
-        guard !Task.isCancelled else { return nil }
-
-        guard let encodedData = await fetchEncodedData(for: request, isPrefetch: isPrefetch),
-              !encodedData.isEmpty,
-              !Task.isCancelled else {
+    private func executeDecodePipeline(
+        for request: AuraArtworkRequest,
+        registration: SharedDecode,
+        isPrefetch: Bool
+    ) async -> UIImage? {
+        guard isWorkStillValid(
+            bareURLKey: registration.bareURLKey,
+            expectedSourceGen: registration.sourceGeneration,
+            expectedClearEpoch: registration.clearEpoch
+        ) else {
             return nil
         }
 
-        // Acquire bounded decode slot (visible `.critical`/`.high` loads jump ahead of `.low` prefetch).
+        let effectivePriority = registration.maxPriority
+        let fetchAsPrefetch = registration.initiatedByPrefetch && isPrefetch
+        guard let encodedData = await fetchEncodedData(
+            for: request,
+            priority: effectivePriority,
+            isPrefetch: fetchAsPrefetch,
+            expectedSourceGen: registration.sourceGeneration,
+            expectedClearEpoch: registration.clearEpoch
+        ), !encodedData.isEmpty else {
+            return nil
+        }
+
+        guard isWorkStillValid(
+            bareURLKey: registration.bareURLKey,
+            expectedSourceGen: registration.sourceGeneration,
+            expectedClearEpoch: registration.clearEpoch
+        ) else {
+            return nil
+        }
+
+        // Reserve aggregate encoded byte budget so waiting payloads cannot grow unbounded behind decodeGate.
+        let byteBudget = self.encodedByteBudget
+        guard let reservedEncodedBytes = await byteBudget.reserve(
+            bytes: encodedData.count,
+            waiterID: registration.budgetWaiterID,
+            priority: registration.maxPriority
+        ) else {
+            return nil
+        }
+        var releasedEncodedBudget = false
+        func releaseEncodedBudgetOnce() {
+            if !releasedEncodedBudget {
+                releasedEncodedBudget = true
+                let bytes = reservedEncodedBytes
+                Task { await byteBudget.release(bytes: bytes) }
+            }
+        }
+        defer { releaseEncodedBudgetOnce() }
+
+        guard isWorkStillValid(
+            bareURLKey: registration.bareURLKey,
+            expectedSourceGen: registration.sourceGeneration,
+            expectedClearEpoch: registration.clearEpoch
+        ) else {
+            return nil
+        }
+
+        // Acquire bounded decode slot (promoted visible loads jump ahead of low-priority prefetches).
         let gate = self.decodeGate
-        let acquired = await gate.acquire(priority: request.priority)
+        let acquired = await gate.acquire(waiterID: registration.decodeWaiterID, priority: registration.maxPriority)
         guard acquired else { return nil }
-        defer {
-            Task { await gate.release() }
+        var releasedDecodeGate = false
+        func releaseDecodeGateOnce() {
+            if !releasedDecodeGate {
+                releasedDecodeGate = true
+                Task { await gate.release() }
+            }
+        }
+        defer { releaseDecodeGateOnce() }
+
+        guard isWorkStillValid(
+            bareURLKey: registration.bareURLKey,
+            expectedSourceGen: registration.sourceGeneration,
+            expectedClearEpoch: registration.clearEpoch
+        ) else {
+            return nil
         }
 
-        guard !Task.isCancelled else { return nil }
-
-        let decodedResult: AuraArtworkDecodeResult? = await AuraBackgroundWork.runNonThrowing(
-            priority: request.priority.taskPriority
+        let maxBytes = self.maxEncodedImageBytes
+        let forceFallback = self.forcePrimaryThumbnailFailureForTesting
+        let decodeOutcome: AuraArtworkDecodeOutcome = await AuraBackgroundWork.runNonThrowing(
+            priority: registration.maxPriority.taskPriority
         ) {
-            guard !Task.isCancelled else { return nil }
-            return AuraArtworkDecoder.decode(data: encodedData, request: request)
+            guard !Task.isCancelled else { return .failure(.cancelled) }
+            return AuraArtworkDecoder.decodeDetailed(
+                data: encodedData,
+                request: request,
+                maxEncodedBytes: maxBytes,
+                forcePrimaryThumbnailFailureForTesting: forceFallback
+            )
         }
 
-        if let decodedResult {
-            guard !Task.isCancelled else { return nil }
+        // Release encoded byte budget immediately once compressed bytes are no longer needed.
+        releaseEncodedBudgetOnce()
+        releaseDecodeGateOnce()
+
+        guard isWorkStillValid(
+            bareURLKey: registration.bareURLKey,
+            expectedSourceGen: registration.sourceGeneration,
+            expectedClearEpoch: registration.clearEpoch
+        ) else {
+            return nil
+        }
+
+        switch decodeOutcome {
+        case .success(let decodedResult):
             let prepared: UIImage
             if request.role == .glowColorSample {
                 prepared = decodedResult.image
             } else {
-                prepared = await decodedResult.image.byPreparingForDisplay() ?? decodedResult.image
+                let prepStart = ContinuousClock.now
+                let preparer = self.displayPreparer
+                let maybePrepared = await preparer(decodedResult.image)
+                let prepElapsed = ContinuousClock.now - prepStart
+                let prepMs = Double(prepElapsed.components.seconds) * 1000.0
+                    + Double(prepElapsed.components.attoseconds) / 1e15
+                metrics.preparationCount += 1
+                metrics.totalPreparationDurationMs += prepMs
+                if prepMs > metrics.maxPreparationDurationMs {
+                    metrics.maxPreparationDurationMs = prepMs
+                }
+                prepared = maybePrepared ?? decodedResult.image
             }
+
+            // Re-check ownership, invalidation, clear epoch, and cancellation AFTER display preparation!
+            guard isWorkStillValid(
+                bareURLKey: registration.bareURLKey,
+                expectedSourceGen: registration.sourceGeneration,
+                expectedClearEpoch: registration.clearEpoch
+            ), inFlightDecodes[registration.memoryKey]?.ownerID == registration.ownerID else {
+                return nil
+            }
+
+            // Validate actual prepared `bytesPerRow * height` against role budget before caching or returning.
             let finalCost = AuraArtworkDecoder.estimatedBitmapBytes(for: prepared)
+            let budget = max(request.maxDecodedBitmapBytes, 64 * 1024)
+            guard finalCost <= budget else {
+                metrics.decodeRejections += 1
+                metrics.failureCount += 1
+                recordFailureCooldown(key: registration.memoryKey, bareURLKey: registration.bareURLKey)
+                return nil
+            }
+
             metrics.decodeCount += 1
             metrics.totalDecodeDurationMs += decodedResult.decodeDurationMs
             if decodedResult.decodeDurationMs > metrics.maxDecodeDurationMs {
                 metrics.maxDecodeDurationMs = decodedResult.decodeDurationMs
             }
-            let placedByPrefetch = inFlightDecodes[request.memoryCacheKey]?.initiatedByPrefetch ?? isPrefetch
+            if decodedResult.usedCompatibilityFallback {
+                metrics.compatibilityFallbackDecodes += 1
+            }
+
+            let placedByPrefetch = registration.initiatedByPrefetch
             memoryCache.insert(
                 prepared,
-                forKey: request.memoryCacheKey,
-                sourceKey: request.sourceCacheKey,
+                forKey: registration.memoryKey,
+                sourceKey: registration.sourceKey,
+                bareURLKey: registration.bareURLKey,
                 costBytes: finalCost,
                 placedByPrefetch: placedByPrefetch
             )
             return prepared
-        }
 
-        // Fallback to Nuke's full decoder ONLY if ImageIO failed on a valid payload (e.g. exotic format).
-        guard !Task.isCancelled else { return nil }
-        if customDataFetcher == nil, let fallbackImage = try? await pipeline.image(for: ImageRequest(url: request.url)) {
-            guard !Task.isCancelled else { return nil }
-            let prepared = await fallbackImage.byPreparingForDisplay() ?? fallbackImage
-            let cost = AuraArtworkDecoder.estimatedBitmapBytes(for: prepared)
-            metrics.decodeCount += 1
-            let placedByPrefetch = inFlightDecodes[request.memoryCacheKey]?.initiatedByPrefetch ?? isPrefetch
-            memoryCache.insert(
-                prepared,
-                forKey: request.memoryCacheKey,
-                sourceKey: request.sourceCacheKey,
-                costBytes: cost,
-                placedByPrefetch: placedByPrefetch
-            )
-            return prepared
-        }
+        case .failure(let failure):
+            guard failure != .cancelled,
+                  isWorkStillValid(
+                      bareURLKey: registration.bareURLKey,
+                      expectedSourceGen: registration.sourceGeneration,
+                      expectedClearEpoch: registration.clearEpoch
+                  ) else {
+                return nil
+            }
 
-        metrics.failureCount += 1
-        nukeDataCache?.removeData(for: request.sourceCacheKey)
-        failedCooldownUntil[request.sourceCacheKey] = Date().addingTimeInterval(Self.failureCooldownSeconds)
-        return nil
+            metrics.failureCount += 1
+            if failure.isHardPayloadRejection {
+                metrics.decodeRejections += 1
+                // Corrupt / oversized source payload: evict from disk (guarded by generation!) and cool down source.
+                nukeDataCache?.removeData(for: registration.sourceKey)
+                recordFailureCooldown(key: registration.sourceKey, bareURLKey: registration.bareURLKey)
+            } else {
+                // Variant-specific failure (e.g. budget rejection on one role): cool down ONLY this memoryKey,
+                // never poisoning a good shared source for other roles!
+                recordFailureCooldown(key: registration.memoryKey, bareURLKey: registration.bareURLKey)
+            }
+            return nil
+        }
     }
 
-    private func fetchEncodedData(for request: AuraArtworkRequest, isPrefetch: Bool) async -> Data? {
+    /// Coalesced source acquisition: disk lookup AND network/file download share ONE owner-guarded
+    /// registration per `sourceCacheKey`, eliminating delayed-disk-miss duplicate downloads.
+    private func fetchEncodedData(
+        for request: AuraArtworkRequest,
+        priority: AuraArtworkPriority,
+        isPrefetch: Bool,
+        expectedSourceGen: UInt64,
+        expectedClearEpoch: UInt64
+    ) async -> Data? {
         let sourceKey = request.sourceCacheKey
-
-        // 1. Check single authoritative encoded disk cache (Nuke DataCache) off the main actor.
-        if let diskCache = nukeDataCache {
-            let diskData: Data? = await AuraBackgroundWork.runNonThrowing(priority: request.priority.taskPriority) {
-                guard !Task.isCancelled else { return nil }
-                let data = diskCache.cachedData(for: sourceKey)
-                return (data?.isEmpty == false) ? data : nil
-            }
-            if let diskData {
-                metrics.diskHits += 1
-                return diskData
-            }
-        }
-
-        // 2. Coalesce simultaneous network downloads for the exact same canonical source URL.
+        let bareKey = request.bareSourceKey
         let consumerID = UUID()
-        let sharedDownload: SharedDownload
-        if let existing = inFlightDownloads[sourceKey] {
-            existing.consumerIDs.insert(consumerID)
+
+        let sharedLoad: SharedSourceLoad
+        if let existing = inFlightSourceLoads[sourceKey],
+           existing.sourceGeneration == expectedSourceGen,
+           existing.clearEpoch == expectedClearEpoch {
+            let previousMax = existing.maxPriority
+            existing.consumerPriorities[consumerID] = priority
+            if !isPrefetch {
+                existing.hasVisibleConsumer = true
+            }
             metrics.coalescedRequests += 1
-            sharedDownload = existing
+            let newMax = existing.maxPriority
+            if newMax > previousMax || (!isPrefetch && previousMax <= .low) {
+                metrics.priorityPromotions += 1
+                let pGate = self.prefetchNetworkGate
+                let waiterID = existing.prefetchWaiterID
+                Task { await pGate.promote(waiterID: waiterID, to: newMax) }
+            }
+            sharedLoad = existing
         } else {
             let url = request.url
-            let urlSession = self.session
+            let downloader = self.httpDownloader
             let fetcher = self.customDataFetcher
             let diskCache = self.nukeDataCache
-            let gate = self.prefetchNetworkGate
-            let priority = request.priority
+            let pGate = self.prefetchNetworkGate
+            let maxBytes = self.maxEncodedImageBytes
+            let ownerID = UUID()
+            let prefetchWaiterID = UUID()
 
             let task = Task<Data?, Never>(priority: priority.taskPriority) { [weak self] in
+                await Task.yield()
+                guard let self else { return nil }
                 defer {
-                    self?.inFlightDownloads.removeValue(forKey: sourceKey)
+                    if self.inFlightSourceLoads[sourceKey]?.ownerID == ownerID {
+                        self.inFlightSourceLoads.removeValue(forKey: sourceKey)
+                    }
+                }
+                guard let registration = self.inFlightSourceLoads[sourceKey],
+                      registration.ownerID == ownerID else {
+                    return nil
                 }
 
-                if isPrefetch {
-                    let ok = await gate.acquire(priority: priority)
-                    guard ok else { return nil }
+                guard self.isWorkStillValid(
+                    bareURLKey: bareKey,
+                    expectedSourceGen: registration.sourceGeneration,
+                    expectedClearEpoch: registration.clearEpoch
+                ) else {
+                    return nil
                 }
-                defer {
-                    if isPrefetch {
-                        Task { await gate.release() }
+
+                // 1. Check authoritative encoded disk cache (Nuke DataCache) inside the shared registration.
+                if let diskCache {
+                    let diskData: Data? = await AuraBackgroundWork.runNonThrowing(priority: registration.maxPriority.taskPriority) {
+                        guard !Task.isCancelled else { return nil }
+                        guard let data = diskCache.cachedData(for: sourceKey),
+                              !data.isEmpty,
+                              data.count <= maxBytes else {
+                            return nil
+                        }
+                        return data
+                    }
+                    guard self.isWorkStillValid(
+                        bareURLKey: bareKey,
+                        expectedSourceGen: registration.sourceGeneration,
+                        expectedClearEpoch: registration.clearEpoch
+                    ) else {
+                        return nil
+                    }
+                    if let diskData {
+                        self.metrics.diskHits += 1
+                        return diskData
                     }
                 }
 
-                guard !Task.isCancelled else { return nil }
-                self?.metrics.networkFetches += 1
+                // 2. Throttle prefetch downloads through priority-promotable gate; visible demand jumps ahead.
+                var acquiredPrefetchPermit = false
+                if !registration.hasVisibleConsumer {
+                    let ok = await pGate.acquire(
+                        waiterID: registration.prefetchWaiterID,
+                        priority: registration.maxPriority
+                    )
+                    guard ok else { return nil }
+                    acquiredPrefetchPermit = true
+                }
+                defer {
+                    if acquiredPrefetchPermit {
+                        Task { await pGate.release() }
+                    }
+                }
 
-                let fetchedData: Data? = await AuraBackgroundWork.runNonThrowing(priority: priority.taskPriority) {
+                guard self.isWorkStillValid(
+                    bareURLKey: bareKey,
+                    expectedSourceGen: registration.sourceGeneration,
+                    expectedClearEpoch: registration.clearEpoch
+                ) else {
+                    return nil
+                }
+
+                // Accurately classify source read origin (network vs local file vs injected test fetcher).
+                if fetcher != nil {
+                    self.metrics.customFetcherReads += 1
+                } else if url.isFileURL {
+                    self.metrics.localFileReads += 1
+                } else {
+                    self.metrics.networkFetches += 1
+                }
+
+                let fetchedData: Data? = await AuraBackgroundWork.runNonThrowing(priority: registration.maxPriority.taskPriority) {
                     guard !Task.isCancelled else { return nil }
                     if let fetcher {
-                        guard let data = try? await fetcher(url), !data.isEmpty else {
+                        guard let data = try? await fetcher(url),
+                              !data.isEmpty,
+                              data.count <= maxBytes else {
                             return nil
                         }
                         return data
                     }
                     if url.isFileURL {
-                        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+                        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                           let fileSize = attrs[.size] as? NSNumber,
+                           fileSize.int64Value > Int64(maxBytes) {
+                            return nil
+                        }
+                        guard let data = try? Data(contentsOf: url),
+                              !data.isEmpty,
+                              data.count <= maxBytes else {
                             return nil
                         }
                         return data
                     }
-                    guard let (data, resp) = try? await urlSession.data(from: url), !data.isEmpty else {
-                        return nil
-                    }
-                    if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                        return nil
-                    }
-                    return data
+                    return await downloader.fetch(url: url, maxBytes: maxBytes)
                 }
 
-                guard let fetchedData, !Task.isCancelled else {
-                    if !Task.isCancelled {
-                        self?.metrics.failureCount += 1
-                        self?.failedCooldownUntil[sourceKey] = Date().addingTimeInterval(Self.failureCooldownSeconds)
-                    }
+                // Re-check ownership, generation, and cancellation AFTER network/file suspension!
+                guard self.isWorkStillValid(
+                    bareURLKey: bareKey,
+                    expectedSourceGen: registration.sourceGeneration,
+                    expectedClearEpoch: registration.clearEpoch
+                ) else {
                     return nil
                 }
 
-                diskCache?.storeData(fetchedData, for: sourceKey)
-                return fetchedData
+                guard let fetchedData else {
+                    self.metrics.failureCount += 1
+                    self.recordFailureCooldown(key: sourceKey, bareURLKey: bareKey)
+                    return nil
+                }
+
+                // Validate encoded image header BEFORE persisting to Nuke DataCache so corrupt or oversized
+                // payloads are never stored on disk.
+                let headerValid: Bool = await AuraBackgroundWork.runNonThrowing(priority: registration.maxPriority.taskPriority) {
+                    guard !Task.isCancelled else { return false }
+                    if case .success = AuraArtworkDecoder.validateEncodedHeader(data: fetchedData, maxEncodedBytes: maxBytes) {
+                        return true
+                    }
+                    return false
+                }
+
+                guard self.isWorkStillValid(
+                    bareURLKey: bareKey,
+                    expectedSourceGen: registration.sourceGeneration,
+                    expectedClearEpoch: registration.clearEpoch
+                ) else {
+                    return nil
+                }
+
+                if headerValid {
+                    if let diskCache {
+                        diskCache.storeData(fetchedData, for: sourceKey)
+                        self.trackDiskKey(sourceKey, forBareURLKey: bareKey)
+                        self.scheduleDiskSweepIfNeeded(bytesWritten: fetchedData.count)
+                    }
+                    return fetchedData
+                } else {
+                    // Return bytes to decode pipeline so decodeDetailed records the exact rejection classification,
+                    // without writing rejected bytes to disk.
+                    return fetchedData
+                }
             }
 
-            let created = SharedDownload(task: task, initialConsumer: consumerID)
-            inFlightDownloads[sourceKey] = created
-            sharedDownload = created
+            let created = SharedSourceLoad(
+                ownerID: ownerID,
+                bareURLKey: bareKey,
+                sourceKey: sourceKey,
+                sourceGeneration: expectedSourceGen,
+                clearEpoch: expectedClearEpoch,
+                prefetchWaiterID: prefetchWaiterID,
+                task: task,
+                initialConsumer: consumerID,
+                initialPriority: priority,
+                hasVisibleConsumer: !isPrefetch
+            )
+            inFlightSourceLoads[sourceKey] = created
+            sharedLoad = created
         }
 
+        let ownerID = sharedLoad.ownerID
         return await withTaskCancellationHandler {
-            await sharedDownload.task.value
+            await sharedLoad.task.value
         } onCancel: {
             Task { @MainActor [weak self] in
-                self?.detachDownloadConsumer(consumerID, forKey: sourceKey)
+                self?.detachSourceLoadConsumer(consumerID, ownerID: ownerID, forKey: sourceKey)
             }
         }
     }
 
-    private func detachDownloadConsumer(_ consumerID: UUID, forKey key: String) {
-        guard let shared = inFlightDownloads[key],
-              shared.consumerIDs.remove(consumerID) != nil else { return }
-        if shared.consumerIDs.isEmpty {
+    private func detachSourceLoadConsumer(_ consumerID: UUID, ownerID: UUID, forKey key: String) {
+        guard let shared = inFlightSourceLoads[key],
+              shared.ownerID == ownerID,
+              shared.consumerPriorities.removeValue(forKey: consumerID) != nil else {
+            return
+        }
+        if shared.consumerPriorities.isEmpty {
             shared.task.cancel()
-            inFlightDownloads.removeValue(forKey: key)
+            inFlightSourceLoads.removeValue(forKey: key)
             metrics.cancelledTasks += 1
         }
     }
 
-    // MARK: - Canonical Prefetching (Bounded, Key-Aligned & Cancellable)
+    // MARK: - Canonical Prefetching (Unified, Owner-Guarded, Surface-Scoped & Sparse-Safe)
 
+    private var activeSpeculativeCount: Int {
+        prefetchTasks.count + batchTasks.count
+    }
+
+    @discardableResult
+    func prefetchRequests(_ requests: [AuraArtworkRequest], limit: Int = 10) -> [AuraArtworkRequest] {
+        guard !requests.isEmpty else { return [] }
+        let boundedLimit = min(max(limit, 1), Self.maxSpeculativeWork)
+        var started: [AuraArtworkRequest] = []
+
+        for req in requests.prefix(boundedLimit) {
+            if activeSpeculativeCount >= Self.maxSpeculativeWork {
+                break
+            }
+            let key = req.memoryCacheKey
+            if memoryCache.contains(key: key) || prefetchTasks[key] != nil || inFlightDecodes[key] != nil {
+                continue
+            }
+            let ownerID = UUID()
+            metrics.prefetchRequestsStarted += 1
+            let task = Task(priority: .utility) { [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                defer {
+                    if self.prefetchTasks[key]?.ownerID == ownerID {
+                        self.prefetchTasks.removeValue(forKey: key)
+                    }
+                }
+                _ = await self.loadUIImage(for: req, isPrefetch: true)
+            }
+            prefetchTasks[key] = PrefetchRegistration(ownerID: ownerID, bareURLKey: req.bareSourceKey, task: task)
+            started.append(req)
+        }
+        return started
+    }
+
+    func stopPrefetchRequests(_ requests: [AuraArtworkRequest]) {
+        guard !requests.isEmpty else { return }
+        for req in requests {
+            let key = req.memoryCacheKey
+            if let reg = prefetchTasks.removeValue(forKey: key) {
+                reg.task.cancel()
+            }
+        }
+    }
+
+    @discardableResult
     func prefetch(
         urls: [URL],
         role: AuraArtworkRole,
         logicalSize: CGSize? = nil,
         limit: Int = 10
-    ) {
-        guard !urls.isEmpty else { return }
-        let boundedLimit = min(max(limit, 1), Self.maxConcurrentPrefetchTasks)
-        for url in urls.prefix(boundedLimit) {
-            if prefetchTasks.count >= Self.maxConcurrentPrefetchTasks {
-                break
-            }
-            let req = makeRequest(url: url, role: role, logicalSize: logicalSize, priority: .low)
-            let key = req.memoryCacheKey
-            if memoryCache.contains(key: key) || prefetchTasks[key] != nil || inFlightDecodes[key] != nil {
-                continue
-            }
-            metrics.prefetchRequestsStarted += 1
-            prefetchTasks[key] = Task(priority: .utility) { [weak self] in
-                guard let self, !Task.isCancelled else { return }
-                defer { self.prefetchTasks.removeValue(forKey: key) }
-                _ = await self.loadUIImage(for: req, isPrefetch: true)
-            }
-        }
+    ) -> [AuraArtworkRequest] {
+        let reqs = urls.map { makeRequest(url: $0, role: role, logicalSize: logicalSize, priority: .low) }
+        return prefetchRequests(reqs, limit: limit)
+    }
+
+    /// Slices the original model array BEFORE resolving optional URLs so sparse lists containing
+    /// missing artwork never shift indices or rebuild full URL arrays on every cell render.
+    @discardableResult
+    func prefetchWindow<Item>(
+        items: [Item],
+        currentIndex: Int,
+        lookahead: Int = 6,
+        role: AuraArtworkRole,
+        logicalSize: CGSize? = nil,
+        urlProvider: (Item) -> URL?
+    ) -> [AuraArtworkRequest] {
+        let start = max(0, currentIndex + 1)
+        let end = min(items.count, start + max(lookahead, 1))
+        guard start < end else { return [] }
+        let urls = items[start..<end].compactMap(urlProvider)
+        return prefetch(urls: urls, role: role, logicalSize: logicalSize, limit: lookahead)
     }
 
     func prefetchWindow(
@@ -1344,7 +2658,7 @@ final class AuraImageCache {
         let start = max(0, currentIndex + 1)
         let end = min(urls.count, start + max(lookahead, 1))
         guard start < end else { return }
-        prefetch(urls: Array(urls[start..<end]), role: role, logicalSize: logicalSize, limit: lookahead)
+        _ = prefetch(urls: Array(urls[start..<end]), role: role, logicalSize: logicalSize, limit: lookahead)
     }
 
     func stopPrefetching(
@@ -1352,32 +2666,67 @@ final class AuraImageCache {
         role: AuraArtworkRole,
         logicalSize: CGSize? = nil
     ) {
-        guard !urls.isEmpty else { return }
-        for url in urls {
-            let key = makeRequest(url: url, role: role, logicalSize: logicalSize, priority: .low).memoryCacheKey
-            if let task = prefetchTasks.removeValue(forKey: key) {
-                task.cancel()
-            }
-        }
+        let reqs = urls.map { makeRequest(url: $0, role: role, logicalSize: logicalSize, priority: .low) }
+        stopPrefetchRequests(reqs)
     }
 
+    /// Surface-scoped batch prefetching:
+    /// - Unique `ownerID` ensures an old cancelled batch `defer` never removes a replacement.
+    /// - Identical `signature` avoids redundant restarts when SwiftUI re-renders a stable shelf.
+    /// - `scope` isolates surfaces so Home batch cleanup never cancels Search batches.
     func prefetchBatch(
+        scope: String = "default",
         key: String,
         urls: [URL],
         role: AuraArtworkRole,
         logicalSize: CGSize? = nil
     ) {
-        batchTasks[key]?.cancel()
-        batchTasks.removeValue(forKey: key)
-        guard !urls.isEmpty else { return }
+        let reqs = urls.prefix(Self.maxPrefetchBatchSize).map {
+            makeRequest(url: $0, role: role, logicalSize: logicalSize, priority: .low)
+        }
+        startBatchRequests(scope: scope, key: key, requests: reqs)
+    }
 
-        let limitedURLs = Array(urls.prefix(Self.maxPrefetchBatchSize))
-        batchTasks[key] = Task(priority: .utility) { [weak self] in
+    private func startBatchRequests(
+        scope: String,
+        key: String,
+        requests: [AuraArtworkRequest]
+    ) {
+        let scopedKey = "\(scope)::\(key)"
+        guard !requests.isEmpty else {
+            if let existing = batchTasks.removeValue(forKey: scopedKey) {
+                existing.task.cancel()
+            }
+            return
+        }
+
+        let limited = Array(requests.prefix(Self.maxPrefetchBatchSize))
+        let signature = limited.map(\.memoryCacheKey).joined(separator: "|")
+        if let existing = batchTasks[scopedKey], existing.signature == signature {
+            return
+        }
+
+        if let replaced = batchTasks.removeValue(forKey: scopedKey) {
+            replaced.task.cancel()
+        }
+
+        if activeSpeculativeCount >= Self.maxSpeculativeWork {
+            // Reclaim oldest prefetch slot only if speculative work is at cap.
+            if let victimKey = prefetchTasks.keys.first, let victim = prefetchTasks.removeValue(forKey: victimKey) {
+                victim.task.cancel()
+            }
+        }
+
+        let ownerID = UUID()
+        let task = Task(priority: .utility) { [weak self] in
             guard let self else { return }
-            defer { self.batchTasks.removeValue(forKey: key) }
-            for url in limitedURLs {
+            defer {
+                if self.batchTasks[scopedKey]?.ownerID == ownerID {
+                    self.batchTasks.removeValue(forKey: scopedKey)
+                }
+            }
+            for req in limited {
                 if Task.isCancelled { return }
-                let req = self.makeRequest(url: url, role: role, logicalSize: logicalSize, priority: .low)
                 if self.memoryCache.contains(key: req.memoryCacheKey) {
                     continue
                 }
@@ -1385,39 +2734,87 @@ final class AuraImageCache {
                 _ = await self.loadUIImage(for: req, isPrefetch: true)
             }
         }
+        batchTasks[scopedKey] = BatchRegistration(
+            ownerID: ownerID,
+            scope: scope,
+            signature: signature,
+            task: task
+        )
     }
 
-    func cancelPrefetchBatch(key: String) {
-        batchTasks[key]?.cancel()
-        batchTasks.removeValue(forKey: key)
-    }
-
-    func cancelPrefetchBatches(except activeKeys: Set<String>) {
-        let staleKeys = batchTasks.keys.filter { !activeKeys.contains($0) }
-        for key in staleKeys {
-            batchTasks[key]?.cancel()
-            batchTasks.removeValue(forKey: key)
+    func cancelPrefetchBatch(scope: String = "default", key: String) {
+        let scopedKey = "\(scope)::\(key)"
+        if let existing = batchTasks.removeValue(forKey: scopedKey) {
+            existing.task.cancel()
         }
     }
 
-    // MARK: - Surgical Single-Artwork Invalidation (Change Artwork & Override Updates)
-
-    /// Invalidates all decoded memory variants (and optionally encoded disk bytes) for specific URLs
-    /// without purging unrelated cached titles.
-    func invalidateArtwork(urls: [URL], includeDisk: Bool = false) {
-        for url in urls {
-            let sourceKey = url.absoluteString
-            memoryCache.removeAllVariants(forSourceKey: sourceKey)
-            glowColorCache.removeValue(forKey: sourceKey)
-            failedCooldownUntil.removeValue(forKey: sourceKey)
-            if includeDisk {
-                nukeDataCache?.removeData(for: sourceKey)
+    /// Cancels batches strictly within `scope` (never touching batches owned by other surfaces such as Search).
+    func cancelPrefetchBatches(scope: String, except activeKeys: Set<String>) {
+        let allowedScoped = Set(activeKeys.map { "\(scope)::\($0)" })
+        let staleKeys = batchTasks.compactMap { scopedKey, reg -> String? in
+            reg.scope == scope && !allowedScoped.contains(scopedKey) ? scopedKey : nil
+        }
+        for scopedKey in staleKeys {
+            if let removed = batchTasks.removeValue(forKey: scopedKey) {
+                removed.task.cancel()
             }
         }
     }
 
-    /// Invalidates all TMDB size variants and custom URL entries associated with changed artwork paths
-    /// so user-selected artwork changes never surface stale cached bitmaps or glow colors.
+    func cancelPrefetchBatches(except activeKeys: Set<String>) {
+        cancelPrefetchBatches(scope: "default", except: activeKeys)
+    }
+
+    // MARK: - Surgical Single-Artwork Invalidation (Invalidate BEFORE Eviction)
+
+    /// Invalidates generation first, cancels in-flight work for `urls`, bumps content revision so
+    /// views observing a stable external URL reload cleanly, and evicts ALL memory/glow/cooldown/disk variants
+    /// without disturbing unrelated titles.
+    func invalidateArtwork(urls: [URL], includeDisk: Bool = false) {
+        for url in urls {
+            let bareKey = url.absoluteString
+
+            // 1. Invalidate generation & content revision FIRST so no suspended task can repopulate.
+            bumpSourceGeneration(forBareURLKey: bareKey)
+            revisionStore?.bumpRevision(for: bareKey)
+
+            // 2. Cancel matching in-flight decodes, source loads, and prefetches across all revision variants.
+            let staleDecodeKeys = inFlightDecodes.compactMap { $0.value.bareURLKey == bareKey ? $0.key : nil }
+            for key in staleDecodeKeys {
+                if let reg = inFlightDecodes.removeValue(forKey: key) {
+                    reg.task.cancel()
+                }
+            }
+            let staleLoadKeys = inFlightSourceLoads.compactMap { $0.value.bareURLKey == bareKey ? $0.key : nil }
+            for key in staleLoadKeys {
+                if let reg = inFlightSourceLoads.removeValue(forKey: key) {
+                    reg.task.cancel()
+                }
+            }
+            let stalePrefetchKeys = prefetchTasks.compactMap { $0.value.bareURLKey == bareKey ? $0.key : nil }
+            for key in stalePrefetchKeys {
+                if let reg = prefetchTasks.removeValue(forKey: key) {
+                    reg.task.cancel()
+                }
+            }
+
+            // 3. Evict ALL decoded variants (bare + revisioned), glow cache, failure cooldowns, and disk entries.
+            memoryCache.removeAllVariants(forBareURLKey: bareKey)
+            glowColorCache.removeValue(forKey: bareKey)
+            clearFailureCooldowns(forBareURLKey: bareKey)
+
+            if includeDisk {
+                nukeDataCache?.removeData(for: bareKey)
+                if let tracked = knownDiskKeysByBareURL.removeValue(forKey: bareKey) {
+                    for diskKey in tracked {
+                        nukeDataCache?.removeData(for: diskKey)
+                    }
+                }
+            }
+        }
+    }
+
     func invalidateArtworkPaths(_ paths: [String?], includeDiskForExternalURLs: Bool = true) {
         let tmdbSizes = ["original", "w1280", "w780", "w500", "w342", "h632", "w300", "w185"]
         for rawPath in paths {
@@ -1433,7 +2830,7 @@ final class AuraImageCache {
         }
     }
 
-    // MARK: - Backward-Compatible Legacy API (Forwards Cleanly Through Canonical Engine)
+    // MARK: - Backward-Compatible Legacy API (Unified Through Single Guarded Engine)
 
     func cachedUIImage(for url: URL, targetSize: CGSize? = nil, cropToFill: Bool = true) -> UIImage? {
         let req = AuraArtworkRequest.legacy(
@@ -1456,29 +2853,16 @@ final class AuraImageCache {
     }
 
     func prefetch(urls: [URL], targetSize: CGSize? = nil, cropToFill: Bool = true) {
-        guard !urls.isEmpty else { return }
-        for url in urls.prefix(Self.maxConcurrentPrefetchTasks) {
-            if prefetchTasks.count >= Self.maxConcurrentPrefetchTasks {
-                break
-            }
-            let req = AuraArtworkRequest.legacy(
-                url: url,
+        let reqs = urls.map {
+            AuraArtworkRequest.legacy(
+                url: $0,
                 targetSize: targetSize,
                 cropToFill: cropToFill,
                 displayScale: activeDisplayScale,
                 priority: .low
             )
-            let key = req.memoryCacheKey
-            if memoryCache.contains(key: key) || prefetchTasks[key] != nil || inFlightDecodes[key] != nil {
-                continue
-            }
-            metrics.prefetchRequestsStarted += 1
-            prefetchTasks[key] = Task(priority: .utility) { [weak self] in
-                guard let self, !Task.isCancelled else { return }
-                defer { self.prefetchTasks.removeValue(forKey: key) }
-                _ = await self.loadUIImage(for: req, isPrefetch: true)
-            }
         }
+        _ = prefetchRequests(reqs, limit: Self.maxSpeculativeWork)
     }
 
     func prefetchWindow(
@@ -1495,17 +2879,16 @@ final class AuraImageCache {
     }
 
     func stopPrefetching(urls: [URL], targetSize: CGSize? = nil, cropToFill: Bool = true) {
-        guard !urls.isEmpty else { return }
-        for url in urls {
-            let key = AuraArtworkRequest.legacy(
-                url: url,
+        let reqs = urls.map {
+            AuraArtworkRequest.legacy(
+                url: $0,
                 targetSize: targetSize,
                 cropToFill: cropToFill,
                 displayScale: activeDisplayScale,
                 priority: .low
-            ).memoryCacheKey
-            prefetchTasks.removeValue(forKey: key)?.cancel()
+            )
         }
+        stopPrefetchRequests(reqs)
     }
 
     func prefetchBatch(
@@ -1514,44 +2897,36 @@ final class AuraImageCache {
         targetSize: CGSize? = nil,
         cropToFill: Bool = true
     ) {
-        batchTasks[key]?.cancel()
-        batchTasks.removeValue(forKey: key)
-        guard !urls.isEmpty else { return }
-
-        let limitedURLs = Array(urls.prefix(Self.maxPrefetchBatchSize))
-        batchTasks[key] = Task(priority: .utility) { [weak self] in
-            guard let self else { return }
-            defer { self.batchTasks.removeValue(forKey: key) }
-            for url in limitedURLs {
-                if Task.isCancelled { return }
-                let req = AuraArtworkRequest.legacy(
-                    url: url,
-                    targetSize: targetSize,
-                    cropToFill: cropToFill,
-                    displayScale: self.activeDisplayScale,
-                    priority: .low
-                )
-                if self.memoryCache.contains(key: req.memoryCacheKey) {
-                    continue
-                }
-                self.metrics.prefetchRequestsStarted += 1
-                _ = await self.loadUIImage(for: req, isPrefetch: true)
-            }
+        let reqs = urls.prefix(Self.maxPrefetchBatchSize).map {
+            AuraArtworkRequest.legacy(
+                url: $0,
+                targetSize: targetSize,
+                cropToFill: cropToFill,
+                displayScale: activeDisplayScale,
+                priority: .low
+            )
         }
+        startBatchRequests(scope: "default", key: key, requests: reqs)
     }
 
-    // MARK: - Ambient Glow Color Extraction (Strict 1× Low-Res Reuse)
+    // MARK: - Ambient Glow Color Extraction (Generation-Guarded, Strict 1× Low-Res Reuse)
 
-    /// Extracts an ambient highlight color off the main thread from a strictly 1× 96×96px sample,
-    /// reusing existing encoded disk cache bytes whenever the URL was already downloaded for a card or hero.
     func extractGlowColor(for url: URL) async -> Color? {
-        let key = url.absoluteString
-        if let cached = glowColorCache[key] {
+        let bareKey = url.absoluteString
+        let expectedSourceGen = currentSourceGeneration(forBareURLKey: bareKey)
+        let expectedClearEpoch = clearEpoch
+
+        if let cached = glowColorCache[bareKey] {
             return cached
         }
 
         let sampleReq = makeRequest(url: url, role: .glowColorSample, displayScale: 1.0, priority: .veryLow)
         guard let uiImage = await loadUIImage(for: sampleReq, isPrefetch: false),
+              isWorkStillValid(
+                  bareURLKey: bareKey,
+                  expectedSourceGen: expectedSourceGen,
+                  expectedClearEpoch: expectedClearEpoch
+              ),
               let cgImage = uiImage.cgImage else {
             return nil
         }
@@ -1583,7 +2958,6 @@ final class AuraImageCache {
             var g = CGFloat(bitmap[1]) / 255.0
             var b = CGFloat(bitmap[2]) / 255.0
 
-            // Gently boost dark/muted average colors so Soft Glow stays richly tinted on black cinema UI.
             var hue: CGFloat = 0
             var sat: CGFloat = 0
             var bri: CGFloat = 0
@@ -1602,12 +2976,21 @@ final class AuraImageCache {
             return (Double(r), Double(g), Double(b))
         }
 
-        guard let (r, g, b) = rgb else { return nil }
+        // Re-check invalidation & clear epoch AFTER off-MainActor Core Image suspension!
+        guard let (r, g, b) = rgb,
+              isWorkStillValid(
+                  bareURLKey: bareKey,
+                  expectedSourceGen: expectedSourceGen,
+                  expectedClearEpoch: expectedClearEpoch
+              ) else {
+            return nil
+        }
+
         let color = Color(red: r, green: g, blue: b)
         if glowColorCache.count >= Self.maxGlowColorEntries {
             glowColorCache.removeAll(keepingCapacity: true)
         }
-        glowColorCache[key] = color
+        glowColorCache[bareKey] = color
         return color
     }
 
@@ -1615,26 +2998,44 @@ final class AuraImageCache {
         [nukeDiskCacheDir, legacyDownsampledCacheDir].compactMap { $0 }
     }
 
+    /// Manual full cache reset: invalidates clearEpoch first so no suspended task can repopulate,
+    /// cancels all active work, and wipes memory, glow, cooldown, and disk caches.
     func clearAllCaches() {
-        for task in prefetchTasks.values { task.cancel() }
+        clearEpoch &+= 1
+        revisionStore?.bumpGlobalEpoch()
+        diskSweepTask?.cancel()
+        diskSweepTask = nil
+        diskWritesSinceSweep = 0
+        diskBytesWrittenSinceSweep = 0
+
+        for reg in prefetchTasks.values { reg.task.cancel() }
         prefetchTasks.removeAll()
-        for task in batchTasks.values { task.cancel() }
+        for reg in batchTasks.values { reg.task.cancel() }
         batchTasks.removeAll()
-        for shared in inFlightDecodes.values { shared.task.cancel() }
+        for reg in inFlightDecodes.values { reg.task.cancel() }
         inFlightDecodes.removeAll()
-        for shared in inFlightDownloads.values { shared.task.cancel() }
-        inFlightDownloads.removeAll()
+        for reg in inFlightSourceLoads.values { reg.task.cancel() }
+        inFlightSourceLoads.removeAll()
+
         memoryCache.removeAll()
         glowColorCache.removeAll()
-        failedCooldownUntil.removeAll()
+        failureCooldowns.removeAll()
+        failureCooldownOrder.removeAll()
+        knownDiskKeysByBareURL.removeAll()
         ImageCache.shared.removeAll()
         nukeDataCache?.removeAll()
     }
 }
 
-// MARK: - Ordered Image Fallback Resolver
+// MARK: - Ordered Image Fallback Resolver (Distinguishes Provisional Warm Fallbacks from Primary Hits)
 
 enum AuraImageLoadResolver {
+    struct MemoryCandidateMatch: Equatable {
+        let index: Int
+        let url: URL
+        let isPrimary: Bool
+    }
+
     static func uniqueCandidates(primary: URL?, fallbacks: [URL]) -> [URL] {
         var result: [URL] = []
         var seen: Set<String> = []
@@ -1647,6 +3048,7 @@ enum AuraImageLoadResolver {
         return result
     }
 
+    /// Resolves the highest-priority available candidate in order.
     static func resolveFirstAvailable<ImageResult>(
         candidates: [URL],
         loader: (URL) async -> ImageResult?
@@ -1658,6 +3060,57 @@ enum AuraImageLoadResolver {
                 return (candidate, image)
             }
         }
+        return nil
+    }
+
+    /// Resolves candidates with provisional same-identity upgrade semantics:
+    /// - If index `0` (primary) is warm in memory, returns immediately as final (`isProvisional = false`).
+    /// - If a lower-priority candidate `k > 0` is warm in memory while primary is cold, emits `k`
+    ///   as provisional and CONTINUES attempting higher-priority candidates `0 ..< k`.
+    ///   Never terminates a pending higher-priority primary request due to a warm fallback!
+    /// - If a higher-priority candidate succeeds, emits it as final.
+    /// - If all `0 ..< k` fail, commits `k` as final.
+    /// - If all candidates fail, returns `nil` (exhausted).
+    static func resolveOrderedWithProvisional<ImageResult>(
+        candidates: [URL],
+        warmLookup: (URL) -> ImageResult?,
+        asyncLoader: (URL) async -> ImageResult?,
+        onProvisional: (URL, Int, ImageResult) -> Void
+    ) async -> (url: URL, index: Int, image: ImageResult, fromMemory: Bool)? {
+        guard !candidates.isEmpty else { return nil }
+
+        // 1. Primary (index 0) warm hit -> immediate final result, zero upgrade needed.
+        if let primaryHit = warmLookup(candidates[0]) {
+            return (candidates[0], 0, primaryHit, true)
+        }
+
+        // 2. Check if any same-identity lower-priority fallback (index k > 0) is warm in memory.
+        var warmFallback: (index: Int, url: URL, image: ImageResult)?
+        if candidates.count > 1 {
+            for idx in 1..<candidates.count {
+                if let hit = warmLookup(candidates[idx]) {
+                    warmFallback = (idx, candidates[idx], hit)
+                    onProvisional(candidates[idx], idx, hit)
+                    break
+                }
+            }
+        }
+
+        // 3. Always attempt higher-priority candidates up to `limit` (either warmFallback.index or all).
+        let searchLimit = warmFallback?.index ?? candidates.count
+        for idx in 0..<searchLimit {
+            guard !Task.isCancelled else { return nil }
+            if let loaded = await asyncLoader(candidates[idx]) {
+                guard !Task.isCancelled else { return nil }
+                return (candidates[idx], idx, loaded, false)
+            }
+        }
+
+        // 4. Higher-priority candidates failed -> commit warm same-identity fallback if present.
+        if let warmFallback, !Task.isCancelled {
+            return (warmFallback.url, warmFallback.index, warmFallback.image, true)
+        }
+
         return nil
     }
 
@@ -1680,18 +3133,22 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
     var keepPreviousWhileLoading: Bool = false
     var crossfadeDuration: Double = 0.22
     var fallbackURLs: [URL] = []
+    var presentationIdentity: String? = nil
     var revisionToken: String? = nil
     var priority: AuraArtworkPriority? = nil
     var onImageLoaded: ((UIImage) -> Void)? = nil
     var onImageURLResolved: ((URL) -> Void)? = nil
+    var onPresentationResolved: ((AuraArtworkResolvedState) -> Void)? = nil
     @ViewBuilder let content: (Image) -> Content
     @ViewBuilder let placeholder: () -> Placeholder
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var revisionStore = AuraArtworkRevisionStore.shared
     @State private var loadedImage: UIImage?
     @State private var loadedKey: String?
+    @State private var loadedIsFinal: Bool = false
     @State private var previousImage: UIImage?
     @State private var imageOpacity: Double = 1.0
 
@@ -1700,6 +3157,10 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
     }
 
     private func buildRequest(for candidate: URL) -> AuraArtworkRequest {
+        let effectiveRev = revisionStore.effectiveRevisionToken(
+            for: candidate.absoluteString,
+            explicit: revisionToken
+        )
         if let role {
             return AuraArtworkRequest.make(
                 url: candidate,
@@ -1707,7 +3168,7 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
                 logicalSize: targetSize,
                 displayScale: displayScale,
                 cropMode: .none,
-                revisionToken: revisionToken,
+                revisionToken: effectiveRev,
                 priority: priority
             )
         }
@@ -1723,7 +3184,11 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
     private var requestKey: String? {
         let candidates = candidateURLs
         guard !candidates.isEmpty else { return nil }
-        return candidates.map { buildRequest(for: $0).memoryCacheKey }.joined(separator: ",")
+        let candidatePart = candidates.map { buildRequest(for: $0).memoryCacheKey }.joined(separator: ",")
+        if let presentationIdentity, !presentationIdentity.isEmpty {
+            return "\(presentationIdentity)||\(candidatePart)"
+        }
+        return candidatePart
     }
 
     private var effectiveCrossfadeDuration: Double {
@@ -1734,13 +3199,15 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
         if let loadedImage, loadedKey == requestKey {
             return loadedImage
         }
+        // Only treat index 0 (primary) or provisional same-identity fallback as synchronous render image;
+        // `.task(id:)` will still run to upgrade any provisional fallback to primary!
         for candidate in candidateURLs {
             let req = buildRequest(for: candidate)
             if let cached = AuraImageCache.shared.cachedUIImage(for: req, markPresentationAccess: false) {
                 return cached
             }
         }
-        if keepPreviousWhileLoading, loadedKey != nil, let loadedImage {
+        if keepPreviousWhileLoading, loadedKey != requestKey, let loadedImage {
             return loadedImage
         }
         return nil
@@ -1765,48 +3232,89 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
             let oldImage = loadedImage ?? previousImage
             let candidates = candidateURLs
             guard !candidates.isEmpty, let currentKey = requestKey else {
-                if !keepPreviousWhileLoading {
-                    loadedImage = nil
-                    loadedKey = nil
-                    previousImage = nil
-                }
+                loadedImage = nil
+                loadedKey = nil
+                loadedIsFinal = false
+                previousImage = nil
+                onPresentationResolved?(AuraArtworkResolvedState(
+                    presentationIdentity: presentationIdentity,
+                    resolvedURL: nil,
+                    candidateIndex: nil,
+                    isProvisional: false,
+                    isFinal: true,
+                    isExhausted: true
+                ))
                 return
-            }
-
-            // Synchronous warm memory-cache hit: present immediately with ZERO crossfade flash or sleep.
-            for candidate in candidates {
-                let req = buildRequest(for: candidate)
-                if let hit = AuraImageCache.shared.cachedUIImage(for: req, markPresentationAccess: true) {
-                    guard AuraImageLoadResolver.shouldApplyAsyncResult(
-                        activeKey: requestKey,
-                        expectedKey: currentKey,
-                        isCancelled: Task.isCancelled
-                    ) else {
-                        AuraImageCache.shared.recordStaleResponseDropped()
-                        return
-                    }
-                    await applyResolvedImage(hit, resolvedURL: candidate, forKey: currentKey, fromMemoryCache: true)
-                    return
-                }
             }
 
             if keepPreviousWhileLoading, let oldImage, loadedKey != currentKey {
                 previousImage = oldImage
             }
 
-            if let resolved = await AuraImageLoadResolver.resolveFirstAvailable(candidates: candidates, loader: { candidate in
-                let req = buildRequest(for: candidate)
-                return await AuraImageCache.shared.loadUIImage(for: req, isPrefetch: false)
-            }) {
-                guard AuraImageLoadResolver.shouldApplyAsyncResult(
-                    activeKey: requestKey,
-                    expectedKey: currentKey,
-                    isCancelled: Task.isCancelled
-                ) else {
-                    AuraImageCache.shared.recordStaleResponseDropped()
-                    return
+            let resolved = await AuraImageLoadResolver.resolveOrderedWithProvisional(
+                candidates: candidates,
+                warmLookup: { candidate in
+                    let req = buildRequest(for: candidate)
+                    return AuraImageCache.shared.cachedUIImage(for: req, markPresentationAccess: true)
+                },
+                asyncLoader: { candidate in
+                    let req = buildRequest(for: candidate)
+                    return await AuraImageCache.shared.loadUIImage(for: req, isPrefetch: false)
+                },
+                onProvisional: { provisionalURL, provisionalIdx, provisionalImage in
+                    guard AuraImageLoadResolver.shouldApplyAsyncResult(
+                        activeKey: requestKey,
+                        expectedKey: currentKey,
+                        isCancelled: Task.isCancelled
+                    ) else { return }
+                    loadedImage = provisionalImage
+                    loadedKey = currentKey
+                    loadedIsFinal = false
+                    imageOpacity = 1.0
+                    previousImage = nil
+                    onPresentationResolved?(AuraArtworkResolvedState(
+                        presentationIdentity: presentationIdentity,
+                        resolvedURL: provisionalURL,
+                        candidateIndex: provisionalIdx,
+                        isProvisional: true,
+                        isFinal: false,
+                        isExhausted: false
+                    ))
                 }
-                await applyResolvedImage(resolved.image, resolvedURL: resolved.url, forKey: currentKey, fromMemoryCache: false)
+            )
+
+            guard AuraImageLoadResolver.shouldApplyAsyncResult(
+                activeKey: requestKey,
+                expectedKey: currentKey,
+                isCancelled: Task.isCancelled
+            ) else {
+                AuraImageCache.shared.recordStaleResponseDropped()
+                return
+            }
+
+            if let resolved {
+                await applyResolvedImage(
+                    resolved.image,
+                    resolvedURL: resolved.url,
+                    candidateIndex: resolved.index,
+                    forKey: currentKey,
+                    fromMemoryCache: resolved.fromMemory
+                )
+            } else {
+                // Exhaustion: NEVER leave an unrelated previous title's image attributed to this identity!
+                loadedImage = nil
+                loadedKey = currentKey
+                loadedIsFinal = true
+                previousImage = nil
+                imageOpacity = 1.0
+                onPresentationResolved?(AuraArtworkResolvedState(
+                    presentationIdentity: presentationIdentity,
+                    resolvedURL: nil,
+                    candidateIndex: nil,
+                    isProvisional: false,
+                    isFinal: true,
+                    isExhausted: true
+                ))
             }
         }
     }
@@ -1815,19 +3323,30 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
     private func applyResolvedImage(
         _ image: UIImage,
         resolvedURL: URL,
+        candidateIndex: Int,
         forKey currentKey: String,
         fromMemoryCache: Bool
     ) async {
         let fade = fromMemoryCache ? 0.0 : effectiveCrossfadeDuration
-        if fade > 0, (!keepPreviousWhileLoading || (loadedKey != nil && loadedKey != currentKey) || previousImage != nil) {
+        let alreadyShowingProvisional = (loadedKey == currentKey && loadedImage != nil && !loadedIsFinal)
+        if fade > 0, !alreadyShowingProvisional, (!keepPreviousWhileLoading || (loadedKey != nil && loadedKey != currentKey) || previousImage != nil) {
             imageOpacity = 0.0
             loadedImage = image
             loadedKey = currentKey
+            loadedIsFinal = true
             withAnimation(.easeInOut(duration: fade)) {
                 imageOpacity = 1.0
             }
             onImageLoaded?(image)
             onImageURLResolved?(resolvedURL)
+            onPresentationResolved?(AuraArtworkResolvedState(
+                presentationIdentity: presentationIdentity,
+                resolvedURL: resolvedURL,
+                candidateIndex: candidateIndex,
+                isProvisional: false,
+                isFinal: true,
+                isExhausted: false
+            ))
             try? await Task.sleep(for: .seconds(fade))
             if AuraImageLoadResolver.shouldApplyAsyncResult(
                 activeKey: requestKey,
@@ -1839,10 +3358,19 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
         } else {
             loadedImage = image
             loadedKey = currentKey
+            loadedIsFinal = true
             imageOpacity = 1.0
             previousImage = nil
             onImageLoaded?(image)
             onImageURLResolved?(resolvedURL)
+            onPresentationResolved?(AuraArtworkResolvedState(
+                presentationIdentity: presentationIdentity,
+                resolvedURL: resolvedURL,
+                candidateIndex: candidateIndex,
+                isProvisional: false,
+                isFinal: true,
+                isExhausted: false
+            ))
         }
     }
 }

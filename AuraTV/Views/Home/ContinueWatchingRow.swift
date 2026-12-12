@@ -24,12 +24,6 @@ struct ContinueWatchingRow: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
-                let cwURLs: [URL] = items.compactMap { item in
-                    let key = CustomArtwork.makeKey(tmdbId: item.tmdbId, mediaType: item.mediaType)
-                    let path = item.episodeStillPath ?? backdropOverrides[key] ?? item.backdropPath ?? item.posterPath
-                    return AuraArtworkURLBuilder.primaryURL(path: path, role: .shelfCard)
-                }
-
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: AuraDesignMetrics.homeShelfCardSpacing) {
                         let firstItemId = items.first?.id
@@ -61,11 +55,15 @@ struct ContinueWatchingRow: View {
                             .id("cw_\(item.mediaType)_\(item.tmdbId)")
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
-                                    urls: cwURLs,
+                                    items: items,
                                     currentIndex: idx,
                                     lookahead: 6,
                                     role: .shelfCard
-                                )
+                                ) { candidate in
+                                    let candidateKey = CustomArtwork.makeKey(tmdbId: candidate.tmdbId, mediaType: candidate.mediaType)
+                                    let path = candidate.episodeStillPath ?? backdropOverrides[candidateKey] ?? candidate.backdropPath ?? candidate.posterPath
+                                    return AuraArtworkURLBuilder.primaryURL(path: path, role: .shelfCard)
+                                }
                             }
                         }
                     }

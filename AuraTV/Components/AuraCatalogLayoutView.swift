@@ -152,9 +152,75 @@ private struct AuraCatalogCardVisualBody: View, Equatable {
     }
 }
 
-// MARK: - Ordered Hero Artwork Fallback Resolver
+// MARK: - Ordered Hero Artwork Fallback Resolver (Strict Same-Item Identity + No-Selection Recovery)
+
+struct AuraCatalogHeroCandidatePlan: Equatable, Sendable {
+    let presentationIdentity: String
+    let urls: [URL]
+    let isNoSelectionRecovery: Bool
+}
 
 enum AuraCatalogHeroFallback {
+    /// Produces a compact, identity-scoped hero candidate plan for production rendering.
+    /// - When `activeItem` is present: returns ONLY `activeItem`'s own ordered artwork paths
+    ///   (backdrop -> poster across role sizes, max ~4 URLs). NEVER mixes unrelated catalog items
+    ///   or `lastValidHeroURL` into the selected title's candidate list, and NEVER iterates `items`
+    ///   in SwiftUI `body`.
+    /// - When `activeItem == nil` (no active selection yet): falls back to the first available
+    ///   item's backdrop or `lastValidHeroURL` (`isNoSelectionRecovery = true`).
+    static func candidatePlan(
+        activeItem: AuraCatalogCardModel?,
+        items: [AuraCatalogCardModel],
+        lastValidHeroURL: URL?,
+        preferredSize: String = AuraArtworkRole.catalogBackdrop.preferredTMDBSize,
+        fallbackSizes: [String] = AuraArtworkRole.catalogBackdrop.fallbackTMDBSizes,
+        imageURLBuilder: (String, String) -> URL? = { TMDBService.shared.imageURL(path: $0, size: $1) }
+    ) -> AuraCatalogHeroCandidatePlan {
+        func buildURLs(for paths: [String]) -> [URL] {
+            var seenPaths: Set<String> = []
+            var seenURLs: Set<String> = []
+            var urls: [URL] = []
+            for path in paths where !path.isEmpty && seenPaths.insert(path).inserted {
+                if let url = imageURLBuilder(path, preferredSize), seenURLs.insert(url.absoluteString).inserted {
+                    urls.append(url)
+                }
+                if !path.hasPrefix("http://") && !path.hasPrefix("https://") {
+                    for fbSize in fallbackSizes where fbSize != preferredSize {
+                        if let fbURL = imageURLBuilder(path, fbSize), seenURLs.insert(fbURL.absoluteString).inserted {
+                            urls.append(fbURL)
+                        }
+                    }
+                }
+            }
+            return urls
+        }
+
+        if let activeItem {
+            let paths = activeItem.orderedBackdropCandidatePaths
+            let identity = "\(activeItem.mediaType.lowercased()):\(activeItem.tmdbId):\(activeItem.heroImagePath ?? "none")"
+            return AuraCatalogHeroCandidatePlan(
+                presentationIdentity: identity,
+                urls: buildURLs(for: paths),
+                isNoSelectionRecovery: false
+            )
+        }
+
+        // No-selection recovery path ONLY when no active catalog item is selected.
+        var recoveryURLs: [URL] = []
+        if let firstHealthy = items.first(where: { !$0.orderedBackdropCandidatePaths.isEmpty }) {
+            recoveryURLs = buildURLs(for: firstHealthy.orderedBackdropCandidatePaths)
+        }
+        if let lastValidHeroURL, !recoveryURLs.contains(lastValidHeroURL) {
+            recoveryURLs.append(lastValidHeroURL)
+        }
+        return AuraCatalogHeroCandidatePlan(
+            presentationIdentity: "catalog:no-selection",
+            urls: recoveryURLs,
+            isNoSelectionRecovery: true
+        )
+    }
+
+    /// Legacy recovery candidate helper retained for backward compatibility and no-selection recovery tests.
     static func orderedURLs(
         activeItem: AuraCatalogCardModel?,
         displayedBackdropPath: String?,
@@ -223,8 +289,9 @@ struct AuraCatalogLayoutView<
     @FocusState private var focusedItemId: String?
     @Namespace private var catalogFocusNamespace
     @State private var navMemory = AuraNavigationMemory.shared
-    @State private var displayedBackdropPath: String?
+    @State private var committedHeroItem: AuraCatalogCardModel?
     @State private var lastValidHeroURL: URL?
+    @State private var resolvedHeroState: AuraArtworkResolvedState?
     @State private var heroUpdateTask: Task<Void, Never>?
     @State private var didApplyInitialFocus: Bool = false
 
@@ -263,20 +330,26 @@ struct AuraCatalogLayoutView<
         return items.first
     }
 
-    private var activeHeroCandidateURLs: [URL] {
-        AuraCatalogHeroFallback.orderedURLs(
-            activeItem: activeFocusedCatalogItem,
-            displayedBackdropPath: displayedBackdropPath,
+    private var activeHeroCandidatePlan: AuraCatalogHeroCandidatePlan {
+        let targetItem: AuraCatalogCardModel?
+        if let committed = committedHeroItem,
+           let currentMatch = items.first(where: { $0.id == committed.id }) {
+            targetItem = currentMatch
+        } else {
+            targetItem = activeFocusedCatalogItem
+        }
+        return AuraCatalogHeroFallback.candidatePlan(
+            activeItem: targetItem,
             items: items,
             lastValidHeroURL: lastValidHeroURL,
             preferredSize: AuraArtworkRole.catalogBackdrop.preferredTMDBSize,
-            fallbackSize: AuraArtworkRole.catalogBackdrop.fallbackTMDBSize,
+            fallbackSizes: AuraArtworkRole.catalogBackdrop.fallbackTMDBSizes,
             imageURLBuilder: { TMDBService.shared.imageURL(path: $0, size: $1) }
         )
     }
 
     private var activeHeroBackdropURL: URL? {
-        activeHeroCandidateURLs.first ?? lastValidHeroURL
+        activeHeroCandidatePlan.urls.first ?? lastValidHeroURL
     }
 
     var body: some View {
@@ -372,6 +445,13 @@ struct AuraCatalogLayoutView<
         }
         .onDisappear {
             heroUpdateTask?.cancel()
+            heroUpdateTask = nil
+        }
+        .overlay(alignment: .topLeading) {
+            AuraUITestArtworkProbeView(
+                identifier: "hero-artwork-probe-\(tabKey.lowercased())",
+                state: resolvedHeroState
+            )
         }
     }
 
@@ -379,19 +459,25 @@ struct AuraCatalogLayoutView<
 
     private var heroImageOnlyHeader: some View {
         let heroHeight = AuraDesignMetrics.catalogHeroHeaderHeight
+        let plan = activeHeroCandidatePlan
         return Group {
-            let candidateURLs = activeHeroCandidateURLs
-            if let heroURL = candidateURLs.first {
+            if let heroURL = plan.urls.first {
                 AuraCachedImage(
                     url: heroURL,
                     role: .catalogBackdrop,
                     targetSize: CGSize(width: 1920, height: heroHeight),
                     keepPreviousWhileLoading: true,
                     crossfadeDuration: 0.28,
-                    fallbackURLs: Array(candidateURLs.dropFirst()),
+                    fallbackURLs: Array(plan.urls.dropFirst()),
+                    presentationIdentity: plan.presentationIdentity,
                     onImageURLResolved: { resolvedURL in
                         if lastValidHeroURL != resolvedURL {
                             lastValidHeroURL = resolvedURL
+                        }
+                    },
+                    onPresentationResolved: { state in
+                        if resolvedHeroState != state {
+                            resolvedHeroState = state
                         }
                     }
                 ) { image in
@@ -404,6 +490,16 @@ struct AuraCatalogLayoutView<
                 }
             } else {
                 Rectangle().fill(Color.black)
+                    .onAppear {
+                        resolvedHeroState = AuraArtworkResolvedState(
+                            presentationIdentity: plan.presentationIdentity,
+                            resolvedURL: nil,
+                            candidateIndex: nil,
+                            isProvisional: false,
+                            isFinal: true,
+                            isExhausted: true
+                        )
+                    }
             }
         }
         .frame(maxWidth: .infinity, minHeight: heroHeight, maxHeight: heroHeight, alignment: .top)
@@ -451,7 +547,7 @@ struct AuraCatalogLayoutView<
         #if DEBUG
         if Self.debugCatalogFocusArgument == "second", items.indices.contains(1) {
             let second = items[1]
-            displayedBackdropPath = second.heroImagePath
+            committedHeroItem = second
             if !didApplyInitialFocus {
                 didApplyInitialFocus = true
                 focusedItemId = second.id
@@ -462,9 +558,9 @@ struct AuraCatalogLayoutView<
         }
         #endif
 
-        if displayedBackdropPath == nil, let first = items.first {
-            displayedBackdropPath = first.heroImagePath
-            AppThemeCoordinator.shared.updateFocusedArtwork(posterPath: first.posterPath, backdropPath: first.backdropPath)
+        if committedHeroItem == nil, let initial = activeFocusedCatalogItem {
+            committedHeroItem = initial
+            AppThemeCoordinator.shared.updateFocusedArtwork(posterPath: initial.posterPath, backdropPath: initial.backdropPath)
         }
 
         if !didApplyInitialFocus, let target = resolvedDefaultFocusId {
@@ -480,7 +576,7 @@ struct AuraCatalogLayoutView<
         heroUpdateTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
-            displayedBackdropPath = item.heroImagePath
+            committedHeroItem = item
             AppThemeCoordinator.shared.updateFocusedArtwork(
                 posterPath: item.posterPath,
                 backdropPath: item.backdropPath

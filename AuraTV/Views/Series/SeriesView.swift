@@ -72,15 +72,14 @@ struct SeriesView: View {
             items: models,
             backgroundStyle: backgroundStyle,
             onAppearPrefetch: { allModels, index, _ in
-                let urls: [URL] = allModels.compactMap {
-                    AuraArtworkURLBuilder.primaryURL(path: $0.heroImagePath, role: .catalogCard)
-                }
                 AuraImageCache.shared.prefetchWindow(
-                    urls: urls,
+                    items: allModels,
                     currentIndex: index,
                     lookahead: 8,
                     role: .catalogCard
-                )
+                ) { model in
+                    AuraArtworkURLBuilder.primaryURL(path: model.heroImagePath, role: .catalogCard)
+                }
                 if index >= max(0, allModels.count - 4),
                    viewModel.hasMorePages(for: viewModel.selectedCategory) {
                     Task {
@@ -139,7 +138,10 @@ struct SeriesView: View {
             if catalogPrefs.seriesCategory != newCategory {
                 catalogPrefs.seriesCategory = newCategory
             }
-            viewModel.prefetchSeries(Array(viewModel.series(for: newCategory).prefix(20)))
+            viewModel.prefetchSeries(
+                Array(viewModel.series(for: newCategory).prefix(20)),
+                customBackdrops: customBackdrops
+            )
         }
         .onChange(of: catalogPrefs.seriesCategory) { _, prefCategory in
             if viewModel.selectedCategory != prefCategory {

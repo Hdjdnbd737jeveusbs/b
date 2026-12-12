@@ -1013,10 +1013,6 @@ struct HomeView: View {
     @ViewBuilder
     private func tvShowsShelf(title: String) -> some View {
         let firstSeriesId = viewModel.trendingSeries.first?.id
-        let seriesURLs: [URL] = viewModel.trendingSeries.compactMap { series in
-            let path = customSeriesBackdrops[series.id] ?? series.backdropPath ?? series.posterPath
-            return AuraArtworkURLBuilder.primaryURL(path: path, role: .shelfCard)
-        }
         MediaRowView(title: title) {
             ForEach(Array(viewModel.trendingSeries.enumerated()), id: \.element.id) { idx, series in
                 HomeLandscapeSeriesCard(
@@ -1053,11 +1049,14 @@ struct HomeView: View {
                 .id("home_series_\(series.id)")
                 .onAppear {
                     AuraImageCache.shared.prefetchWindow(
-                        urls: seriesURLs,
+                        items: viewModel.trendingSeries,
                         currentIndex: idx,
                         lookahead: 6,
                         role: .shelfCard
-                    )
+                    ) { candidate in
+                        let path = customSeriesBackdrops[candidate.id] ?? candidate.backdropPath ?? candidate.posterPath
+                        return AuraArtworkURLBuilder.primaryURL(path: path, role: .shelfCard)
+                    }
                 }
             }
         }
@@ -1066,10 +1065,6 @@ struct HomeView: View {
     @ViewBuilder
     private func moviesShelf(title: String) -> some View {
         let firstMovieId = viewModel.trendingMovies.first?.id
-        let movieURLs: [URL] = viewModel.trendingMovies.compactMap { movie in
-            let path = customMovieBackdrops[movie.id] ?? movie.backdropPath ?? movie.posterPath
-            return AuraArtworkURLBuilder.primaryURL(path: path, role: .shelfCard)
-        }
         MediaRowView(title: title) {
             ForEach(Array(viewModel.trendingMovies.enumerated()), id: \.element.id) { idx, movie in
                 HomeLandscapeMovieCard(
@@ -1106,11 +1101,14 @@ struct HomeView: View {
                 .id("home_movie_\(movie.id)")
                 .onAppear {
                     AuraImageCache.shared.prefetchWindow(
-                        urls: movieURLs,
+                        items: viewModel.trendingMovies,
                         currentIndex: idx,
                         lookahead: 6,
                         role: .shelfCard
-                    )
+                    ) { candidate in
+                        let path = customMovieBackdrops[candidate.id] ?? candidate.backdropPath ?? candidate.posterPath
+                        return AuraArtworkURLBuilder.primaryURL(path: path, role: .shelfCard)
+                    }
                 }
             }
         }
@@ -1401,9 +1399,6 @@ struct AddonCatalogShelfView: View {
 
     var body: some View {
         let firstItemId = catalog.items.first?.id
-        let itemURLs: [URL] = catalog.items.compactMap {
-            AuraArtworkURLBuilder.primaryURL(path: $0.background ?? $0.poster, role: .shelfCard)
-        }
         let targetCardSize = shelfCardSize
         MediaRowView(title: titleOverride ?? catalog.catalogName) {
             ForEach(Array(catalog.items.enumerated()), id: \.element.id) { idx, item in
@@ -1419,12 +1414,14 @@ struct AddonCatalogShelfView: View {
                 .id("addon_\(catalog.id)_\(item.id)")
                 .onAppear {
                     AuraImageCache.shared.prefetchWindow(
-                        urls: itemURLs,
+                        items: catalog.items,
                         currentIndex: idx,
                         lookahead: 6,
                         role: .shelfCard,
                         logicalSize: targetCardSize
-                    )
+                    ) { candidate in
+                        AuraArtworkURLBuilder.primaryURL(path: candidate.background ?? candidate.poster, role: .shelfCard)
+                    }
                 }
             }
         }

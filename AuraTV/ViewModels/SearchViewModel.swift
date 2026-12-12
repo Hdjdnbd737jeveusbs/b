@@ -176,12 +176,15 @@ final class SearchViewModel {
     // MARK: - Dependencies
 
     private let service = TMDBService.shared
+    private let imageCache: AuraImageCache
 
     init(
         debounceInterval: Duration = .milliseconds(300),
-        searchExecutor: SearchExecutor? = nil
+        searchExecutor: SearchExecutor? = nil,
+        imageCache: AuraImageCache = .shared
     ) {
         self.debounceInterval = debounceInterval
+        self.imageCache = imageCache
         self.searchExecutor = searchExecutor ?? { query in
             try await Self.executeLiveSearch(query: query, backend: .live(service: TMDBService.shared))
         }
@@ -571,28 +574,24 @@ final class SearchViewModel {
     }
 
     @MainActor
-    private func prefetchResults(_ results: [TMDBSearchResult]) {
+    func prefetchResults(_ results: [TMDBSearchResult]) {
         let urls = results.prefix(8).compactMap {
             AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .catalogCard)
         }
-        AuraImageCache.shared.prefetchBatch(key: "search_results", urls: urls, role: .catalogCard)
+        imageCache.prefetchBatch(scope: "search", key: "search_results", urls: urls, role: .catalogCard)
     }
 
     @MainActor
     func stopPrefetching() {
         cancelActiveSearch()
-        AuraImageCache.shared.cancelPrefetchBatch(key: "search_results")
-        let urls = searchResults.prefix(8).compactMap {
-            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .catalogCard)
-        }
-        AuraImageCache.shared.stopPrefetching(urls: urls, role: .catalogCard)
+        imageCache.cancelPrefetchBatch(scope: "search", key: "search_results")
     }
 
     // MARK: - Private Debounce
 
     private func handleQueryChange() {
         cancelActiveSearch()
-        AuraImageCache.shared.cancelPrefetchBatch(key: "search_results")
+        imageCache.cancelPrefetchBatch(scope: "search", key: "search_results")
 
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {

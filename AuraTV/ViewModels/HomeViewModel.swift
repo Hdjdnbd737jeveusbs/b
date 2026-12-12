@@ -31,6 +31,8 @@ final class HomeViewModel {
     // MARK: - Dependencies
 
     private let service = TMDBService.shared
+    private let imageCache: AuraImageCache
+    private var startedPrefetchRequests: [AuraArtworkRequest] = []
     private var activeLoadTask: Task<Void, Never>?
     private var newEpisodeCheckTask: Task<Void, Never>?
     private var snapshotSaveTask: Task<Void, Never>?
@@ -50,7 +52,11 @@ final class HomeViewModel {
             || !continueWatching.isEmpty
     }
 
-    init(hydrateFromDiskSnapshot: Bool = true) {
+    init(
+        hydrateFromDiskSnapshot: Bool = true,
+        imageCache: AuraImageCache = .shared
+    ) {
+        self.imageCache = imageCache
         if hydrateFromDiskSnapshot {
             hydrateFromDiskSnapshotIfNeeded()
         }
@@ -322,7 +328,8 @@ final class HomeViewModel {
         let urls = visibleCatalogs.prefix(2).flatMap { catalog in
             catalog.items.prefix(6).compactMap { AuraArtworkURLBuilder.primaryURL(path: $0.background ?? $0.poster, role: .shelfCard) }
         }
-        AuraImageCache.shared.prefetchBatch(
+        imageCache.prefetchBatch(
+            scope: "home",
             key: "home_startup_addons",
             urls: Array(urls.prefix(8)),
             role: .shelfCard
@@ -364,9 +371,9 @@ final class HomeViewModel {
             } else {
                 urls = []
             }
-            AuraImageCache.shared.prefetchBatch(key: batchKey, urls: urls, role: .shelfCard)
+            imageCache.prefetchBatch(scope: "home", key: batchKey, urls: urls, role: .shelfCard)
         }
-        AuraImageCache.shared.cancelPrefetchBatches(except: activeKeys)
+        imageCache.cancelPrefetchBatches(scope: "home", except: activeKeys)
     }
 
     // MARK: - Spotlight Enrichment (Off-MainActor + Single Batch Commit)
@@ -750,15 +757,19 @@ final class HomeViewModel {
             let path = item.episodeStillPath ?? item.backdropPath ?? item.posterPath
             return AuraArtworkURLBuilder.primaryURL(path: path, role: .shelfCard)
         }
-        AuraImageCache.shared.prefetch(urls: urls, role: .shelfCard, limit: 8)
+        recordStartedPrefetchRequests(
+            imageCache.prefetch(urls: urls, role: .shelfCard, limit: 8)
+        )
     }
 
     @MainActor
-    private func prefetchHomeImages() {
+    func prefetchHomeImages() {
         let heroURLs = spotlightItems.prefix(3).compactMap {
             AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .homeBackdrop)
         }
-        AuraImageCache.shared.prefetch(urls: heroURLs, role: .homeBackdrop, limit: 3)
+        recordStartedPrefetchRequests(
+            imageCache.prefetch(urls: heroURLs, role: .homeBackdrop, limit: 3)
+        )
 
         var cardURLs: [URL] = []
         cardURLs.reserveCapacity(12)
@@ -772,29 +783,27 @@ final class HomeViewModel {
                 cardURLs.append(url)
             }
         }
-        AuraImageCache.shared.prefetch(urls: cardURLs, role: .shelfCard, limit: 10)
+        recordStartedPrefetchRequests(
+            imageCache.prefetch(urls: cardURLs, role: .shelfCard, limit: 10)
+        )
+    }
+
+    @MainActor
+    private func recordStartedPrefetchRequests(_ requests: [AuraArtworkRequest]) {
+        guard !requests.isEmpty else { return }
+        var seen = Set(startedPrefetchRequests.map(\.memoryCacheKey))
+        for req in requests where seen.insert(req.memoryCacheKey).inserted {
+            startedPrefetchRequests.append(req)
+        }
     }
 
     @MainActor
     func stopPrefetchingHomeImages() {
-        let heroURLs = spotlightItems.prefix(3).compactMap {
-            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .homeBackdrop)
+        if !startedPrefetchRequests.isEmpty {
+            imageCache.stopPrefetchRequests(startedPrefetchRequests)
+            startedPrefetchRequests.removeAll()
         }
-        AuraImageCache.shared.stopPrefetching(urls: heroURLs, role: .homeBackdrop)
-
-        var cardURLs: [URL] = []
-        for movie in trendingMovies.prefix(6) {
-            if let url = AuraArtworkURLBuilder.primaryURL(path: movie.backdropPath ?? movie.posterPath, role: .shelfCard) {
-                cardURLs.append(url)
-            }
-        }
-        for show in trendingSeries.prefix(6) {
-            if let url = AuraArtworkURLBuilder.primaryURL(path: show.backdropPath ?? show.posterPath, role: .shelfCard) {
-                cardURLs.append(url)
-            }
-        }
-        AuraImageCache.shared.stopPrefetching(urls: cardURLs, role: .shelfCard)
-        AuraImageCache.shared.cancelPrefetchBatches(except: [])
+        imageCache.cancelPrefetchBatches(scope: "home", except: [])
     }
 
     @MainActor

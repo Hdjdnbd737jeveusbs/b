@@ -391,10 +391,6 @@ struct PersonDetailView: View {
         cardSize: CGSize,
         gridColumns: [GridItem]
     ) -> some View {
-        let urls: [URL] = credits.compactMap {
-            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .catalogCard)
-        }
-
         VStack(alignment: .leading, spacing: 18) {
             Text(title)
                 .font(.system(size: 26, weight: .bold))
@@ -463,11 +459,13 @@ struct PersonDetailView: View {
                     .focused($focusedCreditKey, equals: focusToken)
                     .onAppear {
                         AuraImageCache.shared.prefetchWindow(
-                            urls: urls,
+                            items: credits,
                             currentIndex: idx,
                             lookahead: 6,
                             role: .catalogCard
-                        )
+                        ) { candidate in
+                            AuraArtworkURLBuilder.primaryURL(path: candidate.backdropPath ?? candidate.posterPath, role: .catalogCard)
+                        }
                     }
                 }
             }

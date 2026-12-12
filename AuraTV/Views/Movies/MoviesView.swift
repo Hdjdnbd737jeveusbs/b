@@ -86,15 +86,14 @@ struct MoviesView: View {
             backgroundStyle: backgroundStyle,
             useListMode: useListLayout,
             onAppearPrefetch: { allModels, index, _ in
-                let urls: [URL] = allModels.compactMap {
-                    AuraArtworkURLBuilder.primaryURL(path: $0.heroImagePath, role: .catalogCard)
-                }
                 AuraImageCache.shared.prefetchWindow(
-                    urls: urls,
+                    items: allModels,
                     currentIndex: index,
                     lookahead: 8,
                     role: .catalogCard
-                )
+                ) { model in
+                    AuraArtworkURLBuilder.primaryURL(path: model.heroImagePath, role: .catalogCard)
+                }
                 if index >= max(0, allModels.count - 4),
                    viewModel.hasMorePages(for: viewModel.selectedCategory) {
                     Task {
@@ -126,10 +125,6 @@ struct MoviesView: View {
             listBuilder: { focusedBinding in
                 LazyVStack(spacing: 18) {
                     ForEach(Array(currentMovies.enumerated()), id: \.element.id) { index, movie in
-                        let currentURLs: [URL] = currentMovies.compactMap {
-                            let path = customPosters[$0.id] ?? $0.posterPath ?? $0.backdropPath
-                            return AuraArtworkURLBuilder.primaryURL(path: path, role: .listRowPoster)
-                        }
                         MovieListRowView(
                             movie: movie,
                             overridePosterPath: customPosters[movie.id],
@@ -142,12 +137,15 @@ struct MoviesView: View {
                         .id("movie_\(movie.id)")
                         .onAppear {
                             AuraImageCache.shared.prefetchWindow(
-                                urls: currentURLs,
+                                items: currentMovies,
                                 currentIndex: index,
                                 lookahead: 6,
                                 role: .listRowPoster,
                                 logicalSize: CGSize(width: 96, height: 144)
-                            )
+                            ) { item in
+                                let path = customPosters[item.id] ?? item.posterPath ?? item.backdropPath
+                                return AuraArtworkURLBuilder.primaryURL(path: path, role: .listRowPoster)
+                            }
                         }
                     }
                 }
@@ -181,7 +179,20 @@ struct MoviesView: View {
             if catalogPrefs.moviesCategory != newCategory {
                 catalogPrefs.moviesCategory = newCategory
             }
-            viewModel.prefetchMovies(Array(viewModel.movies(for: newCategory).prefix(20)))
+            viewModel.prefetchMovies(
+                Array(viewModel.movies(for: newCategory).prefix(20)),
+                useListMode: useListLayout,
+                customPosters: customPosters,
+                customBackdrops: customBackdrops
+            )
+        }
+        .onChange(of: useListLayout) { _, isList in
+            viewModel.prefetchMovies(
+                Array(viewModel.movies(for: viewModel.selectedCategory).prefix(20)),
+                useListMode: isList,
+                customPosters: customPosters,
+                customBackdrops: customBackdrops
+            )
         }
         .onChange(of: catalogPrefs.moviesCategory) { _, prefCategory in
             if viewModel.selectedCategory != prefCategory {

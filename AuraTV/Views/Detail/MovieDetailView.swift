@@ -511,9 +511,6 @@ struct MovieDetailView: View {
                     .padding(.horizontal, 80)
 
                 let castList = Array(viewModel.cast.prefix(20))
-                let castURLs: [URL] = castList.compactMap {
-                    AuraArtworkURLBuilder.primaryURL(path: $0.profilePath, role: .castAvatar)
-                }
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 32) {
@@ -535,11 +532,13 @@ struct MovieDetailView: View {
                             .accessibilityLabel(member.character.map { "\(member.name) as \($0)" } ?? member.name)
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
-                                    urls: castURLs,
+                                    items: castList,
                                     currentIndex: idx,
                                     lookahead: 6,
                                     role: .castAvatar
-                                )
+                                ) { candidate in
+                                    AuraArtworkURLBuilder.primaryURL(path: candidate.profilePath, role: .castAvatar)
+                                }
                             }
                         }
                     }
@@ -561,9 +560,6 @@ struct MovieDetailView: View {
             : (viewModel.movieDetail?.belongsToCollection?.name ?? "")
 
         if parts.count > 1, !collectionTitle.isEmpty {
-            let urls: [URL] = parts.compactMap {
-                AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .shelfCard)
-            }
             VStack(alignment: .leading, spacing: 18) {
                 Text("Part of \(collectionTitle)")
                     .font(.system(size: sectionHeaderFontSize, weight: .bold))
@@ -598,11 +594,13 @@ struct MovieDetailView: View {
                             }
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
-                                    urls: urls,
+                                    items: parts,
                                     currentIndex: idx,
                                     lookahead: 6,
                                     role: .shelfCard
-                                )
+                                ) { candidate in
+                                    AuraArtworkURLBuilder.primaryURL(path: candidate.backdropPath ?? candidate.posterPath, role: .shelfCard)
+                                }
                             }
                         }
                     }
@@ -621,9 +619,6 @@ struct MovieDetailView: View {
         let collectionIds = Set(viewModel.collectionParts.map(\.id))
         let similar = viewModel.similarMovies.filter { $0.id != tmdbId && !collectionIds.contains($0.id) }
         if !similar.isEmpty {
-            let urls: [URL] = similar.compactMap {
-                AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .shelfCard)
-            }
             VStack(alignment: .leading, spacing: 18) {
                 Text("More Like This")
                     .font(.system(size: sectionHeaderFontSize, weight: .bold))
@@ -656,11 +651,13 @@ struct MovieDetailView: View {
                             }
                             .onAppear {
                                 AuraImageCache.shared.prefetchWindow(
-                                    urls: urls,
+                                    items: similar,
                                     currentIndex: idx,
                                     lookahead: 6,
                                     role: .shelfCard
-                                )
+                                ) { candidate in
+                                    AuraArtworkURLBuilder.primaryURL(path: candidate.backdropPath ?? candidate.posterPath, role: .shelfCard)
+                                }
                             }
                         }
                     }

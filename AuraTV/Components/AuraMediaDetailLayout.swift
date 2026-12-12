@@ -54,6 +54,11 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
     @ViewBuilder var sectionsContent: () -> SectionsContent
 
     @State private var headerBlurProgress: CGFloat = 0
+    @State private var resolvedBackdropState: AuraArtworkResolvedState?
+
+    private var backdropPresentationIdentity: String {
+        "detail:\(mediaType.lowercased()):\(tmdbId):\(backdropPath ?? posterPath ?? "none")"
+    }
 
     private var backdropCandidateURLs: [URL] {
         AuraArtworkURLBuilder.candidateURLs(
@@ -113,6 +118,12 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
             .opacity(detailEntered ? 1.0 : 0.0)
         }
         .ignoresSafeArea()
+        .overlay(alignment: .topLeading) {
+            AuraUITestArtworkProbeView(
+                identifier: "hero-artwork-probe-detail",
+                state: resolvedBackdropState
+            )
+        }
     }
 
     @ViewBuilder
@@ -129,7 +140,13 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
                     targetSize: CGSize(width: width, height: heroHeight),
                     keepPreviousWhileLoading: true,
                     crossfadeDuration: 0.28,
-                    fallbackURLs: Array(backdropCandidateURLs.dropFirst())
+                    fallbackURLs: Array(backdropCandidateURLs.dropFirst()),
+                    presentationIdentity: backdropPresentationIdentity,
+                    onPresentationResolved: { state in
+                        if resolvedBackdropState != state {
+                            resolvedBackdropState = state
+                        }
+                    }
                 ) { image in
                     image
                         .resizable()

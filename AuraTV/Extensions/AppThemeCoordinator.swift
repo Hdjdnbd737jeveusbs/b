@@ -55,43 +55,94 @@ final class AppThemeCoordinator {
     var focusedBackdropURL: URL?
     var focusedGlowColor: Color = .clear
 
+    private let imageCache: AuraImageCache
     private var artworkDebounceTask: Task<Void, Never>?
     private var glowTask: Task<Void, Never>?
     private var homeFocusDebounceTask: Task<Void, Never>?
+    private var requestedArtworkKey: String?
+    private var focusedGlowSourceURL: URL?
+    private var artworkGeneration: UInt64 = 0
+    private var glowGeneration: UInt64 = 0
+    private var homePreviewGeneration: UInt64 = 0
 
-    private init() {}
+    init(imageCache: AuraImageCache = .shared) {
+        self.imageCache = imageCache
+    }
 
-    func updateFocusedArtwork(posterPath: String?, backdropPath: String?) {
-        // Reuse the canonical `.catalogBackdrop` (`w1280`) URL so ambient theme layers and glow sampling
-        // read from already-cached encoded disk bytes rather than triggering extra `w500`/`w780` downloads.
-        let backdropURL = AuraArtworkURLBuilder.primaryURL(path: backdropPath ?? posterPath, role: .catalogBackdrop)
+    func updateFocusedArtwork(
+        posterPath: String?,
+        backdropPath: String?,
+        debounceNanoseconds: UInt64 = 120_000_000
+    ) {
+        // Reuse the lightweight `.catalogCard` (`w1280`) URL so ambient theme layers and glow sampling
+        // share already-cached encoded bytes rather than triggering full `original` backdrop downloads.
+        let backdropURL = AuraArtworkURLBuilder.primaryURL(path: backdropPath ?? posterPath, role: .catalogCard)
         let posterURL = AuraArtworkURLBuilder.primaryURL(path: posterPath, role: .posterCard)
+        let targetKey = "\(posterURL?.absoluteString ?? "")|\(backdropURL?.absoluteString ?? "")"
+        let colorSourceURL = backdropURL ?? posterURL
 
-        if focusedPosterURL == posterURL && focusedBackdropURL == backdropURL {
+        // Always cancel any superseded pending debounce (fixes A -> B -> A return before 120ms).
+        if requestedArtworkKey == targetKey
+            && focusedPosterURL == posterURL
+            && focusedBackdropURL == backdropURL
+            && artworkDebounceTask == nil {
             return
         }
 
+        requestedArtworkKey = targetKey
         artworkDebounceTask?.cancel()
+        artworkDebounceTask = nil
+        artworkGeneration &+= 1
+        let expectedArtworkGen = artworkGeneration
+
+        // Returning to already-published A after cancelling pending B: keep A intact and ensure glow matches A.
+        if focusedPosterURL == posterURL && focusedBackdropURL == backdropURL {
+            if focusedGlowSourceURL != colorSourceURL {
+                scheduleGlowExtraction(for: colorSourceURL, expectedArtworkGen: expectedArtworkGen)
+            }
+            return
+        }
+
         artworkDebounceTask = Task { @MainActor [weak self] in
-            // Coalesce rapid D-pad scrolling so intermediate cards do not trigger glow/backdrop churn.
-            try? await Task.sleep(for: .milliseconds(120))
-            guard let self, !Task.isCancelled else { return }
-
-            self.focusedPosterURL = posterURL
-            self.focusedBackdropURL = backdropURL
-
-            self.glowTask?.cancel()
-            guard let colorSourceURL = backdropURL ?? posterURL else {
-                self.focusedGlowColor = .clear
+            if debounceNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: debounceNanoseconds)
+            }
+            guard let self,
+                  !Task.isCancelled,
+                  self.artworkGeneration == expectedArtworkGen else {
                 return
             }
+            self.artworkDebounceTask = nil
+            self.focusedPosterURL = posterURL
+            self.focusedBackdropURL = backdropURL
+            self.scheduleGlowExtraction(for: colorSourceURL, expectedArtworkGen: expectedArtworkGen)
+        }
+    }
 
-            self.glowTask = Task { @MainActor [weak self] in
-                let color = await AuraImageCache.shared.extractGlowColor(for: colorSourceURL)
-                guard let self, !Task.isCancelled else { return }
-                withAnimation(AuraMotion.atmosphericTransition) {
-                    self.focusedGlowColor = color ?? .clear
-                }
+    private func scheduleGlowExtraction(for colorSourceURL: URL?, expectedArtworkGen: UInt64) {
+        glowTask?.cancel()
+        glowTask = nil
+        glowGeneration &+= 1
+        let expectedGlowGen = glowGeneration
+
+        guard let colorSourceURL else {
+            focusedGlowSourceURL = nil
+            focusedGlowColor = .clear
+            return
+        }
+
+        glowTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let color = await self.imageCache.extractGlowColor(for: colorSourceURL)
+            guard let self,
+                  !Task.isCancelled,
+                  self.artworkGeneration == expectedArtworkGen,
+                  self.glowGeneration == expectedGlowGen else {
+                return
+            }
+            self.focusedGlowSourceURL = colorSourceURL
+            withAnimation(AuraMotion.atmosphericTransition) {
+                self.focusedGlowColor = color ?? .clear
             }
         }
     }
@@ -110,18 +161,29 @@ final class AppThemeCoordinator {
         updateFocusedArtwork(posterPath: posterPath, backdropPath: backdropPath)
 
         homeFocusDebounceTask?.cancel()
+        homeFocusDebounceTask = nil
+        homePreviewGeneration &+= 1
+        let expectedPreviewGen = homePreviewGeneration
+
         if HeroTrailerPreviewStore.shared.heroTrailerPreview != nil {
             HeroTrailerPreviewStore.shared.heroTrailerPreview = nil
         }
 
         guard autoPlayTrailers else { return }
 
-        homeFocusDebounceTask = Task { @MainActor in
+        homeFocusDebounceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(2.0))
-            guard !Task.isCancelled else { return }
+            guard let self,
+                  !Task.isCancelled,
+                  self.homePreviewGeneration == expectedPreviewGen else {
+                return
+            }
 
             let trailer = await TrailerPreviewService.shared.fetchTrailer(mediaType: mediaType, tmdbId: tmdbId)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled,
+                  self.homePreviewGeneration == expectedPreviewGen else {
+                return
+            }
 
             HeroTrailerPreviewStore.shared.heroTrailerPreview = HomeFocusedTrailerPreview(
                 mediaType: mediaType,
@@ -140,6 +202,8 @@ final class AppThemeCoordinator {
 
     func onHomeCardBlurred(mediaType: String, tmdbId: Int) {
         homeFocusDebounceTask?.cancel()
+        homeFocusDebounceTask = nil
+        homePreviewGeneration &+= 1
         if let active = HeroTrailerPreviewStore.shared.heroTrailerPreview,
            active.mediaType == mediaType && active.tmdbId == tmdbId {
             HeroTrailerPreviewStore.shared.heroTrailerPreview = nil
@@ -148,7 +212,14 @@ final class AppThemeCoordinator {
 
     func clearHomePreview() {
         artworkDebounceTask?.cancel()
+        artworkDebounceTask = nil
+        artworkGeneration &+= 1
+        glowTask?.cancel()
+        glowTask = nil
+        glowGeneration &+= 1
         homeFocusDebounceTask?.cancel()
+        homeFocusDebounceTask = nil
+        homePreviewGeneration &+= 1
         HeroTrailerPreviewStore.shared.heroTrailerPreview = nil
     }
 }

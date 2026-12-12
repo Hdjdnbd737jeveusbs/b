@@ -43,9 +43,15 @@ final class MoviesViewModel {
     // MARK: - Dependencies
 
     private let service = TMDBService.shared
+    private let imageCache: AuraImageCache
+    private var startedPrefetchRequests: [AuraArtworkRequest] = []
     private var activeLoadTask: Task<Void, Never>?
     private var loadGeneration: UInt64 = 0
     private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "Movies")
+
+    init(imageCache: AuraImageCache = .shared) {
+        self.imageCache = imageCache
+    }
 
     private enum InitialMovieCategoryPart: Sendable {
         case popular(TMDBResponse<TMDBMovie>)
@@ -240,19 +246,42 @@ final class MoviesViewModel {
     }
 
     @MainActor
-    func prefetchMovies(_ items: [TMDBMovie]) {
-        let cardURLs = items.prefix(12).compactMap {
-            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .catalogCard)
+    func prefetchMovies(
+        _ items: [TMDBMovie],
+        useListMode: Bool = false,
+        customPosters: [Int: String] = [:],
+        customBackdrops: [Int: String] = [:]
+    ) {
+        stopPrefetchingCurrent()
+        if useListMode {
+            let posterURLs = items.prefix(12).compactMap { movie in
+                let path = customPosters[movie.id] ?? movie.posterPath ?? movie.backdropPath
+                return AuraArtworkURLBuilder.primaryURL(path: path, role: .listRowPoster)
+            }
+            startedPrefetchRequests = imageCache.prefetch(
+                urls: posterURLs,
+                role: .listRowPoster,
+                logicalSize: CGSize(width: 96, height: 144),
+                limit: 8
+            )
+        } else {
+            let cardURLs = items.prefix(12).compactMap { movie in
+                let path = customBackdrops[movie.id] ?? movie.backdropPath ?? movie.posterPath
+                return AuraArtworkURLBuilder.primaryURL(path: path, role: .catalogCard)
+            }
+            startedPrefetchRequests = imageCache.prefetch(
+                urls: cardURLs,
+                role: .catalogCard,
+                limit: 8
+            )
         }
-        AuraImageCache.shared.prefetch(urls: cardURLs, role: .catalogCard, limit: 8)
     }
 
     @MainActor
     func stopPrefetchingCurrent() {
-        let cardURLs = movies(for: selectedCategory).prefix(12).compactMap {
-            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .catalogCard)
-        }
-        AuraImageCache.shared.stopPrefetching(urls: cardURLs, role: .catalogCard)
+        guard !startedPrefetchRequests.isEmpty else { return }
+        imageCache.stopPrefetchRequests(startedPrefetchRequests)
+        startedPrefetchRequests.removeAll()
     }
 
     // MARK: - Helpers
