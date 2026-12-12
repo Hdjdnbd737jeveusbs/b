@@ -2104,7 +2104,9 @@ final class Phase5Tests: XCTestCase {
 
         // Empty state verification
         vm.query = "EmptyQuery"
-        try await Task.sleep(for: .milliseconds(80))
+        for _ in 0..<100 where vm.isDebouncePending || vm.isSearching || !vm.hasCompletedSearch {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertTrue(vm.hasCompletedSearch)
         XCTAssertTrue(vm.searchResults.isEmpty)
         XCTAssertNil(vm.error)
@@ -2112,7 +2114,9 @@ final class Phase5Tests: XCTestCase {
         // Failure state + retry recovery verification
         await recorder.setFailNext(true)
         vm.query = "BrokenQuery"
-        try await Task.sleep(for: .milliseconds(80))
+        for _ in 0..<100 where vm.isDebouncePending || vm.isSearching || (vm.error == nil && !vm.hasCompletedSearch) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertNotNil(vm.error)
         XCTAssertTrue(vm.searchResults.isEmpty)
         await vm.search(force: true)

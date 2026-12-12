@@ -343,35 +343,39 @@ struct StreamPickerSheet: View {
             let height = geometry.size.height
 
             ZStack(alignment: .bottomLeading) {
-                if let heroArtworkURL = heroArtworkURLs.first {
-                    AuraCachedImage(
-                        url: heroArtworkURL,
-                        role: .streamPickerBackdrop,
-                        targetSize: CGSize(width: 1920, height: 840),
-                        keepPreviousWhileLoading: true,
-                        crossfadeDuration: reduceMotion ? 0.0 : 0.25,
-                        fallbackURLs: Array(heroArtworkURLs.dropFirst())
-                    ) { image in
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: geometry.size.width, height: height * 0.72, alignment: .top)
-                            .clipped()
-                    } placeholder: {
-                        Color.auraSurface
-                            .frame(width: geometry.size.width, height: height * 0.72)
+                Group {
+                    if let heroArtworkURL = heroArtworkURLs.first {
+                        AuraCachedImage(
+                            url: heroArtworkURL,
+                            role: .streamPickerBackdrop,
+                            targetSize: CGSize(width: 1920, height: 1080),
+                            keepPreviousWhileLoading: true,
+                            crossfadeDuration: reduceMotion ? 0.0 : 0.25,
+                            fallbackURLs: Array(heroArtworkURLs.dropFirst())
+                        ) { image in
+                            image
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: geometry.size.width, height: height * 0.82, alignment: .top)
+                                .clipped()
+                        } placeholder: {
+                            Color.auraSurface
+                                .frame(width: geometry.size.width, height: height * 0.82)
+                        }
+                    } else {
+                        LinearGradient(
+                            colors: [Color.auraSurface, Color.black],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(width: geometry.size.width, height: height * 0.82)
                     }
-                } else {
-                    LinearGradient(
-                        colors: [Color.auraSurface, Color.black],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(width: geometry.size.width, height: height * 0.72)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
                 AuraCinematicScrim.detailLeftScrim
-                    .frame(width: geometry.size.width, height: height * 0.72)
+                    .frame(width: geometry.size.width, height: height * 0.82)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
                 LinearGradient(
                     stops: [
