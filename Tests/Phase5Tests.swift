@@ -3264,4 +3264,82 @@ final class Phase5Tests: XCTestCase {
         XCTFail("Standard unit test host must never compile with AURATV_CONTROL_LAB enabled")
         #endif
     }
+
+    @MainActor
+    func testPhase12_1A1_ClearanceGeometryAndRealisticFixtures() {
+        #if DEBUG
+        let stage = CGSize(width: 1800, height: 840)
+        let timeline = CGRect(x: 52, y: 756, width: 1696, height: 52)
+        let hud = CGRect(x: 52, y: 682, width: 1696, height: 56)
+
+        // 1. Overlapping baseline placement must fail collision checks with negative gaps & collides=1
+        let collidingPopover = CGRect(x: 1268, y: 380, width: 480, height: 318) // maxY = 698 > hud.minY (682)
+        let collidingSubtitle = CGRect(x: 680, y: 700, width: 440, height: 46)  // inside HUD band
+        let baselineReport = LabClearanceGeometry.evaluate(
+            stageSize: stage,
+            popoverRect: collidingPopover,
+            hudButtonsRect: hud,
+            subtitleRect: collidingSubtitle,
+            timelineRect: timeline,
+            focusVerticalExpansionPadding: 4
+        )
+        XCTAssertTrue(baselineReport.popoverVsHUD.horizontalOverlap)
+        XCTAssertTrue(baselineReport.popoverVsHUD.verticalOverlap)
+        XCTAssertTrue(baselineReport.popoverVsHUD.collides)
+        XCTAssertLessThan(baselineReport.popoverVsHUD.verticalGap, 0)
+        XCTAssertLessThan(baselineReport.subtitleVsHUD.verticalGap, 0)
+        XCTAssertFalse(baselineReport.isCollisionFree)
+        XCTAssertTrue(baselineReport.encodedKeyValues.contains("collides=1"))
+
+        // 2. Dynamic clearance placement must pass all pairwise checks with >= 12pt gaps & zero menu∩sub area
+        let clearPopover = CGRect(x: 1268, y: 310, width: 480, height: 348) // maxY = 658 -> gap to expandedHUD(678) = +20pt
+        let clearSubtitle = CGRect(x: 64, y: 590, width: 640, height: 66)   // maxY = 656 -> gap = +22pt, horizontally clear of popover (704 < 1268)
+        let proposedReport = LabClearanceGeometry.evaluate(
+            stageSize: stage,
+            popoverRect: clearPopover,
+            hudButtonsRect: hud,
+            subtitleRect: clearSubtitle,
+            timelineRect: timeline,
+            focusVerticalExpansionPadding: 4
+        )
+        XCTAssertFalse(proposedReport.popoverVsHUD.collides)
+        XCTAssertEqual(proposedReport.popoverVsHUD.verticalGap, 20.0, accuracy: 0.1)
+        XCTAssertFalse(proposedReport.popoverVsSubtitle.horizontalOverlap)
+        XCTAssertFalse(proposedReport.popoverVsSubtitle.collides)
+        XCTAssertEqual(proposedReport.popoverVsSubtitle.intersectionArea, 0.0, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(proposedReport.subtitleVsHUD.verticalGap, 20.0)
+        XCTAssertGreaterThan(proposedReport.subtitleVsTimeline.verticalGap, 80.0)
+        XCTAssertGreaterThanOrEqual(proposedReport.popoverTopSafeClearance, 16.0)
+        XCTAssertTrue(proposedReport.isCollisionFree)
+        XCTAssertTrue(proposedReport.encodedKeyValues.contains("collides=0"))
+
+        // 3. Focus expansion padding strictly reduces vertical clearance by the exact focus padding
+        let unexpanded = LabClearanceGeometry.evaluate(
+            stageSize: stage,
+            popoverRect: clearPopover,
+            hudButtonsRect: hud,
+            subtitleRect: clearSubtitle,
+            timelineRect: timeline,
+            focusVerticalExpansionPadding: 0
+        )
+        XCTAssertEqual(unexpanded.popoverVsHUD.verticalGap - proposedReport.popoverVsHUD.verticalGap, 4.0, accuracy: 0.01)
+
+        // 4. Realistic Subtitle & Audio fixtures match Subtitle_Selection.png edge cases & separate audio evaluation
+        let subTracks = LabSharedFixtures.realisticSubtitleTracks
+        XCTAssertEqual(subTracks.count, 12)
+        XCTAssertTrue(subTracks.contains { $0.isOff })
+        XCTAssertEqual(subTracks.filter { $0.title == "English · PGS" }.count, 2, "Duplicate similarly-named track edge case must be preserved")
+        XCTAssertTrue(subTracks.contains { $0.title.contains("العربية") && $0.title.contains("BluRay") }, "Mixed Arabic/English track must be present")
+
+        let audioTracks = LabSharedFixtures.realisticAudioTracks
+        XCTAssertEqual(audioTracks.count, 5)
+        XCTAssertTrue(audioTracks.contains { $0.channelBadge == "7.1" && $0.title.contains("Atmos") })
+        XCTAssertTrue(audioTracks.contains { $0.channelBadge == "2.0" })
+
+        // 5. Bundled repo texture fixture generates valid 1920x1080 image + JPEG data
+        let bundled = LabArtworkStore.shared.calibratedFixture(for: .localBundledEmblem)
+        XCTAssertEqual(bundled.sourceSize, CGSize(width: 1920, height: 1080))
+        XCTAssertFalse(bundled.jpegData.isEmpty)
+        #endif
+    }
 }

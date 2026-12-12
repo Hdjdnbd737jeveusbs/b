@@ -2036,158 +2036,527 @@ final class PlayerRemoteTests: XCTestCase {
         XCTContext.runActivity(named: summary) { _ in }
     }
 
-    // MARK: - Phase 12.1-A: Native Control Laboratory Verification & 4K Capture (Experiments A1–A9)
+    // MARK: - Phase 12.1-A1: Hardened Lab Evidence Helpers (Strict Focus Preconditions & Typed Telemetry)
+
+    private func assertLabFocus(
+        _ element: XCUIElement,
+        in app: XCUIApplication,
+        context: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        if !waitForFocusResult(element, in: app, context: context) {
+            XCTFail("Focus precondition failed [\(context)]: expected focus on '\(element.identifier)'", file: file, line: line)
+        }
+    }
+
+    private func moveLabFocus(
+        toward target: XCUIElement,
+        direction: XCUIRemote.Button,
+        maxSteps: Int,
+        in app: XCUIApplication,
+        context: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let remote = XCUIRemote.shared
+        for _ in 0..<maxSteps {
+            if elementOrDescendantHasFocus(target) { return }
+            remote.press(direction)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.22))
+        }
+        assertLabFocus(target, in: app, context: context, file: file, line: line)
+    }
+
+    private func parseLabNumericTelemetry(_ raw: String) -> [String: Double] {
+        var result: [String: Double] = [:]
+        for pair in raw.split(separator: ";") {
+            let parts = pair.split(separator: "=", maxSplits: 1)
+            if parts.count == 2, let value = Double(parts[1].trimmingCharacters(in: .whitespaces)) {
+                result[parts[0].trimmingCharacters(in: .whitespaces)] = value
+            }
+        }
+        return result
+    }
+
+    private func recordLabEvidence(
+        named attachmentName: String,
+        experiment: String,
+        candidate: String,
+        backdrop: String,
+        focusedId: String,
+        stateSummary: String,
+        in app: XCUIApplication
+    ) {
+        attachScreenshot(named: attachmentName, in: app)
+        let payload: [String: String] = [
+            "attachment": attachmentName,
+            "experiment": experiment,
+            "candidate": candidate,
+            "backdrop": backdrop,
+            "focusedId": focusedId,
+            "state": stateSummary
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+           let json = String(data: data, encoding: .utf8) {
+            print("[LabEvidence]\(json)")
+        }
+    }
+
+    // MARK: - Phase 12.1-A / A1: Native Control Laboratory Verification & 4K Capture (Experiments A1–A9)
 
     func testPhase12_1A_ControlLabExperimentsA1ToA5AndNativeMenu() {
         let app = XCUIApplication()
         let remote = XCUIRemote.shared
 
-        // 1. Experiment A1 (Dark & Bright): Verify 5-control order, live geometry & Siri Remote focus
+        // =========================================================================
+        // 1. Experiment A1 (Dark & Bright): Verify 5-control order, zero clipping,
+        //    A1-3 (.glass), A1-4 (.glass(.clear)), A1-6 (.plain), real Popover Open & Focus Restore
+        // =========================================================================
         app.launchArguments = ["-screenshotTab", "nativecontrollab", "-labExperiment", "A1", "-labBackdrop", "dark"]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "native-control-laboratory-root").firstMatch.waitForExistence(timeout: 12))
 
-        let a1Sub = app.buttons["lab-a1-2-subtitles"]
-        let a1Aa = app.buttons["lab-a1-2-style"]
-        let a1Audio = app.buttons["lab-a1-2-audio"]
-        let a1Chapters = app.buttons["lab-a1-2-chapters"]
-        let a1Info = app.buttons["lab-a1-2-info"]
-        XCTAssertTrue(a1Sub.waitForExistence(timeout: 10))
-        XCTAssertTrue(a1Aa.exists && a1Audio.exists && a1Chapters.exists && a1Info.exists)
-        XCTAssertLessThan(a1Sub.frame.minX, a1Aa.frame.minX)
-        XCTAssertLessThan(a1Aa.frame.minX, a1Audio.frame.minX)
-        XCTAssertLessThan(a1Audio.frame.minX, a1Chapters.frame.minX)
-        XCTAssertLessThan(a1Chapters.frame.minX, a1Info.frame.minX)
-        _ = waitForFocusResult(a1Sub, in: app, context: "Phase12_1A->A1InitialSubtitles")
-        settleArtwork(seconds: 0.6)
-        attachScreenshot(named: "Phase12_1A_A1_CircularHUD_Dark", in: app)
+        let a1_3Sub = app.buttons["lab-a1-3-subtitles"]
+        let a1_3Aa = app.buttons["lab-a1-3-style"]
+        let a1_3Audio = app.buttons["lab-a1-3-audio"]
+        let a1_3Chapters = app.buttons["lab-a1-3-chapters"]
+        let a1_3Info = app.buttons["lab-a1-3-info"]
+        let a1_4Sub = app.buttons["lab-a1-4-subtitles"]
+        let a1_6Sub = app.buttons["lab-a1-6-subtitles"]
+        let a1_5Sub = app.buttons["lab-a1-5-subtitles"]
+        let a1Status = app.staticTexts["lab-a1-status"]
 
-        remote.press(.right)
-        _ = waitForFocusResult(a1Aa, in: app, context: "Phase12_1A->A1StyleFocused")
-        let a1TogglePopover = app.buttons["lab-a1-toggle-popover"]
-        if a1TogglePopover.exists {
-            remote.press(.up)
-            for _ in 0..<4 {
-                if elementOrDescendantHasFocus(a1TogglePopover) { break }
-                remote.press(.up)
-                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
-            }
-            if elementOrDescendantHasFocus(a1TogglePopover) {
-                remote.press(.select)
-                settleArtwork(seconds: 0.3)
-                remote.press(.select)
-                _ = waitForFocusResult(a1Sub, in: app, context: "Phase12_1A->A1PopoverDismissFocusRestore")
-            }
-        }
-        settleArtwork(seconds: 0.4)
-        attachScreenshot(named: "Phase12_1A_A1_CircularHUD_PopoverAndFocusRestored", in: app)
-        let a1Metrics = "A1-1=\(app.buttons["lab-a1-1-subtitles"].value as? String ?? "?") A1-2=\(a1Sub.value as? String ?? "?") A1-3=\(app.buttons["lab-a1-3-subtitles"].value as? String ?? "?") A1-4=\(app.buttons["lab-a1-4-subtitles"].value as? String ?? "?") A1-5=\(app.buttons["lab-a1-5-subtitles"].value as? String ?? "?")"
+        XCTAssertTrue(a1_3Sub.waitForExistence(timeout: 10))
+        XCTAssertTrue(a1_3Aa.exists && a1_3Audio.exists && a1_3Chapters.exists && a1_3Info.exists)
+        XCTAssertLessThan(a1_3Sub.frame.minX, a1_3Aa.frame.minX)
+        XCTAssertLessThan(a1_3Aa.frame.minX, a1_3Audio.frame.minX)
+        XCTAssertLessThan(a1_3Audio.frame.minX, a1_3Chapters.frame.minX)
+        XCTAssertLessThan(a1_3Chapters.frame.minX, a1_3Info.frame.minX)
+        XCTAssertTrue(a1_5Sub.exists, "Historical baseline A1-5 must be present")
+        XCTAssertLessThanOrEqual(a1_5Sub.frame.maxY, 1080, "A1-5 baseline row must not clip off the bottom of the 1080p viewport")
+
+        assertLabFocus(a1_3Sub, in: app, context: "Phase12_1A1->A1_3_GlassFocused")
+        settleArtwork(seconds: 0.5)
+        recordLabEvidence(
+            named: "Phase12_1A_A1_CircularHUD_Dark",
+            experiment: "A1",
+            candidate: "A1-3 (.glass 52x52)",
+            backdrop: "dark",
+            focusedId: "lab-a1-3-subtitles",
+            stateSummary: "5-control order verified; A1-3 Subtitles focused; A1-5 maxY=\(Int(a1_5Sub.frame.maxY))",
+            in: app
+        )
+
+        // Focus A1-4 (.glass(.clear)) & A1-6 (.plain + .circle)
+        moveLabFocus(toward: a1_4Sub, direction: .down, maxSteps: 2, in: app, context: "Phase12_1A1->A1_4_GlassClearFocused")
+        settleArtwork(seconds: 0.35)
+        recordLabEvidence(
+            named: "Phase12_1A_A1_GlassClearFocused_Dark",
+            experiment: "A1",
+            candidate: "A1-4 (.glass(.clear) 52x52)",
+            backdrop: "dark",
+            focusedId: "lab-a1-4-subtitles",
+            stateSummary: "A1-4 clear glass Subtitles focused",
+            in: app
+        )
+
+        moveLabFocus(toward: a1_6Sub, direction: .down, maxSteps: 2, in: app, context: "Phase12_1A1->A1_6_PlainCircleFocused")
+        settleArtwork(seconds: 0.35)
+        recordLabEvidence(
+            named: "Phase12_1A_A1_PlainCircleFocused_Dark",
+            experiment: "A1",
+            candidate: "A1-6 (.plain + .circle 32x32)",
+            backdrop: "dark",
+            focusedId: "lab-a1-6-subtitles",
+            stateSummary: "A1-6 plain circle Subtitles focused",
+            in: app
+        )
+
+        // Return focus to A1-3 Subtitles, press Select to genuinely open diagnostic popover, then dismiss & assert exact restoration
+        moveLabFocus(toward: a1_3Sub, direction: .up, maxSteps: 3, in: app, context: "Phase12_1A1->A1_ReturnToA1_3")
+        remote.press(.select)
+        let popoverPanel = app.staticTexts["lab-a1-popover-panel"]
+        let popoverDismiss = app.buttons["lab-a1-popover-dismiss"]
+        XCTAssertTrue(popoverPanel.waitForExistence(timeout: 6), "Selecting A1-3 Subtitles must open inline diagnostic popover")
+        assertLabFocus(popoverDismiss, in: app, context: "Phase12_1A1->A1_PopoverDismissFocused")
+        settleArtwork(seconds: 0.35)
+        recordLabEvidence(
+            named: "Phase12_1A_A1_PopoverOpened",
+            experiment: "A1",
+            candidate: "A1-3 Popover Opened",
+            backdrop: "dark",
+            focusedId: "lab-a1-popover-dismiss",
+            stateSummary: "Inline popover open from A1-3-subtitles",
+            in: app
+        )
+
+        remote.press(.select)
+        let popoverClosedExp = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in !popoverPanel.exists && a1Status.label.contains("Restored -> A1-3-subtitles") },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [popoverClosedExp], timeout: 6), .completed, "Dismissing popover must update status to Restored -> A1-3-subtitles")
+        assertLabFocus(a1_3Sub, in: app, context: "Phase12_1A1->A1_PopoverDismissFocusRestored")
+        settleArtwork(seconds: 0.35)
+        recordLabEvidence(
+            named: "Phase12_1A_A1_CircularHUD_PopoverAndFocusRestored",
+            experiment: "A1",
+            candidate: "A1-3 Restored",
+            backdrop: "dark",
+            focusedId: "lab-a1-3-subtitles",
+            stateSummary: a1Status.label,
+            in: app
+        )
+
+        let a1Metrics = "A1-1=\(app.buttons["lab-a1-1-subtitles"].value as? String ?? "?") A1-2=\(app.buttons["lab-a1-2-subtitles"].value as? String ?? "?") A1-3=\(a1_3Sub.value as? String ?? "?") A1-4=\(a1_4Sub.value as? String ?? "?") A1-6=\(a1_6Sub.value as? String ?? "?") A1-5=\(a1_5Sub.value as? String ?? "?")"
         app.terminate()
 
         app.launchArguments = ["-screenshotTab", "nativecontrollab", "-labExperiment", "A1", "-labBackdrop", "bright"]
         app.launch()
-        XCTAssertTrue(app.buttons["lab-a1-2-subtitles"].waitForExistence(timeout: 10))
+        let brightA1_3Sub = app.buttons["lab-a1-3-subtitles"]
+        XCTAssertTrue(brightA1_3Sub.waitForExistence(timeout: 10))
+        assertLabFocus(brightA1_3Sub, in: app, context: "Phase12_1A1->A1_BrightInitialFocus")
         settleArtwork(seconds: 0.5)
-        attachScreenshot(named: "Phase12_1A_A1_CircularHUD_Bright", in: app)
+        recordLabEvidence(
+            named: "Phase12_1A_A1_CircularHUD_Bright",
+            experiment: "A1",
+            candidate: "A1-3 (.glass 52x52)",
+            backdrop: "bright",
+            focusedId: "lab-a1-3-subtitles",
+            stateSummary: "A1-3 Subtitles focused over Bright Artwork",
+            in: app
+        )
         app.terminate()
 
-        // 2. Experiment A2: Genuine Native SwiftUI Menu Open/Dismiss + All 5 Columns Side-by-Side
+        // =========================================================================
+        // 2. Experiment A2: Subtitles (12 Realistic Tracks) + Genuine Native Menu +
+        //    Genuine Picker(.menu) + Flat Row Selected!=Focused + Scroll + Separate Audio Mode
+        // =========================================================================
         app.launchArguments = ["-screenshotTab", "nativecontrollab", "-labExperiment", "A2", "-labBackdrop", "dark"]
         app.launch()
-        let nativeMenuBtn = focusableControl(identifier: "lab-a2-native-menu", fallbackLabel: "Open Native Menu", in: app)
+        let nativeMenuBtn = focusableControl(identifier: "lab-a2-native-menu", fallbackLabel: "Open Native Subtitles Menu", in: app)
+        let nativePickerBtn = focusableControl(identifier: "lab-a2-native-picker", fallbackLabel: "Subtitle Track", in: app)
+        let a2Status = app.staticTexts["lab-a2-status"]
         XCTAssertTrue(nativeMenuBtn.waitForExistence(timeout: 12))
+        XCTAssertTrue(nativePickerBtn.exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "lab-a2-2-column").firstMatch.exists)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "lab-a2-3-column").firstMatch.exists)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "lab-a2-4-column").firstMatch.exists)
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "lab-a2-5-baseline-column").firstMatch.exists)
-        _ = waitForFocusResult(nativeMenuBtn, in: app, context: "Phase12_1A->A2NativeMenuFocus")
-        settleArtwork(seconds: 0.5)
-        attachScreenshot(named: "Phase12_1A_A2_MenuRows_Comparison", in: app)
+        assertLabFocus(nativeMenuBtn, in: app, context: "Phase12_1A1->A2_NativeMenuInitialFocus")
+        settleArtwork(seconds: 0.45)
+        recordLabEvidence(
+            named: "Phase12_1A_A2_MenuRows_Comparison",
+            experiment: "A2",
+            candidate: "A2-1..A2-6 Subtitles Side-by-Side",
+            backdrop: "dark",
+            focusedId: "lab-a2-native-menu",
+            stateSummary: a2Status.label,
+            in: app
+        )
 
-        // Genuinely open native SwiftUI Menu via Siri Remote Select, capture, then dismiss via Menu
+        // Open genuine native SwiftUI Menu -> verify realistic Subtitle_Selection.png entries -> dismiss & verify focus restore
         remote.press(.select)
         guard let searchMenuItem = waitForMenuOption(titled: "Search Subtitles", exactMatch: false, in: app, timeout: 8) else {
-            logAccessibilitySnapshot(in: app, context: "Phase12_1A->A2NativeMenuOpened")
+            logAccessibilitySnapshot(in: app, context: "Phase12_1A1->A2_NativeMenuOpened")
             XCTFail("Expected genuine native SwiftUI Menu in A2 to open with 'Search Subtitles...'")
             return
         }
         XCTAssertTrue(searchMenuItem.exists)
-        settleArtwork(seconds: 0.5)
-        attachScreenshot(named: "Phase12_1A_A2_NativeMenu_Opened", in: app)
+        settleArtwork(seconds: 0.45)
+        recordLabEvidence(
+            named: "Phase12_1A_A2_NativeMenu_Opened",
+            experiment: "A2",
+            candidate: "A2-1 Native SwiftUI Menu (Subtitles)",
+            backdrop: "dark",
+            focusedId: "native-menu-item",
+            stateSummary: "Native Menu open with Search Subtitles + 12 realistic tracks",
+            in: app
+        )
         remote.press(.menu)
-        _ = waitForFocusResult(nativeMenuBtn, in: app, context: "Phase12_1A->A2NativeMenuDismissRestore")
+        assertLabFocus(nativeMenuBtn, in: app, context: "Phase12_1A1->A2_NativeMenuDismissRestore")
+
+        // Open genuine native Picker(.menu) (A2-6) -> capture -> dismiss & verify focus restore
+        moveLabFocus(toward: nativePickerBtn, direction: .down, maxSteps: 2, in: app, context: "Phase12_1A1->A2_NativePickerFocus")
+        remote.press(.select)
+        guard let pickerTrackItem = waitForMenuOption(titled: "Arabic · RaYY00aN", exactMatch: false, in: app, timeout: 8) else {
+            logAccessibilitySnapshot(in: app, context: "Phase12_1A1->A2_NativePickerOpened")
+            XCTFail("Expected genuine native Picker(.menu) in A2-6 to open with realistic subtitle tracks")
+            return
+        }
+        XCTAssertTrue(pickerTrackItem.exists)
+        settleArtwork(seconds: 0.45)
+        recordLabEvidence(
+            named: "Phase12_1A_A2_NativePicker_Opened",
+            experiment: "A2",
+            candidate: "A2-6 Native Picker(.menu)",
+            backdrop: "dark",
+            focusedId: "native-picker-item",
+            stateSummary: "Native Picker(.menu) opened with 12 realistic subtitle tracks",
+            in: app
+        )
+        remote.press(.menu)
+        assertLabFocus(nativePickerBtn, in: app, context: "Phase12_1A1->A2_NativePickerDismissRestore")
+
+        // Navigate into A2-3 flat rows -> focus `en-pgs-1` while `ar-bander` remains selected (Selected != Focused) -> scroll to Subtitle Sync
+        let a2_3Target = app.buttons["lab-a2-3-en-pgs-1"]
+        let a2_3Sync = app.buttons["lab-a2-3-sync"]
+        var reachedA2_3 = false
+        for _ in 0..<4 {
+            let a2_3Focused = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'lab-a2-3-' AND hasFocus == true")).firstMatch
+            if a2_3Focused.exists {
+                reachedA2_3 = true
+                break
+            }
+            remote.press(.right)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        XCTAssertTrue(reachedA2_3, "D-Pad right must move focus cleanly into A2-3 flat menu column")
+        for _ in 0..<8 {
+            if elementOrDescendantHasFocus(a2_3Target) { break }
+            let focusedRow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'lab-a2-3-' AND hasFocus == true")).firstMatch
+            if focusedRow.exists && a2_3Target.exists && focusedRow.frame.minY > a2_3Target.frame.minY {
+                remote.press(.up)
+            } else {
+                remote.press(.down)
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.22))
+        }
+        assertLabFocus(a2_3Target, in: app, context: "Phase12_1A1->A2_3_SelectedVsFocused")
+        XCTAssertTrue(a2Status.label.contains("Selected: ar-bander"), "Moving focus to en-pgs-1 must keep ar-bander selected (selected != focused)")
+        settleArtwork(seconds: 0.35)
+        recordLabEvidence(
+            named: "Phase12_1A_A2_FlatRows_SelectedVsFocused",
+            experiment: "A2",
+            candidate: "A2-3 Flat .borderless (Full-Row Focus)",
+            backdrop: "dark",
+            focusedId: "lab-a2-3-en-pgs-1",
+            stateSummary: "Selected=ar-bander while Focused=en-pgs-1 (full-row focus verified)",
+            in: app
+        )
+
+        // Scroll down past the 12 tracks to Subtitle Sync... (proves scrollable depth beyond initial viewport)
+        moveLabFocus(toward: a2_3Sync, direction: .down, maxSteps: 14, in: app, context: "Phase12_1A1->A2_3_ScrollToSubtitleSync")
+        settleArtwork(seconds: 0.35)
+        recordLabEvidence(
+            named: "Phase12_1A_A2_FlatRows_ScrolledToSync",
+            experiment: "A2",
+            candidate: "A2-3 Flat .borderless (Scrolled Footer)",
+            backdrop: "dark",
+            focusedId: "lab-a2-3-sync",
+            stateSummary: "Scrolled past 12 tracks to Subtitle Sync footer",
+            in: app
+        )
         app.terminate()
 
-        // 3. Experiment A3: 6 Glass & Material Surfaces Across Dark, Bright, Saturated & Live Video
+        // Separate Audio Domain evaluation (-labA2Audio)
+        app.launchArguments = ["-screenshotTab", "nativecontrollab", "-labExperiment", "A2", "-labBackdrop", "dark", "-labA2Audio"]
+        app.launch()
+        let audioMenuBtn = focusableControl(identifier: "lab-a2-native-menu", fallbackLabel: "Open Native Audio Menu", in: app)
+        let audioStatus = app.staticTexts["lab-a2-status"]
+        XCTAssertTrue(audioMenuBtn.waitForExistence(timeout: 10))
+        XCTAssertTrue(audioStatus.label.contains("Domain: Audio"), "Expected A2 separate Audio evaluation mode")
+        assertLabFocus(audioMenuBtn, in: app, context: "Phase12_1A1->A2_AudioInitialFocus")
+        settleArtwork(seconds: 0.4)
+        recordLabEvidence(
+            named: "Phase12_1A_A2_Audio_Comparison",
+            experiment: "A2",
+            candidate: "A2 Audio Separate Domain",
+            backdrop: "dark",
+            focusedId: "lab-a2-native-menu",
+            stateSummary: audioStatus.label,
+            in: app
+        )
+
+        remote.press(.select)
+        guard let atmosItem = waitForMenuOption(titled: "Dolby TrueHD Atmos", exactMatch: false, in: app, timeout: 8) else {
+            logAccessibilitySnapshot(in: app, context: "Phase12_1A1->A2_AudioNativeMenuOpened")
+            XCTFail("Expected genuine native Audio Menu to display Dolby TrueHD Atmos track")
+            return
+        }
+        XCTAssertTrue(atmosItem.exists)
+        settleArtwork(seconds: 0.4)
+        recordLabEvidence(
+            named: "Phase12_1A_A2_Audio_NativeMenu_Opened",
+            experiment: "A2",
+            candidate: "A2-1 Native Menu (Audio)",
+            backdrop: "dark",
+            focusedId: "native-audio-menu-item",
+            stateSummary: "Separate Audio native menu opened with 5 realistic audio tracks",
+            in: app
+        )
+        remote.press(.menu)
+        assertLabFocus(audioMenuBtn, in: app, context: "Phase12_1A1->A2_AudioMenuDismissRestore")
+        app.terminate()
+
+        // =========================================================================
+        // 3. Experiment A3: All 6 Glass & Material Surfaces Across ALL 6 Controlled Environments
+        //    (Pure Black, Dark, Bright, Saturated, Video Still, Live AVPlayer Video)
+        // =========================================================================
         for (bgArg, shotName) in [
+            ("black", "Phase12_1A_A3_Materials_Black"),
             ("dark", "Phase12_1A_A3_Materials_Dark"),
             ("bright", "Phase12_1A_A3_Materials_Bright"),
             ("saturated", "Phase12_1A_A3_Materials_Saturated"),
+            ("videostill", "Phase12_1A_A3_Materials_VideoStill"),
             ("livevideo", "Phase12_1A_A3_Materials_LiveVideo")
         ] {
             app.launchArguments = ["-screenshotTab", "nativecontrollab", "-labExperiment", "A3", "-labBackdrop", bgArg]
             app.launch()
             let badge = app.staticTexts["lab-env-badge"]
+            let a3FirstRow = app.buttons["lab-a3-1-ar"]
+            let a3LastCol = app.staticTexts["lab-a3-5"]
             XCTAssertTrue(badge.waitForExistence(timeout: 10))
+            XCTAssertTrue(a3FirstRow.waitForExistence(timeout: 8))
+            XCTAssertTrue(a3LastCol.exists)
+            XCTAssertLessThanOrEqual(a3LastCol.frame.maxX, 1920, "A3-5 column must not clip past the 1920pt trailing viewport edge")
+            assertLabFocus(a3FirstRow, in: app, context: "Phase12_1A1->A3_\(bgArg)_FullRowFocus")
             if bgArg == "livevideo" {
                 let readyExp = XCTNSPredicateExpectation(
                     predicate: NSPredicate { _, _ in !badge.label.contains("PREPARING") },
                     object: nil
                 )
-                _ = XCTWaiter.wait(for: [readyExp], timeout: 10)
+                XCTAssertEqual(XCTWaiter.wait(for: [readyExp], timeout: 12), .completed, "Live video environment must finish preparing")
             }
-            settleArtwork(seconds: 0.6)
-            attachScreenshot(named: shotName, in: app)
+            settleArtwork(seconds: 0.55)
+            recordLabEvidence(
+                named: shotName,
+                experiment: "A3",
+                candidate: "A3-1..A3-5 (6 Surfaces, Full-Row Focus)",
+                backdrop: bgArg,
+                focusedId: "lab-a3-1-ar",
+                stateSummary: badge.label,
+                in: app
+            )
             app.terminate()
         }
 
-        // 4. Experiment A4: Compact Icon-Only Play Width Sweep vs Current Baseline (~180pt)
+        // =========================================================================
+        // 4. Experiment A4: Truly Unmodified Intrinsic (A4-0), Compact Sweep (A4-2-52),
+        //    and Strictly Verified Baseline Icon-Only Play (A4-4-play — NEVER Resume!)
+        // =========================================================================
         app.launchArguments = ["-screenshotTab", "nativecontrollab", "-labExperiment", "A4", "-labBackdrop", "dark"]
         app.launch()
+        let a4_0Play = app.buttons["lab-a4-0-play"]
         let a4Min52 = app.buttons["lab-a4-2-52"]
         let a4BaselinePlay = app.buttons["lab-a4-4-play"]
         XCTAssertTrue(a4Min52.waitForExistence(timeout: 10))
-        XCTAssertTrue(a4BaselinePlay.exists)
-        _ = waitForFocusResult(a4Min52, in: app, context: "Phase12_1A->A4Play52Focus")
-        let a4Metrics = "A4-1=\(app.buttons["lab-a4-1-play"].value as? String ?? "?") A4-40=\(app.buttons["lab-a4-2-40"].value as? String ?? "?") A4-52=\(a4Min52.value as? String ?? "?") A4-64=\(app.buttons["lab-a4-2-64"].value as? String ?? "?") Baseline=\(a4BaselinePlay.value as? String ?? "?")"
-        settleArtwork(seconds: 0.5)
-        attachScreenshot(named: "Phase12_1A_A4_PlayCapsules_Dark", in: app)
+        XCTAssertTrue(a4_0Play.exists && a4BaselinePlay.exists)
+        assertLabFocus(a4Min52, in: app, context: "Phase12_1A1->A4_Play52InitialFocus")
+        let a4Metrics = "A4-0=\(a4_0Play.value as? String ?? "?") A4-1=\(app.buttons["lab-a4-1-play"].value as? String ?? "?") A4-40=\(app.buttons["lab-a4-2-40"].value as? String ?? "?") A4-52=\(a4Min52.value as? String ?? "?") A4-64=\(app.buttons["lab-a4-2-64"].value as? String ?? "?") Baseline=\(a4BaselinePlay.value as? String ?? "?")"
+        settleArtwork(seconds: 0.45)
+        recordLabEvidence(
+            named: "Phase12_1A_A4_PlayCapsules_Dark",
+            experiment: "A4",
+            candidate: "A4-2-52 (minW=52 focused)",
+            backdrop: "dark",
+            focusedId: "lab-a4-2-52",
+            stateSummary: a4Metrics,
+            in: app
+        )
 
-        // Move focus down to Current AuraTV Baseline Play so compact candidates render unfocused and baseline focused
-        for _ in 0..<4 {
+        // Focus truly unmodified A4-0 Play (up from A4-2-52, then left if needed)
+        remote.press(.up)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.22))
+        moveLabFocus(toward: a4_0Play, direction: .left, maxSteps: 3, in: app, context: "Phase12_1A1->A4_0_UnmodifiedIntrinsicFocus")
+        settleArtwork(seconds: 0.35)
+        recordLabEvidence(
+            named: "Phase12_1A_A4_IntrinsicUnmodifiedFocused",
+            experiment: "A4",
+            candidate: "A4-0 (Unmodified .glass .capsule .small)",
+            backdrop: "dark",
+            focusedId: "lab-a4-0-play",
+            stateSummary: "A4-0 intrinsic size=\(a4_0Play.value as? String ?? "?")",
+            in: app
+        )
+
+        // Navigate down the leftmost column directly to A4-4-play (Baseline icon-only Play) and STRICTLY assert focus!
+        for _ in 0..<5 {
             if elementOrDescendantHasFocus(a4BaselinePlay) { break }
-            remote.press(.down)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.18))
+            if elementOrDescendantHasFocus(app.buttons["lab-a4-4-resume"]) {
+                remote.press(.left)
+            } else {
+                remote.press(.down)
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.22))
         }
+        assertLabFocus(a4BaselinePlay, in: app, context: "Phase12_1A1->A4_4_BaselinePlayFocus")
         settleArtwork(seconds: 0.4)
-        attachScreenshot(named: "Phase12_1A_A4_PlayCapsules_BaselineFocused", in: app)
+        recordLabEvidence(
+            named: "Phase12_1A_A4_PlayCapsules_BaselineFocused",
+            experiment: "A4",
+            candidate: "A4-4 Baseline Icon-Only Play Focused",
+            backdrop: "dark",
+            focusedId: "lab-a4-4-play",
+            stateSummary: "Baseline Play focused (NOT Resume): \(a4BaselinePlay.value as? String ?? "?")",
+            in: app
+        )
         app.terminate()
 
-        // 5. Experiment A5: Season Selector (8 Seasons + 38 Seasons Stress)
+        // =========================================================================
+        // 5. Experiment A5: Season Selectors (8 Seasons Selected=S1 != Focused=S2 on A5-6,
+        //    Unrestricted Native Picker(.segmented) on 8 & 38 Seasons, Focus INSIDE 38-Season Row)
+        // =========================================================================
         app.launchArguments = ["-screenshotTab", "nativecontrollab", "-labExperiment", "A5", "-labBackdrop", "dark"]
         app.launch()
-        let a5S2 = app.buttons["lab-a5-1-s2"]
-        XCTAssertTrue(a5S2.waitForExistence(timeout: 10))
-        _ = waitForFocusResult(a5S2, in: app, context: "Phase12_1A->A5InitialS2Focus")
-        settleArtwork(seconds: 0.5)
-        attachScreenshot(named: "Phase12_1A_A5_Seasons_8", in: app)
-
-        // Move up to Scenario bar and activate 38 Seasons stress scenario
+        let a5_6_S2 = app.buttons["lab-a5-6-s2"]
+        let a5SegBlock = app.staticTexts["lab-a5-4-block"]
+        let a5SegNote = app.staticTexts["lab-a5-4-note"]
         let scenario38 = app.buttons["lab-a5-scenario-38seasons"]
-        XCTAssertTrue(scenario38.exists)
-        remote.press(.up)
-        for _ in 0..<5 {
-            if elementOrDescendantHasFocus(scenario38) { break }
-            remote.press(.right)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        XCTAssertTrue(a5_6_S2.waitForExistence(timeout: 10))
+        XCTAssertTrue(a5SegBlock.exists && scenario38.exists)
+        assertLabFocus(a5_6_S2, in: app, context: "Phase12_1A1->A5_6_S2InitialFocus")
+        let seg8Val = "\(a5SegBlock.label) | \(a5SegNote.exists ? a5SegNote.label : "")"
+        XCTAssertTrue(a5SegBlock.label.contains("ALL 8 Seasons"), "Unrestricted A5-4 Picker(.segmented) must receive all 8 seasons, got: \(seg8Val)")
+        settleArtwork(seconds: 0.45)
+        recordLabEvidence(
+            named: "Phase12_1A_A5_Seasons_8",
+            experiment: "A5",
+            candidate: "A5-6 (.bordered) Focused S2 != Selected S1",
+            backdrop: "dark",
+            focusedId: "lab-a5-6-s2",
+            stateSummary: "8 seasons; S1 selected, S2 focused; A5-4=\(seg8Val)",
+            in: app
+        )
+
+        // Move up to scenario bar, strictly focus & activate 38 Seasons, then move focus DOWN into season selector!
+        let scenario1 = app.buttons["lab-a5-scenario-1season/limited"]
+        for _ in 0..<4 {
+            if elementOrDescendantHasFocus(scenario38) || elementOrDescendantHasFocus(scenario1)
+                || app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'lab-a5-scenario-' AND hasFocus == true")).firstMatch.exists {
+                break
+            }
+            remote.press(.up)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.22))
         }
-        if elementOrDescendantHasFocus(scenario38) {
-            remote.press(.select)
-            settleArtwork(seconds: 0.5)
-        }
-        attachScreenshot(named: "Phase12_1A_A5_Seasons_38", in: app)
+        moveLabFocus(toward: scenario38, direction: .right, maxSteps: 5, in: app, context: "Phase12_1A1->A5_Focus38Scenario")
+        remote.press(.select)
+        let seg38Exp = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in a5SegBlock.label.contains("ALL 38 Seasons") },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [seg38Exp], timeout: 6), .completed, "Activating 38 Seasons must pass all 38 seasons to A5-4 without artificial .prefix(4)")
+        let seg38Val = "\(a5SegBlock.label) | \(a5SegNote.exists ? a5SegNote.label : "")"
+
+        // Move focus DOWN out of the scenario bar directly into A5-6 (Row 1) so 38-season capture shows focused season pill!
+        remote.press(.down)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        let focusedInA5_6 = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'lab-a5-6-s' AND hasFocus == true")).firstMatch
+        XCTAssertTrue(focusedInA5_6.waitForExistence(timeout: 5), "Focus must move down into A5-6 38-season row before capturing A5_02")
+        settleArtwork(seconds: 0.45)
+        recordLabEvidence(
+            named: "Phase12_1A_A5_Seasons_38",
+            experiment: "A5",
+            candidate: "38-Season Stress (Focus Inside A5-6 Row)",
+            backdrop: "dark",
+            focusedId: focusedInA5_6.identifier,
+            stateSummary: "38 seasons active; A5-4 unrestricted=\(seg38Val)",
+            in: app
+        )
         app.terminate()
 
-        let summary = "Phase12_1A A1-A5 Metrics — \(a1Metrics) | \(a4Metrics)"
+        let summary = "Phase12_1A A1-A5 Metrics — \(a1Metrics) | \(a4Metrics) | A5Seg8=[\(seg8Val)] A5Seg38=[\(seg38Val)]"
         print(summary)
         XCTContext.runActivity(named: summary) { _ in }
     }
@@ -2196,137 +2565,364 @@ final class PlayerRemoteTests: XCTestCase {
         let app = XCUIApplication()
         let remote = XCUIRemote.shared
 
-        // 1. Experiment A6: Media Cards, Stream Cards & Circular Cast Portraits
+        // =========================================================================
+        // 1. Experiment A6: Matched 16:9 Episode Cards, Stream .card, Settings Tile,
+        //    and Circular Cast Focus Geometry (Zero Top-Bar Scroll Overlap!)
+        // =========================================================================
         app.launchArguments = ["-screenshotTab", "nativecontrollab", "-labExperiment", "A6", "-labBackdrop", "dark"]
         app.launch()
         let a6Media = app.buttons["lab-a6-borderless-media"]
-        let a6CastNative = app.buttons["lab-a6-cast-native"]
-        XCTAssertTrue(a6Media.waitForExistence(timeout: 10))
-        XCTAssertTrue(a6CastNative.exists)
-        _ = waitForFocusResult(a6Media, in: app, context: "Phase12_1A->A6InitialFocus")
-        settleArtwork(seconds: 0.5)
-        attachScreenshot(named: "Phase12_1A_A6_CardsAndCast_Dark", in: app)
-
-        // Navigate down to native .card Stream Card & Circular Cast Portrait
+        let a6EpBorderless = app.buttons["lab-a6-borderless-episode"]
+        let a6EpCard = app.buttons["lab-a6-card-episode"]
         let a6StreamCard = app.buttons["lab-a6-native-stream-card"]
-        for _ in 0..<3 {
-            if elementOrDescendantHasFocus(a6StreamCard) { break }
-            remote.press(.down)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.18))
-        }
-        remote.press(.down)
-        _ = waitForFocusResult(a6CastNative, in: app, context: "Phase12_1A->A6CastNativeFocus")
+        let a6CastCircleBorder = app.buttons["lab-a6-cast-circle-border"]
+        let labRootBadge = app.staticTexts["native-control-laboratory-root"]
+        XCTAssertTrue(a6Media.waitForExistence(timeout: 10))
+        XCTAssertTrue(a6EpBorderless.exists && a6EpCard.exists && a6StreamCard.exists && a6CastCircleBorder.exists)
+        XCTAssertEqual(a6EpBorderless.frame.width, a6EpCard.frame.width, accuracy: 32, "Matched Episode .borderless and .card widths must not diverge")
+        assertLabFocus(a6Media, in: app, context: "Phase12_1A1->A6_InitialMediaFocus")
+        settleArtwork(seconds: 0.45)
+        recordLabEvidence(
+            named: "Phase12_1A_A6_CardsAndCast_Dark",
+            experiment: "A6",
+            candidate: "A6-1 & A6-2 Matched 16:9 Cards",
+            backdrop: "dark",
+            focusedId: "lab-a6-borderless-media",
+            stateSummary: "EpBorderlessW=\(Int(a6EpBorderless.frame.width)) EpCardW=\(Int(a6EpCard.frame.width))",
+            in: app
+        )
+
+        // Move down to Row 2: Stream Picker .card (and Settings tile visible on same row)
+        moveLabFocus(toward: a6StreamCard, direction: .down, maxSteps: 3, in: app, context: "Phase12_1A1->A6_StreamCardFocus")
         settleArtwork(seconds: 0.4)
-        attachScreenshot(named: "Phase12_1A_A6_CardsAndCast_StreamAndCastFocused", in: app)
+        recordLabEvidence(
+            named: "Phase12_1A_A6_StreamAndSettingsCardFocused",
+            experiment: "A6",
+            candidate: "A6-3 Native .card Stream Card",
+            backdrop: "dark",
+            focusedId: "lab-a6-native-stream-card",
+            stateSummary: "Native .card Stream Card focused alongside manual baseline & Settings tile",
+            in: app
+        )
+
+        // Move down to Row 3: Circular Cast Portraits -> focus A6-5b (.borderless + .buttonBorderShape(.circle))
+        remote.press(.down)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        moveLabFocus(toward: a6CastCircleBorder, direction: .right, maxSteps: 2, in: app, context: "Phase12_1A1->A6_CastCircleBorderFocus")
+        XCTAssertGreaterThan(a6CastCircleBorder.frame.minY, labRootBadge.frame.maxY, "Scrolled A6 row must never bleed over top navigation bar")
+        settleArtwork(seconds: 0.4)
+        recordLabEvidence(
+            named: "Phase12_1A_A6_CardsAndCast_StreamAndCastFocused",
+            experiment: "A6",
+            candidate: "A6-5b Portrait-Only .borderless + .circle",
+            backdrop: "dark",
+            focusedId: "lab-a6-cast-circle-border",
+            stateSummary: "Circular Cast A6-5b focused; minY=\(Int(a6CastCircleBorder.frame.minY)) > navMaxY=\(Int(labRootBadge.frame.maxY))",
+            in: app
+        )
         app.terminate()
 
-        // 2. Experiment A7: Artwork Composition & Density (Mode 1 Shallow Baseline -> Mode 3 Tall Backdrop -> Mode 5 1x vs 2x)
+        // =========================================================================
+        // 2. Experiment A7: ALL 6 Artwork Modes (1..6 Single-Variable Isolation) + Bundled Repo Asset
+        // =========================================================================
         app.launchArguments = ["-screenshotTab", "nativecontrollab", "-labExperiment", "A7", "-labBackdrop", "black"]
         app.launch()
         let mode1Btn = app.buttons["lab-a7-mode-1"]
+        let mode2Btn = app.buttons["lab-a7-mode-2"]
         let mode3Btn = app.buttons["lab-a7-mode-3"]
+        let mode4Btn = app.buttons["lab-a7-mode-4"]
         let mode5Btn = app.buttons["lab-a7-mode-5"]
+        let mode6Btn = app.buttons["lab-a7-mode-6"]
         let a7Telemetry = app.staticTexts["lab-a7-telemetry"]
         XCTAssertTrue(mode1Btn.waitForExistence(timeout: 10))
         XCTAssertTrue(a7Telemetry.waitForExistence(timeout: 8))
-        if !elementOrDescendantHasFocus(mode1Btn) {
-            _ = waitForFocusResult(mode1Btn, in: app, context: "Phase12_1A->A7InitialMode1")
-        }
+        assertLabFocus(mode1Btn, in: app, context: "Phase12_1A1->A7_Mode1Focus")
         let mode1Summary = a7Telemetry.label
-        settleArtwork(seconds: 0.5)
-        attachScreenshot(named: "Phase12_1A_A7_Artwork_Mode1_ShallowBaseline", in: app)
+        XCTAssertTrue(mode1Summary.contains("V-Crop 54."), "Mode 1 must report ~54.4% vertical crop, got: \(mode1Summary)")
+        settleArtwork(seconds: 0.4)
+        recordLabEvidence(
+            named: "Phase12_1A_A7_Artwork_Mode1_ShallowBaseline",
+            experiment: "A7",
+            candidate: "Mode 1 Shallow 492pt w780 1x Center",
+            backdrop: "black",
+            focusedId: "lab-a7-mode-1",
+            stateSummary: mode1Summary,
+            in: app
+        )
 
-        // Move right to Mode 3 and select
-        for _ in 0..<4 {
-            if elementOrDescendantHasFocus(mode3Btn) { break }
-            remote.press(.right)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
-        }
+        // Mode 2: Full-Image 16:9 Backdrop
+        moveLabFocus(toward: mode2Btn, direction: .right, maxSteps: 2, in: app, context: "Phase12_1A1->A7_Mode2Focus")
         remote.press(.select)
-        settleArtwork(seconds: 0.5)
-        attachScreenshot(named: "Phase12_1A_A7_Artwork_Mode3_TallBackdrop", in: app)
+        let m2Exp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in a7Telemetry.label.contains("FULL-IMAGE") }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [m2Exp], timeout: 5), .completed)
+        settleArtwork(seconds: 0.4)
+        recordLabEvidence(
+            named: "Phase12_1A_A7_Artwork_Mode2_FullBackdrop",
+            experiment: "A7",
+            candidate: "Mode 2 Full-Image 16:9 Backdrop",
+            backdrop: "black",
+            focusedId: "lab-a7-mode-2",
+            stateSummary: a7Telemetry.label,
+            in: app
+        )
 
-        // Move right to Mode 5 and select
-        for _ in 0..<4 {
-            if elementOrDescendantHasFocus(mode5Btn) { break }
-            remote.press(.right)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
-        }
+        // Mode 3: Tall Backdrop Extending Behind Cards
+        moveLabFocus(toward: mode3Btn, direction: .right, maxSteps: 2, in: app, context: "Phase12_1A1->A7_Mode3Focus")
         remote.press(.select)
-        settleArtwork(seconds: 0.5)
-        attachScreenshot(named: "Phase12_1A_A7_Artwork_Mode5_Density", in: app)
+        let m3Exp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in a7Telemetry.label.contains("TALL BACKDROP") }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [m3Exp], timeout: 5), .completed)
+        settleArtwork(seconds: 0.4)
+        recordLabEvidence(
+            named: "Phase12_1A_A7_Artwork_Mode3_TallBackdrop",
+            experiment: "A7",
+            candidate: "Mode 3 Tall 760pt Top-Aligned 2x",
+            backdrop: "black",
+            focusedId: "lab-a7-mode-3",
+            stateSummary: a7Telemetry.label,
+            in: app
+        )
+
+        // Mode 4: Top-Aligned No Pre-Crop vs Center Pre-Crop (492pt)
+        moveLabFocus(toward: mode4Btn, direction: .right, maxSteps: 2, in: app, context: "Phase12_1A1->A7_Mode4Focus")
+        remote.press(.select)
+        let m4Exp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in a7Telemetry.label.contains("TOP-ALIGNED NO PRE-CROP") }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [m4Exp], timeout: 5), .completed)
+        settleArtwork(seconds: 0.4)
+        recordLabEvidence(
+            named: "Phase12_1A_A7_Artwork_Mode4_TopAlignedVsCenter",
+            experiment: "A7",
+            candidate: "Mode 4 Top-Aligned vs Center Pre-Crop",
+            backdrop: "black",
+            focusedId: "lab-a7-mode-4",
+            stateSummary: a7Telemetry.label,
+            in: app
+        )
+
+        // Mode 5: 1x vs 2x Density + Aspect-Fit vs Fill
+        moveLabFocus(toward: mode5Btn, direction: .right, maxSteps: 2, in: app, context: "Phase12_1A1->A7_Mode5Focus")
+        remote.press(.select)
+        let m5Exp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in a7Telemetry.label.contains("1× vs 2×") }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [m5Exp], timeout: 5), .completed)
+        settleArtwork(seconds: 0.4)
+        recordLabEvidence(
+            named: "Phase12_1A_A7_Artwork_Mode5_Density",
+            experiment: "A7",
+            candidate: "Mode 5 1x vs 2x & Fit vs Fill",
+            backdrop: "black",
+            focusedId: "lab-a7-mode-5",
+            stateSummary: a7Telemetry.label,
+            in: app
+        )
+
+        // Mode 6: Single-Variable Isolation (isolate Source=w780, Height=492pt while toggling Scale=2x & Crop=Top-Aligned)
+        moveLabFocus(toward: mode6Btn, direction: .right, maxSteps: 2, in: app, context: "Phase12_1A1->A7_Mode6Focus")
+        remote.press(.select)
+        let m6Exp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in a7Telemetry.label.contains("SINGLE-VARIABLE ISOLATION") }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [m6Exp], timeout: 5), .completed)
+        let isoCropBtn = app.buttons["lab-a7-iso-crop"]
+        XCTAssertTrue(isoCropBtn.waitForExistence(timeout: 5))
+        remote.press(.down)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.22))
+        if !elementOrDescendantHasFocus(isoCropBtn) {
+            let focusedIso = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'lab-a7-iso-' AND hasFocus == true")).firstMatch
+            let dir: XCUIRemote.Button = (focusedIso.exists && focusedIso.frame.minX > isoCropBtn.frame.minX) ? .left : .right
+            moveLabFocus(toward: isoCropBtn, direction: dir, maxSteps: 4, in: app, context: "Phase12_1A1->A7_IsoCropFocus")
+        }
+        remote.press(.select) // Isolate Crop: Center Pre-Crop -> Top-Aligned (holding Source=w780, Scale=1x, Height=492pt constant!)
+        settleArtwork(seconds: 0.4)
+        recordLabEvidence(
+            named: "Phase12_1A_A7_Artwork_Mode6_SingleVariableIsolation",
+            experiment: "A7",
+            candidate: "Mode 6 Single-Variable Isolation (Top-Aligned Crop Only)",
+            backdrop: "black",
+            focusedId: "lab-a7-iso-crop",
+            stateSummary: a7Telemetry.label,
+            in: app
+        )
+
+        // Switch fixture to Bundled Repo Asset (`Top Shelf Image Wide`) to test non-synthetic textured emblem in Mode 5
+        let bundledAssetBtn = app.buttons["lab-a7-kind-bundledasset"]
+        XCTAssertTrue(bundledAssetBtn.exists)
+        remote.press(.up)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.22))
+        remote.press(.up)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.22))
+        moveLabFocus(toward: bundledAssetBtn, direction: .right, maxSteps: 6, in: app, context: "Phase12_1A1->A7_BundledAssetFocus")
+        remote.press(.select)
+        settleArtwork(seconds: 0.45)
+        recordLabEvidence(
+            named: "Phase12_1A_A7_Artwork_BundledAsset",
+            experiment: "A7",
+            candidate: "Bundled Repo Asset (Top Shelf Wide)",
+            backdrop: "black",
+            focusedId: "lab-a7-kind-bundledasset",
+            stateSummary: a7Telemetry.label,
+            in: app
+        )
         app.terminate()
 
-        // 3. Experiment A8: Player Menu Placement — Current Overlap vs Proposed Dynamic Clearance (4 & 18 Tracks)
+        // =========================================================================
+        // 3. Experiment A8: Typed Numeric Pairwise Collision Verification (ZERO `.contains("-")`!)
+        // =========================================================================
         app.launchArguments = ["-screenshotTab", "nativecontrollab", "-labExperiment", "A8", "-labBackdrop", "videostill"]
         app.launch()
         let strategyBtn = app.buttons["lab-a8-toggle-strategy"]
         let inventoryBtn = app.buttons["lab-a8-toggle-inventory"]
+        let multilineBtn = app.buttons["lab-a8-toggle-multiline"]
         let a8Telemetry = app.staticTexts["lab-a8-clearance-telemetry"]
         XCTAssertTrue(strategyBtn.waitForExistence(timeout: 10))
-        XCTAssertTrue(a8Telemetry.waitForExistence(timeout: 8))
-        _ = waitForFocusResult(strategyBtn, in: app, context: "Phase12_1A->A8StrategyFocus")
-        let negativeGapExp = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in a8Telemetry.label.contains("Menu->HUD Gap: -") },
-            object: nil
-        )
-        _ = XCTWaiter.wait(for: [negativeGapExp], timeout: 5)
-        let collisionReading = a8Telemetry.label
-        XCTAssertTrue(collisionReading.contains("-"), "Baseline A8 placement must demonstrate negative collision gap, got: \(collisionReading)")
-        attachScreenshot(named: "Phase12_1A_A8_Placement_CurrentCollision", in: app)
+        XCTAssertTrue(inventoryBtn.exists && multilineBtn.exists && a8Telemetry.waitForExistence(timeout: 8))
+        assertLabFocus(strategyBtn, in: app, context: "Phase12_1A1->A8_StrategyInitialFocus")
 
-        // Toggle to Proposed Dynamic Clearance -> verify positive gap
-        remote.press(.select)
-        let positiveGapExp = XCTNSPredicateExpectation(
+        let baseCollidingExp = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
-                a8Telemetry.label.contains("Menu->HUD Gap: +") && a8Telemetry.label.contains("Sub->HUD Gap: +")
+                let vals = self.parseLabNumericTelemetry(a8Telemetry.value as? String ?? "")
+                return (vals["menuHudGap"] ?? 999) < 0 && vals["collides"] == 1
             },
             object: nil
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [positiveGapExp], timeout: 6), .completed, "Proposed A8 geometry must yield positive menu and subtitle clearances")
-        let proposedReading = a8Telemetry.label
-        settleArtwork(seconds: 0.4)
-        attachScreenshot(named: "Phase12_1A_A8_Placement_ProposedClearance", in: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [baseCollidingExp], timeout: 6), .completed, "Baseline A8 geometry must emit negative numeric menuHudGap & collides=1")
+        let baseRaw = a8Telemetry.value as? String ?? ""
+        let baseVals = parseLabNumericTelemetry(baseRaw)
+        XCTAssertLessThan(baseVals["menuHudGap"] ?? 999, 0, "Expected numeric menuHudGap < 0 in baseline, got: \(baseRaw)")
+        XCTAssertLessThan(baseVals["subHudGap"] ?? 999, 0, "Expected numeric subHudGap < 0 in baseline, got: \(baseRaw)")
+        XCTAssertEqual(baseVals["collides"], 1, "Expected collides=1 in baseline, got: \(baseRaw)")
+        settleArtwork(seconds: 0.35)
+        recordLabEvidence(
+            named: "Phase12_1A_A8_Placement_CurrentCollision",
+            experiment: "A8",
+            candidate: "Current Fixed Offsets (Collision)",
+            backdrop: "videostill",
+            focusedId: "lab-a8-toggle-strategy",
+            stateSummary: baseRaw,
+            in: app
+        )
 
-        // Toggle Large (18 Tracks) inventory and verify positive clearance holds
-        remote.press(.right)
-        _ = waitForFocusResult(inventoryBtn, in: app, context: "Phase12_1A->A8InventoryFocus")
+        // Toggle to Proposed Dynamic Clearance -> verify ALL pairwise clearances numerically!
         remote.press(.select)
-        settleArtwork(seconds: 0.4)
-        XCTAssertTrue(a8Telemetry.label.contains("Menu->HUD Gap: +"), "Large 18-track inventory must preserve positive HUD clearance")
-        attachScreenshot(named: "Phase12_1A_A8_Placement_ProposedLargeInventory", in: app)
+        let proposedClearExp = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                let vals = self.parseLabNumericTelemetry(a8Telemetry.value as? String ?? "")
+                return (vals["menuHudGap"] ?? -1) >= 12
+                    && (vals["subHudGap"] ?? -1) >= 12
+                    && vals["menuSubArea"] == 0
+                    && vals["collides"] == 0
+            },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [proposedClearExp], timeout: 6), .completed, "Proposed A8 geometry must achieve numeric collision-free clearance")
+        let propRaw = a8Telemetry.value as? String ?? ""
+        let propVals = parseLabNumericTelemetry(propRaw)
+        XCTAssertGreaterThanOrEqual(propVals["menuHudGap"] ?? -1, 12)
+        XCTAssertGreaterThanOrEqual(propVals["subHudGap"] ?? -1, 12)
+        XCTAssertEqual(propVals["menuSubArea"] ?? -1, 0)
+        XCTAssertGreaterThanOrEqual(propVals["menuTopSafe"] ?? -1, 16)
+        XCTAssertEqual(propVals["collides"], 0)
+        settleArtwork(seconds: 0.35)
+        recordLabEvidence(
+            named: "Phase12_1A_A8_Placement_ProposedClearance",
+            experiment: "A8",
+            candidate: "Proposed Dynamic Clearance (4 Tracks, Tight Height)",
+            backdrop: "videostill",
+            focusedId: "lab-a8-toggle-strategy",
+            stateSummary: propRaw,
+            in: app
+        )
+
+        // Toggle 18-Track Large Inventory + 2-Line Arabic AX1 Stress -> verify pairwise clearances STILL hold!
+        moveLabFocus(toward: inventoryBtn, direction: .right, maxSteps: 2, in: app, context: "Phase12_1A1->A8_InventoryFocus")
+        remote.press(.select)
+        moveLabFocus(toward: multilineBtn, direction: .right, maxSteps: 2, in: app, context: "Phase12_1A1->A8_MultilineFocus")
+        remote.press(.select)
+        let stressClearExp = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                let vals = self.parseLabNumericTelemetry(a8Telemetry.value as? String ?? "")
+                return (inventoryBtn.value as? String) == "18"
+                    && (multilineBtn.value as? String) == "multiline"
+                    && (vals["menuHudGap"] ?? -1) >= 12
+                    && (vals["subHudGap"] ?? -1) >= 12
+                    && vals["menuSubArea"] == 0
+                    && vals["collides"] == 0
+            },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [stressClearExp], timeout: 6), .completed, "18-track + 2-line Arabic AX1 stress must remain collision-free")
+        let stressRaw = a8Telemetry.value as? String ?? ""
+        settleArtwork(seconds: 0.35)
+        recordLabEvidence(
+            named: "Phase12_1A_A8_Placement_ProposedLargeInventory",
+            experiment: "A8",
+            candidate: "Proposed Dynamic Clearance (18 Tracks + 2-Line Arabic AX1)",
+            backdrop: "videostill",
+            focusedId: "lab-a8-toggle-multiline",
+            stateSummary: stressRaw,
+            in: app
+        )
         app.terminate()
 
-        // 4. Experiment A9: Unclamped Dynamic Type (Large -> AX1) + Reduce Transparency + High Contrast
+        // =========================================================================
+        // 4. Experiment A9: Unclamped Dynamic Type (Large -> AX1) + Real System A11y Readout
+        //    + Explicitly Labeled [Sim] Reduce Transparency & High Contrast
+        // =========================================================================
         app.launchArguments = ["-screenshotTab", "nativecontrollab", "-labExperiment", "A9", "-labBackdrop", "dark"]
         app.launch()
+        let largeBtn = app.buttons["lab-a9-size-large(default)"]
         let ax1Btn = app.buttons["lab-a9-size-ax1"]
         let reduceTransBtn = app.buttons["lab-a9-reduce-transparency"]
         let highContrastBtn = app.buttons["lab-a9-high-contrast"]
-        XCTAssertTrue(ax1Btn.waitForExistence(timeout: 10))
-        settleArtwork(seconds: 0.5)
-        attachScreenshot(named: "Phase12_1A_A9_TypeA11y_Large", in: app)
+        let sysA11yStatus = app.staticTexts["lab-a9-system-a11y-status"]
+        XCTAssertTrue(largeBtn.waitForExistence(timeout: 10))
+        XCTAssertTrue(ax1Btn.exists && reduceTransBtn.exists && highContrastBtn.exists && sysA11yStatus.exists)
+        XCTAssertTrue(sysA11yStatus.label.contains("System Env (Live):"), "A9 must expose live system accessibility environment readout")
+        assertLabFocus(largeBtn, in: app, context: "Phase12_1A1->A9_LargeInitialFocus")
+        settleArtwork(seconds: 0.45)
+        recordLabEvidence(
+            named: "Phase12_1A_A9_TypeA11y_Large",
+            experiment: "A9",
+            candidate: "Dynamic Type Large (Default)",
+            backdrop: "dark",
+            focusedId: "lab-a9-size-large(default)",
+            stateSummary: sysA11yStatus.label,
+            in: app
+        )
 
-        for _ in 0..<5 {
-            if elementOrDescendantHasFocus(ax1Btn) { break }
-            remote.press(.right)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
-        }
+        moveLabFocus(toward: ax1Btn, direction: .right, maxSteps: 5, in: app, context: "Phase12_1A1->A9_AX1Focus")
         remote.press(.select)
-        settleArtwork(seconds: 0.5)
-        attachScreenshot(named: "Phase12_1A_A9_TypeA11y_AX1", in: app)
+        let ax1Exp = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in sysA11yStatus.label.contains("Preview=accessibility1") },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [ax1Exp], timeout: 5), .completed, "Selecting AX1 must update preview Dynamic Type to accessibility1")
+        settleArtwork(seconds: 0.45)
+        recordLabEvidence(
+            named: "Phase12_1A_A9_TypeA11y_AX1",
+            experiment: "A9",
+            candidate: "Dynamic Type AX1 (Zero Header Truncation)",
+            backdrop: "dark",
+            focusedId: "lab-a9-size-ax1",
+            stateSummary: sysA11yStatus.label,
+            in: app
+        )
 
-        remote.press(.right)
-        _ = waitForFocusResult(reduceTransBtn, in: app, context: "Phase12_1A->A9ReduceTransFocus")
+        moveLabFocus(toward: reduceTransBtn, direction: .right, maxSteps: 2, in: app, context: "Phase12_1A1->A9_ReduceTransFocus")
         remote.press(.select)
-        remote.press(.right)
-        _ = waitForFocusResult(highContrastBtn, in: app, context: "Phase12_1A->A9HighContrastFocus")
+        XCTAssertEqual(reduceTransBtn.value as? String, "ON")
+        moveLabFocus(toward: highContrastBtn, direction: .right, maxSteps: 2, in: app, context: "Phase12_1A1->A9_HighContrastFocus")
         remote.press(.select)
-        settleArtwork(seconds: 0.5)
-        attachScreenshot(named: "Phase12_1A_A9_TypeA11y_ReduceTransHighContrast", in: app)
+        XCTAssertEqual(highContrastBtn.value as? String, "ON")
+        settleArtwork(seconds: 0.45)
+        recordLabEvidence(
+            named: "Phase12_1A_A9_TypeA11y_ReduceTransHighContrast",
+            experiment: "A9",
+            candidate: "AX1 + [Sim] Reduce Transparency + [Sim] High Contrast",
+            backdrop: "dark",
+            focusedId: "lab-a9-high-contrast",
+            stateSummary: "\(sysA11yStatus.label) | SimRT=ON | SimHC=ON",
+            in: app
+        )
         app.terminate()
 
-        let summary = "Phase12_1A A6-A9 Metrics — A7Mode1=[\(mode1Summary)] | A8Collision=[\(collisionReading)] | A8Proposed=[\(proposedReading)]"
+        let summary = "Phase12_1A A6-A9 Metrics — A7Mode1=[\(mode1Summary)] | A8Base=[\(baseRaw)] | A8Prop=[\(propRaw)] | A8Stress=[\(stressRaw)]"
         print(summary)
         XCTContext.runActivity(named: summary) { _ in }
     }

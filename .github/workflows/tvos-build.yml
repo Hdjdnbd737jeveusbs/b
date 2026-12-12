@@ -157,10 +157,22 @@ jobs:
           VTOOL_SUMMARY=$(vtool -show-build "$APP_PATH/AuraTV" | tr '\n' ' ' | sed 's/  */ /g')
           echo "::notice title=Binary Mach-O::$VTOOL_SUMMARY"
           LAB_SYMBOLS=$(strings "$APP_PATH/AuraTV" | grep -c 'NativeControlLaboratory' || true)
-          echo "Production Release NativeControlLaboratory symbol count: $LAB_SYMBOLS"
-          echo "::notice title=Production Lab Isolation::NativeControlLaboratory symbols=$LAB_SYMBOLS"
-          if [ "$LAB_SYMBOLS" -ne 0 ]; then
-            echo "::error::Diagnostic NativeControlLaboratory symbols leaked into production Release binary (count=$LAB_SYMBOLS)"
+          LAB_VIDEO_SYMBOLS=$(strings "$APP_PATH/AuraTV" | grep -c 'LabLoopingVideoAssetGenerator' || true)
+          LAB_NM_SYMBOLS=$(nm -gU "$APP_PATH/AuraTV" 2>/dev/null | grep -icE 'NativeControlLaboratory|LabExperiment|LabArtworkStore|LabClearanceGeometry' || true)
+          PROD_BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist" 2>/dev/null || echo "")
+          PBX_LAB_FLAG=$(grep -c 'AURATV_CONTROL_LAB' AuraTV.xcodeproj/project.pbxproj || true)
+          echo "Production Release isolation audit: strings(NativeControlLaboratory)=$LAB_SYMBOLS, strings(LabVideo)=$LAB_VIDEO_SYMBOLS, nm=$LAB_NM_SYMBOLS, bundleId=$PROD_BUNDLE_ID, pbxprojFlag=$PBX_LAB_FLAG"
+          echo "::notice title=Production Lab Isolation::NativeControlLaboratory symbols=$LAB_SYMBOLS | labVideoStrings=$LAB_VIDEO_SYMBOLS | nmSymbols=$LAB_NM_SYMBOLS | bundleId=$PROD_BUNDLE_ID | pbxprojAURATV_CONTROL_LAB=$PBX_LAB_FLAG"
+          if [ "$LAB_SYMBOLS" -ne 0 ] || [ "$LAB_VIDEO_SYMBOLS" -ne 0 ] || [ "$LAB_NM_SYMBOLS" -ne 0 ]; then
+            echo "::error::Diagnostic Control Laboratory symbols leaked into production Release binary (strings=$LAB_SYMBOLS, video=$LAB_VIDEO_SYMBOLS, nm=$LAB_NM_SYMBOLS)"
+            exit 1
+          fi
+          if [ "$PROD_BUNDLE_ID" != "com.auratv.AuraTV" ]; then
+            echo "::error::Production Release CFBundleIdentifier drifted from com.auratv.AuraTV (got: $PROD_BUNDLE_ID)"
+            exit 1
+          fi
+          if [ "$PBX_LAB_FLAG" -ne 0 ]; then
+            echo "::error::AURATV_CONTROL_LAB must never be hardcoded in AuraTV.xcodeproj/project.pbxproj (count=$PBX_LAB_FLAG)"
             exit 1
           fi
           if [ -f "$APP_PATH/PlugIns/AuraTVTopShelf.appex/AuraTVTopShelf" ]; then
@@ -922,7 +934,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Export Control Laboratory screenshots & side-by-side comparison sheets
+      - name: Export Control Laboratory screenshots, side-by-side comparisons & evidence manifest
         run: |
           rm -rf lab_screenshots
           mkdir -p lab_screenshots/individual lab_screenshots/comparisons
@@ -931,23 +943,39 @@ jobs:
           manifest = os.path.join("build/exported_ui_attachments", "manifest.json")
           mapping = {
               "Phase12_1A_A1_CircularHUD_Dark": "lab_screenshots/individual/A1_01_CircularHUD_Dark.png",
-              "Phase12_1A_A1_CircularHUD_Bright": "lab_screenshots/individual/A1_02_CircularHUD_Bright.png",
-              "Phase12_1A_A1_CircularHUD_PopoverAndFocusRestored": "lab_screenshots/individual/A1_03_CircularHUD_PopoverAndFocusRestored.png",
+              "Phase12_1A_A1_GlassClearFocused_Dark": "lab_screenshots/individual/A1_02_GlassClearFocused_Dark.png",
+              "Phase12_1A_A1_PlainCircleFocused_Dark": "lab_screenshots/individual/A1_03_PlainCircleFocused_Dark.png",
+              "Phase12_1A_A1_PopoverOpened": "lab_screenshots/individual/A1_04_PopoverOpened.png",
+              "Phase12_1A_A1_CircularHUD_PopoverAndFocusRestored": "lab_screenshots/individual/A1_05_CircularHUD_PopoverAndFocusRestored.png",
+              "Phase12_1A_A1_CircularHUD_Bright": "lab_screenshots/individual/A1_06_CircularHUD_Bright.png",
               "Phase12_1A_A2_MenuRows_Comparison": "lab_screenshots/individual/A2_01_MenuRows_Comparison.png",
               "Phase12_1A_A2_NativeMenu_Opened": "lab_screenshots/individual/A2_02_NativeMenu_Opened.png",
+              "Phase12_1A_A2_NativePicker_Opened": "lab_screenshots/individual/A2_03_NativePicker_Opened.png",
+              "Phase12_1A_A2_FlatRows_SelectedVsFocused": "lab_screenshots/individual/A2_04_FlatRows_SelectedVsFocused.png",
+              "Phase12_1A_A2_FlatRows_ScrolledToSync": "lab_screenshots/individual/A2_05_FlatRows_ScrolledToSync.png",
+              "Phase12_1A_A2_Audio_Comparison": "lab_screenshots/individual/A2_06_Audio_Comparison.png",
+              "Phase12_1A_A2_Audio_NativeMenu_Opened": "lab_screenshots/individual/A2_07_Audio_NativeMenu_Opened.png",
+              "Phase12_1A_A3_Materials_Black": "lab_screenshots/individual/A3_00_Materials_Black.png",
               "Phase12_1A_A3_Materials_Dark": "lab_screenshots/individual/A3_01_Materials_Dark.png",
               "Phase12_1A_A3_Materials_Bright": "lab_screenshots/individual/A3_02_Materials_Bright.png",
               "Phase12_1A_A3_Materials_Saturated": "lab_screenshots/individual/A3_03_Materials_Saturated.png",
-              "Phase12_1A_A3_Materials_LiveVideo": "lab_screenshots/individual/A3_04_Materials_LiveVideo.png",
+              "Phase12_1A_A3_Materials_VideoStill": "lab_screenshots/individual/A3_04_Materials_VideoStill.png",
+              "Phase12_1A_A3_Materials_LiveVideo": "lab_screenshots/individual/A3_05_Materials_LiveVideo.png",
               "Phase12_1A_A4_PlayCapsules_Dark": "lab_screenshots/individual/A4_01_PlayCapsules_Dark.png",
-              "Phase12_1A_A4_PlayCapsules_BaselineFocused": "lab_screenshots/individual/A4_02_PlayCapsules_BaselineFocused.png",
+              "Phase12_1A_A4_IntrinsicUnmodifiedFocused": "lab_screenshots/individual/A4_02_IntrinsicUnmodifiedFocused.png",
+              "Phase12_1A_A4_PlayCapsules_BaselineFocused": "lab_screenshots/individual/A4_03_PlayCapsules_BaselineFocused.png",
               "Phase12_1A_A5_Seasons_8": "lab_screenshots/individual/A5_01_Seasons_8.png",
               "Phase12_1A_A5_Seasons_38": "lab_screenshots/individual/A5_02_Seasons_38.png",
               "Phase12_1A_A6_CardsAndCast_Dark": "lab_screenshots/individual/A6_01_CardsAndCast_Dark.png",
-              "Phase12_1A_A6_CardsAndCast_StreamAndCastFocused": "lab_screenshots/individual/A6_02_CardsAndCast_StreamAndCastFocused.png",
+              "Phase12_1A_A6_StreamAndSettingsCardFocused": "lab_screenshots/individual/A6_02_StreamAndSettingsCardFocused.png",
+              "Phase12_1A_A6_CardsAndCast_StreamAndCastFocused": "lab_screenshots/individual/A6_03_CircularCastFocused.png",
               "Phase12_1A_A7_Artwork_Mode1_ShallowBaseline": "lab_screenshots/individual/A7_01_Artwork_Mode1_ShallowBaseline.png",
-              "Phase12_1A_A7_Artwork_Mode3_TallBackdrop": "lab_screenshots/individual/A7_02_Artwork_Mode3_TallBackdrop.png",
-              "Phase12_1A_A7_Artwork_Mode5_Density": "lab_screenshots/individual/A7_03_Artwork_Mode5_Density.png",
+              "Phase12_1A_A7_Artwork_Mode2_FullBackdrop": "lab_screenshots/individual/A7_02_Artwork_Mode2_FullBackdrop.png",
+              "Phase12_1A_A7_Artwork_Mode3_TallBackdrop": "lab_screenshots/individual/A7_03_Artwork_Mode3_TallBackdrop.png",
+              "Phase12_1A_A7_Artwork_Mode4_TopAlignedVsCenter": "lab_screenshots/individual/A7_04_Artwork_Mode4_TopAlignedVsCenter.png",
+              "Phase12_1A_A7_Artwork_Mode5_Density": "lab_screenshots/individual/A7_05_Artwork_Mode5_Density.png",
+              "Phase12_1A_A7_Artwork_Mode6_SingleVariableIsolation": "lab_screenshots/individual/A7_06_Artwork_Mode6_SingleVariableIsolation.png",
+              "Phase12_1A_A7_Artwork_BundledAsset": "lab_screenshots/individual/A7_07_Artwork_BundledAsset.png",
               "Phase12_1A_A8_Placement_CurrentCollision": "lab_screenshots/individual/A8_01_Placement_CurrentCollision.png",
               "Phase12_1A_A8_Placement_ProposedClearance": "lab_screenshots/individual/A8_02_Placement_ProposedClearance.png",
               "Phase12_1A_A8_Placement_ProposedLargeInventory": "lab_screenshots/individual/A8_03_Placement_ProposedLargeInventory.png",
@@ -1068,57 +1096,201 @@ jobs:
           }
 
           renderSheet(
-              title: "AuraTV Phase 12.1-A Control Lab — Experiments A1 & A2 (Circular HUD Controls & Native Menu / Row Architectures)",
+              title: "AuraTV Phase 12.1-A1 Control Lab — Experiment A1 (Circular HUD: .glass, .glass(.clear), .plain, Popover & Restore)",
               tiles: [
-                  ("A1 · Circular HUD (Dark Art, Subtitles Focused)", "lab_screenshots/individual/A1_01_CircularHUD_Dark.png"),
-                  ("A1 · Circular HUD (Bright Art)", "lab_screenshots/individual/A1_02_CircularHUD_Bright.png"),
-                  ("A1 · Popover Close & Focus Restored", "lab_screenshots/individual/A1_03_CircularHUD_PopoverAndFocusRestored.png"),
-                  ("A2 · 5 Menu/Row Architectures Side-by-Side", "lab_screenshots/individual/A2_01_MenuRows_Comparison.png"),
-                  ("A2 · Genuine Native SwiftUI Menu Opened", "lab_screenshots/individual/A2_02_NativeMenu_Opened.png"),
-                  ("A3 · 6 Glass & Material Surfaces (Dark)", "lab_screenshots/individual/A3_01_Materials_Dark.png")
+                  ("A1-3 · .glass 52x52 Focused (Dark Art)", "lab_screenshots/individual/A1_01_CircularHUD_Dark.png"),
+                  ("A1-4 · .glass(.clear) Focused (Dark Art)", "lab_screenshots/individual/A1_02_GlassClearFocused_Dark.png"),
+                  ("A1-6 · .plain + .circle Focused (Dark Art)", "lab_screenshots/individual/A1_03_PlainCircleFocused_Dark.png"),
+                  ("A1-3 · Inline Popover Opened", "lab_screenshots/individual/A1_04_PopoverOpened.png"),
+                  ("A1-3 · Popover Dismissed & Focus Restored", "lab_screenshots/individual/A1_05_CircularHUD_PopoverAndFocusRestored.png"),
+                  ("A1-3 · .glass 52x52 Focused (Bright Art)", "lab_screenshots/individual/A1_06_CircularHUD_Bright.png")
               ],
-              outPath: "lab_screenshots/comparisons/Lab_Comparison_A1_A2.png"
+              outPath: "lab_screenshots/comparisons/Lab_Comparison_01_A1_CircularHUD.png"
           )
 
           renderSheet(
-              title: "AuraTV Phase 12.1-A Control Lab — Experiments A3 (Materials Across Environments) & A4 (Play/Resume/Rewatch)",
+              title: "AuraTV Phase 12.1-A1 Control Lab — Experiment A2 (Subtitles 12-Track Parity, Native Menu/Picker, Scroll & Audio)",
               tiles: [
-                  ("A3 · Materials Over Dark Cinematic Art", "lab_screenshots/individual/A3_01_Materials_Dark.png"),
-                  ("A3 · Materials Over Bright Art", "lab_screenshots/individual/A3_02_Materials_Bright.png"),
-                  ("A3 · Materials Over Saturated Art", "lab_screenshots/individual/A3_03_Materials_Saturated.png"),
-                  ("A3 · Materials Over Live AVPlayer Video", "lab_screenshots/individual/A3_04_Materials_LiveVideo.png"),
-                  ("A4 · Compact Play Focused (Baseline Unfocused)", "lab_screenshots/individual/A4_01_PlayCapsules_Dark.png"),
-                  ("A4 · Baseline Focused (Compact Unfocused)", "lab_screenshots/individual/A4_02_PlayCapsules_BaselineFocused.png")
+                  ("A2 · Subtitles Side-by-Side (12 Realistic Tracks)", "lab_screenshots/individual/A2_01_MenuRows_Comparison.png"),
+                  ("A2-1 · Genuine Native SwiftUI Menu (Subtitles)", "lab_screenshots/individual/A2_02_NativeMenu_Opened.png"),
+                  ("A2-6 · Genuine Native Picker(.menu) Opened", "lab_screenshots/individual/A2_03_NativePicker_Opened.png"),
+                  ("A2-3 · Flat Full-Row Focus (Selected != Focused)", "lab_screenshots/individual/A2_04_FlatRows_SelectedVsFocused.png"),
+                  ("A2-3 · Scrolled Past 12 Tracks to Subtitle Sync", "lab_screenshots/individual/A2_05_FlatRows_ScrolledToSync.png"),
+                  ("A2-1 · Separate Audio Domain Native Menu Opened", "lab_screenshots/individual/A2_07_Audio_NativeMenu_Opened.png")
               ],
-              outPath: "lab_screenshots/comparisons/Lab_Comparison_A3_A4.png"
+              outPath: "lab_screenshots/comparisons/Lab_Comparison_02_A2_SubtitlesAndAudio.png"
           )
 
           renderSheet(
-              title: "AuraTV Phase 12.1-A Control Lab — Experiments A5 (Season Selectors), A6 (Cards/Cast) & A7 (Artwork)",
+              title: "AuraTV Phase 12.1-A1 Control Lab — Experiment A3 (6 Glass/Material Surfaces Across All 6 Controlled Environments)",
               tiles: [
-                  ("A5 · Season Selectors (8 Seasons)", "lab_screenshots/individual/A5_01_Seasons_8.png"),
-                  ("A5 · Season Selectors (38 Seasons Stress)", "lab_screenshots/individual/A5_02_Seasons_38.png"),
-                  ("A6 · 16:9 Media .borderless Focused", "lab_screenshots/individual/A6_01_CardsAndCast_Dark.png"),
-                  ("A6 · Stream .card & Circular Cast Focused", "lab_screenshots/individual/A6_02_CardsAndCast_StreamAndCastFocused.png"),
-                  ("A7 · Mode 1: Shallow 492pt w780 Baseline", "lab_screenshots/individual/A7_01_Artwork_Mode1_ShallowBaseline.png"),
-                  ("A7 · Mode 3: Tall Top-Aligned 2x Backdrop", "lab_screenshots/individual/A7_02_Artwork_Mode3_TallBackdrop.png")
+                  ("A3 · Pure Black (#000000)", "lab_screenshots/individual/A3_00_Materials_Black.png"),
+                  ("A3 · Dark Cinematic Artwork (Still)", "lab_screenshots/individual/A3_01_Materials_Dark.png"),
+                  ("A3 · Bright Artwork (Still)", "lab_screenshots/individual/A3_02_Materials_Bright.png"),
+                  ("A3 · Saturated Artwork (Still)", "lab_screenshots/individual/A3_03_Materials_Saturated.png"),
+                  ("A3 · Representative Video Frame (Still)", "lab_screenshots/individual/A3_04_Materials_VideoStill.png"),
+                  ("A3 · Live AVPlayer Looping Video", "lab_screenshots/individual/A3_05_Materials_LiveVideo.png")
               ],
-              outPath: "lab_screenshots/comparisons/Lab_Comparison_A5_A6.png"
+              outPath: "lab_screenshots/comparisons/Lab_Comparison_03_A3_Materials_6Envs.png"
           )
 
           renderSheet(
-              title: "AuraTV Phase 12.1-A Control Lab — Experiments A7 (1x vs 2x), A8 (Player Placement) & A9 (Typography / A11y)",
+              title: "AuraTV Phase 12.1-A1 Control Lab — Experiments A4 (Play Capsules) & A5 (Seasons 8/38 + Unrestricted Picker)",
               tiles: [
-                  ("A7 · Mode 5: 1x Center vs 2x Top-Aligned & Fit", "lab_screenshots/individual/A7_03_Artwork_Mode5_Density.png"),
-                  ("A8 · Current Fixed Offsets (Collision)", "lab_screenshots/individual/A8_01_Placement_CurrentCollision.png"),
-                  ("A8 · Proposed Dynamic Clearance (4 Tracks)", "lab_screenshots/individual/A8_02_Placement_ProposedClearance.png"),
-                  ("A8 · Proposed Clearance (18-Track Stress)", "lab_screenshots/individual/A8_03_Placement_ProposedLargeInventory.png"),
-                  ("A9 · Dynamic Type Large & Arabic Stress", "lab_screenshots/individual/A9_01_TypeA11y_Large.png"),
-                  ("A9 · Dynamic Type AX1 + ReduceTrans/Contrast", "lab_screenshots/individual/A9_03_TypeA11y_ReduceTransHighContrast.png")
+                  ("A4-2 · Compact minW=52 Focused", "lab_screenshots/individual/A4_01_PlayCapsules_Dark.png"),
+                  ("A4-0 · Truly Unmodified Intrinsic .glass Focused", "lab_screenshots/individual/A4_02_IntrinsicUnmodifiedFocused.png"),
+                  ("A4-4 · Baseline Icon-Only Play Focused (Verified)", "lab_screenshots/individual/A4_03_PlayCapsules_BaselineFocused.png"),
+                  ("A5-6 · 8 Seasons (.bordered Selected != Focused)", "lab_screenshots/individual/A5_01_Seasons_8.png"),
+                  ("A5 · 38 Seasons Stress (Focus Inside Row)", "lab_screenshots/individual/A5_02_Seasons_38.png"),
+                  ("A6-1/A6-2 · Matched 336pt Episode .borderless/.card", "lab_screenshots/individual/A6_01_CardsAndCast_Dark.png")
               ],
-              outPath: "lab_screenshots/comparisons/Lab_Comparison_A7_A9.png"
+              outPath: "lab_screenshots/comparisons/Lab_Comparison_04_A4_A5_PlayAndSeasons.png"
+          )
+
+          renderSheet(
+              title: "AuraTV Phase 12.1-A1 Control Lab — Experiments A6 (Stream/Settings/Circular Cast) & A7 (Artwork Modes 1-4)",
+              tiles: [
+                  ("A6-3/A6-4 · Stream .card & Settings Tile Focused", "lab_screenshots/individual/A6_02_StreamAndSettingsCardFocused.png"),
+                  ("A6-5b · Circular Cast .borderless + .circle Focused", "lab_screenshots/individual/A6_03_CircularCastFocused.png"),
+                  ("A7 Mode 1 · Shallow 492pt w780 1x Center Baseline", "lab_screenshots/individual/A7_01_Artwork_Mode1_ShallowBaseline.png"),
+                  ("A7 Mode 2 · Full-Image 16:9 Backdrop (Zero Crop)", "lab_screenshots/individual/A7_02_Artwork_Mode2_FullBackdrop.png"),
+                  ("A7 Mode 3 · Tall 760pt Top-Aligned 2x Backdrop", "lab_screenshots/individual/A7_03_Artwork_Mode3_TallBackdrop.png"),
+                  ("A7 Mode 4 · Top-Aligned vs Center Pre-Crop (492pt)", "lab_screenshots/individual/A7_04_Artwork_Mode4_TopAlignedVsCenter.png")
+              ],
+              outPath: "lab_screenshots/comparisons/Lab_Comparison_05_A6_A7_CardsAndArtwork.png"
+          )
+
+          renderSheet(
+              title: "AuraTV Phase 12.1-A1 Control Lab — Experiments A7 (Isolation/Bundled), A8 (Typed Clearance) & A9 (AX1 A11y)",
+              tiles: [
+                  ("A7 Mode 6 · Single-Variable Isolation (Crop Only)", "lab_screenshots/individual/A7_06_Artwork_Mode6_SingleVariableIsolation.png"),
+                  ("A7 · Bundled Repo Textured Asset (Top Shelf Wide)", "lab_screenshots/individual/A7_07_Artwork_BundledAsset.png"),
+                  ("A8 · Current Fixed Offsets (Typed Collision)", "lab_screenshots/individual/A8_01_Placement_CurrentCollision.png"),
+                  ("A8 · Proposed Dynamic Clearance (Compact 4-Track)", "lab_screenshots/individual/A8_02_Placement_ProposedClearance.png"),
+                  ("A8 · Proposed Clearance (18 Tracks + 2-Line Arabic)", "lab_screenshots/individual/A8_03_Placement_ProposedLargeInventory.png"),
+                  ("A9 · AX1 + [Sim] Reduce Transp & High Contrast", "lab_screenshots/individual/A9_03_TypeA11y_ReduceTransHighContrast.png")
+              ],
+              outPath: "lab_screenshots/comparisons/Lab_Comparison_06_A7_A8_A9_IsolationPlacementA11y.png"
           )
           SWIFT
+
+          # Emit machine-readable Section 22 evidence_manifest.json with pixel dimensions, SHA-256, simulator metadata & UI test assertions
+          python3 -c '
+          import datetime, glob, hashlib, json, os, subprocess
+
+          # Collect [LabEvidence] JSON records emitted by PlayerRemoteTests
+          evidence_by_att = {}
+          if os.path.exists("ui_test.log"):
+              for raw in open("ui_test.log", errors="replace"):
+                  if "[LabEvidence]" in raw:
+                      payload = raw.split("[LabEvidence]", 1)[1].strip()
+                      try:
+                          obj = json.loads(payload)
+                          if "attachment" in obj:
+                              evidence_by_att[obj["attachment"]] = obj
+                      except Exception:
+                          pass
+
+          # Attachment -> exported file reverse lookup
+          file_to_att = {}
+          att_map = {
+              "A1_01_CircularHUD_Dark.png": "Phase12_1A_A1_CircularHUD_Dark",
+              "A1_02_GlassClearFocused_Dark.png": "Phase12_1A_A1_GlassClearFocused_Dark",
+              "A1_03_PlainCircleFocused_Dark.png": "Phase12_1A_A1_PlainCircleFocused_Dark",
+              "A1_04_PopoverOpened.png": "Phase12_1A_A1_PopoverOpened",
+              "A1_05_CircularHUD_PopoverAndFocusRestored.png": "Phase12_1A_A1_CircularHUD_PopoverAndFocusRestored",
+              "A1_06_CircularHUD_Bright.png": "Phase12_1A_A1_CircularHUD_Bright",
+              "A2_01_MenuRows_Comparison.png": "Phase12_1A_A2_MenuRows_Comparison",
+              "A2_02_NativeMenu_Opened.png": "Phase12_1A_A2_NativeMenu_Opened",
+              "A2_03_NativePicker_Opened.png": "Phase12_1A_A2_NativePicker_Opened",
+              "A2_04_FlatRows_SelectedVsFocused.png": "Phase12_1A_A2_FlatRows_SelectedVsFocused",
+              "A2_05_FlatRows_ScrolledToSync.png": "Phase12_1A_A2_FlatRows_ScrolledToSync",
+              "A2_06_Audio_Comparison.png": "Phase12_1A_A2_Audio_Comparison",
+              "A2_07_Audio_NativeMenu_Opened.png": "Phase12_1A_A2_Audio_NativeMenu_Opened",
+              "A3_00_Materials_Black.png": "Phase12_1A_A3_Materials_Black",
+              "A3_01_Materials_Dark.png": "Phase12_1A_A3_Materials_Dark",
+              "A3_02_Materials_Bright.png": "Phase12_1A_A3_Materials_Bright",
+              "A3_03_Materials_Saturated.png": "Phase12_1A_A3_Materials_Saturated",
+              "A3_04_Materials_VideoStill.png": "Phase12_1A_A3_Materials_VideoStill",
+              "A3_05_Materials_LiveVideo.png": "Phase12_1A_A3_Materials_LiveVideo",
+              "A4_01_PlayCapsules_Dark.png": "Phase12_1A_A4_PlayCapsules_Dark",
+              "A4_02_IntrinsicUnmodifiedFocused.png": "Phase12_1A_A4_IntrinsicUnmodifiedFocused",
+              "A4_03_PlayCapsules_BaselineFocused.png": "Phase12_1A_A4_PlayCapsules_BaselineFocused",
+              "A5_01_Seasons_8.png": "Phase12_1A_A5_Seasons_8",
+              "A5_02_Seasons_38.png": "Phase12_1A_A5_Seasons_38",
+              "A6_01_CardsAndCast_Dark.png": "Phase12_1A_A6_CardsAndCast_Dark",
+              "A6_02_StreamAndSettingsCardFocused.png": "Phase12_1A_A6_StreamAndSettingsCardFocused",
+              "A6_03_CircularCastFocused.png": "Phase12_1A_A6_CardsAndCast_StreamAndCastFocused",
+              "A7_01_Artwork_Mode1_ShallowBaseline.png": "Phase12_1A_A7_Artwork_Mode1_ShallowBaseline",
+              "A7_02_Artwork_Mode2_FullBackdrop.png": "Phase12_1A_A7_Artwork_Mode2_FullBackdrop",
+              "A7_03_Artwork_Mode3_TallBackdrop.png": "Phase12_1A_A7_Artwork_Mode3_TallBackdrop",
+              "A7_04_Artwork_Mode4_TopAlignedVsCenter.png": "Phase12_1A_A7_Artwork_Mode4_TopAlignedVsCenter",
+              "A7_05_Artwork_Mode5_Density.png": "Phase12_1A_A7_Artwork_Mode5_Density",
+              "A7_06_Artwork_Mode6_SingleVariableIsolation.png": "Phase12_1A_A7_Artwork_Mode6_SingleVariableIsolation",
+              "A7_07_Artwork_BundledAsset.png": "Phase12_1A_A7_Artwork_BundledAsset",
+              "A8_01_Placement_CurrentCollision.png": "Phase12_1A_A8_Placement_CurrentCollision",
+              "A8_02_Placement_ProposedClearance.png": "Phase12_1A_A8_Placement_ProposedClearance",
+              "A8_03_Placement_ProposedLargeInventory.png": "Phase12_1A_A8_Placement_ProposedLargeInventory",
+              "A9_01_TypeA11y_Large.png": "Phase12_1A_A9_TypeA11y_Large",
+              "A9_02_TypeA11y_AX1.png": "Phase12_1A_A9_TypeA11y_AX1",
+              "A9_03_TypeA11y_ReduceTransHighContrast.png": "Phase12_1A_A9_TypeA11y_ReduceTransHighContrast",
+          }
+
+          def inspect_png(path):
+              sz = os.path.getsize(path)
+              sips = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", path], capture_output=True, text=True)
+              w = int(next((l.split(":")[-1].strip() for l in sips.stdout.splitlines() if "pixelWidth" in l), "0"))
+              h = int(next((l.split(":")[-1].strip() for l in sips.stdout.splitlines() if "pixelHeight" in l), "0"))
+              sha = hashlib.sha256(open(path, "rb").read()).hexdigest()
+              return sz, w, h, sha
+
+          xcode_ver = subprocess.run(["xcodebuild", "-version"], capture_output=True, text=True).stdout.strip().replace("\n", " ")
+          sdk_ver = subprocess.run(["xcrun", "--sdk", "appletvsimulator", "--show-sdk-version"], capture_output=True, text=True).stdout.strip()
+
+          entries = []
+          for p in sorted(glob.glob("lab_screenshots/*/*.png")):
+              sz, w, h, sha = inspect_png(p)
+              rel = os.path.relpath(p, "lab_screenshots")
+              bn = os.path.basename(p)
+              att = att_map.get(bn)
+              meta = evidence_by_att.get(att, {}) if att else {}
+              entries.append({
+                  "relativePath": rel,
+                  "category": "individual" if rel.startswith("individual/") else "comparison",
+                  "bytes": sz,
+                  "pixelWidth": w,
+                  "pixelHeight": h,
+                  "sha256": sha,
+                  "attachment": att,
+                  "experiment": meta.get("experiment"),
+                  "candidate": meta.get("candidate"),
+                  "backdrop": meta.get("backdrop"),
+                  "focusedId": meta.get("focusedId"),
+                  "verifiedState": meta.get("state"),
+              })
+
+          manifest_obj = {
+              "schemaVersion": "12.1-A1",
+              "generatedAtUTC": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              "commit": os.environ.get("GITHUB_SHA", ""),
+              "branch": os.environ.get("GITHUB_REF_NAME", ""),
+              "runId": os.environ.get("GITHUB_RUN_ID", ""),
+              "xcode": xcode_ver,
+              "tvosSimulatorSDK": sdk_ver,
+              "simulatorUDID": os.environ.get("DEVICE_UDID", ""),
+              "individualCount": sum(1 for e in entries if e["category"] == "individual"),
+              "comparisonCount": sum(1 for e in entries if e["category"] == "comparison"),
+              "evidenceRecordsMatched": len(evidence_by_att),
+              "files": entries,
+          }
+          with open("lab_screenshots/evidence_manifest.json", "w") as f:
+              json.dump(manifest_obj, f, indent=2)
+          ind_c = manifest_obj["individualCount"]
+          cmp_c = manifest_obj["comparisonCount"]
+          matched_c = manifest_obj["evidenceRecordsMatched"]
+          all_4k = all(e["pixelWidth"] == 3840 and e["pixelHeight"] == 2160 for e in entries)
+          print(f"::notice title=Control Lab Evidence Manifest::individual={ind_c} comparison={cmp_c} matchedRecords={matched_c} all4K={all_4k}")
+          '
 
           LAB_SUMMARY=$(python3 -c '
           import glob, os, subprocess

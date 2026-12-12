@@ -110,11 +110,12 @@ enum LabArtworkFixtureKind: String, CaseIterable, Identifiable, Hashable, Sendab
     case animatedSeries = "Animated 16:9"
     case brightEdgeSubject = "Bright Edge 16:9"
     case darkNoirEdge = "Dark Noir 16:9"
+    case localBundledEmblem = "Bundled Asset"
 
     var id: String { rawValue }
 }
 
-// MARK: - Identical Controlled Menu & Season Fixtures
+// MARK: - Identical Controlled Menu, Audio & Season Fixtures
 
 struct LabSubtitleTrackFixture: Identifiable, Hashable, Sendable {
     let id: String
@@ -124,7 +125,32 @@ struct LabSubtitleTrackFixture: Identifiable, Hashable, Sendable {
     let isOff: Bool
 }
 
+struct LabAudioTrackFixture: Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let codecDetail: String
+    let channelBadge: String
+    let isDefault: Bool
+}
+
 enum LabSharedFixtures {
+    /// Realistic subtitle list reflecting latest owner-provided `Subtitle_Selection.png` reference + Section 11 edge cases
+    /// (long release names, PGS, SDH, similarly named duplicate tracks, mixed Arabic/English, scrollable depth).
+    static let realisticSubtitleTracks: [LabSubtitleTrackFixture] = [
+        LabSubtitleTrackFixture(id: "off", title: "Off", detail: nil, badge: nil, isOff: true),
+        LabSubtitleTrackFixture(id: "ar-rayy", title: "Arabic · RaYY00aN · BluRay 1080p SDR REMUX", detail: "SubDL", badge: "SRT", isOff: false),
+        LabSubtitleTrackFixture(id: "ar-bander", title: "Arabic · Bander Alhlbaney · BluRay 720p Extended", detail: "SubDL", badge: "SRT", isOff: false),
+        LabSubtitleTrackFixture(id: "en-pgs-1", title: "English · PGS · ENG (pgssub)", detail: "Embedded", badge: "PGS", isOff: false),
+        LabSubtitleTrackFixture(id: "en-pgs-sdh", title: "English · PGS · SDH", detail: "Embedded", badge: "SDH", isOff: false),
+        LabSubtitleTrackFixture(id: "ar-pgs-1", title: "Arabic · PGS · ARA (pgssub)", detail: "Embedded", badge: "PGS", isOff: false),
+        LabSubtitleTrackFixture(id: "en-pgs-dup1", title: "English · PGS", detail: "Embedded #1", badge: "PGS", isOff: false),
+        LabSubtitleTrackFixture(id: "en-pgs-dup2", title: "English · PGS", detail: "Embedded #2", badge: "PGS", isOff: false),
+        LabSubtitleTrackFixture(id: "ar-mixed", title: "العربية · ترجمة مدمجة · BluRay 2160p HDR10", detail: "ASS", badge: "ASS", isOff: false),
+        LabSubtitleTrackFixture(id: "en-ext-1", title: "English · OpenSubtitles · 2160p WEB-DL H265", detail: "OpenSub", badge: "SRT", isOff: false),
+        LabSubtitleTrackFixture(id: "ar-ext-2", title: "Arabic · Wyzie · 4K UHD BluRay Director's Cut", detail: "Wyzie", badge: "SRT", isOff: false),
+        LabSubtitleTrackFixture(id: "fr-pgs", title: "French · PGS · Forced Narrative", detail: "Embedded", badge: "Forced", isOff: false)
+    ]
+
     static let standardTracks: [LabSubtitleTrackFixture] = [
         LabSubtitleTrackFixture(id: "ar", title: "Arabic", detail: "Bander Alhlbaney · BluRay 2160p", badge: "SubDL", isOff: false),
         LabSubtitleTrackFixture(id: "en", title: "English", detail: nil, badge: "Embedded", isOff: false),
@@ -132,24 +158,118 @@ enum LabSharedFixtures {
         LabSubtitleTrackFixture(id: "off", title: "Off", detail: nil, badge: nil, isOff: true)
     ]
 
-    static let largeInventoryTracks: [LabSubtitleTrackFixture] = standardTracks + (1...14).map { idx in
+    static let realisticAudioTracks: [LabAudioTrackFixture] = [
+        LabAudioTrackFixture(id: "en-atmos", title: "English · Dolby TrueHD Atmos", codecDetail: "Lossless · 48 kHz · 4.6 Mbps", channelBadge: "7.1", isDefault: true),
+        LabAudioTrackFixture(id: "en-ddp", title: "English · Dolby Digital Plus", codecDetail: "E-AC-3 · 640 kbps", channelBadge: "5.1", isDefault: false),
+        LabAudioTrackFixture(id: "ar-aac", title: "Arabic · AAC Stereo", codecDetail: "LC-AAC · 256 kbps", channelBadge: "2.0", isDefault: false),
+        LabAudioTrackFixture(id: "ja-dts", title: "Japanese · DTS-HD Master Audio", codecDetail: "Lossless · 48 kHz", channelBadge: "5.1", isDefault: false),
+        LabAudioTrackFixture(id: "en-commentary", title: "English · Director's Commentary", codecDetail: "AC-3 · 192 kbps", channelBadge: "2.0", isDefault: false)
+    ]
+
+    static let largeInventoryTracks: [LabSubtitleTrackFixture] = realisticSubtitleTracks + (1...6).map { idx in
         LabSubtitleTrackFixture(
-            id: "ext-\(idx)",
+            id: "ext-extra-\(idx)",
             title: idx % 2 == 0
                 ? "Arabic · Release \(idx) · BluRay 1080p SDR"
                 : "English · External Provider \(idx) · WEB-DL",
-            detail: "Sync verified · Provider \(idx)",
+            detail: "Provider \(idx)",
             badge: idx % 3 == 0 ? "OpenSub" : "Wyzie",
             isOff: false
         )
     }
 
     static let sampleStreamCards: [(id: String, headline: String, detail: String, source: String)] = [
-        ("s1", "4K · Dolby Vision", "Atmos · 42.8 GB", "Torrentio · RD+ · Cached"),
-        ("s2", "4K · HDR10", "DDP 5.1 · 24.6 GB", "MediaFusion · PM+ · Cached"),
-        ("s3", "1080p · Atmos", "BluRay · 14.2 GB", "Comet · ETHEL"),
-        ("s4", "1080p · AAC 5.1", "WEB-DL · 6.8 GB", "Peerflix · playWEB")
+        ("s1", "4K · Dolby Vision", "Atmos · 6.37 GB", "Newznab · C76 · Cached"),
+        ("s2", "4K · Dolby Vision", "Atmos · 6.57 GB", "Newznab · FLUX"),
+        ("s3", "4K · HDR10", "WEB-DL · 6.56 GB", "Newznab · ETHEL"),
+        ("s4", "1080p · Atmos", "WEB-DL · 3.78 GB", "Newznab · playWEB")
     ]
+}
+
+// MARK: - Typed Pairwise Player Clearance Geometry (Experiment A8 — Zero String-Hack Assertions)
+
+struct LabClearancePairMetrics: Equatable, Sendable {
+    let horizontalOverlap: Bool
+    let verticalOverlap: Bool
+    let intersectionArea: CGFloat
+    /// Positive when upper rect's `maxY` sits above lower rect's `minY`; negative when overlapping vertically.
+    let verticalGap: CGFloat
+    var collides: Bool { horizontalOverlap && verticalOverlap }
+}
+
+struct LabClearanceReport: Equatable, Sendable {
+    let popoverVsHUD: LabClearancePairMetrics
+    let popoverVsSubtitle: LabClearancePairMetrics
+    let subtitleVsHUD: LabClearancePairMetrics
+    let subtitleVsTimeline: LabClearancePairMetrics
+    let popoverTopSafeClearance: CGFloat
+    let popoverTrailingSafeClearance: CGFloat
+
+    var isCollisionFree: Bool {
+        !popoverVsHUD.collides
+            && !popoverVsSubtitle.collides
+            && !subtitleVsHUD.collides
+            && !subtitleVsTimeline.collides
+            && popoverVsHUD.verticalGap >= 12
+            && subtitleVsHUD.verticalGap >= 12
+            && popoverTopSafeClearance >= 16
+    }
+
+    /// Machine-readable numeric string for deterministic UI test parsing (never relies on `.contains("-")`).
+    var encodedKeyValues: String {
+        String(
+            format: "menuHudGap=%.1f;subHudGap=%.1f;menuSubArea=%.1f;subTimelineGap=%.1f;menuTopSafe=%.1f;menuTrailSafe=%.1f;collides=%d",
+            popoverVsHUD.verticalGap,
+            subtitleVsHUD.verticalGap,
+            popoverVsSubtitle.intersectionArea,
+            subtitleVsTimeline.verticalGap,
+            popoverTopSafeClearance,
+            popoverTrailingSafeClearance,
+            isCollisionFree ? 0 : 1
+        )
+    }
+}
+
+enum LabClearanceGeometry {
+    nonisolated static func pairMetrics(upper: CGRect, lower: CGRect) -> LabClearancePairMetrics {
+        let hOverlap = upper.minX < lower.maxX && lower.minX < upper.maxX
+        let vOverlap = upper.minY < lower.maxY && lower.minY < upper.maxY
+        let inter = upper.intersection(lower)
+        let area: CGFloat = inter.isNull ? 0 : max(0, inter.width) * max(0, inter.height)
+        let vGap = lower.minY - upper.maxY
+        return LabClearancePairMetrics(
+            horizontalOverlap: hOverlap,
+            verticalOverlap: vOverlap,
+            intersectionArea: area,
+            verticalGap: vGap
+        )
+    }
+
+    nonisolated static func evaluate(
+        stageSize: CGSize,
+        popoverRect: CGRect,
+        hudButtonsRect: CGRect,
+        subtitleRect: CGRect,
+        timelineRect: CGRect,
+        focusVerticalExpansionPadding: CGFloat = 4
+    ) -> LabClearanceReport {
+        // Account for native tvOS focus vertical expansion around the HUD control strip
+        let expandedHUD = hudButtonsRect.insetBy(dx: -4, dy: -focusVerticalExpansionPadding)
+        let popVsHUD = pairMetrics(upper: popoverRect, lower: expandedHUD)
+        let popVsSub = pairMetrics(upper: popoverRect, lower: subtitleRect)
+        let subVsHUD = pairMetrics(upper: subtitleRect, lower: expandedHUD)
+        let subVsTimeline = pairMetrics(upper: subtitleRect, lower: timelineRect)
+        let topSafe = popoverRect.minY
+        let trailSafe = stageSize.width - popoverRect.maxX
+        return LabClearanceReport(
+            popoverVsHUD: popVsHUD,
+            popoverVsSubtitle: popVsSub,
+            subtitleVsHUD: subVsHUD,
+            subtitleVsTimeline: subVsTimeline,
+            popoverTopSafeClearance: topSafe,
+            popoverTrailingSafeClearance: trailSafe
+        )
+    }
 }
 
 // MARK: - Diagnostic Artwork Crop & Density Math (Isolated From Production ImageCacheService)
@@ -410,6 +530,35 @@ final class LabArtworkStore {
                 ])
                 Self.drawEnsembleSubjects(ctx, rect: rect)
                 Self.drawCalibrationOverlay(ctx, rect: rect, title: "DARK NOIR EDGE SUBJECTS 1920×1080")
+            case .localBundledEmblem:
+                ctx.setFillColor(UIColor.black.cgColor)
+                ctx.fill(rect)
+                if let assetImg = UIImage(named: "Top Shelf Image Wide")?.cgImage {
+                    let imgW = CGFloat(assetImg.width)
+                    let imgH = CGFloat(assetImg.height)
+                    let scale = min(rect.width / max(imgW, 1), rect.height / max(imgH, 1))
+                    let drawW = imgW * scale
+                    let drawH = imgH * scale
+                    let drawRect = CGRect(
+                        x: (rect.width - drawW) * 0.5,
+                        y: (rect.height - drawH) * 0.5,
+                        width: drawW,
+                        height: drawH
+                    )
+                    ctx.saveGState()
+                    ctx.translateBy(x: 0, y: rect.height)
+                    ctx.scaleBy(x: 1, y: -1)
+                    ctx.draw(assetImg, in: drawRect)
+                    ctx.restoreGState()
+                    Self.drawCalibrationOverlay(ctx, rect: rect, title: "BUNDLED REPO ASSET (Top Shelf Wide, Textured Detail)")
+                } else {
+                    Self.drawGradient(ctx, rect: rect, colors: [
+                        UIColor(red: 0.08, green: 0.06, blue: 0.02, alpha: 1),
+                        UIColor(red: 0.02, green: 0.02, blue: 0.02, alpha: 1)
+                    ])
+                    Self.drawEnsembleSubjects(ctx, rect: rect)
+                    Self.drawCalibrationOverlay(ctx, rect: rect, title: "BUNDLED ASSET FALLBACK 1920×1080")
+                }
             }
         }
         let data = img.jpegData(compressionQuality: 0.92) ?? Data()
