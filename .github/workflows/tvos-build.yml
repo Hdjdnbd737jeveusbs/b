@@ -1,9 +1,25 @@
 name: tvOS Build
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+
 on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Execution mode (full = complete certification; fast-dev = build + unit tests only, NOT full certification)'
+        required: false
+        default: 'full'
+        type: choice
+        options:
+          - full
+          - fast-dev
 
 jobs:
   build:
@@ -16,8 +32,9 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Select Xcode 27.2
+        id: xcode
         run: |
-          ls -d /Applications/Xcode*.app || true
+          set -e
           XCODE_APP=""
           for app in /Applications/Xcode*.app; do
             [ -d "$app" ] || continue
@@ -31,45 +48,54 @@ jobs:
             echo "::error::Xcode 27.2 is required by TVOS_DEPLOYMENT_TARGET = 27.2, but no Xcode 27.2 app was found in /Applications."
             exit 1
           fi
-          echo "Selecting Xcode: $XCODE_APP"
           sudo xcode-select -s "$XCODE_APP/Contents/Developer"
-
-      - name: Check Xcode environment & schemes
-        run: |
-          set -e
-          xcode-select -p
-          xcodebuild -version
-          xcodebuild -showsdks
           TVOS_SDK_VER=$(xcrun --sdk appletvos --show-sdk-version)
-          TVOSSIM_SDK_VER=$(xcrun --sdk appletvsimulator --show-sdk-version || true)
           XCODE_VER=$(xcodebuild -version | tr '\n' ' ')
+          XCODE_BUILD=$(xcodebuild -version | awk '/Xcode/{v=$2} /Build version/{b=$3} END{print v "-" b}')
           SWIFT_VER=$(xcrun swift --version | head -n 1)
-          echo "appletvos SDK: $TVOS_SDK_VER"
-          echo "appletvsimulator SDK: ${TVOSSIM_SDK_VER:-unavailable}"
-          xcrun swift --version
+          echo "xcode_build=$XCODE_BUILD" >> "$GITHUB_OUTPUT"
           echo "::notice title=Build Environment::$XCODE_VER | appletvos=$TVOS_SDK_VER | $SWIFT_VER"
           if [[ "$TVOS_SDK_VER" != 27.2* ]]; then
             echo "::error::tvOS 27.2 SDK is required (found ${TVOS_SDK_VER:-none})."
             exit 1
           fi
 
+      - name: Cache Swift Package Manager checkouts & artifacts
+        id: spm-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            build/SourcePackages
+            AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          key: tvos-spm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.xcode_build }}-${{ hashFiles('AuraTV.xcodeproj/project.pbxproj') }}
+
       - name: Resolve Swift Package Manager dependencies
         run: |
-          xcodebuild -resolvePackageDependencies \
-            -project AuraTV.xcodeproj \
-            -scheme AuraTV \
-            -destination 'generic/platform=tvOS'
-          xcodebuild -project AuraTV.xcodeproj -list
+          set -e
           mkdir -p build
-          RESOLVED_PATH=$(find AuraTV.xcodeproj -name 'Package.resolved' | head -n 1 || true)
+          RESOLVED_PATH="AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+          if [ "${{ steps.spm-cache.outputs.cache-hit }}" = "true" ] && [ -f "$RESOLVED_PATH" ] && [ -d "build/SourcePackages/checkouts" ]; then
+            echo "SPM cache hit (verified Package.resolved + checkouts); skipping remote resolution."
+            CACHE_STATE="hit"
+          else
+            echo "SPM cache miss (or incomplete restore); resolving packages into build/SourcePackages..."
+            xcodebuild -resolvePackageDependencies \
+              -project AuraTV.xcodeproj \
+              -scheme AuraTV \
+              -destination 'generic/platform=tvOS' \
+              -clonedSourcePackagesDirPath "$PWD/build/SourcePackages"
+            CACHE_STATE="miss"
+          fi
+          if [ ! -f "$RESOLVED_PATH" ]; then
+            RESOLVED_PATH=$(find AuraTV.xcodeproj -name 'Package.resolved' | head -n 1 || true)
+          fi
           if [ -n "$RESOLVED_PATH" ] && [ -f "$RESOLVED_PATH" ]; then
             cp "$RESOLVED_PATH" build/Package.resolved
-            echo "=== Resolved Swift Package Versions ($RESOLVED_PATH) ==="
-            cat build/Package.resolved
             PINS=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(', '.join(f\"{p['identity']}@{p.get('state',{}).get('version') or p.get('state',{}).get('branch') or p.get('state',{}).get('revision','')[:8]}\" for p in d.get('pins',[])))" build/Package.resolved 2>/dev/null || true)
-            echo "::notice title=Package.resolved::${PINS:-resolved}"
+            echo "::notice title=Package.resolved (cache=$CACHE_STATE)::${PINS:-resolved}"
           else
-            echo "::warning::Package.resolved was not emitted inside AuraTV.xcodeproj"
+            echo "::error::Package.resolved was not emitted inside AuraTV.xcodeproj"
+            exit 1
           fi
 
       - name: Upload Package.resolved as artifact
@@ -77,7 +103,7 @@ jobs:
         with:
           name: AuraTV-Package-Resolved
           path: build/Package.resolved
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 30
 
       - name: Build AuraTV for tvOS (Release, unsigned)
@@ -90,6 +116,8 @@ jobs:
             -scheme AuraTV \
             -configuration Release \
             -destination 'generic/platform=tvOS' \
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+            -onlyUsePackageVersionsFromResolvedFile \
             SYMROOT="$SYMROOT_DIR" \
             CONFIGURATION_BUILD_DIR="$BUILD_OUT_DIR" \
             CODE_SIGNING_ALLOWED=NO \
@@ -108,23 +136,8 @@ jobs:
           fi
           WARN_COUNT=$(grep -cE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/build_release.log" || true)
           echo "::notice title=Release Build Warnings::count=$WARN_COUNT"
-          python3 -c '
-          import re, sys
-          lines = [l.strip() for l in open(sys.argv[1], errors="replace") if re.search(r"(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:", l)]
-          seen, s = [], set()
-          for l in lines:
-              short = re.sub(r"^/Users/runner/work/[^/]+/[^/]+/", "", l)
-              if short not in s:
-                  s.add(short)
-                  seen.append(short)
-          print(f"Unique source warnings: {len(seen)}")
-          chunk = 12
-          for idx in range(0, min(len(seen), chunk * 8), chunk):
-              part = " || ".join(seen[idx:idx+chunk])
-              print(f"::warning title=Source Warnings ({idx+1}-{min(idx+chunk, len(seen))}/{len(seen)})::{part}")
-          ' "$PWD/build_release.log" || true
-          echo "SYMROOT_DIR=$SYMROOT_DIR" >> $GITHUB_ENV
-          echo "BUILD_OUT_DIR=$BUILD_OUT_DIR" >> $GITHUB_ENV
+          echo "SYMROOT_DIR=$SYMROOT_DIR" >> "$GITHUB_ENV"
+          echo "BUILD_OUT_DIR=$BUILD_OUT_DIR" >> "$GITHUB_ENV"
 
       - name: Package unsigned AuraTV.ipa
         run: |
@@ -136,12 +149,6 @@ jobs:
             echo "::error::Built AuraTV.app not found under $SYMROOT_DIR"
             exit 1
           fi
-
-          echo "Packaging app bundle: $APP_PATH"
-          ls -la "$APP_PATH"
-          ls -la "$APP_PATH/Frameworks" || true
-          ls -la "$APP_PATH/PlugIns" || true
-
           if [ ! -s "$APP_PATH/Assets.car" ]; then
             echo "::error::Compiled Assets.car missing from $APP_PATH"
             exit 1
@@ -151,17 +158,14 @@ jobs:
             exit 1
           fi
 
-          echo "=== Compiled Binary SDK & Arch Verification ==="
-          vtool -show-build "$APP_PATH/AuraTV"
-          otool -hv "$APP_PATH/AuraTV"
           VTOOL_SUMMARY=$(vtool -show-build "$APP_PATH/AuraTV" | tr '\n' ' ' | sed 's/  */ /g')
           echo "::notice title=Binary Mach-O::$VTOOL_SUMMARY"
+
           LAB_SYMBOLS=$(strings "$APP_PATH/AuraTV" | grep -c 'NativeControlLaboratory' || true)
           LAB_VIDEO_SYMBOLS=$(strings "$APP_PATH/AuraTV" | grep -c 'LabLoopingVideoAssetGenerator' || true)
           LAB_NM_SYMBOLS=$(nm -gU "$APP_PATH/AuraTV" 2>/dev/null | grep -icE 'NativeControlLaboratory|LabExperiment|LabArtworkStore|LabClearanceGeometry' || true)
           PROD_BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist" 2>/dev/null || echo "")
           PBX_LAB_FLAG=$(grep -c 'AURATV_CONTROL_LAB' AuraTV.xcodeproj/project.pbxproj || true)
-          echo "Production Release isolation audit: strings(NativeControlLaboratory)=$LAB_SYMBOLS, strings(LabVideo)=$LAB_VIDEO_SYMBOLS, nm=$LAB_NM_SYMBOLS, bundleId=$PROD_BUNDLE_ID, pbxprojFlag=$PBX_LAB_FLAG"
           echo "::notice title=Production Lab Isolation::NativeControlLaboratory symbols=$LAB_SYMBOLS | labVideoStrings=$LAB_VIDEO_SYMBOLS | nmSymbols=$LAB_NM_SYMBOLS | bundleId=$PROD_BUNDLE_ID | pbxprojAURATV_CONTROL_LAB=$PBX_LAB_FLAG"
           if [ "$LAB_SYMBOLS" -ne 0 ] || [ "$LAB_VIDEO_SYMBOLS" -ne 0 ] || [ "$LAB_NM_SYMBOLS" -ne 0 ]; then
             echo "::error::Diagnostic Control Laboratory symbols leaked into production Release binary (strings=$LAB_SYMBOLS, video=$LAB_VIDEO_SYMBOLS, nm=$LAB_NM_SYMBOLS)"
@@ -175,18 +179,6 @@ jobs:
             echo "::error::AURATV_CONTROL_LAB must never be hardcoded in AuraTV.xcodeproj/project.pbxproj (count=$PBX_LAB_FLAG)"
             exit 1
           fi
-          if [ -f "$APP_PATH/PlugIns/AuraTVTopShelf.appex/AuraTVTopShelf" ]; then
-            vtool -show-build "$APP_PATH/PlugIns/AuraTVTopShelf.appex/AuraTVTopShelf"
-          fi
-          echo "=== Built Info.plist Metadata ==="
-          /usr/libexec/PlistBuddy \
-            -c "Print :CFBundleIdentifier" \
-            -c "Print :CFBundleShortVersionString" \
-            -c "Print :DTPlatformName" \
-            -c "Print :DTSDKName" \
-            -c "Print :MinimumOSVersion" \
-            -c "Print :UIDeviceFamily" \
-            "$APP_PATH/Info.plist" || true
           if /usr/libexec/PlistBuddy -c "Print :LSRequiresIPhoneOS" "$APP_PATH/Info.plist" 2>/dev/null; then
             echo "::error::Obsolete LSRequiresIPhoneOS key unexpectedly present in built Info.plist"
             exit 1
@@ -196,26 +188,23 @@ jobs:
           mkdir -p ipa_staging/Payload
           ditto "$APP_PATH" ipa_staging/Payload/AuraTV.app
           (cd ipa_staging && zip -r -y ../AuraTV.ipa Payload)
-
           if [ ! -s AuraTV.ipa ]; then
             echo "::error::AuraTV.ipa is missing or empty"
             exit 1
           fi
-
           ls -lh AuraTV.ipa
-          unzip -l AuraTV.ipa | grep -E 'Assets\.car|AuraTVTopShelf\.appex' || true
-          unzip -l AuraTV.ipa | head -n 45
 
       - name: Upload AuraTV.ipa as artifact
         uses: actions/upload-artifact@v7
         with:
           name: AuraTV-tvOS-IPA
           path: AuraTV.ipa
+          compression-level: 0
           if-no-files-found: error
           retention-days: 30
 
   build-control-lab-ipa:
-    if: github.event_name == 'workflow_dispatch' || github.ref_name == 'phase12-1a-native-control-laboratory'
+    if: (github.event_name == 'workflow_dispatch' && inputs.mode != 'fast-dev') || github.ref_name == 'phase12-1a-native-control-laboratory'
     name: Build Control Laboratory IPA (tvOS)
     runs-on: xcode-27
     timeout-minutes: 30
@@ -225,7 +214,9 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Select Xcode 27.2
+        id: xcode
         run: |
+          set -e
           XCODE_APP=""
           for app in /Applications/Xcode*.app; do
             [ -d "$app" ] || continue
@@ -241,17 +232,35 @@ jobs:
           fi
           sudo xcode-select -s "$XCODE_APP/Contents/Developer"
           TVOS_SDK_VER=$(xcrun --sdk appletvos --show-sdk-version)
+          XCODE_BUILD=$(xcodebuild -version | awk '/Xcode/{v=$2} /Build version/{b=$3} END{print v "-" b}')
+          echo "xcode_build=$XCODE_BUILD" >> "$GITHUB_OUTPUT"
           if [[ "$TVOS_SDK_VER" != 27.2* ]]; then
             echo "::error::tvOS 27.2 SDK is required (found ${TVOS_SDK_VER:-none})."
             exit 1
           fi
 
+      - name: Cache Swift Package Manager checkouts & artifacts
+        id: spm-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            build/SourcePackages
+            AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          key: tvos-spm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.xcode_build }}-${{ hashFiles('AuraTV.xcodeproj/project.pbxproj') }}
+
       - name: Resolve Swift Package Manager dependencies
         run: |
-          xcodebuild -resolvePackageDependencies \
-            -project AuraTV.xcodeproj \
-            -scheme AuraTV \
-            -destination 'generic/platform=tvOS'
+          set -e
+          RESOLVED_PATH="AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+          if [ "${{ steps.spm-cache.outputs.cache-hit }}" = "true" ] && [ -f "$RESOLVED_PATH" ] && [ -d "build/SourcePackages/checkouts" ]; then
+            echo "SPM cache hit; skipping remote resolution."
+          else
+            xcodebuild -resolvePackageDependencies \
+              -project AuraTV.xcodeproj \
+              -scheme AuraTV \
+              -destination 'generic/platform=tvOS' \
+              -clonedSourcePackagesDirPath "$PWD/build/SourcePackages"
+          fi
 
       - name: Build isolated Control Laboratory (Release, unsigned, AURATV_CONTROL_LAB)
         run: |
@@ -263,6 +272,8 @@ jobs:
             -scheme AuraTV \
             -configuration Release \
             -destination 'generic/platform=tvOS' \
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+            -onlyUsePackageVersionsFromResolvedFile \
             SWIFT_ACTIVE_COMPILATION_CONDITIONS=AURATV_CONTROL_LAB \
             SYMROOT="$SYMROOT_DIR" \
             CONFIGURATION_BUILD_DIR="$BUILD_OUT_DIR" \
@@ -282,21 +293,9 @@ jobs:
           fi
           LAB_WARN_COUNT=$(grep -cE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/build_control_lab.log" || true)
           echo "::notice title=Control Lab Build Warnings::count=$LAB_WARN_COUNT"
-          python3 -c '
-          import re, sys
-          lines = [l.strip() for l in open(sys.argv[1], errors="replace") if re.search(r"(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:", l)]
-          seen, s = [], set()
-          for l in lines:
-              short = re.sub(r"^/Users/runner/work/[^/]+/[^/]+/", "", l)
-              if short not in s:
-                  s.add(short)
-                  seen.append(short)
-          if seen:
-              print("::warning title=Control Lab Source Warnings::" + " || ".join(seen[:20]))
-          ' "$PWD/build_control_lab.log" || true
-          echo "LAB_SYMROOT_DIR=$SYMROOT_DIR" >> $GITHUB_ENV
-          echo "LAB_BUILD_OUT_DIR=$BUILD_OUT_DIR" >> $GITHUB_ENV
-          echo "LAB_WARN_COUNT=$LAB_WARN_COUNT" >> $GITHUB_ENV
+          echo "LAB_SYMROOT_DIR=$SYMROOT_DIR" >> "$GITHUB_ENV"
+          echo "LAB_BUILD_OUT_DIR=$BUILD_OUT_DIR" >> "$GITHUB_ENV"
+          echo "LAB_WARN_COUNT=$LAB_WARN_COUNT" >> "$GITHUB_ENV"
 
       - name: Package isolated unsigned AuraTV-ControlLab.ipa
         run: |
@@ -308,35 +307,21 @@ jobs:
             echo "::error::Built Control Laboratory app not found under $LAB_SYMROOT_DIR"
             exit 1
           fi
-
           LAB_SYMBOLS=$(strings "$APP_PATH/AuraTV" | grep -c 'NativeControlLaboratory' || true)
-          echo "Control Lab NativeControlLaboratory symbol count: $LAB_SYMBOLS"
           if [ "$LAB_SYMBOLS" -eq 0 ]; then
             echo "::error::Control Laboratory binary is missing NativeControlLaboratory symbols"
             exit 1
           fi
-          vtool -show-build "$APP_PATH/AuraTV"
 
           rm -rf lab_ipa_staging AuraTV-ControlLab.ipa
           mkdir -p lab_ipa_staging/Payload
           ditto "$APP_PATH" lab_ipa_staging/Payload/AuraTVLab.app
-
-          # Strip TopShelf extension so side-by-side Windows sideloading never conflicts with com.auratv.AuraTV.TopShelf
           rm -rf lab_ipa_staging/Payload/AuraTVLab.app/PlugIns
 
-          # Isolate Bundle ID & Display Name so AuraTV Lab installs side-by-side alongside production AuraTV
           LAB_PLIST="lab_ipa_staging/Payload/AuraTVLab.app/Info.plist"
           plutil -replace CFBundleIdentifier -string "com.auratv.ControlLab" "$LAB_PLIST"
           plutil -replace CFBundleName -string "AuraTV Lab" "$LAB_PLIST"
           plutil -replace CFBundleDisplayName -string "AuraTV Lab" "$LAB_PLIST"
-
-          echo "=== Isolated Control Lab Info.plist ==="
-          /usr/libexec/PlistBuddy \
-            -c "Print :CFBundleIdentifier" \
-            -c "Print :CFBundleDisplayName" \
-            -c "Print :CFBundleName" \
-            -c "Print :MinimumOSVersion" \
-            "$LAB_PLIST"
 
           (cd lab_ipa_staging && zip -r -y ../AuraTV-ControlLab.ipa Payload)
           if [ ! -s AuraTV-ControlLab.ipa ]; then
@@ -344,7 +329,6 @@ jobs:
             exit 1
           fi
           LAB_IPA_BYTES=$(stat -f%z AuraTV-ControlLab.ipa)
-          ls -lh AuraTV-ControlLab.ipa
           echo "::notice title=Control Lab IPA::bundleId=com.auratv.ControlLab | displayName=AuraTV Lab | bytes=$LAB_IPA_BYTES | labSymbols=$LAB_SYMBOLS | warnings=$LAB_WARN_COUNT"
 
       - name: Upload AuraTV-ControlLab.ipa as artifact
@@ -352,6 +336,7 @@ jobs:
         with:
           name: AuraTV-ControlLab-IPA
           path: AuraTV-ControlLab.ipa
+          compression-level: 0
           if-no-files-found: error
           retention-days: 30
 
@@ -364,9 +349,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Select Xcode 27.2
+      - name: Select Xcode 27.2 & start background simulator boot
+        id: xcode
         run: |
-          ls -d /Applications/Xcode*.app || true
+          set -e
           XCODE_APP=""
           for app in /Applications/Xcode*.app; do
             [ -d "$app" ] || continue
@@ -377,33 +363,19 @@ jobs:
             fi
           done
           if [ -z "$XCODE_APP" ]; then
-            echo "::error::Xcode 27.2 is required by TVOS_DEPLOYMENT_TARGET = 27.2, but no Xcode 27.2 app was found in /Applications."
+            echo "::error::Xcode 27.2 is required by TVOS_DEPLOYMENT_TARGET = 27.2."
             exit 1
           fi
-          echo "Selecting Xcode: $XCODE_APP"
           sudo xcode-select -s "$XCODE_APP/Contents/Developer"
-
-      - name: Check Xcode & tvOS Simulator SDK environment
-        run: |
-          set -e
-          xcode-select -p
-          xcodebuild -version
-          xcodebuild -showsdks
-          TVOS_SDK_VER=$(xcrun --sdk appletvos --show-sdk-version)
           TVOSSIM_SDK_VER=$(xcrun --sdk appletvsimulator --show-sdk-version)
-          echo "appletvos SDK: $TVOS_SDK_VER"
-          echo "appletvsimulator SDK: $TVOSSIM_SDK_VER"
-          xcrun swift --version
-          xcrun simctl list runtimes
+          XCODE_BUILD=$(xcodebuild -version | awk '/Xcode/{v=$2} /Build version/{b=$3} END{print v "-" b}')
+          echo "xcode_build=$XCODE_BUILD" >> "$GITHUB_OUTPUT"
           if [[ "$TVOSSIM_SDK_VER" != 27.2* ]]; then
             echo "::error::tvOS Simulator 27.2 SDK is required (found ${TVOSSIM_SDK_VER:-none})."
             exit 1
           fi
 
-      - name: Select Apple TV simulator
-        run: |
           DEVICE_UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys,re; d=json.load(sys.stdin); rv=lambda r:(int(m.group(1)),int(m.group(2) or 0)) if (m:=re.search(r'tvOS[- ](\d+)(?:[-.](\d+))?',r)) else (0,0); c=[(rv(rt)+(1 if 'Apple TV 4K' in dev.get('name','') else 0,), dev['udid']) for rt,devs in d.get('devices',{}).items() if 'tvOS' in rt for dev in devs if dev.get('isAvailable')]; c.sort(reverse=True); print(c[0][1] if c else '')" 2>/dev/null || echo "")
-
           if [ -z "$DEVICE_UDID" ]; then
             RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; d=json.load(sys.stdin); tv=[r['identifier'] for r in d.get('runtimes',[]) if 'tvOS' in r.get('name','') and r.get('isAvailable',False)]; print(tv[-1] if tv else '')")
             DEVTYPE=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=json.load(sys.stdin); types=[t['identifier'] for t in d.get('devicetypes',[]) if 'Apple-TV' in t.get('identifier','')]; pref=[t for t in types if 'Apple-TV-4K-3rd-generation' in t]; print((pref or types)[0] if types else '')")
@@ -415,15 +387,32 @@ jobs:
             echo "::error::No available tvOS Simulator runtime found."
             exit 1
           fi
-          echo "Using simulator UDID: $DEVICE_UDID"
-          echo "DEVICE_UDID=$DEVICE_UDID" >> $GITHUB_ENV
+          echo "Using simulator UDID: $DEVICE_UDID (starting async boot)"
+          xcrun simctl boot "$DEVICE_UDID" 2>/dev/null || true
+          echo "DEVICE_UDID=$DEVICE_UDID" >> "$GITHUB_ENV"
+
+      - name: Cache Swift Package Manager checkouts & artifacts
+        id: spm-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            build/SourcePackages
+            AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          key: tvos-spm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.xcode_build }}-${{ hashFiles('AuraTV.xcodeproj/project.pbxproj') }}
 
       - name: Resolve Swift Package Manager dependencies
         run: |
-          xcodebuild -resolvePackageDependencies \
-            -project AuraTV.xcodeproj \
-            -scheme AuraTV \
-            -destination "platform=tvOS Simulator,id=$DEVICE_UDID"
+          set -e
+          RESOLVED_PATH="AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+          if [ "${{ steps.spm-cache.outputs.cache-hit }}" = "true" ] && [ -f "$RESOLVED_PATH" ] && [ -d "build/SourcePackages/checkouts" ]; then
+            echo "SPM cache hit; skipping remote resolution."
+          else
+            xcodebuild -resolvePackageDependencies \
+              -project AuraTV.xcodeproj \
+              -scheme AuraTV \
+              -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
+              -clonedSourcePackagesDirPath "$PWD/build/SourcePackages"
+          fi
 
       - name: Run Subtitle Sync Unit Tests
         run: |
@@ -434,6 +423,8 @@ jobs:
             -project AuraTV.xcodeproj \
             -scheme AuraTV \
             -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+            -onlyUsePackageVersionsFromResolvedFile \
             -only-testing:AuraTVTests \
             -resultBundlePath "$PWD/build/AuraTVTests.xcresult" \
             CODE_SIGNING_ALLOWED=NO \
@@ -451,31 +442,12 @@ jobs:
             fi
             exit 1
           fi
-          echo "=== Test Summary ==="
           TEST_WARN_COUNT=$(grep -cE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/test_tvos.log" || true)
           echo "::notice title=Test Build Warnings::count=$TEST_WARN_COUNT"
           python3 -c '
           import re, sys
-          lines = [l.strip() for l in open(sys.argv[1], errors="replace") if re.search(r"(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:", l)]
-          seen, s = [], set()
-          for l in lines:
-              short = re.sub(r"^/Users/runner/work/[^/]+/[^/]+/", "", l)
-              if short not in s:
-                  s.add(short)
-                  seen.append(short)
-          chunk = 12
-          for idx in range(0, min(len(seen), chunk * 8), chunk):
-              part = " || ".join(seen[idx:idx+chunk])
-              print(f"::warning title=Test Warnings ({idx+1}-{min(idx+chunk, len(seen))}/{len(seen)})::{part}")
-          ' "$PWD/test_tvos.log" || true
-          python3 -c '
-          import re, sys
           lines = open(sys.argv[1], errors="replace").readlines()
-          suites = []
-          current_suite = None
-          total_executed = 0
-          total_failed = 0
-          metrics = []
+          suites, current_suite, total_executed, total_failed, metrics = [], None, 0, 0, []
           for raw in lines:
               l = raw.strip()
               if "[Phase11Metric]" in l:
@@ -495,7 +467,9 @@ jobs:
           print(f"::notice title=Unit Test Suite Totals::total={total_executed} failures={total_failed} | " + ", ".join(suites))
           if metrics:
               print("::notice title=Phase11 Measured Benchmarks::" + " | ".join(metrics))
-          ' "$PWD/test_tvos.log" || true
+          if total_executed < 78 or total_failed != 0:
+              sys.exit(f"Expected >= 78 passing unit tests with 0 failures, got total={total_executed}, failures={total_failed}")
+          ' "$PWD/test_tvos.log"
 
       - name: Upload AuraTVTests xcresult
         if: always()
@@ -503,23 +477,27 @@ jobs:
         with:
           name: AuraTVTests-xcresult
           path: build/AuraTVTests.xcresult
+          compression-level: 0
           if-no-files-found: warn
           retention-days: 30
 
-  screenshots:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections' || github.ref_name == 'phase09-native-menus-stream-picker-artwork' || github.ref_name == 'phase10-1-native-search-settings' || github.ref_name == 'phase10-2-native-player-audio' || github.ref_name == 'phase10-3-native-subtitles-sync' || github.ref_name == 'phase11-performance-stability' || github.ref_name == 'phase12-final-native-audit' || github.ref_name == 'phase12-1a-native-control-laboratory'
-    name: Simulator Screenshots (tvOS)
+  ui-tests-core:
+    if: (github.event_name != 'workflow_dispatch' || inputs.mode != 'fast-dev') && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections' || github.ref_name == 'phase09-native-menus-stream-picker-artwork' || github.ref_name == 'phase10-1-native-search-settings' || github.ref_name == 'phase10-2-native-player-audio' || github.ref_name == 'phase10-3-native-subtitles-sync' || github.ref_name == 'phase11-performance-stability' || github.ref_name == 'phase12-final-native-audit' || github.ref_name == 'phase12-1a-native-control-laboratory')
+    name: "UI Tests: Core, Catalog & Details (tvOS)"
     runs-on: xcode-27
-    timeout-minutes: 45
-    needs: build
+    timeout-minutes: 35
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Select Xcode 27.2
+      - name: Verify complete UI test shard inventory
+        run: python3 .github/scripts/export_screenshots.py verify-shards --test-file Tests/PlayerRemoteTests.swift
+
+      - name: Select Xcode 27.2 & start background simulator boot
+        id: xcode
         run: |
-          ls -d /Applications/Xcode*.app || true
+          set -e
           XCODE_APP=""
           for app in /Applications/Xcode*.app; do
             [ -d "$app" ] || continue
@@ -530,795 +508,413 @@ jobs:
             fi
           done
           if [ -z "$XCODE_APP" ]; then
-            echo "::error::Xcode 27.2 is required by TVOS_DEPLOYMENT_TARGET = 27.2, but no Xcode 27.2 app was found in /Applications."
+            echo "::error::Xcode 27.2 is required."
             exit 1
           fi
-          echo "Selecting Xcode: $XCODE_APP"
           sudo xcode-select -s "$XCODE_APP/Contents/Developer"
-          xcode-select -p
-          xcodebuild -version
-          xcodebuild -showsdks
-          TVOS_SDK_VER=$(xcrun --sdk appletvos --show-sdk-version)
           TVOSSIM_SDK_VER=$(xcrun --sdk appletvsimulator --show-sdk-version)
-          echo "appletvos SDK: $TVOS_SDK_VER"
-          echo "appletvsimulator SDK: $TVOSSIM_SDK_VER"
-          xcrun swift --version
+          XCODE_BUILD=$(xcodebuild -version | awk '/Xcode/{v=$2} /Build version/{b=$3} END{print v "-" b}')
+          echo "xcode_build=$XCODE_BUILD" >> "$GITHUB_OUTPUT"
           if [[ "$TVOSSIM_SDK_VER" != 27.2* ]]; then
             echo "::error::tvOS Simulator 27.2 SDK is required (found ${TVOSSIM_SDK_VER:-none})."
             exit 1
           fi
 
-      - name: Find simulator runtime & select Apple TV simulator
-        run: |
-          xcrun simctl list runtimes
-          xcrun simctl list devices available
-
-          DEVICE_UDID=$(xcrun simctl list devices available -j \
-            | python3 -c "
-          import json, sys, re
-          d = json.load(sys.stdin)
-          def runtime_ver(rt):
-              m = re.search(r'tvOS[- ](\d+)(?:[-.](\d+))?', rt)
-              return (int(m.group(1)), int(m.group(2) or 0)) if m else (0, 0)
-
-          candidates = []
-          for runtime, devices in d.get('devices', {}).items():
-              if 'tvOS' not in runtime:
-                  continue
-              ver = runtime_ver(runtime)
-              for dev in devices:
-                  if dev.get('isAvailable'):
-                      name = dev.get('name', '')
-                      score = (ver[0], ver[1], 1 if 'Apple TV 4K' in name else 0)
-                      candidates.append((score, dev['udid'], name, runtime))
-          candidates.sort(reverse=True)
-          if candidates:
-              print(candidates[0][1])
-          " 2>/dev/null || echo "")
-
+          DEVICE_UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys,re; d=json.load(sys.stdin); rv=lambda r:(int(m.group(1)),int(m.group(2) or 0)) if (m:=re.search(r'tvOS[- ](\d+)(?:[-.](\d+))?',r)) else (0,0); c=[(rv(rt)+(1 if 'Apple TV 4K' in dev.get('name','') else 0,), dev['udid']) for rt,devs in d.get('devices',{}).items() if 'tvOS' in rt for dev in devs if dev.get('isAvailable')]; c.sort(reverse=True); print(c[0][1] if c else '')" 2>/dev/null || echo "")
           if [ -z "$DEVICE_UDID" ]; then
-            RUNTIME=$(xcrun simctl list runtimes -j \
-              | python3 -c "
-          import json, sys
-          d = json.load(sys.stdin)
-          tv = [r for r in d.get('runtimes', []) if 'tvOS' in r.get('name', '') and r.get('isAvailable', False)]
-          if tv:
-              print(tv[-1]['identifier'])
-          ")
-            DEVTYPE=$(xcrun simctl list devicetypes -j \
-              | python3 -c "
-          import json, sys
-          d = json.load(sys.stdin)
-          types = [t['identifier'] for t in d.get('devicetypes', []) if 'Apple-TV' in t.get('identifier', '')]
-          preferred = [t for t in types if 'Apple-TV-4K-3rd-generation' in t]
-          print((preferred or types)[0])
-          ")
-            if [ -n "$RUNTIME" ] && [ -n "$DEVTYPE" ]; then
-              echo "Creating Apple TV simulator ($DEVTYPE on $RUNTIME)"
-              DEVICE_UDID=$(xcrun simctl create 'AuraTV-CI-TV' "$DEVTYPE" "$RUNTIME")
-            fi
+            RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; d=json.load(sys.stdin); tv=[r['identifier'] for r in d.get('runtimes',[]) if 'tvOS' in r.get('name','') and r.get('isAvailable',False)]; print(tv[-1] if tv else '')")
+            DEVTYPE=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=json.load(sys.stdin); types=[t['identifier'] for t in d.get('devicetypes',[]) if 'Apple-TV' in t.get('identifier','')]; pref=[t for t in types if 'Apple-TV-4K-3rd-generation' in t]; print((pref or types)[0] if types else '')")
+            DEVICE_UDID=$(xcrun simctl create 'AuraTV-CI-Core' "$DEVTYPE" "$RUNTIME")
           fi
+          echo "Using simulator UDID: $DEVICE_UDID (starting async boot)"
+          xcrun simctl boot "$DEVICE_UDID" 2>/dev/null || true
+          echo "DEVICE_UDID=$DEVICE_UDID" >> "$GITHUB_ENV"
 
-          if [ -z "$DEVICE_UDID" ]; then
-            echo "::error::No available tvOS Simulator runtime or device found under Xcode 27.2."
-            exit 1
-          fi
-
-          echo "Using simulator UDID: $DEVICE_UDID"
-          echo "DEVICE_UDID=$DEVICE_UDID" >> $GITHUB_ENV
+      - name: Cache Swift Package Manager checkouts & artifacts
+        id: spm-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            build/SourcePackages
+            AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          key: tvos-spm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.xcode_build }}-${{ hashFiles('AuraTV.xcodeproj/project.pbxproj') }}
 
       - name: Resolve Swift Package Manager dependencies
         run: |
-          xcodebuild -resolvePackageDependencies \
-            -project AuraTV.xcodeproj \
-            -scheme AuraTV \
-            -destination "platform=tvOS Simulator,id=$DEVICE_UDID"
+          set -e
+          RESOLVED_PATH="AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+          if [ "${{ steps.spm-cache.outputs.cache-hit }}" = "true" ] && [ -f "$RESOLVED_PATH" ] && [ -d "build/SourcePackages/checkouts" ]; then
+            echo "SPM cache hit; skipping remote resolution."
+          else
+            xcodebuild -resolvePackageDependencies \
+              -project AuraTV.xcodeproj \
+              -scheme AuraTV \
+              -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
+              -clonedSourcePackagesDirPath "$PWD/build/SourcePackages"
+          fi
 
-      - name: Build AuraTV for tvOS Simulator
+      - name: Build AuraTV & PlayerRemoteTests once (build-for-testing)
         run: |
-          xcodebuild build \
+          set -o pipefail
+          xcodebuild build-for-testing \
             -project AuraTV.xcodeproj \
             -scheme AuraTV \
             -configuration Debug \
             -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
             -derivedDataPath build/DerivedData \
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -only-testing:PlayerRemoteTests \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            AD_HOC_CODE_SIGNING_ALLOWED=YES
+            AD_HOC_CODE_SIGNING_ALLOWED=YES 2>&1 | tee "$PWD/build_ui_core.log"
+          WARN_COUNT=$(grep -cE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/build_ui_core.log" || true)
+          echo "::notice title=UI Core Build Warnings::count=$WARN_COUNT"
 
-      - name: Boot Apple TV 4K simulator
-        run: |
-          # Boot the simulator and wait until PineBoard/FrontBoard/installd are fully ready
-          xcrun simctl bootstatus "$DEVICE_UDID" -b
-          echo "Simulator booted and ready."
-
-      - name: Locate built .app bundle
-        run: |
-          APP_PATH=$(find build/DerivedData -name 'AuraTV.app' -path '*Debug-appletvsimulator*' | head -n 1)
-          if [ -z "$APP_PATH" ]; then
-            APP_PATH=$(find build/DerivedData -name 'AuraTV.app' \
-              -path '*iphonesimulator*' -o \
-              -name 'AuraTV.app' -path '*appletvsimulator*' \
-              | head -n 1)
-          fi
-          if [ -z "$APP_PATH" ]; then
-            APP_PATH=$(find build/DerivedData -name 'AuraTV.app' | head -n 1)
-          fi
-          echo "App bundle: $APP_PATH"
-          echo "APP_PATH=$APP_PATH" >> $GITHUB_ENV
-
-      - name: Install AuraTV on simulator
-        run: |
-          xcrun simctl install "$DEVICE_UDID" "$APP_PATH"
-          sleep 3
-
-      - name: Verify subtitle & design-system controls with the Apple TV remote
+      - name: Await simulator boot & run Core UI Tests (11/15)
         run: |
           set -o pipefail
-          rm -rf "$PWD/build/PlayerRemoteTests.xcresult"
-          if ! xcodebuild test -project AuraTV.xcodeproj -scheme AuraTV \
+          xcrun simctl bootstatus "$DEVICE_UDID" -b
+          rm -rf "$PWD/build/PlayerRemoteTests-Core.xcresult"
+          if ! xcodebuild test-without-building \
+            -project AuraTV.xcodeproj \
+            -scheme AuraTV \
             -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
-            -derivedDataPath build/DerivedData -parallel-testing-enabled NO \
-            -only-testing:PlayerRemoteTests \
-            -resultBundlePath "$PWD/build/PlayerRemoteTests.xcresult" \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$PWD/ui_test.log"; then
-            grep -E "Gallery Frames|Production MovieDetail|Series Season|Media Card|MovieDetail Sheet|Sidebar Navigation|\[UI-DEBUG\]" "$PWD/ui_test.log" | tail -n 50 | while IFS= read -r line; do
+            -derivedDataPath build/DerivedData \
+            -parallel-testing-enabled NO \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testOpenNavigateAndCloseSubtitles \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testNativeControlGalleryFocusAndDimensions \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testMovieDetailActionBarAndMoreMenu \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testSeriesDetailSeasonSelector \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testMovieDetailSheetDismissRestoresFocus \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testMediaCardNavigationAndFocusRestoration \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testSidebarNavigationSelectedFocusedAndTabPreservation \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testHomeHeroFocusContinueWatchingAndCatalogArtworkFallback \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testPhase08MediaDetailsAllStatesAndGeometry \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testPhase09StreamPickerChangeArtworkAndMenus \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testPhase10_1NativeSearchAndTwoColumnSettings \
+            -resultBundlePath "$PWD/build/PlayerRemoteTests-Core.xcresult" \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$PWD/ui_test_core.log"; then
+            grep -E "Gallery Frames|Production MovieDetail|Series Season|Media Card|MovieDetail Sheet|Sidebar Navigation|\[UI-DEBUG\]" "$PWD/ui_test_core.log" | tail -n 35 | while IFS= read -r line; do
               echo "::warning title=PlayerRemoteTestsDebug::$line"
             done || true
-            grep -nE "(:[0-9]+: (error|fatal error):|Test Case .* failed|XCTAssert|XCTFail|failed -|unexpected exit|crash|\*\* TEST FAILED \*\*)" "$PWD/ui_test.log" | tail -n 8 | while IFS= read -r line; do
+            grep -nE "(:[0-9]+: (error|fatal error):|Test Case .* failed|XCTAssert|XCTFail|failed -|unexpected exit|crash|\*\* TEST FAILED \*\*)" "$PWD/ui_test_core.log" | tail -n 8 | while IFS= read -r line; do
               echo "::error::$line"
             done || true
-            CTX_LINE=$(awk '/Test Case .* failed/{for(i=NR-15;i<NR;i++) if(i>0 && i in buf) printf "%d:%s || ", i, buf[i]; printf "\n"} {buf[NR]=$0}' "$PWD/ui_test.log" | tail -n 1)
-            if [ -n "$CTX_LINE" ]; then
-              echo "::error title=FailureContext::$CTX_LINE"
-            fi
             exit 1
           fi
-          grep -E "Gallery Frames|Production MovieDetail|Series Season|Media Card|MovieDetail Sheet|Sidebar Navigation|Phase08 Details|Phase09 Checks|Phase10_1 Checks|Phase10_2 Checks|Phase10_3 Checks|Phase12_1A|Executed [0-9]+ test|Test Suite .* (passed|failed)" "$PWD/ui_test.log" | tail -n 35 | while IFS= read -r line; do
-            echo "::notice title=PlayerRemoteTests::$line"
-          done || true
+          python3 -c '
+          import re, sys
+          txt = open(sys.argv[1], errors="replace").read()
+          m = re.findall(r"Test Suite \x27PlayerRemoteTests\x27 passed.*\r?\n\s*Executed (\d+) tests?, with (\d+) failures?", txt)
+          if not m:
+              sys.exit("Could not verify PlayerRemoteTests Core shard execution summary")
+          cnt, fails = int(m[-1][0]), int(m[-1][1])
+          print(f"::notice title=UI Core Shard Totals::executed={cnt}/11 failures={fails}")
+          if cnt != 11 or fails != 0:
+              sys.exit(f"Core UI shard must execute exactly 11 tests with 0 failures (got {cnt}, failures={fails})")
+          ' "$PWD/ui_test_core.log"
 
-      - name: Launch AuraTV and capture screenshots
+      - name: Capture 5 unique direct screenshots & export 52 verified Shard 1 PNGs
         run: |
-          mkdir -p screenshots
-
-          # Get the app's bundle ID from Info.plist
+          set -e
+          mkdir -p screenshots_shard1
+          APP_PATH="build/DerivedData/Build/Products/Debug-appletvsimulator/AuraTV.app"
+          if [ ! -d "$APP_PATH" ]; then
+            APP_PATH=$(find build/DerivedData -name 'AuraTV.app' -path '*Debug-appletvsimulator*' | head -n 1)
+          fi
           BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist")
-          echo "Bundle ID: $BUNDLE_ID"
-
-          # ----------------------------------------------------------------
-          # Deterministic tab-by-tab screenshot strategy
-          #
-          # We terminate and relaunch the app for each tab using the
-          # `-screenshotTab <name>` launch argument, which ContentView reads
-          # from ProcessInfo.processInfo.arguments and sets as the initial tab.
-          #
-          # Using plain `xcrun simctl launch booted <bundle_id>` (no --console-pty)
-          # returns immediately and never hangs the CI job.
-          # ----------------------------------------------------------------
+          if ! xcrun simctl get_app_container "$DEVICE_UDID" "$BUNDLE_ID" >/dev/null 2>&1; then
+            xcrun simctl install "$DEVICE_UDID" "$APP_PATH"
+            sleep 2
+          fi
 
           capture_tab() {
-            local tab_name="$1"     # matches AppTab.rawValue (e.g. "Home")
+            local tab_name="$1"
             local out_file="$2"
-            local wait_secs="${3:-10}"
-            if [ $# -ge 3 ]; then shift 3; else shift $#; fi
+            local wait_secs="${3:-6}"
+            shift 3 || shift $#
             local extra_args=("$@")
-
-            echo ""
-            echo "=== Capturing tab: $tab_name (${extra_args[*]:-default}) ==="
-
-            # Terminate existing instance (ignore error if not running)
-            xcrun simctl terminate booted "$BUNDLE_ID" 2>/dev/null || true
+            xcrun simctl terminate "$DEVICE_UDID" "$BUNDLE_ID" 2>/dev/null || true
             sleep 1
-
-            # Plain simctl launch returns immediately with PID (retry briefly if FrontBoard is still indexing)
             for attempt in 1 2 3; do
               if [ ${#extra_args[@]} -gt 0 ]; then
-                if xcrun simctl launch booted "$BUNDLE_ID" -screenshotTab "$tab_name" "${extra_args[@]}"; then
-                  break
-                fi
+                if xcrun simctl launch "$DEVICE_UDID" "$BUNDLE_ID" -screenshotTab "$tab_name" "${extra_args[@]}"; then break; fi
               else
-                if xcrun simctl launch booted "$BUNDLE_ID" -screenshotTab "$tab_name"; then
-                  break
-                fi
+                if xcrun simctl launch "$DEVICE_UDID" "$BUNDLE_ID" -screenshotTab "$tab_name"; then break; fi
               fi
-              echo "Launch attempt $attempt failed, retrying in 3s..."
-              sleep 3
+              sleep 2
             done
-
-            # Wait for SwiftData bootstrap + TMDB fetch + AsyncImage rendering
             sleep "$wait_secs"
-
-            # Grab the screenshot
-            xcrun simctl io booted screenshot "$out_file"
-            echo "Wrote screenshot: $out_file ($(du -h "$out_file" | cut -f1))"
-
-            # Tail AuraTV OSLog entries to verify tab + TMDB item counts
-            echo "--- AuraTV log tail ($tab_name) ---"
-            xcrun simctl spawn booted log show \
-              --predicate 'subsystem == "com.auratv.AuraTV" OR process == "AuraTV"' \
-              --info \
-              --style compact \
-              --last 30s \
-              2>/dev/null | tail -40 || true
-            echo "--- end log tail ---"
+            xcrun simctl io "$DEVICE_UDID" screenshot "$out_file"
           }
 
-          # Capture all 6 tabs + sidebar expanded + card-focused catalog states + fallback, detail, HUD, menus, sync, loading, Change Artwork, Phase 05 controls, and Phase 06/07 focus states
-          capture_tab "Home"            screenshots/01_Home.png            12 -previewCatalogSeed
-          capture_tab "Home"            screenshots/01b_Home_ContinueWatchingFocused.png 10 -previewCatalogSeed -homeFocus cw
-          capture_tab "Home"            screenshots/01c_Home_LandscapeFocused.png        10 -previewCatalogSeed -homeFocus landscape
-          capture_tab "Search"          screenshots/02_Search.png          8 -previewCatalogSeed -searchQuery Skyfall
-          capture_tab "Series"          screenshots/03_Series.png          10 -previewCatalogSeed
-          capture_tab "Series"          screenshots/03b_Series_CardFocused.png 10 -previewCatalogSeed -catalogFocus second
-          capture_tab "Movies"          screenshots/04_Movies.png          10 -previewCatalogSeed
-          capture_tab "Movies"          screenshots/04b_Movies_CardFocused.png 10 -previewCatalogSeed -catalogFocus second
-          capture_tab "Collections"     screenshots/05_Collections.png     8 -previewCatalogSeed
-          capture_tab "Collections"     screenshots/05b_Collections_CardFocused.png 8 -previewCatalogSeed -catalogFocus second
-          capture_tab "Series"          screenshots/05c_Catalog_ArtworkFallback.png 10 -previewCatalogSeed -catalogFocus second -catalogFallback
-          capture_tab "Settings"        screenshots/06_Settings.png        6
+          # Only the 5 screenshots not produced by UI tests (29 previously overwritten redundant captures eliminated)
+          capture_tab "MovieDetail"          screenshots_shard1/07b_MovieDetail_ResumeFocused.png          8
+          capture_tab "PlaybackLoading"      screenshots_shard1/11_PlaybackLoading.png                     6
+          capture_tab "NativeControlGallery" screenshots_shard1/13_NativeControlGallery_DarkMonochrome.png 6 -galleryBackdrop darkMonochrome
+          capture_tab "NativeControlGallery" screenshots_shard1/14_NativeControlGallery_DarkArtwork.png    6 -galleryBackdrop darkArtwork
+          capture_tab "NativeControlGallery" screenshots_shard1/15_NativeControlGallery_BrightArtwork.png  6 -galleryBackdrop brightArtwork
 
-          capture_tab "MovieDetail"     screenshots/07_MovieDetail.png     10 -noResumeProgress
-          capture_tab "MovieDetail"     screenshots/07b_MovieDetail_ResumeFocused.png 8
-          capture_tab "MovieDetail"     screenshots/07c_MovieDetail_CircularFocused.png 8 -detailFocus watched
-          capture_tab "MovieDetail"     screenshots/07d_MovieDetail_CastFocused.png 8 -detailFocus cast
-          capture_tab "PlayerHUD"       screenshots/08_PlayerHUD.png       8
-          capture_tab "SubtitlesMenu"   screenshots/09_SubtitlesMenu.png   6
-          capture_tab "SubtitleSync"    screenshots/10_SubtitleSync.png    6
-          capture_tab "PlaybackLoading" screenshots/11_PlaybackLoading.png 6
-          capture_tab "ChangeArtwork"   screenshots/12_ChangeArtwork.png   10
-          capture_tab "NativeControlGallery" screenshots/13_NativeControlGallery_DarkMonochrome.png 6 -galleryBackdrop darkMonochrome
-          capture_tab "NativeControlGallery" screenshots/14_NativeControlGallery_DarkArtwork.png    6 -galleryBackdrop darkArtwork
-          capture_tab "NativeControlGallery" screenshots/15_NativeControlGallery_BrightArtwork.png  6 -galleryBackdrop brightArtwork
-          capture_tab "SeriesDetail"    screenshots/16_SeriesDetail.png    8 -noResumeProgress
-          capture_tab "SeriesDetail"    screenshots/16b_SeriesDetail_EpisodeFocused.png 8 -detailFocus episode
-          capture_tab "SeriesDetail"    screenshots/17_SeriesDetail_SeasonSelector.png 8 -detailFocus season
-          capture_tab "SeriesDetail"    screenshots/17c_SeriesDetail_ManySeasons.png 8 -noResumeProgress -manySeasons
-          capture_tab "StreamPicker"    screenshots/18_StreamPicker.png    6
-          capture_tab "StreamPicker"    screenshots/18e_StreamPicker_Loading.png 6 -previewStreamLoading
-          capture_tab "StreamPicker"    screenshots/18f_StreamPicker_Failure.png 6 -previewStreamError
-          capture_tab "PersonDetail"    screenshots/19_PersonDetail.png    8
-          capture_tab "PersonDetail"    screenshots/19b_PersonDetail_CardFocused.png 8 -detailFocus credit
-          capture_tab "PersonDetail"    screenshots/19c_PersonDetail_Fallback.png 8 -personFallback
+          rm -rf build/exported_core_attachments
+          xcrun xcresulttool export attachments \
+            --path "$PWD/build/PlayerRemoteTests-Core.xcresult" \
+            --output-path "$PWD/build/exported_core_attachments"
+          python3 .github/scripts/export_screenshots.py export-prod-shard \
+            --shard core \
+            --xcresult-dir "$PWD/build/exported_core_attachments" \
+            --out-dir "$PWD/screenshots_shard1"
 
-          # Export Siri-Remote-verified Phase 07.2 + Phase 08 visual state captures from PlayerRemoteTests.xcresult at native 3840x2160
-          rm -rf build/exported_ui_attachments
-          if xcrun xcresulttool export attachments --path "$PWD/build/PlayerRemoteTests.xcresult" --output-path "$PWD/build/exported_ui_attachments" 2>/dev/null; then
-            python3 -c '
-          import json, os, shutil, sys
-          manifest = os.path.join("build/exported_ui_attachments", "manifest.json")
-          mapping = {
-              "Phase72_01_Home_HeroFocused": ["screenshots/01_Home.png", "screenshots/01_Home_HeroFocused.png"],
-              "Phase72_01b_Home_ContinueWatchingFocused": ["screenshots/01b_Home_ContinueWatchingFocused.png", "screenshots/01b_Home_HeroUnfocused.png"],
-              "Phase72_01c_Home_LandscapeFocused": ["screenshots/01c_Home_LandscapeFocused.png"],
-              "Phase72_01d_Home_SidebarExpanded": ["screenshots/01d_Home_SidebarExpanded.png"],
-              "Phase72_03_Series": ["screenshots/03_Series.png"],
-              "Phase72_03b_Series_CardFocused": ["screenshots/03b_Series_CardFocused.png"],
-              "Phase72_04_Movies": ["screenshots/04_Movies.png"],
-              "Phase72_04b_Movies_CardFocused": ["screenshots/04b_Movies_CardFocused.png"],
-              "Phase72_05_Collections": ["screenshots/05_Collections.png"],
-              "Phase72_05b_Collections_CardFocused": ["screenshots/05b_Collections_CardFocused.png"],
-              "Phase72_05c_Catalog_ArtworkFallback": ["screenshots/05c_Catalog_ArtworkFallback.png"],
-              "Phase08_01_MovieDetail_Default": ["screenshots/07_MovieDetail.png"],
-              "Phase08_02_MovieDetail_PlayFocused": ["screenshots/07a_MovieDetail_PlayFocused.png"],
-              "Phase08_03_MovieDetail_CircularActionFocused": ["screenshots/07c_MovieDetail_CircularFocused.png"],
-              "Phase08_04_MovieDetail_CastFocused": ["screenshots/07d_MovieDetail_CastFocused.png"],
-              "Phase08_05_MovieDetail_MoreLikeThis": ["screenshots/07e_MovieDetail_MoreLikeThis.png"],
-              "Phase08_06_SeriesDetail_Default": ["screenshots/16_SeriesDetail.png"],
-              "Phase08_07_SeriesDetail_SeasonFocused": ["screenshots/17_SeriesDetail_SeasonSelector.png"],
-              "Phase08_08_SeriesDetail_Season2Selected": ["screenshots/17b_SeriesDetail_Season2Selected.png"],
-              "Phase08_09_SeriesDetail_EpisodeFocused": ["screenshots/16b_SeriesDetail_EpisodeFocused.png"],
-              "Phase08_10_SeriesDetail_ManySeasons": ["screenshots/17c_SeriesDetail_ManySeasons.png"],
-              "Phase08_11_PersonDetail_Default": ["screenshots/19_PersonDetail.png"],
-              "Phase08_12_PersonDetail_CardFocused": ["screenshots/19b_PersonDetail_CardFocused.png"],
-              "Phase08_13_PersonDetail_Fallback": ["screenshots/19c_PersonDetail_Fallback.png"],
-              "Phase09_01_StreamPicker_Initial": ["screenshots/18_StreamPicker.png"],
-              "Phase09_02_StreamPicker_FirstFocused": ["screenshots/18b_StreamPicker_FirstFocused.png"],
-              "Phase09_03_StreamPicker_AnotherFocused": ["screenshots/18c_StreamPicker_AnotherFocused.png"],
-              "Phase09_04_StreamPicker_PlayBestFocused": ["screenshots/18d_StreamPicker_PlayBestFocused.png"],
-              "Phase09_05_StreamPicker_Loading": ["screenshots/18e_StreamPicker_Loading.png"],
-              "Phase09_06_StreamPicker_EmptyOrFailure": ["screenshots/18f_StreamPicker_Failure.png"],
-              "Phase09_07_ContextualMenu_Opened": ["screenshots/20_ContextualMenu_Opened.png"],
-              "Phase09_08_ChangeArtwork_Initial": ["screenshots/12_ChangeArtwork.png"],
-              "Phase09_09_ChangeArtwork_AltPreview": ["screenshots/12b_ChangeArtwork_AltPreview.png"],
-              "Phase09_10_ChangeArtwork_ApplyFocused": ["screenshots/12c_ChangeArtwork_ApplyFocused.png"],
-              "Phase09_11_DismissFocusRestored": ["screenshots/21_DismissFocusRestored.png"],
-              "Phase10_01_Search_Initial": ["screenshots/02a_Search_Initial.png"],
-              "Phase10_02_Search_EnteredQuery": ["screenshots/02b_Search_EnteredQuery.png"],
-              "Phase10_03_Search_Results": ["screenshots/02_Search.png", "screenshots/02c_Search_Results.png"],
-              "Phase10_04_Search_ResultFocused": ["screenshots/02d_Search_ResultFocused.png"],
-              "Phase10_05_Search_Empty": ["screenshots/02e_Search_Empty.png"],
-              "Phase10_06_Search_Failure": ["screenshots/02f_Search_Failure.png"],
-              "Phase10_07_Settings_Initial": ["screenshots/06_Settings.png", "screenshots/06a_Settings_Initial.png"],
-              "Phase10_08_Settings_Playback": ["screenshots/06b_Settings_Playback.png"],
-              "Phase10_09_Settings_Subtitles": ["screenshots/06c_Settings_Subtitles.png"],
-              "Phase10_10_Settings_Appearance": ["screenshots/06d_Settings_Appearance.png"],
-              "Phase10_11_Settings_CategoryFocused": ["screenshots/06e_Settings_CategoryFocused.png"],
-              "Phase10_12_Settings_ContentControlFocused": ["screenshots/06f_Settings_ContentControlFocused.png"],
-              "Phase10_13_Settings_NestedFocusRestored": ["screenshots/06g_Settings_NestedFocusRestored.png"],
-              "Phase10_2_01_PlayerHUD_Initial": ["screenshots/08_PlayerHUD.png", "screenshots/08a_PlayerHUD_Initial.png"],
-              "Phase10_2_02_PlayerHUD_PlayPauseFocused": ["screenshots/08b_PlayerHUD_PlayPauseFocused.png"],
-              "Phase10_2_03_PlayerHUD_TimelineFocused": ["screenshots/08c_PlayerHUD_TimelineFocused.png"],
-              "Phase10_2_04_PlayerHUD_SubtitlesFocused": ["screenshots/08d_PlayerHUD_SubtitlesFocused.png"],
-              "Phase10_2_05_PlayerHUD_SubtitleStyleFocused": ["screenshots/08e_PlayerHUD_SubtitleStyleFocused.png"],
-              "Phase10_2_06_PlayerHUD_AudioFocused": ["screenshots/08f_PlayerHUD_AudioFocused.png"],
-              "Phase10_2_07_PlayerHUD_AudioPopoverOpened": ["screenshots/08g_PlayerHUD_AudioPopoverOpened.png"],
-              "Phase10_2_08_PlayerHUD_AudioAltTrackFocused": ["screenshots/08h_PlayerHUD_AudioAltTrackFocused.png"],
-              "Phase10_2_09_PlayerHUD_AudioTrackSelected": ["screenshots/08i_PlayerHUD_AudioTrackSelected.png"],
-              "Phase10_2_10_PlayerHUD_ChaptersFocused": ["screenshots/08j_PlayerHUD_ChaptersFocused.png"],
-              "Phase10_2_11_PlayerHUD_SourceInfoFocused": ["screenshots/08k_PlayerHUD_SourceInfoFocused.png"],
-              "Phase10_2_12_PlayerHUD_SourceInfoPopoverOpened": ["screenshots/08l_PlayerHUD_SourceInfoPopoverOpened.png"],
-              "Phase10_2_13_PlayerHUD_SourceInfoUnavailable": ["screenshots/08m_PlayerHUD_SourceInfoUnavailable.png"],
-              "Phase10_2_14_PlayerHUD_PopoverDismissFocusRestored": ["screenshots/08n_PlayerHUD_PopoverDismissFocusRestored.png"],
-              "Phase10_2_15_Player_StreamPicker": ["screenshots/08o_Player_StreamPicker.png"],
-              "Phase10_2_16_StreamPicker_ProgressiveFocusRetention": ["screenshots/18g_StreamPicker_ProgressiveFocusRetention.png"],
-              "Phase10_2_17_PlayerHUD_Dismissed": ["screenshots/08p_PlayerHUD_Dismissed.png"],
-              "Phase10_3_01_Subtitles_SelectionOpened": ["screenshots/09_SubtitlesMenu.png", "screenshots/09a_Subtitles_SelectionOpened.png"],
-              "Phase10_3_02_Subtitles_ArabicSelected": ["screenshots/09b_Subtitles_ArabicSelected.png"],
-              "Phase10_3_03_Subtitles_AltTrackFocused": ["screenshots/09c_Subtitles_AltTrackFocused.png"],
-              "Phase10_3_04_Subtitles_OffSelected": ["screenshots/09d_Subtitles_OffSelected.png"],
-              "Phase10_3_05_SubtitleStyle_Opened": ["screenshots/09e_SubtitleStyle_Opened.png"],
-              "Phase10_3_06_SubtitleStyle_SizeSelection": ["screenshots/09f_SubtitleStyle_SizeSelection.png"],
-              "Phase10_3_07_SubtitleStyle_FontSelection": ["screenshots/09g_SubtitleStyle_FontSelection.png"],
-              "Phase10_3_08_SubtitleStyle_ColorAndBackground": ["screenshots/09h_SubtitleStyle_ColorAndBackground.png"],
-              "Phase10_3_09_SubtitleSync_Initial": ["screenshots/10_SubtitleSync.png", "screenshots/10a_SubtitleSync_Initial.png"],
-              "Phase10_3_10_SubtitleSync_EarlierOffset": ["screenshots/10b_SubtitleSync_EarlierOffset.png"],
-              "Phase10_3_11_SubtitleSync_LaterOffset": ["screenshots/10c_SubtitleSync_LaterOffset.png"],
-              "Phase10_3_12_SubtitleSync_AutoSyncEnabled": ["screenshots/10d_SubtitleSync_AutoSyncEnabled.png"],
-              "Phase10_3_13_SubtitleSync_SyncNowInProgress": ["screenshots/10e_SubtitleSync_SyncNowInProgress.png"],
-              "Phase10_3_14_SubtitleSync_Success": ["screenshots/10f_SubtitleSync_Success.png"],
-              "Phase10_3_15_SubtitleSync_Unavailable": ["screenshots/10g_SubtitleSync_Unavailable.png"],
-              "Phase10_3_16_SubtitleSync_FixRTLEnabled": ["screenshots/10h_SubtitleSync_FixRTLEnabled.png"],
-              "Phase10_3_17_SubtitleSync_FixPunctuationEnabled": ["screenshots/10i_SubtitleSync_FixPunctuationEnabled.png"],
-              "Phase10_3_18_Playback_ArabicSubtitleVisible": ["screenshots/10j_Playback_ArabicSubtitleVisible.png"],
-              "Phase10_3_19_Playback_MixedArabicEnglishSubtitle": ["screenshots/10k_Playback_MixedArabicEnglishSubtitle.png"],
-              "Phase10_3_20_Subtitles_FocusRestored": ["screenshots/10l_Subtitles_FocusRestored.png"],
-          }
-          exported = []
-          missing = []
-          if os.path.exists(manifest):
-              data = json.load(open(manifest))
-              found = {}
-              for entry in data:
-                  for att in entry.get("attachments", []):
-                      human = att.get("suggestedHumanReadableName", "")
-                      exp = att.get("exportedFileName", "")
-                      if not human or not exp:
-                          continue
-                      for key in mapping:
-                          if key in human:
-                              src = os.path.join("build/exported_ui_attachments", exp)
-                              if os.path.exists(src):
-                                  found[key] = src
-              for key, targets in mapping.items():
-                  src = found.get(key)
-                  if src:
-                      for dst in targets:
-                          shutil.copy2(src, dst)
-                      exported.append(f"{key}->({len(targets)})")
-                  else:
-                      missing.append(key)
-          else:
-              missing = sorted(mapping.keys())
-          print(f"::notice title=Phase08+09+10_1+10_2+10_3 Verified Screenshots::exported={len(exported)}/{len(mapping)}, missing={missing}")
-          if missing:
-              sys.exit(f"Missing required verified attachments: {missing}")
-          '
-          else
-            echo "::error::Failed to export attachments from PlayerRemoteTests.xcresult"
+      - name: Upload Shard 1 production screenshots (intermediate)
+        uses: actions/upload-artifact@v7
+        with:
+          name: AuraTV-Screenshots-Shard1
+          path: screenshots_shard1/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload PlayerRemoteTests Core xcresult
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: PlayerRemoteTests-Core-xcresult
+          path: build/PlayerRemoteTests-Core.xcresult
+          compression-level: 0
+          if-no-files-found: ignore
+          retention-days: 30
+
+  ui-tests-player-lab:
+    if: (github.event_name != 'workflow_dispatch' || inputs.mode != 'fast-dev') && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections' || github.ref_name == 'phase09-native-menus-stream-picker-artwork' || github.ref_name == 'phase10-1-native-search-settings' || github.ref_name == 'phase10-2-native-player-audio' || github.ref_name == 'phase10-3-native-subtitles-sync' || github.ref_name == 'phase11-performance-stability' || github.ref_name == 'phase12-final-native-audit' || github.ref_name == 'phase12-1a-native-control-laboratory')
+    name: "UI Tests: Player, Subtitles & Control Lab (tvOS)"
+    runs-on: xcode-27
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Select Xcode 27.2 & start background simulator boot
+        id: xcode
+        run: |
+          set -e
+          XCODE_APP=""
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app" ] || continue
+            VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null || true)
+            if [[ "$VER" == 27.2* ]]; then
+              XCODE_APP="$app"
+              break
+            fi
+          done
+          if [ -z "$XCODE_APP" ]; then
+            echo "::error::Xcode 27.2 is required."
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          TVOSSIM_SDK_VER=$(xcrun --sdk appletvsimulator --show-sdk-version)
+          XCODE_BUILD=$(xcodebuild -version | awk '/Xcode/{v=$2} /Build version/{b=$3} END{print v "-" b}')
+          echo "xcode_build=$XCODE_BUILD" >> "$GITHUB_OUTPUT"
+          if [[ "$TVOSSIM_SDK_VER" != 27.2* ]]; then
+            echo "::error::tvOS Simulator 27.2 SDK is required (found ${TVOSSIM_SDK_VER:-none})."
             exit 1
           fi
 
-          echo ""
-          echo "=== All screenshots ==="
-          ls -lh screenshots/
-          SHOT_COUNT=$(ls -1 screenshots/*.png 2>/dev/null | wc -l | tr -d ' ')
-          SHOT_SUMMARY=$(python3 -c '
-          import glob, os, subprocess
-          parts = []
-          for p in sorted(glob.glob("screenshots/*.png")):
-              sz = os.path.getsize(p)
-              sips = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", p], capture_output=True, text=True)
-              w = next((l.split(":")[-1].strip() for l in sips.stdout.splitlines() if "pixelWidth" in l), "?")
-              h = next((l.split(":")[-1].strip() for l in sips.stdout.splitlines() if "pixelHeight" in l), "?")
-              parts.append(f"{os.path.basename(p)}={w}x{h}({sz}B)")
-          print(", ".join(parts))
-          ' || true)
-          echo "::notice title=Simulator Screenshots ($SHOT_COUNT files)::$SHOT_SUMMARY"
+          DEVICE_UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys,re; d=json.load(sys.stdin); rv=lambda r:(int(m.group(1)),int(m.group(2) or 0)) if (m:=re.search(r'tvOS[- ](\d+)(?:[-.](\d+))?',r)) else (0,0); c=[(rv(rt)+(1 if 'Apple TV 4K' in dev.get('name','') else 0,), dev['udid']) for rt,devs in d.get('devices',{}).items() if 'tvOS' in rt for dev in devs if dev.get('isAvailable')]; c.sort(reverse=True); print(c[0][1] if c else '')" 2>/dev/null || echo "")
+          if [ -z "$DEVICE_UDID" ]; then
+            RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; d=json.load(sys.stdin); tv=[r['identifier'] for r in d.get('runtimes',[]) if 'tvOS' in r.get('name','') and r.get('isAvailable',False)]; print(tv[-1] if tv else '')")
+            DEVTYPE=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=json.load(sys.stdin); types=[t['identifier'] for t in d.get('devicetypes',[]) if 'Apple-TV' in t.get('identifier','')]; pref=[t for t in types if 'Apple-TV-4K-3rd-generation' in t]; print((pref or types)[0] if types else '')")
+            DEVICE_UDID=$(xcrun simctl create 'AuraTV-CI-PlayerLab' "$DEVTYPE" "$RUNTIME")
+          fi
+          echo "Using simulator UDID: $DEVICE_UDID (starting async boot)"
+          xcrun simctl boot "$DEVICE_UDID" 2>/dev/null || true
+          echo "DEVICE_UDID=$DEVICE_UDID" >> "$GITHUB_ENV"
 
-      - name: Upload screenshots as artifact
+      - name: Cache Swift Package Manager checkouts & artifacts
+        id: spm-cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            build/SourcePackages
+            AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          key: tvos-spm-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.xcode_build }}-${{ hashFiles('AuraTV.xcodeproj/project.pbxproj') }}
+
+      - name: Resolve Swift Package Manager dependencies
+        run: |
+          set -e
+          RESOLVED_PATH="AuraTV.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+          if [ "${{ steps.spm-cache.outputs.cache-hit }}" = "true" ] && [ -f "$RESOLVED_PATH" ] && [ -d "build/SourcePackages/checkouts" ]; then
+            echo "SPM cache hit; skipping remote resolution."
+          else
+            xcodebuild -resolvePackageDependencies \
+              -project AuraTV.xcodeproj \
+              -scheme AuraTV \
+              -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
+              -clonedSourcePackagesDirPath "$PWD/build/SourcePackages"
+          fi
+
+      - name: Build AuraTV & PlayerRemoteTests once (build-for-testing)
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project AuraTV.xcodeproj \
+            -scheme AuraTV \
+            -configuration Debug \
+            -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
+            -derivedDataPath build/DerivedData \
+            -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -only-testing:PlayerRemoteTests \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES 2>&1 | tee "$PWD/build_ui_player_lab.log"
+          WARN_COUNT=$(grep -cE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/build_ui_player_lab.log" || true)
+          echo "::notice title=UI PlayerLab Build Warnings::count=$WARN_COUNT"
+
+      - name: Await simulator boot & run Player + Control Lab UI Tests (4/15)
+        run: |
+          set -o pipefail
+          xcrun simctl bootstatus "$DEVICE_UDID" -b
+          rm -rf "$PWD/build/PlayerRemoteTests-PlayerLab.xcresult"
+          if ! xcodebuild test-without-building \
+            -project AuraTV.xcodeproj \
+            -scheme AuraTV \
+            -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
+            -derivedDataPath build/DerivedData \
+            -parallel-testing-enabled NO \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testPhase10_2PlayerHUDAudioSourceInfoAndProgressiveStreamPicker \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testPhase10_3SubtitlesStyleSyncAndArabicRendering \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testPhase12_1A_ControlLabExperimentsA1ToA5AndNativeMenu \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testPhase12_1A_ControlLabExperimentsA6ToA9 \
+            -resultBundlePath "$PWD/build/PlayerRemoteTests-PlayerLab.xcresult" \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$PWD/ui_test_player_lab.log"; then
+            grep -E "\[UI-DEBUG\]" "$PWD/ui_test_player_lab.log" | tail -n 35 | while IFS= read -r line; do
+              echo "::warning title=PlayerRemoteTestsDebug::$line"
+            done || true
+            grep -nE "(:[0-9]+: (error|fatal error):|Test Case .* failed|XCTAssert|XCTFail|failed -|unexpected exit|crash|\*\* TEST FAILED \*\*)" "$PWD/ui_test_player_lab.log" | tail -n 8 | while IFS= read -r line; do
+              echo "::error::$line"
+            done || true
+            exit 1
+          fi
+          grep -E "Phase10_2 Checks|Phase10_3 Checks|Phase12_1A A1-A5 Metrics|Phase12_1A A6-A9 Metrics" "$PWD/ui_test_player_lab.log" | grep -v '\[LabEvidence\]' | grep -v 'Screenshot:' | head -n 6 | while IFS= read -r line; do
+            echo "::notice title=PlayerLabMetrics::$line"
+          done || true
+          python3 -c '
+          import re, sys
+          txt = open(sys.argv[1], errors="replace").read()
+          m = re.findall(r"Test Suite \x27PlayerRemoteTests\x27 passed.*\r?\n\s*Executed (\d+) tests?, with (\d+) failures?", txt)
+          if not m:
+              sys.exit("Could not verify PlayerRemoteTests PlayerLab shard execution summary")
+          cnt, fails = int(m[-1][0]), int(m[-1][1])
+          print(f"::notice title=UI PlayerLab Shard Totals::executed={cnt}/4 failures={fails}")
+          if cnt != 4 or fails != 0:
+              sys.exit(f"PlayerLab UI shard must execute exactly 4 tests with 0 failures (got {cnt}, failures={fails})")
+          ' "$PWD/ui_test_player_lab.log"
+
+      - name: Export Shard 2 PNGs, 40 Lab PNGs, parallel 6 comparison sheets & evidence manifest
+        run: |
+          set -e
+          rm -rf build/exported_player_lab_attachments screenshots_shard2 lab_screenshots
+          mkdir -p screenshots_shard2 lab_screenshots/individual lab_screenshots/comparisons
+
+          # Single XCResult attachment extraction reused for both Production Shard 2 and Control Lab
+          xcrun xcresulttool export attachments \
+            --path "$PWD/build/PlayerRemoteTests-PlayerLab.xcresult" \
+            --output-path "$PWD/build/exported_player_lab_attachments"
+
+          python3 .github/scripts/export_screenshots.py export-prod-shard \
+            --shard player-lab \
+            --xcresult-dir "$PWD/build/exported_player_lab_attachments" \
+            --out-dir "$PWD/screenshots_shard2"
+
+          python3 .github/scripts/export_screenshots.py export-lab-individual \
+            --xcresult-dir "$PWD/build/exported_player_lab_attachments" \
+            --out-dir "$PWD/lab_screenshots"
+
+          # Compile compositor once and render all 6 lossless 3840x2160 sheets across 6 isolated processes
+          swiftc -O .github/scripts/render_lab_comparisons.swift -o build/render_sheets
+          PIDS=()
+          for idx in 0 1 2 3 4 5; do
+            ./build/render_sheets lab_screenshots "$idx" &
+            PIDS+=($!)
+          done
+          FAIL=0
+          for pid in "${PIDS[@]}"; do
+            if ! wait "$pid"; then FAIL=1; fi
+          done
+          if [ "$FAIL" -ne 0 ]; then
+            echo "::error::One or more parallel comparison-sheet processes failed"
+            exit 1
+          fi
+
+          python3 .github/scripts/export_screenshots.py write-lab-manifest \
+            --ui-log "$PWD/ui_test_player_lab.log" \
+            --out-dir "$PWD/lab_screenshots"
+
+      - name: Upload Shard 2 production screenshots (intermediate)
         uses: actions/upload-artifact@v7
         with:
-          name: AuraTV-Screenshots
-          path: screenshots/
+          name: AuraTV-Screenshots-Shard2
+          path: screenshots_shard2/
+          compression-level: 0
           if-no-files-found: error
-          retention-days: 30
-
-      - name: Export Control Laboratory screenshots, side-by-side comparisons & evidence manifest
-        run: |
-          rm -rf lab_screenshots
-          mkdir -p lab_screenshots/individual lab_screenshots/comparisons
-          python3 -c '
-          import json, os, shutil, sys
-          manifest = os.path.join("build/exported_ui_attachments", "manifest.json")
-          mapping = {
-              "Phase12_1A_A1_CircularHUD_Dark": "lab_screenshots/individual/A1_01_CircularHUD_Dark.png",
-              "Phase12_1A_A1_GlassClearFocused_Dark": "lab_screenshots/individual/A1_02_GlassClearFocused_Dark.png",
-              "Phase12_1A_A1_PlainCircleFocused_Dark": "lab_screenshots/individual/A1_03_PlainCircleFocused_Dark.png",
-              "Phase12_1A_A1_PopoverOpened": "lab_screenshots/individual/A1_04_PopoverOpened.png",
-              "Phase12_1A_A1_CircularHUD_PopoverAndFocusRestored": "lab_screenshots/individual/A1_05_CircularHUD_PopoverAndFocusRestored.png",
-              "Phase12_1A_A1_CircularHUD_Bright": "lab_screenshots/individual/A1_06_CircularHUD_Bright.png",
-              "Phase12_1A_A2_MenuRows_Comparison": "lab_screenshots/individual/A2_01_MenuRows_Comparison.png",
-              "Phase12_1A_A2_NativeMenu_Opened": "lab_screenshots/individual/A2_02_NativeMenu_Opened.png",
-              "Phase12_1A_A2_NativePicker_Opened": "lab_screenshots/individual/A2_03_NativePicker_Opened.png",
-              "Phase12_1A_A2_FlatRows_SelectedVsFocused": "lab_screenshots/individual/A2_04_FlatRows_SelectedVsFocused.png",
-              "Phase12_1A_A2_FlatRows_ScrolledToSync": "lab_screenshots/individual/A2_05_FlatRows_ScrolledToSync.png",
-              "Phase12_1A_A2_Audio_Comparison": "lab_screenshots/individual/A2_06_Audio_Comparison.png",
-              "Phase12_1A_A2_Audio_NativeMenu_Opened": "lab_screenshots/individual/A2_07_Audio_NativeMenu_Opened.png",
-              "Phase12_1A_A3_Materials_Black": "lab_screenshots/individual/A3_00_Materials_Black.png",
-              "Phase12_1A_A3_Materials_Dark": "lab_screenshots/individual/A3_01_Materials_Dark.png",
-              "Phase12_1A_A3_Materials_Bright": "lab_screenshots/individual/A3_02_Materials_Bright.png",
-              "Phase12_1A_A3_Materials_Saturated": "lab_screenshots/individual/A3_03_Materials_Saturated.png",
-              "Phase12_1A_A3_Materials_VideoStill": "lab_screenshots/individual/A3_04_Materials_VideoStill.png",
-              "Phase12_1A_A3_Materials_LiveVideo": "lab_screenshots/individual/A3_05_Materials_LiveVideo.png",
-              "Phase12_1A_A4_PlayCapsules_Dark": "lab_screenshots/individual/A4_01_PlayCapsules_Dark.png",
-              "Phase12_1A_A4_IntrinsicUnmodifiedFocused": "lab_screenshots/individual/A4_02_IntrinsicUnmodifiedFocused.png",
-              "Phase12_1A_A4_PlayCapsules_BaselineFocused": "lab_screenshots/individual/A4_03_PlayCapsules_BaselineFocused.png",
-              "Phase12_1A_A5_Seasons_8": "lab_screenshots/individual/A5_01_Seasons_8.png",
-              "Phase12_1A_A5_Seasons_38": "lab_screenshots/individual/A5_02_Seasons_38.png",
-              "Phase12_1A_A6_CardsAndCast_Dark": "lab_screenshots/individual/A6_01_CardsAndCast_Dark.png",
-              "Phase12_1A_A6_StreamAndSettingsCardFocused": "lab_screenshots/individual/A6_02_StreamAndSettingsCardFocused.png",
-              "Phase12_1A_A6_CardsAndCast_StreamAndCastFocused": "lab_screenshots/individual/A6_03_CircularCastFocused.png",
-              "Phase12_1A_A7_Artwork_Mode1_ShallowBaseline": "lab_screenshots/individual/A7_01_Artwork_Mode1_ShallowBaseline.png",
-              "Phase12_1A_A7_Artwork_Mode2_FullBackdrop": "lab_screenshots/individual/A7_02_Artwork_Mode2_FullBackdrop.png",
-              "Phase12_1A_A7_Artwork_Mode3_TallBackdrop": "lab_screenshots/individual/A7_03_Artwork_Mode3_TallBackdrop.png",
-              "Phase12_1A_A7_Artwork_Mode4_TopAlignedVsCenter": "lab_screenshots/individual/A7_04_Artwork_Mode4_TopAlignedVsCenter.png",
-              "Phase12_1A_A7_Artwork_Mode5_Density": "lab_screenshots/individual/A7_05_Artwork_Mode5_Density.png",
-              "Phase12_1A_A7_Artwork_Mode6_SingleVariableIsolation": "lab_screenshots/individual/A7_06_Artwork_Mode6_SingleVariableIsolation.png",
-              "Phase12_1A_A7_Artwork_BundledAsset": "lab_screenshots/individual/A7_07_Artwork_BundledAsset.png",
-              "Phase12_1A_A8_Placement_CurrentCollision": "lab_screenshots/individual/A8_01_Placement_CurrentCollision.png",
-              "Phase12_1A_A8_Placement_ProposedClearance": "lab_screenshots/individual/A8_02_Placement_ProposedClearance.png",
-              "Phase12_1A_A8_Placement_ProposedLargeInventory": "lab_screenshots/individual/A8_03_Placement_ProposedLargeInventory.png",
-              "Phase12_1A_A9_TypeA11y_Large": "lab_screenshots/individual/A9_01_TypeA11y_Large.png",
-              "Phase12_1A_A9_TypeA11y_AX1": "lab_screenshots/individual/A9_02_TypeA11y_AX1.png",
-              "Phase12_1A_A9_TypeA11y_ReduceTransHighContrast": "lab_screenshots/individual/A9_03_TypeA11y_ReduceTransHighContrast.png",
-          }
-          missing = []
-          exported = 0
-          if os.path.exists(manifest):
-              data = json.load(open(manifest))
-              found = {}
-              for entry in data:
-                  for att in entry.get("attachments", []):
-                      human = att.get("suggestedHumanReadableName", "")
-                      exp = att.get("exportedFileName", "")
-                      if not human or not exp:
-                          continue
-                      for key in mapping:
-                          if key in human:
-                              src = os.path.join("build/exported_ui_attachments", exp)
-                              if os.path.exists(src):
-                                  found[key] = src
-              for key, dst in mapping.items():
-                  src = found.get(key)
-                  if src:
-                      shutil.copy2(src, dst)
-                      exported += 1
-                  else:
-                      missing.append(key)
-          else:
-              missing = sorted(mapping.keys())
-          print(f"::notice title=Control Lab Individual Exports::exported={exported}/{len(mapping)}, missing={missing}")
-          if missing:
-              sys.exit(f"Missing Control Laboratory screenshots: {missing}")
-          '
-
-          # Composite labeled 3840x2160 side-by-side comparison sheets using zero-dependency headless macOS AppKit
-          /usr/bin/swift - <<'SWIFT'
-          import Foundation
-          import AppKit
-
-          func renderSheet(title: String, tiles: [(String, String)], outPath: String) {
-              let sheetW = 3840
-              let sheetH = 2160
-              let cols = 3
-              let rows = 2
-              let margin = 24
-              let topBarH = 74
-              let labelH = 40
-              let cellW = (sheetW - margin * (cols + 1)) / cols
-              let cellH = (sheetH - topBarH - margin * (rows + 1)) / rows
-              let imgAreaH = cellH - labelH
-
-              guard let rep = NSBitmapImageRep(
-                  bitmapDataPlanes: nil,
-                  pixelsWide: sheetW,
-                  pixelsHigh: sheetH,
-                  bitsPerSample: 8,
-                  samplesPerPixel: 4,
-                  hasAlpha: true,
-                  isPlanar: false,
-                  colorSpaceName: .deviceRGB,
-                  bytesPerRow: 0,
-                  bitsPerPixel: 0
-              ), let ctx = NSGraphicsContext(bitmapImageRep: rep) else {
-                  fputs("Failed to allocate bitmap context for \(outPath)\n", stderr)
-                  exit(1)
-              }
-
-              NSGraphicsContext.saveGraphicsState()
-              NSGraphicsContext.current = ctx
-              NSColor(calibratedWhite: 0.05, alpha: 1.0).setFill()
-              NSRect(x: 0, y: 0, width: sheetW, height: sheetH).fill()
-
-              let titleAttrs: [NSAttributedString.Key: Any] = [
-                  .font: NSFont.boldSystemFont(ofSize: 30),
-                  .foregroundColor: NSColor.white
-              ]
-              (title as NSString).draw(at: NSPoint(x: margin, y: sheetH - 54), withAttributes: titleAttrs)
-
-              let labelAttrs: [NSAttributedString.Key: Any] = [
-                  .font: NSFont.monospacedSystemFont(ofSize: 20, weight: .semibold),
-                  .foregroundColor: NSColor(calibratedWhite: 0.94, alpha: 1.0)
-              ]
-
-              for (idx, tile) in tiles.prefix(cols * rows).enumerated() {
-                  let col = idx % cols
-                  let row = idx / cols
-                  let x = margin + col * (cellW + margin)
-                  let yTop = sheetH - topBarH - margin - row * (cellH + margin)
-                  let cellRect = NSRect(x: x, y: yTop - cellH, width: cellW, height: cellH)
-
-                  NSColor(calibratedWhite: 0.12, alpha: 1.0).setFill()
-                  NSBezierPath(roundedRect: cellRect, xRadius: 12, yRadius: 12).fill()
-
-                  (tile.0 as NSString).draw(at: NSPoint(x: x + 12, y: yTop - labelH + 10), withAttributes: labelAttrs)
-
-                  if let srcImg = NSImage(contentsOfFile: tile.1) {
-                      let maxW = CGFloat(cellW - 12)
-                      let maxH = CGFloat(imgAreaH - 12)
-                      let drawW = min(maxW, maxH * (16.0 / 9.0))
-                      let drawH = drawW * (9.0 / 16.0)
-                      let drawX = CGFloat(x) + (CGFloat(cellW) - drawW) * 0.5
-                      let drawY = CGFloat(yTop - cellH) + (CGFloat(imgAreaH) - drawH) * 0.5
-                      srcImg.draw(in: NSRect(x: drawX, y: drawY, width: drawW, height: drawH), from: .zero, operation: .sourceOver, fraction: 1.0)
-                  }
-              }
-
-              ctx.flushGraphics()
-              NSGraphicsContext.restoreGraphicsState()
-
-              guard let pngData = rep.representation(using: .png, properties: [:]) else {
-                  fputs("Failed to encode PNG for \(outPath)\n", stderr)
-                  exit(1)
-              }
-              try! pngData.write(to: URL(fileURLWithPath: outPath))
-          }
-
-          renderSheet(
-              title: "AuraTV Phase 12.1-A1 Control Lab — Experiment A1 (Circular HUD: .glass, .glass(.clear), .plain, Popover & Restore)",
-              tiles: [
-                  ("A1-3 · .glass 52x52 Focused (Dark Art)", "lab_screenshots/individual/A1_01_CircularHUD_Dark.png"),
-                  ("A1-4 · .glass(.clear) Focused (Dark Art)", "lab_screenshots/individual/A1_02_GlassClearFocused_Dark.png"),
-                  ("A1-6 · .plain + .circle Focused (Dark Art)", "lab_screenshots/individual/A1_03_PlainCircleFocused_Dark.png"),
-                  ("A1-3 · Inline Popover Opened", "lab_screenshots/individual/A1_04_PopoverOpened.png"),
-                  ("A1-3 · Popover Dismissed & Focus Restored", "lab_screenshots/individual/A1_05_CircularHUD_PopoverAndFocusRestored.png"),
-                  ("A1-3 · .glass 52x52 Focused (Bright Art)", "lab_screenshots/individual/A1_06_CircularHUD_Bright.png")
-              ],
-              outPath: "lab_screenshots/comparisons/Lab_Comparison_01_A1_CircularHUD.png"
-          )
-
-          renderSheet(
-              title: "AuraTV Phase 12.1-A1 Control Lab — Experiment A2 (Subtitles 12-Track Parity, Native Menu/Picker, Scroll & Audio)",
-              tiles: [
-                  ("A2 · Subtitles Side-by-Side (12 Realistic Tracks)", "lab_screenshots/individual/A2_01_MenuRows_Comparison.png"),
-                  ("A2-1 · Genuine Native SwiftUI Menu (Subtitles)", "lab_screenshots/individual/A2_02_NativeMenu_Opened.png"),
-                  ("A2-6 · Genuine Native Picker(.menu) Opened", "lab_screenshots/individual/A2_03_NativePicker_Opened.png"),
-                  ("A2-3 · Flat Full-Row Focus (Selected != Focused)", "lab_screenshots/individual/A2_04_FlatRows_SelectedVsFocused.png"),
-                  ("A2-3 · Scrolled Past 12 Tracks to Subtitle Sync", "lab_screenshots/individual/A2_05_FlatRows_ScrolledToSync.png"),
-                  ("A2-1 · Separate Audio Domain Native Menu Opened", "lab_screenshots/individual/A2_07_Audio_NativeMenu_Opened.png")
-              ],
-              outPath: "lab_screenshots/comparisons/Lab_Comparison_02_A2_SubtitlesAndAudio.png"
-          )
-
-          renderSheet(
-              title: "AuraTV Phase 12.1-A1 Control Lab — Experiment A3 (6 Glass/Material Surfaces Across All 6 Controlled Environments)",
-              tiles: [
-                  ("A3 · Pure Black (#000000)", "lab_screenshots/individual/A3_00_Materials_Black.png"),
-                  ("A3 · Dark Cinematic Artwork (Still)", "lab_screenshots/individual/A3_01_Materials_Dark.png"),
-                  ("A3 · Bright Artwork (Still)", "lab_screenshots/individual/A3_02_Materials_Bright.png"),
-                  ("A3 · Saturated Artwork (Still)", "lab_screenshots/individual/A3_03_Materials_Saturated.png"),
-                  ("A3 · Representative Video Frame (Still)", "lab_screenshots/individual/A3_04_Materials_VideoStill.png"),
-                  ("A3 · Live AVPlayer Looping Video", "lab_screenshots/individual/A3_05_Materials_LiveVideo.png")
-              ],
-              outPath: "lab_screenshots/comparisons/Lab_Comparison_03_A3_Materials_6Envs.png"
-          )
-
-          renderSheet(
-              title: "AuraTV Phase 12.1-A1 Control Lab — Experiments A4 (Play Capsules) & A5 (Seasons 8/38 + Unrestricted Picker)",
-              tiles: [
-                  ("A4-2 · Compact minW=52 Focused", "lab_screenshots/individual/A4_01_PlayCapsules_Dark.png"),
-                  ("A4-0 · Truly Unmodified Intrinsic .glass Focused", "lab_screenshots/individual/A4_02_IntrinsicUnmodifiedFocused.png"),
-                  ("A4-4 · Baseline Icon-Only Play Focused (Verified)", "lab_screenshots/individual/A4_03_PlayCapsules_BaselineFocused.png"),
-                  ("A5-6 · 8 Seasons (.bordered Selected != Focused)", "lab_screenshots/individual/A5_01_Seasons_8.png"),
-                  ("A5 · 38 Seasons Stress (Focus Inside Row)", "lab_screenshots/individual/A5_02_Seasons_38.png"),
-                  ("A6-1/A6-2 · Matched 336pt Episode .borderless/.card", "lab_screenshots/individual/A6_01_CardsAndCast_Dark.png")
-              ],
-              outPath: "lab_screenshots/comparisons/Lab_Comparison_04_A4_A5_PlayAndSeasons.png"
-          )
-
-          renderSheet(
-              title: "AuraTV Phase 12.1-A1 Control Lab — Experiments A6 (Stream/Settings/Circular Cast) & A7 (Artwork Modes 1-4)",
-              tiles: [
-                  ("A6-3/A6-4 · Stream .card & Settings Tile Focused", "lab_screenshots/individual/A6_02_StreamAndSettingsCardFocused.png"),
-                  ("A6-5b · Circular Cast .borderless + .circle Focused", "lab_screenshots/individual/A6_03_CircularCastFocused.png"),
-                  ("A7 Mode 1 · Shallow 492pt w780 1x Center Baseline", "lab_screenshots/individual/A7_01_Artwork_Mode1_ShallowBaseline.png"),
-                  ("A7 Mode 2 · Full-Image 16:9 Backdrop (Zero Crop)", "lab_screenshots/individual/A7_02_Artwork_Mode2_FullBackdrop.png"),
-                  ("A7 Mode 3 · Tall 760pt Top-Aligned 2x Backdrop", "lab_screenshots/individual/A7_03_Artwork_Mode3_TallBackdrop.png"),
-                  ("A7 Mode 4 · Top-Aligned vs Center Pre-Crop (492pt)", "lab_screenshots/individual/A7_04_Artwork_Mode4_TopAlignedVsCenter.png")
-              ],
-              outPath: "lab_screenshots/comparisons/Lab_Comparison_05_A6_A7_CardsAndArtwork.png"
-          )
-
-          renderSheet(
-              title: "AuraTV Phase 12.1-A1 Control Lab — Experiments A7 (Isolation/Bundled), A8 (Typed Clearance) & A9 (AX1 A11y)",
-              tiles: [
-                  ("A7 Mode 6 · Single-Variable Isolation (Crop Only)", "lab_screenshots/individual/A7_06_Artwork_Mode6_SingleVariableIsolation.png"),
-                  ("A7 · Bundled Repo Textured Asset (Top Shelf Wide)", "lab_screenshots/individual/A7_07_Artwork_BundledAsset.png"),
-                  ("A8 · Current Fixed Offsets (Typed Collision)", "lab_screenshots/individual/A8_01_Placement_CurrentCollision.png"),
-                  ("A8 · Proposed Dynamic Clearance (Compact 4-Track)", "lab_screenshots/individual/A8_02_Placement_ProposedClearance.png"),
-                  ("A8 · Proposed Clearance (18 Tracks + 2-Line Arabic)", "lab_screenshots/individual/A8_03_Placement_ProposedLargeInventory.png"),
-                  ("A9 · AX1 + [Sim] Reduce Transp & High Contrast", "lab_screenshots/individual/A9_03_TypeA11y_ReduceTransHighContrast.png")
-              ],
-              outPath: "lab_screenshots/comparisons/Lab_Comparison_06_A7_A8_A9_IsolationPlacementA11y.png"
-          )
-          SWIFT
-
-          # Emit machine-readable Section 22 evidence_manifest.json with pixel dimensions, SHA-256, simulator metadata & UI test assertions
-          python3 -c '
-          import datetime, glob, hashlib, json, os, subprocess
-
-          # Collect [LabEvidence] JSON records emitted by PlayerRemoteTests
-          evidence_by_att = {}
-          if os.path.exists("ui_test.log"):
-              for raw in open("ui_test.log", errors="replace"):
-                  if "[LabEvidence]" in raw:
-                      payload = raw.split("[LabEvidence]", 1)[1].strip()
-                      try:
-                          obj = json.loads(payload)
-                          if "attachment" in obj:
-                              evidence_by_att[obj["attachment"]] = obj
-                      except Exception:
-                          pass
-
-          # Attachment -> exported file reverse lookup
-          file_to_att = {}
-          att_map = {
-              "A1_01_CircularHUD_Dark.png": "Phase12_1A_A1_CircularHUD_Dark",
-              "A1_02_GlassClearFocused_Dark.png": "Phase12_1A_A1_GlassClearFocused_Dark",
-              "A1_03_PlainCircleFocused_Dark.png": "Phase12_1A_A1_PlainCircleFocused_Dark",
-              "A1_04_PopoverOpened.png": "Phase12_1A_A1_PopoverOpened",
-              "A1_05_CircularHUD_PopoverAndFocusRestored.png": "Phase12_1A_A1_CircularHUD_PopoverAndFocusRestored",
-              "A1_06_CircularHUD_Bright.png": "Phase12_1A_A1_CircularHUD_Bright",
-              "A2_01_MenuRows_Comparison.png": "Phase12_1A_A2_MenuRows_Comparison",
-              "A2_02_NativeMenu_Opened.png": "Phase12_1A_A2_NativeMenu_Opened",
-              "A2_03_NativePicker_Opened.png": "Phase12_1A_A2_NativePicker_Opened",
-              "A2_04_FlatRows_SelectedVsFocused.png": "Phase12_1A_A2_FlatRows_SelectedVsFocused",
-              "A2_05_FlatRows_ScrolledToSync.png": "Phase12_1A_A2_FlatRows_ScrolledToSync",
-              "A2_06_Audio_Comparison.png": "Phase12_1A_A2_Audio_Comparison",
-              "A2_07_Audio_NativeMenu_Opened.png": "Phase12_1A_A2_Audio_NativeMenu_Opened",
-              "A3_00_Materials_Black.png": "Phase12_1A_A3_Materials_Black",
-              "A3_01_Materials_Dark.png": "Phase12_1A_A3_Materials_Dark",
-              "A3_02_Materials_Bright.png": "Phase12_1A_A3_Materials_Bright",
-              "A3_03_Materials_Saturated.png": "Phase12_1A_A3_Materials_Saturated",
-              "A3_04_Materials_VideoStill.png": "Phase12_1A_A3_Materials_VideoStill",
-              "A3_05_Materials_LiveVideo.png": "Phase12_1A_A3_Materials_LiveVideo",
-              "A4_01_PlayCapsules_Dark.png": "Phase12_1A_A4_PlayCapsules_Dark",
-              "A4_02_IntrinsicUnmodifiedFocused.png": "Phase12_1A_A4_IntrinsicUnmodifiedFocused",
-              "A4_03_PlayCapsules_BaselineFocused.png": "Phase12_1A_A4_PlayCapsules_BaselineFocused",
-              "A5_01_Seasons_8.png": "Phase12_1A_A5_Seasons_8",
-              "A5_02_Seasons_38.png": "Phase12_1A_A5_Seasons_38",
-              "A6_01_CardsAndCast_Dark.png": "Phase12_1A_A6_CardsAndCast_Dark",
-              "A6_02_StreamAndSettingsCardFocused.png": "Phase12_1A_A6_StreamAndSettingsCardFocused",
-              "A6_03_CircularCastFocused.png": "Phase12_1A_A6_CardsAndCast_StreamAndCastFocused",
-              "A7_01_Artwork_Mode1_ShallowBaseline.png": "Phase12_1A_A7_Artwork_Mode1_ShallowBaseline",
-              "A7_02_Artwork_Mode2_FullBackdrop.png": "Phase12_1A_A7_Artwork_Mode2_FullBackdrop",
-              "A7_03_Artwork_Mode3_TallBackdrop.png": "Phase12_1A_A7_Artwork_Mode3_TallBackdrop",
-              "A7_04_Artwork_Mode4_TopAlignedVsCenter.png": "Phase12_1A_A7_Artwork_Mode4_TopAlignedVsCenter",
-              "A7_05_Artwork_Mode5_Density.png": "Phase12_1A_A7_Artwork_Mode5_Density",
-              "A7_06_Artwork_Mode6_SingleVariableIsolation.png": "Phase12_1A_A7_Artwork_Mode6_SingleVariableIsolation",
-              "A7_07_Artwork_BundledAsset.png": "Phase12_1A_A7_Artwork_BundledAsset",
-              "A8_01_Placement_CurrentCollision.png": "Phase12_1A_A8_Placement_CurrentCollision",
-              "A8_02_Placement_ProposedClearance.png": "Phase12_1A_A8_Placement_ProposedClearance",
-              "A8_03_Placement_ProposedLargeInventory.png": "Phase12_1A_A8_Placement_ProposedLargeInventory",
-              "A9_01_TypeA11y_Large.png": "Phase12_1A_A9_TypeA11y_Large",
-              "A9_02_TypeA11y_AX1.png": "Phase12_1A_A9_TypeA11y_AX1",
-              "A9_03_TypeA11y_ReduceTransHighContrast.png": "Phase12_1A_A9_TypeA11y_ReduceTransHighContrast",
-          }
-
-          def inspect_png(path):
-              sz = os.path.getsize(path)
-              sips = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", path], capture_output=True, text=True)
-              w = int(next((l.split(":")[-1].strip() for l in sips.stdout.splitlines() if "pixelWidth" in l), "0"))
-              h = int(next((l.split(":")[-1].strip() for l in sips.stdout.splitlines() if "pixelHeight" in l), "0"))
-              sha = hashlib.sha256(open(path, "rb").read()).hexdigest()
-              return sz, w, h, sha
-
-          xcode_ver = subprocess.run(["xcodebuild", "-version"], capture_output=True, text=True).stdout.strip().replace("\n", " ")
-          sdk_ver = subprocess.run(["xcrun", "--sdk", "appletvsimulator", "--show-sdk-version"], capture_output=True, text=True).stdout.strip()
-
-          entries = []
-          for p in sorted(glob.glob("lab_screenshots/*/*.png")):
-              sz, w, h, sha = inspect_png(p)
-              rel = os.path.relpath(p, "lab_screenshots")
-              bn = os.path.basename(p)
-              att = att_map.get(bn)
-              meta = evidence_by_att.get(att, {}) if att else {}
-              entries.append({
-                  "relativePath": rel,
-                  "category": "individual" if rel.startswith("individual/") else "comparison",
-                  "bytes": sz,
-                  "pixelWidth": w,
-                  "pixelHeight": h,
-                  "sha256": sha,
-                  "attachment": att,
-                  "experiment": meta.get("experiment"),
-                  "candidate": meta.get("candidate"),
-                  "backdrop": meta.get("backdrop"),
-                  "focusedId": meta.get("focusedId"),
-                  "verifiedState": meta.get("state"),
-              })
-
-          manifest_obj = {
-              "schemaVersion": "12.1-A1",
-              "generatedAtUTC": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-              "commit": os.environ.get("GITHUB_SHA", ""),
-              "branch": os.environ.get("GITHUB_REF_NAME", ""),
-              "runId": os.environ.get("GITHUB_RUN_ID", ""),
-              "xcode": xcode_ver,
-              "tvosSimulatorSDK": sdk_ver,
-              "simulatorUDID": os.environ.get("DEVICE_UDID", ""),
-              "individualCount": sum(1 for e in entries if e["category"] == "individual"),
-              "comparisonCount": sum(1 for e in entries if e["category"] == "comparison"),
-              "evidenceRecordsMatched": len(evidence_by_att),
-              "files": entries,
-          }
-          with open("lab_screenshots/evidence_manifest.json", "w") as f:
-              json.dump(manifest_obj, f, indent=2)
-          ind_c = manifest_obj["individualCount"]
-          cmp_c = manifest_obj["comparisonCount"]
-          matched_c = manifest_obj["evidenceRecordsMatched"]
-          all_4k = all(e["pixelWidth"] == 3840 and e["pixelHeight"] == 2160 for e in entries)
-          print(f"::notice title=Control Lab Evidence Manifest::individual={ind_c} comparison={cmp_c} matchedRecords={matched_c} all4K={all_4k}")
-          '
-
-          LAB_SUMMARY=$(python3 -c '
-          import glob, os, subprocess
-          parts = []
-          for p in sorted(glob.glob("lab_screenshots/*/*.png")):
-              sz = os.path.getsize(p)
-              sips = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", p], capture_output=True, text=True)
-              w = next((l.split(":")[-1].strip() for l in sips.stdout.splitlines() if "pixelWidth" in l), "?")
-              h = next((l.split(":")[-1].strip() for l in sips.stdout.splitlines() if "pixelHeight" in l), "?")
-              rel = os.path.relpath(p, "lab_screenshots")
-              parts.append(f"{rel}={w}x{h}({sz}B)")
-          print(f"count={len(parts)} | " + ", ".join(parts))
-          ' || true)
-          echo "::notice title=Control Lab Screenshots::$LAB_SUMMARY"
+          retention-days: 1
 
       - name: Upload Control Laboratory screenshots & comparisons as artifact
         uses: actions/upload-artifact@v7
         with:
           name: AuraTV-ControlLab-Screenshots
           path: lab_screenshots/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload PlayerRemoteTests xcresult attachments
+      - name: Upload PlayerRemoteTests PlayerLab xcresult
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: PlayerRemoteTests-xcresult
-          path: build/PlayerRemoteTests.xcresult
+          name: PlayerRemoteTests-PlayerLab-xcresult
+          path: build/PlayerRemoteTests-PlayerLab.xcresult
+          compression-level: 0
           if-no-files-found: ignore
+          retention-days: 30
+
+  screenshots:
+    if: (github.event_name != 'workflow_dispatch' || inputs.mode != 'fast-dev') && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref_name == 'phase04-native-design-system' || github.ref_name == 'phase05-native-controls-liquid-glass' || github.ref_name == 'phase06-native-focus-motion' || github.ref_name == 'phase07-native-home-navigation' || github.ref_name == 'phase07-1-approved-visual-alignment' || github.ref_name == 'phase07-2-visual-regression-fixes' || github.ref_name == 'phase08-native-media-details' || github.ref_name == 'phase08-1-detail-visual-corrections' || github.ref_name == 'phase09-native-menus-stream-picker-artwork' || github.ref_name == 'phase10-1-native-search-settings' || github.ref_name == 'phase10-2-native-player-audio' || github.ref_name == 'phase10-3-native-subtitles-sync' || github.ref_name == 'phase11-performance-stability' || github.ref_name == 'phase12-final-native-audit' || github.ref_name == 'phase12-1a-native-control-laboratory')
+    name: Simulator Screenshots (tvOS)
+    runs-on: ubuntu-latest
+    needs: [ui-tests-core, ui-tests-player-lab]
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download Shard 1 production screenshots
+        uses: actions/download-artifact@v7
+        with:
+          name: AuraTV-Screenshots-Shard1
+          path: build/screenshots_shard1
+
+      - name: Download Shard 2 production screenshots
+        uses: actions/download-artifact@v7
+        with:
+          name: AuraTV-Screenshots-Shard2
+          path: build/screenshots_shard2
+
+      - name: Merge & verify complete 97/97 lossless 4K production screenshots
+        run: |
+          python3 .github/scripts/export_screenshots.py merge-prod \
+            --shard1 build/screenshots_shard1 \
+            --shard2 build/screenshots_shard2 \
+            --out-dir screenshots \
+            --expected-count 97
+
+      - name: Upload unified screenshots as artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: AuraTV-Screenshots
+          path: screenshots/
+          compression-level: 0
+          if-no-files-found: error
           retention-days: 30
