@@ -349,7 +349,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Select Xcode 27.2 & start background simulator boot
+      - name: Select Xcode 27.2 & Apple TV simulator
         id: xcode
         run: |
           set -e
@@ -387,8 +387,7 @@ jobs:
             echo "::error::No available tvOS Simulator runtime found."
             exit 1
           fi
-          echo "Using simulator UDID: $DEVICE_UDID (starting async boot)"
-          xcrun simctl boot "$DEVICE_UDID" 2>/dev/null || true
+          echo "Using simulator UDID: $DEVICE_UDID (deferred boot until test phase to avoid build I/O contention)"
           echo "DEVICE_UDID=$DEVICE_UDID" >> "$GITHUB_ENV"
 
       - name: Cache Swift Package Manager checkouts & artifacts
@@ -494,7 +493,7 @@ jobs:
       - name: Verify complete UI test shard inventory
         run: python3 .github/scripts/export_screenshots.py verify-shards --test-file Tests/PlayerRemoteTests.swift
 
-      - name: Select Xcode 27.2 & start background simulator boot
+      - name: Select Xcode 27.2 & Apple TV simulator
         id: xcode
         run: |
           set -e
@@ -526,8 +525,7 @@ jobs:
             DEVTYPE=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=json.load(sys.stdin); types=[t['identifier'] for t in d.get('devicetypes',[]) if 'Apple-TV' in t.get('identifier','')]; pref=[t for t in types if 'Apple-TV-4K-3rd-generation' in t]; print((pref or types)[0] if types else '')")
             DEVICE_UDID=$(xcrun simctl create 'AuraTV-CI-Core' "$DEVTYPE" "$RUNTIME")
           fi
-          echo "Using simulator UDID: $DEVICE_UDID (starting async boot)"
-          xcrun simctl boot "$DEVICE_UDID" 2>/dev/null || true
+          echo "Using simulator UDID: $DEVICE_UDID (deferred boot until test phase to avoid build I/O contention)"
           echo "DEVICE_UDID=$DEVICE_UDID" >> "$GITHUB_ENV"
 
       - name: Cache Swift Package Manager checkouts & artifacts
@@ -571,7 +569,7 @@ jobs:
           WARN_COUNT=$(grep -cE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/build_ui_core.log" || true)
           echo "::notice title=UI Core Build Warnings::count=$WARN_COUNT"
 
-      - name: Await simulator boot & run Core UI Tests (11/15)
+      - name: Boot simulator & run Core UI Tests (10/15)
         run: |
           set -o pipefail
           xcrun simctl bootstatus "$DEVICE_UDID" -b
@@ -591,7 +589,6 @@ jobs:
             -only-testing:PlayerRemoteTests/PlayerRemoteTests/testSidebarNavigationSelectedFocusedAndTabPreservation \
             -only-testing:PlayerRemoteTests/PlayerRemoteTests/testHomeHeroFocusContinueWatchingAndCatalogArtworkFallback \
             -only-testing:PlayerRemoteTests/PlayerRemoteTests/testPhase08MediaDetailsAllStatesAndGeometry \
-            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testPhase09StreamPickerChangeArtworkAndMenus \
             -only-testing:PlayerRemoteTests/PlayerRemoteTests/testPhase10_1NativeSearchAndTwoColumnSettings \
             -resultBundlePath "$PWD/build/PlayerRemoteTests-Core.xcresult" \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$PWD/ui_test_core.log"; then
@@ -610,12 +607,12 @@ jobs:
           if not m:
               sys.exit("Could not verify PlayerRemoteTests Core shard execution summary")
           cnt, fails = int(m[-1][0]), int(m[-1][1])
-          print(f"::notice title=UI Core Shard Totals::executed={cnt}/11 failures={fails}")
-          if cnt != 11 or fails != 0:
-              sys.exit(f"Core UI shard must execute exactly 11 tests with 0 failures (got {cnt}, failures={fails})")
+          print(f"::notice title=UI Core Shard Totals::executed={cnt}/10 failures={fails}")
+          if cnt != 10 or fails != 0:
+              sys.exit(f"Core UI shard must execute exactly 10 tests with 0 failures (got {cnt}, failures={fails})")
           ' "$PWD/ui_test_core.log"
 
-      - name: Capture 5 unique direct screenshots & export 52 verified Shard 1 PNGs
+      - name: Capture 5 unique direct screenshots & export 41 verified Shard 1 PNGs
         run: |
           set -e
           mkdir -p screenshots_shard1
@@ -694,7 +691,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Select Xcode 27.2 & start background simulator boot
+      - name: Select Xcode 27.2 & Apple TV simulator
         id: xcode
         run: |
           set -e
@@ -726,8 +723,7 @@ jobs:
             DEVTYPE=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=json.load(sys.stdin); types=[t['identifier'] for t in d.get('devicetypes',[]) if 'Apple-TV' in t.get('identifier','')]; pref=[t for t in types if 'Apple-TV-4K-3rd-generation' in t]; print((pref or types)[0] if types else '')")
             DEVICE_UDID=$(xcrun simctl create 'AuraTV-CI-PlayerLab' "$DEVTYPE" "$RUNTIME")
           fi
-          echo "Using simulator UDID: $DEVICE_UDID (starting async boot)"
-          xcrun simctl boot "$DEVICE_UDID" 2>/dev/null || true
+          echo "Using simulator UDID: $DEVICE_UDID (deferred boot until test phase to avoid build I/O contention)"
           echo "DEVICE_UDID=$DEVICE_UDID" >> "$GITHUB_ENV"
 
       - name: Cache Swift Package Manager checkouts & artifacts
@@ -771,7 +767,7 @@ jobs:
           WARN_COUNT=$(grep -cE "(AuraTV/|AuraTVTopShelf/|Tests/).*: warning:" "$PWD/build_ui_player_lab.log" || true)
           echo "::notice title=UI PlayerLab Build Warnings::count=$WARN_COUNT"
 
-      - name: Await simulator boot & run Player + Control Lab UI Tests (4/15)
+      - name: Boot simulator & run Player + Control Lab UI Tests (5/15)
         run: |
           set -o pipefail
           xcrun simctl bootstatus "$DEVICE_UDID" -b
@@ -782,6 +778,7 @@ jobs:
             -destination "platform=tvOS Simulator,id=$DEVICE_UDID" \
             -derivedDataPath build/DerivedData \
             -parallel-testing-enabled NO \
+            -only-testing:PlayerRemoteTests/PlayerRemoteTests/testPhase09StreamPickerChangeArtworkAndMenus \
             -only-testing:PlayerRemoteTests/PlayerRemoteTests/testPhase10_2PlayerHUDAudioSourceInfoAndProgressiveStreamPicker \
             -only-testing:PlayerRemoteTests/PlayerRemoteTests/testPhase10_3SubtitlesStyleSyncAndArabicRendering \
             -only-testing:PlayerRemoteTests/PlayerRemoteTests/testPhase12_1A_ControlLabExperimentsA1ToA5AndNativeMenu \
@@ -796,7 +793,7 @@ jobs:
             done || true
             exit 1
           fi
-          grep -E "Phase10_2 Checks|Phase10_3 Checks|Phase12_1A A1-A5 Metrics|Phase12_1A A6-A9 Metrics" "$PWD/ui_test_player_lab.log" | grep -v '\[LabEvidence\]' | grep -v 'Screenshot:' | head -n 6 | while IFS= read -r line; do
+          grep -E "Phase09 Checks|Phase10_2 Checks|Phase10_3 Checks|Phase12_1A A1-A5 Metrics|Phase12_1A A6-A9 Metrics" "$PWD/ui_test_player_lab.log" | grep -v '\[LabEvidence\]' | grep -v 'Screenshot:' | head -n 6 | while IFS= read -r line; do
             echo "::notice title=PlayerLabMetrics::$line"
           done || true
           python3 -c '
@@ -806,9 +803,9 @@ jobs:
           if not m:
               sys.exit("Could not verify PlayerRemoteTests PlayerLab shard execution summary")
           cnt, fails = int(m[-1][0]), int(m[-1][1])
-          print(f"::notice title=UI PlayerLab Shard Totals::executed={cnt}/4 failures={fails}")
-          if cnt != 4 or fails != 0:
-              sys.exit(f"PlayerLab UI shard must execute exactly 4 tests with 0 failures (got {cnt}, failures={fails})")
+          print(f"::notice title=UI PlayerLab Shard Totals::executed={cnt}/5 failures={fails}")
+          if cnt != 5 or fails != 0:
+              sys.exit(f"PlayerLab UI shard must execute exactly 5 tests with 0 failures (got {cnt}, failures={fails})")
           ' "$PWD/ui_test_player_lab.log"
 
       - name: Export Shard 2 PNGs, 40 Lab PNGs, parallel 6 comparison sheets & evidence manifest

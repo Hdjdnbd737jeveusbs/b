@@ -29,11 +29,11 @@ SHARD1_CORE_TESTS = [
     "testSidebarNavigationSelectedFocusedAndTabPreservation",
     "testHomeHeroFocusContinueWatchingAndCatalogArtworkFallback",
     "testPhase08MediaDetailsAllStatesAndGeometry",
-    "testPhase09StreamPickerChangeArtworkAndMenus",
     "testPhase10_1NativeSearchAndTwoColumnSettings",
 ]
 
 SHARD2_PLAYER_LAB_TESTS = [
+    "testPhase09StreamPickerChangeArtworkAndMenus",
     "testPhase10_2PlayerHUDAudioSourceInfoAndProgressiveStreamPicker",
     "testPhase10_3SubtitlesStyleSyncAndArabicRendering",
     "testPhase12_1A_ControlLabExperimentsA1ToA5AndNativeMenu",
@@ -65,17 +65,6 @@ PROD_MAPPING_CORE = {
     "Phase08_11_PersonDetail_Default": ["19_PersonDetail.png"],
     "Phase08_12_PersonDetail_CardFocused": ["19b_PersonDetail_CardFocused.png"],
     "Phase08_13_PersonDetail_Fallback": ["19c_PersonDetail_Fallback.png"],
-    "Phase09_01_StreamPicker_Initial": ["18_StreamPicker.png"],
-    "Phase09_02_StreamPicker_FirstFocused": ["18b_StreamPicker_FirstFocused.png"],
-    "Phase09_03_StreamPicker_AnotherFocused": ["18c_StreamPicker_AnotherFocused.png"],
-    "Phase09_04_StreamPicker_PlayBestFocused": ["18d_StreamPicker_PlayBestFocused.png"],
-    "Phase09_05_StreamPicker_Loading": ["18e_StreamPicker_Loading.png"],
-    "Phase09_06_StreamPicker_EmptyOrFailure": ["18f_StreamPicker_Failure.png"],
-    "Phase09_07_ContextualMenu_Opened": ["20_ContextualMenu_Opened.png"],
-    "Phase09_08_ChangeArtwork_Initial": ["12_ChangeArtwork.png"],
-    "Phase09_09_ChangeArtwork_AltPreview": ["12b_ChangeArtwork_AltPreview.png"],
-    "Phase09_10_ChangeArtwork_ApplyFocused": ["12c_ChangeArtwork_ApplyFocused.png"],
-    "Phase09_11_DismissFocusRestored": ["21_DismissFocusRestored.png"],
     "Phase10_01_Search_Initial": ["02a_Search_Initial.png"],
     "Phase10_02_Search_EnteredQuery": ["02b_Search_EnteredQuery.png"],
     "Phase10_03_Search_Results": ["02_Search.png", "02c_Search_Results.png"],
@@ -92,6 +81,17 @@ PROD_MAPPING_CORE = {
 }
 
 PROD_MAPPING_PLAYER_LAB = {
+    "Phase09_01_StreamPicker_Initial": ["18_StreamPicker.png"],
+    "Phase09_02_StreamPicker_FirstFocused": ["18b_StreamPicker_FirstFocused.png"],
+    "Phase09_03_StreamPicker_AnotherFocused": ["18c_StreamPicker_AnotherFocused.png"],
+    "Phase09_04_StreamPicker_PlayBestFocused": ["18d_StreamPicker_PlayBestFocused.png"],
+    "Phase09_05_StreamPicker_Loading": ["18e_StreamPicker_Loading.png"],
+    "Phase09_06_StreamPicker_EmptyOrFailure": ["18f_StreamPicker_Failure.png"],
+    "Phase09_07_ContextualMenu_Opened": ["20_ContextualMenu_Opened.png"],
+    "Phase09_08_ChangeArtwork_Initial": ["12_ChangeArtwork.png"],
+    "Phase09_09_ChangeArtwork_AltPreview": ["12b_ChangeArtwork_AltPreview.png"],
+    "Phase09_10_ChangeArtwork_ApplyFocused": ["12c_ChangeArtwork_ApplyFocused.png"],
+    "Phase09_11_DismissFocusRestored": ["21_DismissFocusRestored.png"],
     "Phase10_2_01_PlayerHUD_Initial": ["08_PlayerHUD.png", "08a_PlayerHUD_Initial.png"],
     "Phase10_2_02_PlayerHUD_PlayPauseFocused": ["08b_PlayerHUD_PlayPauseFocused.png"],
     "Phase10_2_03_PlayerHUD_TimelineFocused": ["08c_PlayerHUD_TimelineFocused.png"],
