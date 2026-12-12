@@ -240,7 +240,7 @@ struct MovieDetailView: View {
             }
             .task(id: effectiveBackdropPath ?? effectivePosterPath) {
                 if let artworkPath = effectiveBackdropPath ?? effectivePosterPath,
-                   let url = TMDBService.shared.imageURL(path: artworkPath, size: "w300") {
+                   let url = AuraArtworkURLBuilder.primaryURL(path: artworkPath, role: .detailBackdrop) {
                     ambientGlowColor = await AuraImageCache.shared.extractGlowColor(for: url)
                 }
             }
@@ -512,7 +512,7 @@ struct MovieDetailView: View {
 
                 let castList = Array(viewModel.cast.prefix(20))
                 let castURLs: [URL] = castList.compactMap {
-                    TMDBService.shared.imageURL(path: $0.profilePath, size: "w342")
+                    AuraArtworkURLBuilder.primaryURL(path: $0.profilePath, role: .castAvatar)
                 }
 
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -538,7 +538,7 @@ struct MovieDetailView: View {
                                     urls: castURLs,
                                     currentIndex: idx,
                                     lookahead: 6,
-                                    targetSize: CGSize(width: 150, height: 150)
+                                    role: .castAvatar
                                 )
                             }
                         }
@@ -562,7 +562,7 @@ struct MovieDetailView: View {
 
         if parts.count > 1, !collectionTitle.isEmpty {
             let urls: [URL] = parts.compactMap {
-                TMDBService.shared.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+                AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .shelfCard)
             }
             VStack(alignment: .leading, spacing: 18) {
                 Text("Part of \(collectionTitle)")
@@ -601,7 +601,7 @@ struct MovieDetailView: View {
                                     urls: urls,
                                     currentIndex: idx,
                                     lookahead: 6,
-                                    targetSize: AuraDesignMetrics.detailShelfCardSize
+                                    role: .shelfCard
                                 )
                             }
                         }
@@ -622,7 +622,7 @@ struct MovieDetailView: View {
         let similar = viewModel.similarMovies.filter { $0.id != tmdbId && !collectionIds.contains($0.id) }
         if !similar.isEmpty {
             let urls: [URL] = similar.compactMap {
-                TMDBService.shared.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+                AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .shelfCard)
             }
             VStack(alignment: .leading, spacing: 18) {
                 Text("More Like This")
@@ -659,7 +659,7 @@ struct MovieDetailView: View {
                                     urls: urls,
                                     currentIndex: idx,
                                     lookahead: 6,
-                                    targetSize: AuraDesignMetrics.detailShelfCardSize
+                                    role: .shelfCard
                                 )
                             }
                         }

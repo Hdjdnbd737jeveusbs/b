@@ -320,12 +320,12 @@ final class HomeViewModel {
         }
         let visibleCatalogs = HomeCatalogRowConfig.orderedAddonCatalogs(ordered, using: savedRows, includeHidden: false)
         let urls = visibleCatalogs.prefix(2).flatMap { catalog in
-            catalog.items.prefix(6).compactMap { URL(string: $0.background ?? $0.poster ?? "") }
+            catalog.items.prefix(6).compactMap { AuraArtworkURLBuilder.primaryURL(path: $0.background ?? $0.poster, role: .shelfCard) }
         }
         AuraImageCache.shared.prefetchBatch(
             key: "home_startup_addons",
             urls: Array(urls.prefix(8)),
-            targetSize: CGSize(width: 415, height: 233)
+            role: .shelfCard
         )
     }
 
@@ -341,7 +341,6 @@ final class HomeViewModel {
         guard currentRowIndex >= 0, currentRowIndex <= upperBound else { return }
 
         var activeKeys: Set<String> = []
-        let targetSize = CGSize(width: 415, height: 233)
         for rowIdx in currentRowIndex...upperBound {
             let row = visibleRows[rowIdx]
             let batchKey = "home_row_\(row.id)"
@@ -351,21 +350,21 @@ final class HomeViewModel {
             if row.id == HomeCatalogRowConfig.tvShowsID {
                 urls = trendingSeries.prefix(6).compactMap { show in
                     let path = customSeriesBackdrops[show.id] ?? show.backdropPath ?? show.posterPath
-                    return service.imageURL(path: path, size: "w780")
+                    return AuraArtworkURLBuilder.primaryURL(path: path, role: .shelfCard)
                 }
             } else if row.id == HomeCatalogRowConfig.moviesID {
                 urls = trendingMovies.prefix(6).compactMap { movie in
                     let path = customMovieBackdrops[movie.id] ?? movie.backdropPath ?? movie.posterPath
-                    return service.imageURL(path: path, size: "w780")
+                    return AuraArtworkURLBuilder.primaryURL(path: path, role: .shelfCard)
                 }
             } else if let catalog = catalogsByConfigID[row.id] {
                 urls = catalog.items.prefix(6).compactMap {
-                    URL(string: $0.background ?? $0.poster ?? "")
+                    AuraArtworkURLBuilder.primaryURL(path: $0.background ?? $0.poster, role: .shelfCard)
                 }
             } else {
                 urls = []
             }
-            AuraImageCache.shared.prefetchBatch(key: batchKey, urls: urls, targetSize: targetSize)
+            AuraImageCache.shared.prefetchBatch(key: batchKey, urls: urls, role: .shelfCard)
         }
         AuraImageCache.shared.cancelPrefetchBatches(except: activeKeys)
     }
@@ -747,54 +746,55 @@ final class HomeViewModel {
 
     @MainActor
     private func prefetchContinueWatchingImages() {
-        let urls: [URL] = continueWatching.prefix(12).compactMap { item in
+        let urls: [URL] = continueWatching.prefix(8).compactMap { item in
             let path = item.episodeStillPath ?? item.backdropPath ?? item.posterPath
-            return service.imageURL(path: path, size: "w780")
+            return AuraArtworkURLBuilder.primaryURL(path: path, role: .shelfCard)
         }
-        AuraImageCache.shared.prefetch(urls: urls, targetSize: CGSize(width: 415, height: 233))
+        AuraImageCache.shared.prefetch(urls: urls, role: .shelfCard, limit: 8)
     }
 
     @MainActor
     private func prefetchHomeImages() {
-        let heroURLs = spotlightItems.compactMap {
-            service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w1280")
+        let heroURLs = spotlightItems.prefix(3).compactMap {
+            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .homeBackdrop)
         }
-        AuraImageCache.shared.prefetch(urls: heroURLs, targetSize: CGSize(width: 1920, height: 690))
+        AuraImageCache.shared.prefetch(urls: heroURLs, role: .homeBackdrop, limit: 3)
 
         var cardURLs: [URL] = []
-        cardURLs.reserveCapacity(40)
-        for movie in trendingMovies.prefix(20) {
-            if let url = service.imageURL(path: movie.backdropPath ?? movie.posterPath, size: "w780") {
+        cardURLs.reserveCapacity(12)
+        for movie in trendingMovies.prefix(6) {
+            if let url = AuraArtworkURLBuilder.primaryURL(path: movie.backdropPath ?? movie.posterPath, role: .shelfCard) {
                 cardURLs.append(url)
             }
         }
-        for show in trendingSeries.prefix(20) {
-            if let url = service.imageURL(path: show.backdropPath ?? show.posterPath, size: "w780") {
+        for show in trendingSeries.prefix(6) {
+            if let url = AuraArtworkURLBuilder.primaryURL(path: show.backdropPath ?? show.posterPath, role: .shelfCard) {
                 cardURLs.append(url)
             }
         }
-        AuraImageCache.shared.prefetch(urls: cardURLs, targetSize: CGSize(width: 415, height: 233))
+        AuraImageCache.shared.prefetch(urls: cardURLs, role: .shelfCard, limit: 10)
     }
 
     @MainActor
     func stopPrefetchingHomeImages() {
-        let heroURLs = spotlightItems.compactMap {
-            service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w1280")
+        let heroURLs = spotlightItems.prefix(3).compactMap {
+            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .homeBackdrop)
         }
-        AuraImageCache.shared.stopPrefetching(urls: heroURLs, targetSize: CGSize(width: 1920, height: 690))
+        AuraImageCache.shared.stopPrefetching(urls: heroURLs, role: .homeBackdrop)
 
         var cardURLs: [URL] = []
-        for movie in trendingMovies.prefix(20) {
-            if let url = service.imageURL(path: movie.backdropPath ?? movie.posterPath, size: "w780") {
+        for movie in trendingMovies.prefix(6) {
+            if let url = AuraArtworkURLBuilder.primaryURL(path: movie.backdropPath ?? movie.posterPath, role: .shelfCard) {
                 cardURLs.append(url)
             }
         }
-        for show in trendingSeries.prefix(20) {
-            if let url = service.imageURL(path: show.backdropPath ?? show.posterPath, size: "w780") {
+        for show in trendingSeries.prefix(6) {
+            if let url = AuraArtworkURLBuilder.primaryURL(path: show.backdropPath ?? show.posterPath, role: .shelfCard) {
                 cardURLs.append(url)
             }
         }
-        AuraImageCache.shared.stopPrefetching(urls: cardURLs, targetSize: CGSize(width: 415, height: 233))
+        AuraImageCache.shared.stopPrefetching(urls: cardURLs, role: .shelfCard)
+        AuraImageCache.shared.cancelPrefetchBatches(except: [])
     }
 
     @MainActor

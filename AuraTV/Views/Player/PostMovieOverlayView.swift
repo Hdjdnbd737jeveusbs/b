@@ -118,9 +118,17 @@ private struct PostMovieRecommendationCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 12) {
                 Group {
-                    if let path = movie.backdropPath ?? movie.posterPath,
-                       let url = TMDBService.shared.imageURL(path: path, size: "w780") {
-                        AuraCachedImage(url: url, targetSize: CGSize(width: 360, height: 202)) { image in
+                    let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
+                        paths: [movie.backdropPath, movie.posterPath],
+                        role: .shelfCard
+                    )
+                    if let url = candidateURLs.first {
+                        AuraCachedImage(
+                            url: url,
+                            role: .shelfCard,
+                            targetSize: CGSize(width: 360, height: 202),
+                            fallbackURLs: Array(candidateURLs.dropFirst())
+                        ) { image in
                             image
                                 .resizable()
                                 .scaledToFill()

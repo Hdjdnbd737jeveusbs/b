@@ -27,7 +27,7 @@ struct ContinueWatchingRow: View {
                 let cwURLs: [URL] = items.compactMap { item in
                     let key = CustomArtwork.makeKey(tmdbId: item.tmdbId, mediaType: item.mediaType)
                     let path = item.episodeStillPath ?? backdropOverrides[key] ?? item.backdropPath ?? item.posterPath
-                    return TMDBService.shared.imageURL(path: path, size: "w780")
+                    return AuraArtworkURLBuilder.primaryURL(path: path, role: .shelfCard)
                 }
 
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -64,7 +64,7 @@ struct ContinueWatchingRow: View {
                                     urls: cwURLs,
                                     currentIndex: idx,
                                     lookahead: 6,
-                                    targetSize: cardSize
+                                    role: .shelfCard
                                 )
                             }
                         }
@@ -319,19 +319,20 @@ private struct ContinueWatchingCard: View, Equatable {
 
     @ViewBuilder
     private var imageContent: some View {
-        let candidateURLs: [URL] = [
-            item.episodeStillPath,
-            overrideBackdropPath,
-            item.backdropPath,
-            item.posterPath
-        ].compactMap { $0 }.compactMap { path in
-            TMDBService.shared.imageURL(path: path, size: "w780")
-        }
+        let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
+            paths: [
+                item.episodeStillPath,
+                overrideBackdropPath,
+                item.backdropPath,
+                item.posterPath
+            ],
+            role: .shelfCard
+        )
         if let url = candidateURLs.first {
             AuraCachedImage(
                 url: url,
+                role: .shelfCard,
                 targetSize: cardSize,
-                cropToFill: true,
                 fallbackURLs: Array(candidateURLs.dropFirst())
             ) { image in
                 image

@@ -317,11 +317,8 @@ final class AuraSystemMediaCoordinator {
         artworkLoadTask?.cancel()
 
         artworkLoadTask = Task { @MainActor [weak self, weak viewModel] in
-            guard let image = await AuraImageCache.shared.loadUIImage(
-                for: url,
-                targetSize: CGSize(width: 500, height: 750),
-                cropToFill: true
-            ), !Task.isCancelled else {
+            let req = AuraImageCache.shared.makeRequest(url: url, role: .nowPlayingArtwork)
+            guard let image = await AuraImageCache.shared.loadUIImage(for: req), !Task.isCancelled else {
                 return
             }
             guard let self, let viewModel, self.activeSessionID == ObjectIdentifier(viewModel) else { return }

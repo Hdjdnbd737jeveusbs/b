@@ -165,15 +165,15 @@ struct CollectionsView: View {
             accessibilityId: "collections-catalog-grid",
             items: models,
             backgroundStyle: backgroundStyle,
-            onAppearPrefetch: { allModels, index, cardSize in
+            onAppearPrefetch: { allModels, index, _ in
                 let urls: [URL] = allModels.compactMap {
-                    TMDBService.shared.imageURL(path: $0.heroImagePath, size: "w780")
+                    AuraArtworkURLBuilder.primaryURL(path: $0.heroImagePath, role: .catalogCard)
                 }
                 AuraImageCache.shared.prefetchWindow(
                     urls: urls,
                     currentIndex: index,
                     lookahead: 6,
-                    targetSize: cardSize
+                    role: .catalogCard
                 )
             },
             cardBuilder: { model, _, cardSize, focusedBinding in

@@ -2351,9 +2351,9 @@ final class PlayerViewModel {
             self.isLoadingPostMovieRecommendations = false
             self.postMoviePrefetchTask = nil
             let previewURLs = topFive.compactMap {
-                TMDBService.shared.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+                AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .shelfCard)
             }
-            AuraImageCache.shared.prefetch(urls: previewURLs, targetSize: CGSize(width: 360, height: 202))
+            AuraImageCache.shared.prefetch(urls: previewURLs, role: .shelfCard, limit: 5)
         }
     }
 

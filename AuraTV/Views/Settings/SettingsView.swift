@@ -186,7 +186,7 @@ struct SettingsView: View {
             return active
         }
         if let historyPath = recentHistory.first(where: { !($0.backdropPath?.isEmpty ?? true) })?.backdropPath {
-            return TMDBService.shared.imageURL(path: historyPath, size: "w780")
+            return AuraArtworkURLBuilder.primaryURL(path: historyPath, role: .settingsBackdrop)
         }
         return nil
     }
@@ -480,15 +480,15 @@ struct SettingsView: View {
                 if let url = contextualBackdropURL, !reduceTransparency {
                     AuraCachedImage(
                         url: url,
+                        role: .settingsBackdrop,
                         targetSize: CGSize(width: 1120, height: 380),
-                        cropToFill: true,
                         keepPreviousWhileLoading: true,
                         crossfadeDuration: reduceMotion ? 0.0 : 0.25
                     ) { image in
                         image
                             .resizable()
                             .aspectRatio(contentMode: .fill)
-                            .frame(width: geo.size.width, height: geo.size.height)
+                            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                             .clipped()
                             .opacity(0.42)
                     } placeholder: {

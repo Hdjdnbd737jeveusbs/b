@@ -21,9 +21,15 @@ struct TitleLogoView: View {
 
     var body: some View {
         Group {
-            if let path = effectivePath,
-               let url = TMDBService.shared.imageURL(path: path, size: "w500") {
-                AuraCachedImage(url: url, targetSize: CGSize(width: maxWidth, height: maxHeight), cropToFill: false) { image in
+            let logoRole: AuraArtworkRole = maxWidth >= 400 ? .titleLogo : .compactTitleLogo
+            let logoURLs = AuraArtworkURLBuilder.candidateURLs(paths: [effectivePath], role: logoRole)
+            if let url = logoURLs.first {
+                AuraCachedImage(
+                    url: url,
+                    role: logoRole,
+                    targetSize: CGSize(width: maxWidth, height: maxHeight),
+                    fallbackURLs: Array(logoURLs.dropFirst())
+                ) { image in
                     image
                         .resizable()
                         .aspectRatio(contentMode: .fit)

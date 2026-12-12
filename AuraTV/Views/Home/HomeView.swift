@@ -121,7 +121,7 @@ struct HomeView: View {
     private var homeFallbackBackdropURL: URL? {
         guard let first = viewModel.spotlightItems.first else { return nil }
         let path = customMovieBackdrops[first.id] ?? first.backdropPath ?? first.posterPath
-        return TMDBService.shared.imageURL(path: path, size: "w780")
+        return AuraArtworkURLBuilder.primaryURL(path: path, role: .catalogBackdrop)
     }
 
     private var customMovieBackdrops: [Int: String] {
@@ -1015,7 +1015,7 @@ struct HomeView: View {
         let firstSeriesId = viewModel.trendingSeries.first?.id
         let seriesURLs: [URL] = viewModel.trendingSeries.compactMap { series in
             let path = customSeriesBackdrops[series.id] ?? series.backdropPath ?? series.posterPath
-            return TMDBService.shared.imageURL(path: path, size: "w780")
+            return AuraArtworkURLBuilder.primaryURL(path: path, role: .shelfCard)
         }
         MediaRowView(title: title) {
             ForEach(Array(viewModel.trendingSeries.enumerated()), id: \.element.id) { idx, series in
@@ -1056,7 +1056,7 @@ struct HomeView: View {
                         urls: seriesURLs,
                         currentIndex: idx,
                         lookahead: 6,
-                        targetSize: AuraDesignMetrics.homeShelfCardSize
+                        role: .shelfCard
                     )
                 }
             }
@@ -1068,7 +1068,7 @@ struct HomeView: View {
         let firstMovieId = viewModel.trendingMovies.first?.id
         let movieURLs: [URL] = viewModel.trendingMovies.compactMap { movie in
             let path = customMovieBackdrops[movie.id] ?? movie.backdropPath ?? movie.posterPath
-            return TMDBService.shared.imageURL(path: path, size: "w780")
+            return AuraArtworkURLBuilder.primaryURL(path: path, role: .shelfCard)
         }
         MediaRowView(title: title) {
             ForEach(Array(viewModel.trendingMovies.enumerated()), id: \.element.id) { idx, movie in
@@ -1109,7 +1109,7 @@ struct HomeView: View {
                         urls: movieURLs,
                         currentIndex: idx,
                         lookahead: 6,
-                        targetSize: AuraDesignMetrics.homeShelfCardSize
+                        role: .shelfCard
                     )
                 }
             }
@@ -1324,14 +1324,15 @@ private struct HomeLandscapeCardContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack(alignment: .topTrailing) {
-                let candidateURLs = [backdropPath, fallbackPath]
-                    .compactMap { $0 }
-                    .compactMap { TMDBService.shared.imageURL(path: $0, size: "w780") }
+                let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
+                    paths: [backdropPath, fallbackPath],
+                    role: .shelfCard
+                )
                 if let url = candidateURLs.first {
                     AuraCachedImage(
                         url: url,
+                        role: .shelfCard,
                         targetSize: cardSize,
-                        cropToFill: true,
                         fallbackURLs: Array(candidateURLs.dropFirst())
                     ) { image in
                         image
@@ -1400,7 +1401,9 @@ struct AddonCatalogShelfView: View {
 
     var body: some View {
         let firstItemId = catalog.items.first?.id
-        let itemURLs: [URL] = catalog.items.compactMap { URL(string: $0.background ?? $0.poster ?? "") }
+        let itemURLs: [URL] = catalog.items.compactMap {
+            AuraArtworkURLBuilder.primaryURL(path: $0.background ?? $0.poster, role: .shelfCard)
+        }
         let targetCardSize = shelfCardSize
         MediaRowView(title: titleOverride ?? catalog.catalogName) {
             ForEach(Array(catalog.items.enumerated()), id: \.element.id) { idx, item in
@@ -1419,7 +1422,8 @@ struct AddonCatalogShelfView: View {
                         urls: itemURLs,
                         currentIndex: idx,
                         lookahead: 6,
-                        targetSize: targetCardSize
+                        role: .shelfCard,
+                        logicalSize: targetCardSize
                     )
                 }
             }
@@ -1477,12 +1481,15 @@ struct AddonCatalogMediaCard: View, Equatable {
         NavigationLink(destination: CatalogItemDestinationView(item: item)) {
             VStack(alignment: .leading, spacing: 10) {
                 ZStack {
-                    let addonURLs = [item.background, item.poster].compactMap { $0.flatMap { URL(string: $0) } }
+                    let addonURLs = AuraArtworkURLBuilder.candidateURLs(
+                        paths: [item.background, item.poster],
+                        role: .shelfCard
+                    )
                     if let imageURL = addonURLs.first {
                         AuraCachedImage(
                             url: imageURL,
+                            role: .shelfCard,
                             targetSize: cardSize,
-                            cropToFill: true,
                             fallbackURLs: Array(addonURLs.dropFirst())
                         ) { image in
                             image
@@ -1883,8 +1890,8 @@ struct AddonCustomMetaDetailView: View {
     @ViewBuilder
     private var backdropLayer: some View {
         if let backdropStr = effectiveBackdrop,
-           let backdropURL = URL(string: backdropStr) {
-            AuraCachedImage(url: backdropURL, targetSize: CGSize(width: 1920, height: 1080)) { image in
+           let backdropURL = AuraArtworkURLBuilder.primaryURL(path: backdropStr, role: .detailBackdrop) {
+            AuraCachedImage(url: backdropURL, role: .detailBackdrop, targetSize: CGSize(width: 1920, height: 1080)) { image in
                 image
                     .resizable()
                     .scaledToFill()

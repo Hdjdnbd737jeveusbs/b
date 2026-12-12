@@ -56,9 +56,10 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
     @State private var headerBlurProgress: CGFloat = 0
 
     private var backdropCandidateURLs: [URL] {
-        [backdropPath, posterPath]
-            .compactMap { $0 }
-            .compactMap { TMDBService.shared.imageURL(path: $0, size: "w1280") }
+        AuraArtworkURLBuilder.candidateURLs(
+            paths: [backdropPath, posterPath],
+            role: .detailBackdrop
+        )
     }
 
     var body: some View {
@@ -124,7 +125,8 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
             if let primaryURL = backdropCandidateURLs.first {
                 AuraCachedImage(
                     url: primaryURL,
-                    targetSize: CGSize(width: 1920, height: 950),
+                    role: .detailBackdrop,
+                    targetSize: CGSize(width: width, height: heroHeight),
                     keepPreviousWhileLoading: true,
                     crossfadeDuration: 0.28,
                     fallbackURLs: Array(backdropCandidateURLs.dropFirst())
@@ -132,7 +134,7 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
                     image
                         .resizable()
                         .scaledToFill()
-                        .frame(width: width, height: heroHeight)
+                        .frame(width: width, height: heroHeight, alignment: .top)
                         .clipped()
                         .backgroundExtensionEffect()
                 } placeholder: {
@@ -606,6 +608,7 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
     let posterPath: String?
     var badgeText: String? = nil
     var cardSize: CGSize = AuraDesignMetrics.detailShelfCardSize
+    var artworkRole: AuraArtworkRole = .shelfCard
     var isCurrentTitle: Bool = false
     var accessibilityId: String? = nil
     @ViewBuilder var destination: () -> Destination
@@ -614,9 +617,10 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
     @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
 
     private var candidateURLs: [URL] {
-        [backdropPath, posterPath]
-            .compactMap { $0 }
-            .compactMap { TMDBService.shared.imageURL(path: $0, size: "w780") }
+        AuraArtworkURLBuilder.candidateURLs(
+            paths: [backdropPath, posterPath],
+            role: artworkRole
+        )
     }
 
     private var accessibleSubtitle: String {
@@ -653,8 +657,8 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
                 if let url = candidateURLs.first {
                     AuraCachedImage(
                         url: url,
+                        role: artworkRole,
                         targetSize: cardSize,
-                        cropToFill: true,
                         fallbackURLs: Array(candidateURLs.dropFirst())
                     ) { image in
                         image

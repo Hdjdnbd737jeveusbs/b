@@ -572,25 +572,27 @@ final class SearchViewModel {
 
     @MainActor
     private func prefetchResults(_ results: [TMDBSearchResult]) {
-        let urls = results.prefix(16).compactMap {
-            service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+        let urls = results.prefix(8).compactMap {
+            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .catalogCard)
         }
-        AuraImageCache.shared.prefetch(urls: urls, targetSize: CGSize(width: 416, height: 234))
+        AuraImageCache.shared.prefetchBatch(key: "search_results", urls: urls, role: .catalogCard)
     }
 
     @MainActor
     func stopPrefetching() {
         cancelActiveSearch()
-        let urls = searchResults.prefix(16).compactMap {
-            service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+        AuraImageCache.shared.cancelPrefetchBatch(key: "search_results")
+        let urls = searchResults.prefix(8).compactMap {
+            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .catalogCard)
         }
-        AuraImageCache.shared.stopPrefetching(urls: urls, targetSize: CGSize(width: 416, height: 234))
+        AuraImageCache.shared.stopPrefetching(urls: urls, role: .catalogCard)
     }
 
     // MARK: - Private Debounce
 
     private func handleQueryChange() {
         cancelActiveSearch()
+        AuraImageCache.shared.cancelPrefetchBatch(key: "search_results")
 
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {

@@ -57,19 +57,21 @@ struct SeriesCardView: View, Equatable {
         ) {
             VStack(alignment: .leading, spacing: 10) {
                 ZStack {
-                    let candidateURLs = [overrideBackdropPath, series.backdropPath, series.posterPath]
-                        .compactMap { $0 }
-                        .compactMap { TMDBService.shared.imageURL(path: $0, size: "w780") }
+                    let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
+                        paths: [overrideBackdropPath, series.backdropPath, series.posterPath],
+                        role: .catalogCard
+                    )
                     if let url = candidateURLs.first {
                         AuraCachedImage(
                             url: url,
+                            role: .catalogCard,
                             targetSize: CGSize(width: cardWidth, height: cardHeight),
                             fallbackURLs: Array(candidateURLs.dropFirst())
                         ) { image in
                             image
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
-                                .frame(width: cardWidth, height: cardHeight)
+                                .frame(width: cardWidth, height: cardHeight, alignment: .top)
                                 .clipped()
                         } placeholder: {
                             backdropPlaceholder

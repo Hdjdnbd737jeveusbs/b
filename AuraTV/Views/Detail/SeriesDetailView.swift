@@ -313,7 +313,7 @@ struct SeriesDetailView: View {
         }
         .task(id: effectiveBackdropPath ?? effectivePosterPath) {
             if let artworkPath = effectiveBackdropPath ?? effectivePosterPath,
-               let url = TMDBService.shared.imageURL(path: artworkPath, size: "w300") {
+               let url = AuraArtworkURLBuilder.primaryURL(path: artworkPath, role: .detailBackdrop) {
                 ambientGlowColor = await AuraImageCache.shared.extractGlowColor(for: url)
             }
         }
@@ -605,7 +605,9 @@ struct SeriesDetailView: View {
                 }
 
                 if let episodes = viewModel.seasonDetail?.episodes, !episodes.isEmpty {
-                    let episodeURLs = episodes.compactMap { TMDBService.shared.imageURL(path: $0.stillPath, size: "w780") }
+                    let episodeURLs = episodes.compactMap {
+                        AuraArtworkURLBuilder.primaryURL(path: $0.stillPath, role: .episodeStill)
+                    }
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: AuraDesignMetrics.detailShelfCardSpacing) {
                             ForEach(Array(episodes.enumerated()), id: \.element.id) { idx, episode in
@@ -663,7 +665,7 @@ struct SeriesDetailView: View {
                                         urls: episodeURLs,
                                         currentIndex: idx,
                                         lookahead: 6,
-                                        targetSize: AuraDesignMetrics.detailShelfCardSize
+                                        role: .episodeStill
                                     )
                                 }
                             }
@@ -693,7 +695,7 @@ struct SeriesDetailView: View {
 
                 let castList = Array(viewModel.cast.prefix(20))
                 let castURLs: [URL] = castList.compactMap {
-                    TMDBService.shared.imageURL(path: $0.profilePath, size: "w342")
+                    AuraArtworkURLBuilder.primaryURL(path: $0.profilePath, role: .castAvatar)
                 }
 
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -719,7 +721,7 @@ struct SeriesDetailView: View {
                                     urls: castURLs,
                                     currentIndex: idx,
                                     lookahead: 6,
-                                    targetSize: CGSize(width: 150, height: 150)
+                                    role: .castAvatar
                                 )
                             }
                         }
@@ -739,7 +741,7 @@ struct SeriesDetailView: View {
         let similar = viewModel.similarSeries.filter { $0.id != tmdbId }
         if !similar.isEmpty {
             let urls: [URL] = similar.compactMap {
-                TMDBService.shared.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+                AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .shelfCard)
             }
             VStack(alignment: .leading, spacing: 18) {
                 Text("More Like This")
@@ -775,7 +777,7 @@ struct SeriesDetailView: View {
                                     urls: urls,
                                     currentIndex: idx,
                                     lookahead: 6,
-                                    targetSize: AuraDesignMetrics.detailShelfCardSize
+                                    role: .shelfCard
                                 )
                             }
                         }

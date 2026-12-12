@@ -241,16 +241,18 @@ final class MoviesViewModel {
 
     @MainActor
     func prefetchMovies(_ items: [TMDBMovie]) {
-        let posterURLs = items.compactMap { service.imageURL(path: $0.posterPath, size: "w500") }
-        AuraImageCache.shared.prefetch(urls: posterURLs, targetSize: CGSize(width: 268, height: 402))
+        let cardURLs = items.prefix(12).compactMap {
+            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .catalogCard)
+        }
+        AuraImageCache.shared.prefetch(urls: cardURLs, role: .catalogCard, limit: 8)
     }
 
     @MainActor
     func stopPrefetchingCurrent() {
-        let posterURLs = movies(for: selectedCategory).prefix(20).compactMap {
-            service.imageURL(path: $0.posterPath, size: "w500")
+        let cardURLs = movies(for: selectedCategory).prefix(12).compactMap {
+            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .catalogCard)
         }
-        AuraImageCache.shared.stopPrefetching(urls: posterURLs, targetSize: CGSize(width: 268, height: 402))
+        AuraImageCache.shared.stopPrefetching(urls: cardURLs, role: .catalogCard)
     }
 
     // MARK: - Helpers

@@ -44,9 +44,17 @@ struct PosterCardView: View, Equatable {
             )
         ) {
             ZStack(alignment: .topTrailing) {
-                if let path = overridePosterPath ?? movie.posterPath,
-                   let url = TMDBService.shared.imageURL(path: path, size: "w500") {
-                    AuraCachedImage(url: url, targetSize: CGSize(width: posterWidth, height: posterWidth * 1.5)) { image in
+                let posterURLs = AuraArtworkURLBuilder.candidateURLs(
+                    paths: [overridePosterPath ?? movie.posterPath],
+                    role: .posterCard
+                )
+                if let url = posterURLs.first {
+                    AuraCachedImage(
+                        url: url,
+                        role: .posterCard,
+                        targetSize: CGSize(width: posterWidth, height: posterWidth * 1.5),
+                        fallbackURLs: Array(posterURLs.dropFirst())
+                    ) { image in
                         image
                             .resizable()
                             .aspectRatio(2 / 3, contentMode: .fill)

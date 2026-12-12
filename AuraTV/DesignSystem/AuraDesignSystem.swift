@@ -179,7 +179,7 @@ enum AuraDesignMetrics {
     static let catalogGridColumns: Int = 4
     static let catalogGridSpacing: CGFloat = 32
     static let catalogRowVerticalSpacing: CGFloat = 32
-    static let catalogHeroHeaderHeight: CGFloat = 492
+    static let catalogHeroHeaderHeight: CGFloat = 740
     static let catalogGridTopOffset: CGFloat = 442
 
     /// Computes exact 16:9 pixel-aligned card size for a fixed column count inside available content width.

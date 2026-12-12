@@ -43,9 +43,17 @@ struct CastCardView: View, Equatable {
             // Note: Public tvOS SwiftUI `.borderless` derives overall focus geometry from the control, while
             // `.contentShape(.hoverEffect, Circle())` + `.hoverEffect(.highlight)` contour the highlight cleanly to the circle.
             Group {
-                if let path = member.profilePath,
-                   let url = TMDBService.shared.imageURL(path: path, size: imageSize > 120 ? "w342" : "w185") {
-                    AuraCachedImage(url: url, targetSize: CGSize(width: imageSize, height: imageSize)) { image in
+                let avatarURLs = AuraArtworkURLBuilder.candidateURLs(
+                    paths: [member.profilePath],
+                    role: .castAvatar
+                )
+                if let url = avatarURLs.first {
+                    AuraCachedImage(
+                        url: url,
+                        role: .castAvatar,
+                        targetSize: CGSize(width: imageSize, height: imageSize),
+                        fallbackURLs: Array(avatarURLs.dropFirst())
+                    ) { image in
                         image
                             .resizable()
                             .aspectRatio(contentMode: .fill)

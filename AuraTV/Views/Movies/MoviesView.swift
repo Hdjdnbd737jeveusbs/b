@@ -85,15 +85,15 @@ struct MoviesView: View {
             items: models,
             backgroundStyle: backgroundStyle,
             useListMode: useListLayout,
-            onAppearPrefetch: { allModels, index, cardSize in
+            onAppearPrefetch: { allModels, index, _ in
                 let urls: [URL] = allModels.compactMap {
-                    TMDBService.shared.imageURL(path: $0.heroImagePath, size: "w780")
+                    AuraArtworkURLBuilder.primaryURL(path: $0.heroImagePath, role: .catalogCard)
                 }
                 AuraImageCache.shared.prefetchWindow(
                     urls: urls,
                     currentIndex: index,
                     lookahead: 8,
-                    targetSize: cardSize
+                    role: .catalogCard
                 )
                 if index >= max(0, allModels.count - 4),
                    viewModel.hasMorePages(for: viewModel.selectedCategory) {
@@ -127,8 +127,8 @@ struct MoviesView: View {
                 LazyVStack(spacing: 18) {
                     ForEach(Array(currentMovies.enumerated()), id: \.element.id) { index, movie in
                         let currentURLs: [URL] = currentMovies.compactMap {
-                            let path = customPosters[$0.id] ?? $0.posterPath
-                            return TMDBService.shared.imageURL(path: path, size: "w500")
+                            let path = customPosters[$0.id] ?? $0.posterPath ?? $0.backdropPath
+                            return AuraArtworkURLBuilder.primaryURL(path: path, role: .listRowPoster)
                         }
                         MovieListRowView(
                             movie: movie,
@@ -145,7 +145,8 @@ struct MoviesView: View {
                                 urls: currentURLs,
                                 currentIndex: index,
                                 lookahead: 6,
-                                targetSize: CGSize(width: 96, height: 144)
+                                role: .listRowPoster,
+                                logicalSize: CGSize(width: 96, height: 144)
                             )
                         }
                     }
@@ -245,9 +246,17 @@ private struct MovieListRowView<ExtraMenu: View>: View {
             )
         ) {
             HStack(spacing: 24) {
-                if let path = overridePosterPath ?? movie.posterPath ?? movie.backdropPath,
-                   let url = TMDBService.shared.imageURL(path: path, size: "w342") {
-                    AuraCachedImage(url: url, targetSize: CGSize(width: 96, height: 144)) { image in
+                let listPosterURLs = AuraArtworkURLBuilder.candidateURLs(
+                    paths: [overridePosterPath ?? movie.posterPath ?? movie.backdropPath],
+                    role: .listRowPoster
+                )
+                if let url = listPosterURLs.first {
+                    AuraCachedImage(
+                        url: url,
+                        role: .listRowPoster,
+                        targetSize: CGSize(width: 96, height: 144),
+                        fallbackURLs: Array(listPosterURLs.dropFirst())
+                    ) { image in
                         image
                             .resizable()
                             .aspectRatio(2 / 3, contentMode: .fill)

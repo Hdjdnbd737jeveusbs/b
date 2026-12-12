@@ -246,9 +246,11 @@ struct StreamPickerSheet: View {
         AuraStreamPickerIdentity.identify(streams)
     }
 
-    private var heroArtworkURL: URL? {
-        AuraStreamPresentationHelper.resolveArtworkURL(pathOrURL: backdropPath, size: "w1280")
-            ?? AuraStreamPresentationHelper.resolveArtworkURL(pathOrURL: posterPath, size: "w1280")
+    private var heroArtworkURLs: [URL] {
+        AuraArtworkURLBuilder.candidateURLs(
+            paths: [backdropPath, posterPath],
+            role: .streamPickerBackdrop
+        )
     }
 
     private var bestPlayableStream: StremioStream? {
@@ -341,13 +343,14 @@ struct StreamPickerSheet: View {
             let height = geometry.size.height
 
             ZStack(alignment: .bottomLeading) {
-                if let heroArtworkURL {
+                if let heroArtworkURL = heroArtworkURLs.first {
                     AuraCachedImage(
                         url: heroArtworkURL,
+                        role: .streamPickerBackdrop,
                         targetSize: CGSize(width: 1920, height: 840),
-                        cropToFill: true,
                         keepPreviousWhileLoading: true,
-                        crossfadeDuration: reduceMotion ? 0.0 : 0.25
+                        crossfadeDuration: reduceMotion ? 0.0 : 0.25,
+                        fallbackURLs: Array(heroArtworkURLs.dropFirst())
                     ) { image in
                         image
                             .resizable()

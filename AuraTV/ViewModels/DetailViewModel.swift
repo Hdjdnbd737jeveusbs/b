@@ -517,29 +517,33 @@ final class DetailViewModel {
         similarMovieParts: [TMDBMovie] = [],
         similarSeriesParts: [TMDBSeries] = []
     ) {
-        if let backdrop = service.imageURL(path: backdropPath, size: "w1280") {
-            AuraImageCache.shared.prefetch(urls: [backdrop], targetSize: CGSize(width: 1920, height: 950))
+        if let backdrop = AuraArtworkURLBuilder.primaryURL(path: backdropPath ?? posterPath, role: .detailBackdrop) {
+            AuraImageCache.shared.prefetch(urls: [backdrop], role: .detailBackdrop, limit: 1)
         }
-        let castURLs = cast.prefix(15).compactMap { service.imageURL(path: $0.profilePath, size: "w342") }
-        AuraImageCache.shared.prefetch(urls: castURLs, targetSize: CGSize(width: 150, height: 150))
+        let castURLs = cast.prefix(8).compactMap {
+            AuraArtworkURLBuilder.primaryURL(path: $0.profilePath, role: .castAvatar)
+        }
+        AuraImageCache.shared.prefetch(urls: castURLs, role: .castAvatar, limit: 8)
 
-        let epURLs = episodes.prefix(16).compactMap { service.imageURL(path: $0.stillPath, size: "w780") }
-        AuraImageCache.shared.prefetch(urls: epURLs, targetSize: CGSize(width: 400, height: 225))
+        let epURLs = episodes.prefix(8).compactMap {
+            AuraArtworkURLBuilder.primaryURL(path: $0.stillPath, role: .episodeStill)
+        }
+        AuraImageCache.shared.prefetch(urls: epURLs, role: .episodeStill, limit: 8)
 
         let collectionURLs = collectionParts.prefix(6).compactMap {
-            service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .shelfCard)
         }
-        AuraImageCache.shared.prefetch(urls: collectionURLs, targetSize: CGSize(width: 415, height: 233))
+        AuraImageCache.shared.prefetch(urls: collectionURLs, role: .shelfCard, limit: 6)
 
         let similarMovieURLs = similarMovieParts.prefix(6).compactMap {
-            service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .shelfCard)
         }
-        AuraImageCache.shared.prefetch(urls: similarMovieURLs, targetSize: CGSize(width: 415, height: 233))
+        AuraImageCache.shared.prefetch(urls: similarMovieURLs, role: .shelfCard, limit: 6)
 
         let similarSeriesURLs = similarSeriesParts.prefix(6).compactMap {
-            service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .shelfCard)
         }
-        AuraImageCache.shared.prefetch(urls: similarSeriesURLs, targetSize: CGSize(width: 415, height: 233))
+        AuraImageCache.shared.prefetch(urls: similarSeriesURLs, role: .shelfCard, limit: 6)
     }
 
     @MainActor
@@ -550,19 +554,33 @@ final class DetailViewModel {
         collectionParts: [TMDBMovie] = []
     ) {
         activeLoadTask?.cancel()
-        if let backdrop = service.imageURL(path: backdropPath, size: "w1280") {
-            AuraImageCache.shared.stopPrefetching(urls: [backdrop], targetSize: CGSize(width: 1920, height: 950))
+        if let backdrop = AuraArtworkURLBuilder.primaryURL(path: backdropPath, role: .detailBackdrop) {
+            AuraImageCache.shared.stopPrefetching(urls: [backdrop], role: .detailBackdrop)
         }
-        let castURLs = cast.prefix(15).compactMap { service.imageURL(path: $0.profilePath, size: "w342") }
-        AuraImageCache.shared.stopPrefetching(urls: castURLs, targetSize: CGSize(width: 150, height: 150))
+        let castURLs = cast.prefix(8).compactMap {
+            AuraArtworkURLBuilder.primaryURL(path: $0.profilePath, role: .castAvatar)
+        }
+        AuraImageCache.shared.stopPrefetching(urls: castURLs, role: .castAvatar)
 
-        let epURLs = episodes.prefix(16).compactMap { service.imageURL(path: $0.stillPath, size: "w780") }
-        AuraImageCache.shared.stopPrefetching(urls: epURLs, targetSize: CGSize(width: 400, height: 225))
+        let epURLs = episodes.prefix(8).compactMap {
+            AuraArtworkURLBuilder.primaryURL(path: $0.stillPath, role: .episodeStill)
+        }
+        AuraImageCache.shared.stopPrefetching(urls: epURLs, role: .episodeStill)
 
         let collectionURLs = collectionParts.prefix(6).compactMap {
-            service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .shelfCard)
         }
-        AuraImageCache.shared.stopPrefetching(urls: collectionURLs, targetSize: CGSize(width: 415, height: 233))
+        AuraImageCache.shared.stopPrefetching(urls: collectionURLs, role: .shelfCard)
+
+        let similarMovieURLs = similarMovies.prefix(6).compactMap {
+            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .shelfCard)
+        }
+        AuraImageCache.shared.stopPrefetching(urls: similarMovieURLs, role: .shelfCard)
+
+        let similarSeriesURLs = similarSeries.prefix(6).compactMap {
+            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .shelfCard)
+        }
+        AuraImageCache.shared.stopPrefetching(urls: similarSeriesURLs, role: .shelfCard)
     }
 
     nonisolated static func chronologicalCollectionParts(_ parts: [TMDBMovie]) -> [TMDBMovie] {

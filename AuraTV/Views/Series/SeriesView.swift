@@ -71,15 +71,15 @@ struct SeriesView: View {
             accessibilityId: "series-catalog-grid",
             items: models,
             backgroundStyle: backgroundStyle,
-            onAppearPrefetch: { allModels, index, cardSize in
+            onAppearPrefetch: { allModels, index, _ in
                 let urls: [URL] = allModels.compactMap {
-                    TMDBService.shared.imageURL(path: $0.heroImagePath, size: "w780")
+                    AuraArtworkURLBuilder.primaryURL(path: $0.heroImagePath, role: .catalogCard)
                 }
                 AuraImageCache.shared.prefetchWindow(
                     urls: urls,
                     currentIndex: index,
                     lookahead: 8,
-                    targetSize: cardSize
+                    role: .catalogCard
                 )
                 if index >= max(0, allModels.count - 4),
                    viewModel.hasMorePages(for: viewModel.selectedCategory) {

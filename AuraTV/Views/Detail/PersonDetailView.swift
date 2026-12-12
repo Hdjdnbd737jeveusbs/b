@@ -204,11 +204,13 @@ struct PersonDetailView: View {
 
             switch heroArtwork {
             case .landscape(let path):
-                if let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
+                let heroURLs = AuraArtworkURLBuilder.candidateURLs(paths: [path], role: .personHeroBackdrop)
+                if let url = heroURLs.first {
                     AuraCachedImage(
                         url: url,
-                        targetSize: CGSize(width: 1280, height: heroHeight),
-                        cropToFill: true
+                        role: .personHeroBackdrop,
+                        targetSize: CGSize(width: width * 0.72, height: heroHeight),
+                        fallbackURLs: Array(heroURLs.dropFirst())
                     ) { image in
                         image
                             .resizable()
@@ -248,11 +250,13 @@ struct PersonDetailView: View {
                 // Keeps native 2:3 vertical portrait proportions without horizontal stretching
                 let portraitHeight: CGFloat = heroHeight
                 let portraitWidth: CGFloat = portraitHeight * (2.0 / 3.0)
-                if let url = TMDBService.shared.imageURL(path: path, size: "h632") {
+                let portraitURLs = AuraArtworkURLBuilder.candidateURLs(paths: [path], role: .personHeroPortrait)
+                if let url = portraitURLs.first {
                     AuraCachedImage(
                         url: url,
+                        role: .personHeroPortrait,
                         targetSize: CGSize(width: portraitWidth, height: portraitHeight),
-                        cropToFill: false
+                        fallbackURLs: Array(portraitURLs.dropFirst())
                     ) { image in
                         image
                             .resizable()
@@ -388,7 +392,7 @@ struct PersonDetailView: View {
         gridColumns: [GridItem]
     ) -> some View {
         let urls: [URL] = credits.compactMap {
-            TMDBService.shared.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .catalogCard)
         }
 
         VStack(alignment: .leading, spacing: 18) {
@@ -428,6 +432,7 @@ struct PersonDetailView: View {
                                 backdropPath: credit.backdropPath,
                                 posterPath: credit.posterPath,
                                 cardSize: cardSize,
+                                artworkRole: .catalogCard,
                                 accessibilityId: accessibilityId
                             ) {
                                 if credit.isTVSeries {
@@ -461,7 +466,7 @@ struct PersonDetailView: View {
                             urls: urls,
                             currentIndex: idx,
                             lookahead: 6,
-                            targetSize: cardSize
+                            role: .catalogCard
                         )
                     }
                 }
@@ -518,7 +523,7 @@ struct PersonDetailView: View {
         isLoading = works.isEmpty
         if !Self.forceFallbackHero,
            let path = initialProfilePath,
-           let url = TMDBService.shared.imageURL(path: path, size: "w185") {
+           let url = AuraArtworkURLBuilder.primaryURL(path: path, role: .castAvatar) {
             ambientGlowColor = await AuraImageCache.shared.extractGlowColor(for: url)
         }
         do {
@@ -529,7 +534,7 @@ struct PersonDetailView: View {
             if !Self.forceFallbackHero,
                ambientGlowColor == nil,
                let profile = fetched.profilePath,
-               let url = TMDBService.shared.imageURL(path: profile, size: "w185") {
+               let url = AuraArtworkURLBuilder.primaryURL(path: profile, role: .castAvatar) {
                 ambientGlowColor = await AuraImageCache.shared.extractGlowColor(for: url)
             }
         } catch {
@@ -671,20 +676,21 @@ private struct PersonPlayerGridCard: View {
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 10) {
-                let candidateURLs = [credit.backdropPath, credit.posterPath]
-                    .compactMap { $0 }
-                    .compactMap { TMDBService.shared.imageURL(path: $0, size: "w780") }
+                let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
+                    paths: [credit.backdropPath, credit.posterPath],
+                    role: .catalogCard
+                )
                 if let url = candidateURLs.first {
                     AuraCachedImage(
                         url: url,
+                        role: .catalogCard,
                         targetSize: cardSize,
-                        cropToFill: true,
                         fallbackURLs: Array(candidateURLs.dropFirst())
                     ) { image in
                         image
                             .resizable()
                             .aspectRatio(contentMode: .fill)
-                            .frame(width: cardSize.width, height: cardSize.height)
+                            .frame(width: cardSize.width, height: cardSize.height, alignment: .top)
                             .clipped()
                     } placeholder: {
                         AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "film")

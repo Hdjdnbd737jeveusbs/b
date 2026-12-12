@@ -244,18 +244,18 @@ final class SeriesViewModel {
 
     @MainActor
     func prefetchSeries(_ items: [TMDBSeries]) {
-        let backdropURLs = items.compactMap {
-            service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+        let backdropURLs = items.prefix(12).compactMap {
+            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .catalogCard)
         }
-        AuraImageCache.shared.prefetch(urls: backdropURLs, targetSize: CGSize(width: 400, height: 225))
+        AuraImageCache.shared.prefetch(urls: backdropURLs, role: .catalogCard, limit: 8)
     }
 
     @MainActor
     func stopPrefetchingCurrent() {
-        let backdropURLs = series(for: selectedCategory).prefix(20).compactMap {
-            service.imageURL(path: $0.backdropPath ?? $0.posterPath, size: "w780")
+        let backdropURLs = series(for: selectedCategory).prefix(12).compactMap {
+            AuraArtworkURLBuilder.primaryURL(path: $0.backdropPath ?? $0.posterPath, role: .catalogCard)
         }
-        AuraImageCache.shared.stopPrefetching(urls: backdropURLs, targetSize: CGSize(width: 400, height: 225))
+        AuraImageCache.shared.stopPrefetching(urls: backdropURLs, role: .catalogCard)
     }
 
     // MARK: - Helpers

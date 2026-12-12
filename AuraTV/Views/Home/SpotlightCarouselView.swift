@@ -166,10 +166,9 @@ struct SpotlightCarouselView: View {
         let urls: [URL] = upcomingIndices.compactMap { idx in
             let item = items[idx]
             let path = customBackdrops[item.id] ?? item.backdropPath ?? item.posterPath
-            return TMDBService.shared.imageURL(path: path, size: "w1280")
+            return AuraArtworkURLBuilder.primaryURL(path: path, role: .homeBackdrop)
         }
-        let targetHeight: CGFloat = style == .ambient ? 690 : 490
-        AuraImageCache.shared.prefetch(urls: urls, targetSize: CGSize(width: 1920, height: targetHeight))
+        AuraImageCache.shared.prefetch(urls: urls, role: .homeBackdrop, limit: 2)
     }
 
     private var currentItem: TMDBMovie {
@@ -553,12 +552,14 @@ struct SpotlightCarouselView: View {
     @ViewBuilder
     private func backdropPathImage(path: String?, fallbackPaths: [String] = [], width: CGFloat?, height: CGFloat) -> some View {
         let shouldKenBurns = trailerPreview?.trailerStreamURL == nil
-        let candidateURLs = ([path].compactMap { $0 } + fallbackPaths).compactMap {
-            TMDBService.shared.imageURL(path: $0, size: "w1280")
-        }
+        let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
+            paths: [path] + fallbackPaths.map { Optional($0) },
+            role: .homeBackdrop
+        )
         if let url = candidateURLs.first {
             AuraCachedImage(
                 url: url,
+                role: .homeBackdrop,
                 targetSize: CGSize(width: width ?? 1920, height: height),
                 keepPreviousWhileLoading: true,
                 crossfadeDuration: 0.28,
@@ -567,8 +568,8 @@ struct SpotlightCarouselView: View {
                 image
                     .resizable()
                     .scaledToFill()
-                    .scaleEffect(shouldKenBurns ? (kenBurnsExpanded ? 1.05 : 1.0) : 1.0, anchor: .center)
-                    .frame(maxWidth: width ?? .infinity, minHeight: height, maxHeight: height)
+                    .scaleEffect(shouldKenBurns ? (kenBurnsExpanded ? 1.05 : 1.0) : 1.0, anchor: .top)
+                    .frame(maxWidth: width ?? .infinity, minHeight: height, maxHeight: height, alignment: .top)
                     .clipped()
             } placeholder: {
                 backdropPlaceholder(width: width, height: height)

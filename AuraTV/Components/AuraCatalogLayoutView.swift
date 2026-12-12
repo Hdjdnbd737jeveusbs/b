@@ -90,20 +90,21 @@ private struct AuraCatalogCardVisualBody: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack(alignment: .topTrailing) {
-                let candidateURLs = model.orderedBackdropCandidatePaths.compactMap {
-                    TMDBService.shared.imageURL(path: $0, size: "w780")
-                }
+                let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
+                    paths: model.orderedBackdropCandidatePaths,
+                    role: .catalogCard
+                )
                 if let primaryURL = candidateURLs.first {
                     AuraCachedImage(
                         url: primaryURL,
+                        role: .catalogCard,
                         targetSize: cardSize,
-                        cropToFill: true,
                         fallbackURLs: Array(candidateURLs.dropFirst())
                     ) { image in
                         image
                             .resizable()
                             .aspectRatio(contentMode: .fill)
-                            .frame(width: cardSize.width, height: cardSize.height)
+                            .frame(width: cardSize.width, height: cardSize.height, alignment: .top)
                             .clipped()
                     } placeholder: {
                         cardPlaceholder
@@ -159,6 +160,8 @@ enum AuraCatalogHeroFallback {
         displayedBackdropPath: String?,
         items: [AuraCatalogCardModel],
         lastValidHeroURL: URL?,
+        preferredSize: String = "w780",
+        fallbackSize: String? = nil,
         imageURLBuilder: (String, String) -> URL?
     ) -> [URL] {
         var paths: [String] = []
@@ -173,10 +176,17 @@ enum AuraCatalogHeroFallback {
         }
 
         var seenPaths: Set<String> = []
+        var seenURLs: Set<String> = []
         var urls: [URL] = []
         for path in paths where seenPaths.insert(path).inserted {
-            if let url = imageURLBuilder(path, "w780") {
+            if let url = imageURLBuilder(path, preferredSize), seenURLs.insert(url.absoluteString).inserted {
                 urls.append(url)
+            }
+            if let fallbackSize, fallbackSize != preferredSize,
+               !path.hasPrefix("http://"), !path.hasPrefix("https://"),
+               let fallback = imageURLBuilder(path, fallbackSize),
+               seenURLs.insert(fallback.absoluteString).inserted {
+                urls.append(fallback)
             }
         }
 
@@ -259,6 +269,8 @@ struct AuraCatalogLayoutView<
             displayedBackdropPath: displayedBackdropPath,
             items: items,
             lastValidHeroURL: lastValidHeroURL,
+            preferredSize: AuraArtworkRole.catalogBackdrop.preferredTMDBSize,
+            fallbackSize: AuraArtworkRole.catalogBackdrop.fallbackTMDBSize,
             imageURLBuilder: { TMDBService.shared.imageURL(path: $0, size: $1) }
         )
     }
@@ -366,13 +378,14 @@ struct AuraCatalogLayoutView<
     // MARK: - Image-Only Cinematic Hero (No Text, ClearLogo, Badges, or Action Buttons)
 
     private var heroImageOnlyHeader: some View {
-        Group {
+        let heroHeight = AuraDesignMetrics.catalogHeroHeaderHeight
+        return Group {
             let candidateURLs = activeHeroCandidateURLs
             if let heroURL = candidateURLs.first {
                 AuraCachedImage(
                     url: heroURL,
-                    targetSize: CGSize(width: 1920, height: AuraDesignMetrics.catalogHeroHeaderHeight),
-                    cropToFill: true,
+                    role: .catalogBackdrop,
+                    targetSize: CGSize(width: 1920, height: heroHeight),
                     keepPreviousWhileLoading: true,
                     crossfadeDuration: 0.28,
                     fallbackURLs: Array(candidateURLs.dropFirst()),
@@ -385,6 +398,7 @@ struct AuraCatalogLayoutView<
                     image
                         .resizable()
                         .aspectRatio(contentMode: .fill)
+                        .frame(maxWidth: .infinity, minHeight: heroHeight, maxHeight: heroHeight, alignment: .top)
                 } placeholder: {
                     Rectangle().fill(Color.black)
                 }
@@ -392,13 +406,13 @@ struct AuraCatalogLayoutView<
                 Rectangle().fill(Color.black)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: AuraDesignMetrics.catalogHeroHeaderHeight, maxHeight: AuraDesignMetrics.catalogHeroHeaderHeight)
+        .frame(maxWidth: .infinity, minHeight: heroHeight, maxHeight: heroHeight, alignment: .top)
         .clipped()
         .overlay(
             LinearGradient(
                 stops: [
-                    .init(color: Color.black.opacity(0.32), location: 0.0),
-                    .init(color: .clear, location: 0.24)
+                    .init(color: Color.black.opacity(0.28), location: 0.0),
+                    .init(color: .clear, location: 0.20)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -408,7 +422,8 @@ struct AuraCatalogLayoutView<
             LinearGradient(
                 stops: [
                     .init(color: .clear, location: 0.42),
-                    .init(color: Color.black.opacity(0.55), location: 0.78),
+                    .init(color: Color.black.opacity(0.56), location: 0.68),
+                    .init(color: Color.black.opacity(0.92), location: 0.86),
                     .init(color: .black, location: 1.0)
                 ],
                 startPoint: .top,
@@ -420,8 +435,8 @@ struct AuraCatalogLayoutView<
                 stops: [
                     .init(color: .white, location: 0.0),
                     .init(color: .white, location: 0.48),
-                    .init(color: .white.opacity(0.68), location: 0.70),
-                    .init(color: .white.opacity(0.22), location: 0.88),
+                    .init(color: .white.opacity(0.68), location: 0.68),
+                    .init(color: .white.opacity(0.18), location: 0.86),
                     .init(color: .clear, location: 1.0)
                 ],
                 startPoint: .top,

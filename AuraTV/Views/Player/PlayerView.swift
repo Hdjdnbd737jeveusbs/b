@@ -318,9 +318,17 @@ private struct PlayerVideoHostView: View {
     private var previewBackdropLayer: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if let path = viewModel.backdropPath,
-               let url = TMDBService.shared.imageURL(path: path, size: "w1280") {
-                AuraCachedImage(url: url, targetSize: CGSize(width: 1920, height: 1080)) { image in
+            let previewBackdropURLs = AuraArtworkURLBuilder.candidateURLs(
+                paths: [viewModel.backdropPath],
+                role: .playerBackdrop
+            )
+            if let url = previewBackdropURLs.first {
+                AuraCachedImage(
+                    url: url,
+                    role: .playerBackdrop,
+                    targetSize: CGSize(width: 1920, height: 1080),
+                    fallbackURLs: Array(previewBackdropURLs.dropFirst())
+                ) { image in
                     image
                         .resizable()
                         .aspectRatio(contentMode: .fill)
@@ -3078,12 +3086,14 @@ private struct FloatingEndOfEpisodeCard: View {
             Button(action: onPrimaryAction) {
                 HStack(spacing: 16) {
                     ZStack(alignment: .center) {
-                        let candidateURLs = [episode.stillPath, fallbackBackdropPath]
-                            .compactMap { $0 }
-                            .compactMap { TMDBService.shared.imageURL(path: $0, size: "w500") }
+                        let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
+                            paths: [episode.stillPath, fallbackBackdropPath],
+                            role: .upNextThumbnail
+                        )
                         if let url = candidateURLs.first {
                             AuraCachedImage(
                                 url: url,
+                                role: .upNextThumbnail,
                                 targetSize: CGSize(width: 176, height: 99),
                                 crossfadeDuration: 0.22,
                                 fallbackURLs: Array(candidateURLs.dropFirst())
@@ -3168,10 +3178,11 @@ private struct CinematicUpNextBackdropLayer: View {
             Color.black.ignoresSafeArea()
 
             if let artworkPath,
-               let url = TMDBService.shared.imageURL(path: artworkPath, size: "w1280") {
+               let url = AuraArtworkURLBuilder.primaryURL(path: artworkPath, role: .ambientThemeBackdrop) {
                 AuraCachedImage(
                     url: url,
-                    targetSize: CGSize(width: 1280, height: 720),
+                    role: .ambientThemeBackdrop,
+                    targetSize: CGSize(width: 480, height: 270),
                     keepPreviousWhileLoading: true,
                     crossfadeDuration: 0.35
                 ) { image in

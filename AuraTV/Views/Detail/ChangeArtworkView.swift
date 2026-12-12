@@ -600,19 +600,23 @@ struct ChangeArtworkView: View {
             let height = geometry.size.height
 
             ZStack(alignment: .trailing) {
-                if let backdrop = previewedBackdropPath,
-                   let url = AuraStreamPresentationHelper.resolveArtworkURL(pathOrURL: backdrop, size: "w1280") {
+                let heroBackdropURLs = AuraArtworkURLBuilder.candidateURLs(
+                    paths: [previewedBackdropPath],
+                    role: .changeArtworkPreview
+                )
+                if let url = heroBackdropURLs.first {
                     AuraCachedImage(
                         url: url,
+                        role: .changeArtworkPreview,
                         targetSize: CGSize(width: 1920, height: 1080),
-                        cropToFill: true,
                         keepPreviousWhileLoading: true,
-                        crossfadeDuration: reduceMotion ? 0.0 : 0.25
+                        crossfadeDuration: reduceMotion ? 0.0 : 0.25,
+                        fallbackURLs: Array(heroBackdropURLs.dropFirst())
                     ) { image in
                         image
                             .resizable()
                             .aspectRatio(contentMode: .fill)
-                            .frame(width: width, height: height)
+                            .frame(width: width, height: height, alignment: .top)
                             .clipped()
                     } placeholder: {
                         Color.auraSurface.frame(width: width, height: height)
@@ -628,15 +632,17 @@ struct ChangeArtworkView: View {
                 }
 
                 // When browsing 2:3 Posters / Season Posters, float a crisp proportional poster card on the right without stretching
-                if (selectedTab == .posters || selectedTab == .seasonPosters),
-                   let poster = previewedPosterPath,
-                   let posterURL = AuraStreamPresentationHelper.resolveArtworkURL(pathOrURL: poster, size: "w780") {
+                let posterPreviewURLs = (selectedTab == .posters || selectedTab == .seasonPosters)
+                    ? AuraArtworkURLBuilder.candidateURLs(paths: [previewedPosterPath], role: .posterCard)
+                    : []
+                if let posterURL = posterPreviewURLs.first {
                     AuraCachedImage(
                         url: posterURL,
-                        targetSize: CGSize(width: 340, height: 510),
-                        cropToFill: true,
+                        role: .posterCard,
+                        targetSize: CGSize(width: 320, height: 480),
                         keepPreviousWhileLoading: true,
-                        crossfadeDuration: reduceMotion ? 0.0 : 0.22
+                        crossfadeDuration: reduceMotion ? 0.0 : 0.22,
+                        fallbackURLs: Array(posterPreviewURLs.dropFirst())
                     ) { image in
                         image
                             .resizable()
@@ -991,6 +997,7 @@ struct ChangeArtworkView: View {
     @MainActor
     private func commitPendingAndDismiss() {
         saveErrorMessage = nil
+        let previousPaths = [committedBackdropPath, committedPosterPath, committedLogoPath]
         let result = AuraArtworkPersistenceCoordinator.commitInContainer(
             container: modelContext.container,
             recordKey: recordKey,
@@ -1002,6 +1009,13 @@ struct ChangeArtworkView: View {
         )
         switch result {
         case .success:
+            let nextSet = Set([draft.committedBackdropPath, draft.committedPosterPath, draft.committedLogoPath].compactMap { $0 })
+            let replacedPaths = previousPaths.compactMap { $0 }.filter { !nextSet.contains($0) }
+            AuraImageCache.shared.invalidateArtworkPaths(replacedPaths, includeDiskForExternalURLs: false)
+            AppThemeCoordinator.shared.updateFocusedArtwork(
+                posterPath: draft.committedPosterPath ?? defaultPosterPath,
+                backdropPath: draft.committedBackdropPath ?? defaultBackdropPath
+            )
             dismiss()
         case .failure(let error):
             Self.logger.error("Failed to save custom artwork: \(error.localizedDescription, privacy: .public)")
@@ -1013,6 +1027,7 @@ struct ChangeArtworkView: View {
     @MainActor
     private func applyAndCommitPath(_ path: String, dismissAfter: Bool) {
         saveErrorMessage = nil
+        let previousPaths = [committedBackdropPath, committedPosterPath, committedLogoPath]
         let result = AuraArtworkPersistenceCoordinator.commitDirectPathInContainer(
             path,
             category: selectedTab,
@@ -1024,6 +1039,11 @@ struct ChangeArtworkView: View {
         )
         switch result {
         case .success:
+            AuraImageCache.shared.invalidateArtworkPaths(previousPaths + [Optional(path)], includeDiskForExternalURLs: true)
+            AppThemeCoordinator.shared.updateFocusedArtwork(
+                posterPath: draft.committedPosterPath ?? defaultPosterPath,
+                backdropPath: draft.committedBackdropPath ?? defaultBackdropPath
+            )
             if dismissAfter {
                 dismiss()
             }
@@ -1044,6 +1064,7 @@ struct ChangeArtworkView: View {
     @MainActor
     private func restoreDefaultArtwork() {
         saveErrorMessage = nil
+        let previousPaths = [committedBackdropPath, committedPosterPath, committedLogoPath]
         let result = AuraArtworkPersistenceCoordinator.restoreDefaultInContainer(
             container: modelContext.container,
             recordKey: recordKey,
@@ -1054,6 +1075,11 @@ struct ChangeArtworkView: View {
         )
         switch result {
         case .success:
+            AuraImageCache.shared.invalidateArtworkPaths(previousPaths, includeDiskForExternalURLs: false)
+            AppThemeCoordinator.shared.updateFocusedArtwork(
+                posterPath: defaultPosterPath,
+                backdropPath: defaultBackdropPath
+            )
             focusInitialAssetForCurrentTab()
         case .failure(let error):
             Self.logger.error("Failed to restore default artwork: \(error.localizedDescription, privacy: .public)")
@@ -1098,11 +1124,11 @@ private struct ArtworkThumbnailCardView: View, Equatable {
         }
     }
 
-    private var thumbnailTMDBSize: String {
+    private var thumbnailRole: AuraArtworkRole {
         switch tab {
-        case .backdrops: return "w500"
-        case .posters, .seasonPosters: return "w342"
-        case .logos: return "w500"
+        case .backdrops: return .changeArtworkThumb
+        case .posters, .seasonPosters: return .listRowPoster
+        case .logos: return .compactTitleLogo
         }
     }
 
@@ -1120,11 +1146,16 @@ private struct ArtworkThumbnailCardView: View, Equatable {
         Button(action: onActivate) {
             ZStack {
                 Group {
-                    if let url = AuraStreamPresentationHelper.resolveArtworkURL(pathOrURL: asset.filePath, size: thumbnailTMDBSize) {
+                    let thumbURLs = AuraArtworkURLBuilder.candidateURLs(
+                        paths: [asset.filePath],
+                        role: thumbnailRole
+                    )
+                    if let url = thumbURLs.first {
                         AuraCachedImage(
                             url: url,
+                            role: thumbnailRole,
                             targetSize: cardSize,
-                            cropToFill: tab != .logos
+                            fallbackURLs: Array(thumbURLs.dropFirst())
                         ) { image in
                             image
                                 .resizable()

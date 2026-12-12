@@ -74,9 +74,10 @@ struct EpisodeCardView: View, Equatable {
     }
 
     private var stillCandidateURLs: [URL] {
-        [episode.stillPath, fallbackBackdropPath]
-            .compactMap { $0 }
-            .compactMap { TMDBService.shared.imageURL(path: $0, size: "w780") }
+        AuraArtworkURLBuilder.candidateURLs(
+            paths: [episode.stillPath, fallbackBackdropPath],
+            role: .episodeStill
+        )
     }
 
     private var primarySubtitleText: String {
@@ -101,8 +102,8 @@ struct EpisodeCardView: View, Equatable {
                         if let url = stillCandidateURLs.first {
                             AuraCachedImage(
                                 url: url,
+                                role: .episodeStill,
                                 targetSize: cardSize,
-                                cropToFill: true,
                                 fallbackURLs: Array(stillCandidateURLs.dropFirst())
                             ) { image in
                                 image

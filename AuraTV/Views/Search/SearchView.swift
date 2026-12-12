@@ -499,22 +499,23 @@ private struct SearchResultCardView: View, Equatable {
     var body: some View {
         Button(action: onActivate) {
             VStack(alignment: .leading, spacing: 10) {
-                let candidateURLs = [result.backdropPath, result.posterPath]
-                    .compactMap { $0 }
-                    .compactMap { TMDBService.shared.imageURL(path: $0, size: "w780") }
+                let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
+                    paths: [result.backdropPath, result.posterPath],
+                    role: .catalogCard
+                )
 
                 Group {
                     if let primaryURL = candidateURLs.first {
                         AuraCachedImage(
                             url: primaryURL,
+                            role: .catalogCard,
                             targetSize: cardSize,
-                            cropToFill: true,
                             fallbackURLs: Array(candidateURLs.dropFirst())
                         ) { image in
                             image
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
-                                .frame(width: cardSize.width, height: cardSize.height)
+                                .frame(width: cardSize.width, height: cardSize.height, alignment: .top)
                                 .clipped()
                         } placeholder: {
                             placeholder

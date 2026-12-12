@@ -62,8 +62,10 @@ final class AppThemeCoordinator {
     private init() {}
 
     func updateFocusedArtwork(posterPath: String?, backdropPath: String?) {
-        let posterURL = TMDBService.shared.imageURL(path: posterPath, size: "w500")
-        let backdropURL = TMDBService.shared.imageURL(path: backdropPath ?? posterPath, size: "w780")
+        // Reuse the canonical `.catalogBackdrop` (`w1280`) URL so ambient theme layers and glow sampling
+        // read from already-cached encoded disk bytes rather than triggering extra `w500`/`w780` downloads.
+        let backdropURL = AuraArtworkURLBuilder.primaryURL(path: backdropPath ?? posterPath, role: .catalogBackdrop)
+        let posterURL = AuraArtworkURLBuilder.primaryURL(path: posterPath, role: .posterCard)
 
         if focusedPosterURL == posterURL && focusedBackdropURL == backdropURL {
             return
@@ -79,7 +81,7 @@ final class AppThemeCoordinator {
             self.focusedBackdropURL = backdropURL
 
             self.glowTask?.cancel()
-            guard let colorSourceURL = posterURL ?? backdropURL else {
+            guard let colorSourceURL = backdropURL ?? posterURL else {
                 self.focusedGlowColor = .clear
                 return
             }
@@ -190,6 +192,7 @@ struct AuraDynamicBackgroundView: View {
                 } else if let url = coordinator.focusedBackdropURL ?? coordinator.focusedPosterURL ?? fallbackBackdropURL {
                     AuraCachedImage(
                         url: url,
+                        role: .ambientThemeBackdrop,
                         targetSize: CGSize(width: 240, height: 135),
                         keepPreviousWhileLoading: true,
                         crossfadeDuration: 0.35
@@ -212,6 +215,7 @@ struct AuraDynamicBackgroundView: View {
                 if let url = coordinator.focusedBackdropURL ?? coordinator.focusedPosterURL ?? fallbackBackdropURL {
                     AuraCachedImage(
                         url: url,
+                        role: .ambientThemeBackdrop,
                         targetSize: CGSize(width: 480, height: 270),
                         keepPreviousWhileLoading: true,
                         crossfadeDuration: 0.28
