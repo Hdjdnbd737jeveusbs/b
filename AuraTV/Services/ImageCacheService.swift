@@ -1596,7 +1596,7 @@ final class AuraImageCache {
                     brightness: min(max(bri, 0.42), 0.78),
                     alpha: 1.0
                 )
-                boosted.getRed(&r, green: g, blue: b, alpha: &alpha)
+                boosted.getRed(&r, green: &g, blue: &b, alpha: &alpha)
             }
 
             return (Double(r), Double(g), Double(b))

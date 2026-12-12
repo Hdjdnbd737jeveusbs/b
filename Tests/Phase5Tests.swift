@@ -3850,23 +3850,28 @@ final class StageBArtworkPipelineTests: XCTestCase {
         let reqA = cache.makeRequest(url: urlA, role: .shelfCard)
         let reqB = cache.makeRequest(url: urlB, role: .shelfCard)
 
-        var activeDisplayedKey: String? = reqA.memoryCacheKey
-        var activeDisplayedURL: URL?
+        @MainActor
+        final class RaceState {
+            var activeKey: String?
+            var displayedURL: URL?
+            init(activeKey: String?) { self.activeKey = activeKey }
+        }
+        let raceState = RaceState(activeKey: reqA.memoryCacheKey)
 
         let taskA = Task { @MainActor in
             if let _ = await cache.loadUIImage(for: reqA),
-               AuraImageLoadResolver.shouldApplyAsyncResult(activeKey: activeDisplayedKey, expectedKey: reqA.memoryCacheKey, isCancelled: Task.isCancelled) {
-                activeDisplayedURL = urlA
+               AuraImageLoadResolver.shouldApplyAsyncResult(activeKey: raceState.activeKey, expectedKey: reqA.memoryCacheKey, isCancelled: Task.isCancelled) {
+                raceState.displayedURL = urlA
             }
         }
         await controller.waitUntilStarted(url: urlA)
 
         // B supersedes A
-        activeDisplayedKey = reqB.memoryCacheKey
+        raceState.activeKey = reqB.memoryCacheKey
         let taskB = Task { @MainActor in
             if let _ = await cache.loadUIImage(for: reqB),
-               AuraImageLoadResolver.shouldApplyAsyncResult(activeKey: activeDisplayedKey, expectedKey: reqB.memoryCacheKey, isCancelled: Task.isCancelled) {
-                activeDisplayedURL = urlB
+               AuraImageLoadResolver.shouldApplyAsyncResult(activeKey: raceState.activeKey, expectedKey: reqB.memoryCacheKey, isCancelled: Task.isCancelled) {
+                raceState.displayedURL = urlB
             }
         }
         await controller.waitUntilStarted(url: urlB)
@@ -3874,11 +3879,11 @@ final class StageBArtworkPipelineTests: XCTestCase {
         // B finishes FIRST, then stale A finishes LATER
         await controller.complete(url: urlB, with: imgDataB)
         await taskB.value
-        XCTAssertEqual(activeDisplayedURL, urlB)
+        XCTAssertEqual(raceState.displayedURL, urlB)
 
         await controller.complete(url: urlA, with: imgDataA)
         await taskA.value
-        XCTAssertEqual(activeDisplayedURL, urlB, "Late-arriving superseded request A must never overwrite active result B")
+        XCTAssertEqual(raceState.displayedURL, urlB, "Late-arriving superseded request A must never overwrite active result B")
 
         // B. Shared consumer cancellation: cancelling Consumer 1 preserves shared fetch for Consumer 2!
         let urlShared = URL(string: "https://fixture.local/sharedCancel.jpg")!
