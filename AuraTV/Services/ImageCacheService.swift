@@ -1285,6 +1285,14 @@ final class AuraBoundedHTTPDownloader: NSObject, URLSessionDataDelegate, @unchec
         let retained = AuraRetainedEncodedPayload(data: completed.data, lease: lease)
         completed.continuation?.resume(returning: retained)
     }
+
+    #if DEBUG
+    var debugActiveRetainedTransferBytes: Int {
+        lock.withLock { state in
+            state.active.values.reduce(0) { $0 + $1.data.count }
+        }
+    }
+    #endif
 }
 
 // MARK: - Priority-Aware Bounded Concurrency Gate (Dynamic Promotion + Single-Resume)
@@ -2285,6 +2293,10 @@ final class AuraImageCache {
         topWaiterPriority: AuraArtworkPriority?
     ) {
         encodedByteBudget.snapshot()
+    }
+
+    var debugActiveHTTPTransferBytes: Int {
+        httpDownloader.debugActiveRetainedTransferBytes
     }
     #endif
 

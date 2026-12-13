@@ -5198,12 +5198,17 @@ final class StageBArtworkPipelineTests: XCTestCase {
         let t2 = Task { @MainActor in await httpCache.loadUIImage(for: httpCache.makeRequest(url: u2, role: .shelfCard, priority: .low), isPrefetch: true) }
         for _ in 0..<300 {
             let snap = httpCache.debugEncodedBudgetSnapshot()
-            if snap.activeLeases == 2 && snap.reservedBytes == httpBudgetLimit { break }
+            if snap.activeLeases == 2
+                && snap.reservedBytes == httpBudgetLimit
+                && httpCache.debugActiveHTTPTransferBytes == 2 * chunk1.count {
+                break
+            }
             try? await Task.sleep(for: .milliseconds(5))
         }
         let satSnap = httpCache.debugEncodedBudgetSnapshot()
         XCTAssertEqual(satSnap.activeLeases, 2)
         XCTAssertEqual(satSnap.reservedBytes, httpBudgetLimit)
+        XCTAssertEqual(httpCache.debugActiveHTTPTransferBytes, 2 * chunk1.count)
         XCTAssertLessThanOrEqual(satSnap.peakReservedBytes, httpBudgetLimit)
 
         // Queue 2 low-priority prefetches (u3Low, u4Cancel) — both must block BEFORE completionHandler(.allow).
@@ -5214,6 +5219,7 @@ final class StageBArtworkPipelineTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(5))
         }
         XCTAssertEqual(httpCache.debugEncodedBudgetSnapshot().waitingCount, 2)
+        XCTAssertEqual(httpCache.debugActiveHTTPTransferBytes, 2 * chunk1.count, "Unadmitted transfers must accumulate 0 bytes in downloader")
 
         // Queue a visible .critical request (u5Visible) whose chunks are immediately ready once admitted.
         let t5Visible = Task { @MainActor in await httpCache.loadUIImage(for: httpCache.makeRequest(url: u5Visible, role: .detailBackdrop, priority: .critical), isPrefetch: false) }
@@ -5225,6 +5231,7 @@ final class StageBArtworkPipelineTests: XCTestCase {
         let queuedSnap = httpCache.debugEncodedBudgetSnapshot()
         XCTAssertEqual(queuedSnap.waitingCount, 3)
         XCTAssertEqual(queuedSnap.topWaiterPriority, .critical)
+        XCTAssertEqual(httpCache.debugActiveHTTPTransferBytes, 2 * chunk1.count, "Queued unknown-length transfers must not accumulate bytes before admission")
         XCTAssertLessThanOrEqual(queuedSnap.peakReservedBytes, httpBudgetLimit, "Unadmitted unknown-length HTTP payloads must never exceed budget")
 
         // Cancel u4Cancel while waiting for budget admission -> waiter count drops cleanly without double-release.
@@ -5630,13 +5637,17 @@ final class StageBArtworkPipelineTests: XCTestCase {
 
 /// Deterministic `URLProtocol` stub used by `StageBArtworkPipelineTests` to verify real
 /// `URLSession` + `AuraBoundedHTTPDownloader` unknown-length pre-allocation admission.
-private final class StageB1StubURLProtocol: URLProtocol, @unchecked Sendable {
+private final class StageB1StubURLProtocol: URLProtocol {
     typealias StubHandler = @Sendable (URL) -> (HTTPURLResponse, [Data], @Sendable () async -> Void)
     typealias StopHandler = @Sendable (URL) -> Void
 
     private struct Registry: @unchecked Sendable {
         var handler: StubHandler?
         var onStop: StopHandler?
+    }
+
+    private struct WeakProtocolBox: @unchecked Sendable {
+        weak var proto: StageB1StubURLProtocol?
     }
 
     private static let registryLock = OSAllocatedUnfairLock<Registry>(initialState: Registry())
@@ -5673,16 +5684,28 @@ private final class StageB1StubURLProtocol: URLProtocol, @unchecked Sendable {
         }
         let (response, chunks, waitHook) = handler(url)
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        // Emit the first chunk so CFNetwork dispatches `didReceive:completionHandler:` to
+        // URLSessionDataDelegate immediately (URLSession holds `didReceive data` until `.allow`),
+        // then pause before delivering remaining chunks + finish.
+        if let firstChunk = chunks.first {
+            client?.urlProtocol(self, didLoad: firstChunk)
+        }
+        let remainingChunks = Array(chunks.dropFirst())
+        let box = WeakProtocolBox(proto: self)
 
-        let deliveryTask = Task<Void, Never> { [weak self] in
+        let deliveryTask = Task<Void, Never> {
             await waitHook()
-            guard let self, !self.stoppedLock.withLock({ $0 }), !Task.isCancelled else { return }
-            for chunk in chunks {
-                guard !self.stoppedLock.withLock({ $0 }), !Task.isCancelled else { return }
-                self.client?.urlProtocol(self, didLoad: chunk)
+            guard let proto = box.proto,
+                  !proto.stoppedLock.withLock({ $0 }),
+                  !Task.isCancelled else {
+                return
             }
-            guard !self.stoppedLock.withLock({ $0 }), !Task.isCancelled else { return }
-            self.client?.urlProtocolDidFinishLoading(self)
+            for chunk in remainingChunks {
+                guard !proto.stoppedLock.withLock({ $0 }), !Task.isCancelled else { return }
+                proto.client?.urlProtocol(proto, didLoad: chunk)
+            }
+            guard !proto.stoppedLock.withLock({ $0 }), !Task.isCancelled else { return }
+            proto.client?.urlProtocolDidFinishLoading(proto)
         }
         taskLock.withLock { $0 = deliveryTask }
     }
