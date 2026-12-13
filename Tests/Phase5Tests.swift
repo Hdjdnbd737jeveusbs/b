@@ -5086,4 +5086,618 @@ final class StageBArtworkPipelineTests: XCTestCase {
         searchVM.stopPrefetching()
         XCTAssertTrue(vmCache.debugActiveBatchKeys.isEmpty)
     }
+
+    // MARK: - 12. Stage B1 Final: Pre-Allocation Encoded Byte Budget (HTTP Unknown-Length, Shared Consumers, File/Disk, Cancel & Invalidation)
+
+    @MainActor
+    func testStageB1PreAllocationEncodedBudgetAcrossHTTPDiskFileSharedConsumersCancelAndInvalidation() async throws {
+        // Produce a nontrivial valid JPEG payload with 2D variation so byte accounting is clearly observable.
+        let sampleData = try makeEncodedImageData(width: 640, height: 360, format: .jpeg) { ctx, w, h in
+            let cols = 16
+            let rows = 12
+            let cw = w / cols
+            let ch = h / rows
+            for r in 0..<rows {
+                for c in 0..<cols {
+                    let red = CGFloat((r * 7 + c * 13) % 17) / 16.0
+                    let green = CGFloat((r * 11 + c * 5) % 19) / 18.0
+                    let blue = CGFloat((r * 3 + c * 17) % 23) / 22.0
+                    ctx.setFillColor(UIColor(red: red, green: green, blue: blue, alpha: 1.0).cgColor)
+                    ctx.fill(CGRect(x: c * cw, y: r * ch, width: cw + 1, height: ch + 1))
+                }
+            }
+        }
+        let payloadSize = sampleData.count
+        XCTAssertGreaterThan(payloadSize, 1024)
+
+        // A. Real URLSession + AuraBoundedHTTPDownloader with UNKNOWN Content-Length (-1) under saturated budget,
+        //    cancellation while waiting, and visible .critical request progress ahead of queued .low prefetches.
+        let perRequestCeiling = max(64 * 1024, payloadSize * 2)
+        let httpBudgetLimit = perRequestCeiling * 2 // Allows at most 2 concurrent unknown-length transfers.
+
+        actor HTTPChunkBarrier {
+            private var heldURLs: Set<URL> = []
+            private var releasedURLs: Set<URL> = []
+            private var waiters: [URL: CheckedContinuation<Void, Never>] = [:]
+            private var stoppedURLs: Set<URL> = []
+
+            func markHeld(_ urls: [URL]) {
+                for u in urls { heldURLs.insert(u) }
+            }
+
+            func waitIfHeld(url: URL) async {
+                guard heldURLs.contains(url), !releasedURLs.contains(url), !stoppedURLs.contains(url) else { return }
+                await withCheckedContinuation { cont in
+                    if releasedURLs.contains(url) || stoppedURLs.contains(url) {
+                        cont.resume()
+                    } else {
+                        waiters[url] = cont
+                    }
+                }
+            }
+
+            func release(url: URL) {
+                releasedURLs.insert(url)
+                waiters.removeValue(forKey: url)?.resume()
+            }
+
+            func markStopped(url: URL) {
+                stoppedURLs.insert(url)
+                waiters.removeValue(forKey: url)?.resume()
+            }
+        }
+
+        let httpBarrier = HTTPChunkBarrier()
+        let u1 = URL(string: "https://stageb1-http.local/unknown_1.jpg")!
+        let u2 = URL(string: "https://stageb1-http.local/unknown_2.jpg")!
+        let u3Low = URL(string: "https://stageb1-http.local/unknown_3_low.jpg")!
+        let u4Cancel = URL(string: "https://stageb1-http.local/unknown_4_cancel.jpg")!
+        let u5Visible = URL(string: "https://stageb1-http.local/unknown_5_visible.jpg")!
+        await httpBarrier.markHeld([u1, u2, u3Low, u4Cancel])
+
+        let splitPoint = payloadSize / 2
+        let chunk1 = Data(sampleData.prefix(splitPoint))
+        let chunk2 = Data(sampleData.suffix(payloadSize - splitPoint))
+
+        StageB1StubURLProtocol.install(
+            handler: { url in
+                // Omit Content-Length so HTTPURLResponse.expectedContentLength == -1 (unknown response length).
+                let response = HTTPURLResponse(
+                    url: url,
+                    statusCode: 200,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "image/jpeg"]
+                )!
+                return (response, [chunk1, chunk2], { await httpBarrier.waitIfHeld(url: url) })
+            },
+            onStop: { url in
+                Task { await httpBarrier.markStopped(url: url) }
+            }
+        )
+        defer { StageB1StubURLProtocol.uninstall() }
+
+        let stubConfig = URLSessionConfiguration.ephemeral
+        stubConfig.urlCache = nil
+        stubConfig.requestCachePolicy = .reloadIgnoringLocalCacheData
+        stubConfig.protocolClasses = [StageB1StubURLProtocol.self]
+
+        let httpCache = AuraImageCache(
+            memoryCostLimit: 32 * 1024 * 1024,
+            memoryCountLimit: 32,
+            diskCacheDirectory: nil,
+            maxConcurrentDecodes: 4,
+            maxConcurrentPrefetchDownloads: 6,
+            encodedByteBudgetBytes: httpBudgetLimit,
+            maxEncodedImageBytes: perRequestCeiling,
+            dataFetcher: nil,
+            urlSessionConfiguration: stubConfig
+        )
+
+        // Start 2 unknown-length requests to saturate 100% of the encoded budget (2 × perRequestCeiling).
+        let t1 = Task { @MainActor in await httpCache.loadUIImage(for: httpCache.makeRequest(url: u1, role: .shelfCard, priority: .low), isPrefetch: true) }
+        let t2 = Task { @MainActor in await httpCache.loadUIImage(for: httpCache.makeRequest(url: u2, role: .shelfCard, priority: .low), isPrefetch: true) }
+        for _ in 0..<300 {
+            let snap = httpCache.debugEncodedBudgetSnapshot()
+            if snap.activeLeases == 2 && snap.reservedBytes == httpBudgetLimit { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let satSnap = httpCache.debugEncodedBudgetSnapshot()
+        XCTAssertEqual(satSnap.activeLeases, 2)
+        XCTAssertEqual(satSnap.reservedBytes, httpBudgetLimit)
+        XCTAssertLessThanOrEqual(satSnap.peakReservedBytes, httpBudgetLimit)
+
+        // Queue 2 low-priority prefetches (u3Low, u4Cancel) — both must block BEFORE completionHandler(.allow).
+        let t3Low = Task { @MainActor in await httpCache.loadUIImage(for: httpCache.makeRequest(url: u3Low, role: .shelfCard, priority: .low), isPrefetch: true) }
+        let t4Cancel = Task { @MainActor in await httpCache.loadUIImage(for: httpCache.makeRequest(url: u4Cancel, role: .shelfCard, priority: .low), isPrefetch: true) }
+        for _ in 0..<300 {
+            if httpCache.debugEncodedBudgetSnapshot().waitingCount == 2 { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(httpCache.debugEncodedBudgetSnapshot().waitingCount, 2)
+
+        // Queue a visible .critical request (u5Visible) whose chunks are immediately ready once admitted.
+        let t5Visible = Task { @MainActor in await httpCache.loadUIImage(for: httpCache.makeRequest(url: u5Visible, role: .detailBackdrop, priority: .critical), isPrefetch: false) }
+        for _ in 0..<300 {
+            let snap = httpCache.debugEncodedBudgetSnapshot()
+            if snap.waitingCount == 3 && snap.topWaiterPriority == .critical { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let queuedSnap = httpCache.debugEncodedBudgetSnapshot()
+        XCTAssertEqual(queuedSnap.waitingCount, 3)
+        XCTAssertEqual(queuedSnap.topWaiterPriority, .critical)
+        XCTAssertLessThanOrEqual(queuedSnap.peakReservedBytes, httpBudgetLimit, "Unadmitted unknown-length HTTP payloads must never exceed budget")
+
+        // Cancel u4Cancel while waiting for budget admission -> waiter count drops cleanly without double-release.
+        t4Cancel.cancel()
+        let res4 = await t4Cancel.value
+        XCTAssertNil(res4)
+        for _ in 0..<200 {
+            if httpCache.debugEncodedBudgetSnapshot().waitingCount == 2 { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(httpCache.debugEncodedBudgetSnapshot().activeLeases, 2)
+        XCTAssertEqual(httpCache.debugEncodedBudgetSnapshot().reservedBytes, httpBudgetLimit)
+
+        // Release ONLY u1 while u2 and u3Low remain held. Because u5Visible (.critical) has higher priority
+        // than u3Low (.low), u5Visible MUST be admitted into the freed slot and complete while u3Low is still held!
+        await httpBarrier.release(url: u1)
+        let res1 = await t1.value
+        XCTAssertNotNil(res1)
+        let res5 = await t5Visible.value
+        XCTAssertNotNil(res5, "Visible .critical request must jump ahead of queued .low prefetch when budget frees")
+
+        // Release remaining held transfers and verify exact zero-leak budget release.
+        await httpBarrier.release(url: u2)
+        await httpBarrier.release(url: u3Low)
+        let res2 = await t2.value
+        let res3 = await t3Low.value
+        XCTAssertNotNil(res2)
+        XCTAssertNotNil(res3)
+
+        let httpFinalSnap = httpCache.debugEncodedBudgetSnapshot()
+        XCTAssertEqual(httpFinalSnap.reservedBytes, 0)
+        XCTAssertEqual(httpFinalSnap.activeLeases, 0)
+        XCTAssertEqual(httpFinalSnap.waitingCount, 0)
+        XCTAssertLessThanOrEqual(httpFinalSnap.peakReservedBytes, httpBudgetLimit)
+
+        // B. Shared encoded payload across 2 decode roles (no double-charging; released ONLY when last consumer finishes decoding).
+        actor OrderedPrepGate {
+            private var enteredCount = 0
+            private var enterWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
+            private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+            func pauseInPrepare() async {
+                enteredCount += 1
+                let current = enteredCount
+                var remaining: [(Int, CheckedContinuation<Void, Never>)] = []
+                for (target, cont) in enterWaiters {
+                    if current >= target { cont.resume() } else { remaining.append((target, cont)) }
+                }
+                enterWaiters = remaining
+                await withCheckedContinuation { cont in
+                    releaseWaiters.append(cont)
+                }
+            }
+
+            func waitUntilEntered(_ count: Int) async {
+                if enteredCount >= count { return }
+                await withCheckedContinuation { cont in
+                    if enteredCount >= count { cont.resume() } else { enterWaiters.append((count, cont)) }
+                }
+            }
+
+            func releaseNext() {
+                if !releaseWaiters.isEmpty {
+                    releaseWaiters.removeFirst().resume()
+                }
+            }
+        }
+
+        let sharedFetcher = StageBControlledFetcher()
+        let sharedCounter = StageBFetchCounter()
+        let sharedPrepGate = OrderedPrepGate()
+        let sharedCache = AuraImageCache(
+            memoryCostLimit: 32 * 1024 * 1024,
+            memoryCountLimit: 32,
+            diskCacheDirectory: nil,
+            maxConcurrentDecodes: 1,
+            encodedByteBudgetBytes: perRequestCeiling * 2,
+            maxEncodedImageBytes: perRequestCeiling,
+            dataFetcher: { url in
+                _ = await sharedCounter.increment(for: url)
+                return try await sharedFetcher.fetch(url: url)
+            },
+            displayPreparer: { image in
+                await sharedPrepGate.pauseInPrepare()
+                return image
+            }
+        )
+
+        let sharedURL = URL(string: "https://stageb1-shared.local/dual_role.jpg")!
+        let reqCard = sharedCache.makeRequest(url: sharedURL, role: .catalogCard)
+        let reqHero = sharedCache.makeRequest(url: sharedURL, role: .detailBackdrop)
+        let tRoleA = Task { @MainActor in await sharedCache.loadUIImage(for: reqCard) }
+        await sharedFetcher.waitUntilStarted(url: sharedURL)
+        let tRoleB = Task { @MainActor in await sharedCache.loadUIImage(for: reqHero) }
+        for _ in 0..<200 {
+            if sharedCache.metricsSnapshot().coalescedRequests >= 1 { break }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+
+        await sharedFetcher.complete(url: sharedURL, with: sampleData)
+        await sharedPrepGate.waitUntilEntered(1)
+        for _ in 0..<200 {
+            if (await sharedCache.debugDecodeGateSnapshot()).waiting == 1 { break }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+
+        // Role 1 finished decoding and is in displayPreparer holding decodeGate=1; Role 2 still waits on decodeGate
+        // holding the SAME AuraRetainedEncodedPayload -> exactly 1 lease of `payloadSize` (zero double-charging!).
+        let midSharedBudget = sharedCache.debugEncodedBudgetSnapshot()
+        XCTAssertEqual(midSharedBudget.activeLeases, 1, "Two roles sharing one source must hold exactly 1 budget lease")
+        XCTAssertEqual(midSharedBudget.reservedBytes, payloadSize, "Shared encoded payload must not be double-charged")
+        let midSharedDecode = await sharedCache.debugDecodeGateSnapshot()
+        XCTAssertEqual(midSharedDecode.active, 1)
+        XCTAssertEqual(midSharedDecode.waiting, 1)
+
+        // Release Role 1 -> Role 2 decodes, drops the LAST encoded payload reference BEFORE entering displayPreparer!
+        await sharedPrepGate.releaseNext()
+        await sharedPrepGate.waitUntilEntered(2)
+        let afterSecondDecodeBudget = sharedCache.debugEncodedBudgetSnapshot()
+        XCTAssertEqual(afterSecondDecodeBudget.activeLeases, 0, "Last decode consumer must release shared encoded lease before display prep")
+        XCTAssertEqual(afterSecondDecodeBudget.reservedBytes, 0)
+
+        await sharedPrepGate.releaseNext()
+        let imgRoleA = await tRoleA.value
+        let imgRoleB = await tRoleB.value
+        XCTAssertNotNil(imgRoleA)
+        XCTAssertNotNil(imgRoleB)
+        let sharedFetchCount = await sharedCounter.count(for: sharedURL)
+        XCTAssertEqual(sharedFetchCount, 1)
+
+        // C. Local file:// and flushed Nuke DataCache disk-hit paths enforce pre-allocation admission + invalidation release.
+        let ioDir = makeTempDiskDir(name: "StageB1FileDiskBudget")
+        let file0URL = ioDir.appendingPathComponent("local_0_prep_blocker.jpg")
+        let file1URL = ioDir.appendingPathComponent("local_1_invalidate.jpg")
+        let file2URL = ioDir.appendingPathComponent("local_2_waiter.jpg")
+        try sampleData.write(to: file0URL)
+        try sampleData.write(to: file1URL)
+        try sampleData.write(to: file2URL)
+
+        let diskCacheDir = makeTempDiskDir(name: "StageB1DiskAdmission")
+        let diskSeedURL = URL(string: "https://stageb1-disk.local/cached_disk_item.jpg")!
+        let seeder = AuraImageCache(
+            memoryCostLimit: 16 * 1024 * 1024,
+            memoryCountLimit: 16,
+            diskCacheDirectory: diskCacheDir,
+            diskSizeLimit: 32 * 1024 * 1024,
+            dataFetcher: { _ in sampleData }
+        )
+        let seededImg = await seeder.loadUIImage(for: seeder.makeRequest(url: diskSeedURL, role: .shelfCard))
+        XCTAssertNotNil(seededImg)
+        await seeder.flushDiskCache()
+
+        // Configure tight budget == EXACTLY 1 × payloadSize so at most 1 encoded payload can be read at a time.
+        let ioPrepGate = OrderedPrepGate()
+        let ioCache = AuraImageCache(
+            memoryCostLimit: 32 * 1024 * 1024,
+            memoryCountLimit: 32,
+            diskCacheDirectory: diskCacheDir,
+            diskSizeLimit: 32 * 1024 * 1024,
+            maxConcurrentDecodes: 1,
+            encodedByteBudgetBytes: payloadSize,
+            maxEncodedImageBytes: payloadSize,
+            dataFetcher: nil,
+            displayPreparer: { image in
+                await ioPrepGate.pauseInPrepare()
+                return image
+            }
+        )
+
+        // Load file0 so it finishes decoding (releasing budget back to 0) and holds decodeGate=1 inside displayPreparer.
+        let tFile0 = Task { @MainActor in await ioCache.loadUIImage(for: ioCache.makeRequest(url: file0URL, role: .shelfCard)) }
+        await ioPrepGate.waitUntilEntered(1)
+        XCTAssertEqual(ioCache.debugEncodedBudgetSnapshot().reservedBytes, 0)
+
+        // Load file1 (local file): reserves 100% of budget (payloadSize/payloadSize), reads file1, and blocks on decodeGate.
+        let tFile1 = Task { @MainActor in await ioCache.loadUIImage(for: ioCache.makeRequest(url: file1URL, role: .shelfCard)) }
+        for _ in 0..<200 {
+            let dSnap = await ioCache.debugDecodeGateSnapshot()
+            if dSnap.waiting == 1 && ioCache.debugEncodedBudgetSnapshot().reservedBytes == payloadSize { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(ioCache.debugEncodedBudgetSnapshot().reservedBytes, payloadSize)
+        XCTAssertEqual(ioCache.metricsSnapshot().localFileReads, 2)
+
+        // Start file2 (local file) and diskSeedURL (flushed DataCache disk hit) while budget is 100% saturated:
+        // NEITHER may read bytes into RAM until budget frees!
+        let tFile2 = Task { @MainActor in await ioCache.loadUIImage(for: ioCache.makeRequest(url: file2URL, role: .shelfCard)) }
+        let tDiskHit = Task { @MainActor in await ioCache.loadUIImage(for: ioCache.makeRequest(url: diskSeedURL, role: .shelfCard)) }
+        for _ in 0..<200 {
+            if ioCache.debugEncodedBudgetSnapshot().waitingCount == 2 { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let blockedIOSnap = ioCache.debugEncodedBudgetSnapshot()
+        XCTAssertEqual(blockedIOSnap.waitingCount, 2)
+        XCTAssertEqual(blockedIOSnap.peakReservedBytes, payloadSize, "Local file and disk cache reads must never exceed budget")
+        XCTAssertEqual(ioCache.metricsSnapshot().localFileReads, 2, "file2 must NOT read from disk before budget admission")
+        XCTAssertEqual(ioCache.metricsSnapshot().diskHits, 0, "DataCache hit must NOT read cached bytes before budget admission")
+
+        // Invalidate file1 while it holds the sole budget lease waiting on decodeGate -> lease must release cleanly
+        // and admit one of the waiting file2 / diskSeedURL requests!
+        ioCache.invalidateArtwork(urls: [file1URL], includeDisk: false)
+        let resFile1 = await tFile1.value
+        XCTAssertNil(resFile1)
+        for _ in 0..<200 {
+            if ioCache.debugEncodedBudgetSnapshot().waitingCount == 1 { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(ioCache.debugEncodedBudgetSnapshot().waitingCount, 1)
+
+        // Release file0, then each subsequent preparation in order.
+        await ioPrepGate.releaseNext()
+        await ioPrepGate.waitUntilEntered(2)
+        await ioPrepGate.releaseNext()
+        await ioPrepGate.waitUntilEntered(3)
+        await ioPrepGate.releaseNext()
+
+        let resFile0 = await tFile0.value
+        let resFile2 = await tFile2.value
+        let resDisk = await tDiskHit.value
+        XCTAssertNotNil(resFile0)
+        XCTAssertNotNil(resFile2)
+        XCTAssertNotNil(resDisk)
+        XCTAssertEqual(ioCache.metricsSnapshot().localFileReads, 3)
+        XCTAssertEqual(ioCache.metricsSnapshot().diskHits, 1)
+
+        let ioFinalBudget = ioCache.debugEncodedBudgetSnapshot()
+        XCTAssertEqual(ioFinalBudget.reservedBytes, 0)
+        XCTAssertEqual(ioFinalBudget.activeLeases, 0)
+        XCTAssertEqual(ioFinalBudget.waitingCount, 0)
+        XCTAssertEqual(ioFinalBudget.peakReservedBytes, payloadSize)
+        let ioFinalDecode = await ioCache.debugDecodeGateSnapshot()
+        XCTAssertEqual(ioFinalDecode.active, 0)
+        XCTAssertEqual(ioFinalDecode.waiting, 0)
+    }
+
+    // MARK: - 13. Stage B1 Final: Bounded Concurrent Decode & Display Preparation Concurrency + Visible Progress
+
+    @MainActor
+    func testStageB1BoundedDecodeAndDisplayPreparationConcurrencyAndVisibleProgress() async throws {
+        // Use distinct solid colors per image so each prepared UIImage can be unambiguously identified inside displayPreparer.
+        func makeColoredData(_ color: UIColor) throws -> Data {
+            try makeEncodedImageData(width: 320, height: 180, format: .jpeg) { ctx, w, h in
+                ctx.setFillColor(color.cgColor)
+                ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            }
+        }
+        let payloads: [String: Data] = [
+            "prep_0.jpg": try makeColoredData(.red),
+            "prep_1.jpg": try makeColoredData(.green),
+            "prep_2_low.jpg": try makeColoredData(.blue),
+            "prep_3_cancel.jpg": try makeColoredData(.yellow),
+            "prep_4_visible.jpg": try makeColoredData(.cyan)
+        ]
+
+        actor PreparationConcurrencyTracker {
+            private var active = 0
+            private var peak = 0
+            private var enteredOrder: [Int] = []
+            private var enterWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
+            private var slotReleaseWaiters: [Int: CheckedContinuation<Void, Never>] = [:]
+
+            func enterAndPause() async {
+                let slot = enteredOrder.count
+                enteredOrder.append(slot)
+                active += 1
+                if active > peak { peak = active }
+
+                let total = enteredOrder.count
+                var remaining: [(Int, CheckedContinuation<Void, Never>)] = []
+                for (target, cont) in enterWaiters {
+                    if total >= target { cont.resume() } else { remaining.append((target, cont)) }
+                }
+                enterWaiters = remaining
+
+                await withCheckedContinuation { cont in
+                    slotReleaseWaiters[slot] = cont
+                }
+                active -= 1
+            }
+
+            func waitUntilEnteredCount(_ target: Int) async {
+                if enteredOrder.count >= target { return }
+                await withCheckedContinuation { cont in
+                    if enteredOrder.count >= target { cont.resume() } else { enterWaiters.append((target, cont)) }
+                }
+            }
+
+            func release(slot: Int) {
+                slotReleaseWaiters.removeValue(forKey: slot)?.resume()
+            }
+
+            func stats() -> (active: Int, peak: Int, totalEntered: Int) {
+                (active, peak, enteredOrder.count)
+            }
+        }
+
+        let tracker = PreparationConcurrencyTracker()
+        let cache = AuraImageCache(
+            memoryCostLimit: 32 * 1024 * 1024,
+            memoryCountLimit: 32,
+            diskCacheDirectory: nil,
+            maxConcurrentDecodes: 2,
+            maxConcurrentPrefetchDownloads: 6,
+            encodedByteBudgetBytes: 16 * 1024 * 1024,
+            maxEncodedImageBytes: 2 * 1024 * 1024,
+            dataFetcher: { url in
+                guard let data = payloads[url.lastPathComponent] else {
+                    throw URLError(.fileDoesNotExist)
+                }
+                return data
+            },
+            displayPreparer: { image in
+                await tracker.enterAndPause()
+                return image
+            }
+        )
+
+        let u0 = URL(string: "https://stageb1-prep.local/prep_0.jpg")!
+        let u1 = URL(string: "https://stageb1-prep.local/prep_1.jpg")!
+        let u2Low = URL(string: "https://stageb1-prep.local/prep_2_low.jpg")!
+        let u3Cancel = URL(string: "https://stageb1-prep.local/prep_3_cancel.jpg")!
+        let u4Visible = URL(string: "https://stageb1-prep.local/prep_4_visible.jpg")!
+
+        // Saturate both decode/preparation slots deterministically (slot 0 = u0, slot 1 = u1).
+        let t0 = Task { @MainActor in await cache.loadUIImage(for: cache.makeRequest(url: u0, role: .shelfCard, priority: .normal)) }
+        await tracker.waitUntilEnteredCount(1)
+        let t1 = Task { @MainActor in await cache.loadUIImage(for: cache.makeRequest(url: u1, role: .shelfCard, priority: .normal)) }
+        await tracker.waitUntilEnteredCount(2)
+
+        // Decode gate MUST stay held while u0 and u1 are suspended inside asynchronous displayPreparer!
+        let gateWhilePrepping = await cache.debugDecodeGateSnapshot()
+        XCTAssertEqual(gateWhilePrepping.active, 2, "Decode gate permit must remain held through display preparation")
+        let statsAtSaturation = await tracker.stats()
+        XCTAssertEqual(statsAtSaturation.active, 2)
+        XCTAssertEqual(statsAtSaturation.peak, 2)
+
+        // Enqueue 2 low-priority prefetches (u2Low, u3Cancel) followed by 1 critical visible load (u4Visible).
+        let t2Low = Task { @MainActor in await cache.loadUIImage(for: cache.makeRequest(url: u2Low, role: .shelfCard, priority: .low), isPrefetch: true) }
+        let t3Cancel = Task { @MainActor in await cache.loadUIImage(for: cache.makeRequest(url: u3Cancel, role: .shelfCard, priority: .low), isPrefetch: true) }
+        for _ in 0..<200 {
+            if (await cache.debugDecodeGateSnapshot()).waiting == 2 { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let t4Visible = Task { @MainActor in await cache.loadUIImage(for: cache.makeRequest(url: u4Visible, role: .detailBackdrop, priority: .critical), isPrefetch: false) }
+        for _ in 0..<200 {
+            let snap = await cache.debugDecodeGateSnapshot()
+            if snap.waiting == 3 && snap.topPriority == .critical { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+
+        // Neither decode nor display preparation may exceed maxConcurrentDecodes == 2!
+        let statsWhileQueued = await tracker.stats()
+        XCTAssertEqual(statsWhileQueued.peak, 2, "Display preparation concurrency must never exceed maxConcurrentDecodes")
+        XCTAssertEqual(statsWhileQueued.totalEntered, 2)
+
+        // Cancel queued u3Cancel -> waiting count drops cleanly without disturbing permits.
+        t3Cancel.cancel()
+        let res3 = await t3Cancel.value
+        XCTAssertNil(res3)
+        for _ in 0..<200 {
+            if (await cache.debugDecodeGateSnapshot()).waiting == 2 { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+
+        // Release slot 0 -> visible u4Visible (.critical) MUST take the freed slot ahead of u2Low (.low)!
+        await tracker.release(slot: 0)
+        let res0 = await t0.value
+        XCTAssertNotNil(res0)
+        await tracker.waitUntilEnteredCount(3)
+
+        // Release slot 2 (which must be u4Visible!) while slot 1 is still paused and u2Low is still waiting.
+        // If u2Low had entered slot 2 instead of u4Visible, t4Visible would stay blocked!
+        await tracker.release(slot: 2)
+        let res4 = await t4Visible.value
+        XCTAssertNotNil(res4, "Visible .critical request must enter decode/preparation ahead of queued .low prefetch")
+
+        // Cancel t1 while IN-FLIGHT inside displayPreparer, then release slot 1 -> result discarded, permit freed.
+        t1.cancel()
+        await tracker.release(slot: 1)
+        let res1 = await t1.value
+        XCTAssertNil(res1)
+
+        // Slot 3 (u2Low) now enters and completes cleanly.
+        await tracker.waitUntilEnteredCount(4)
+        await tracker.release(slot: 3)
+        let res2 = await t2Low.value
+        XCTAssertNotNil(res2)
+
+        let finalStats = await tracker.stats()
+        XCTAssertEqual(finalStats.active, 0)
+        XCTAssertEqual(finalStats.peak, 2, "Peak concurrent decode/preparation must stay strictly <= maxConcurrentDecodes (2)")
+        XCTAssertEqual(finalStats.totalEntered, 4)
+
+        let finalDecodeGate = await cache.debugDecodeGateSnapshot()
+        XCTAssertEqual(finalDecodeGate.active, 0)
+        XCTAssertEqual(finalDecodeGate.waiting, 0)
+        let finalBudget = cache.debugEncodedBudgetSnapshot()
+        XCTAssertEqual(finalBudget.reservedBytes, 0)
+        XCTAssertEqual(finalBudget.activeLeases, 0)
+        XCTAssertEqual(finalBudget.waitingCount, 0)
+    }
+}
+
+/// Deterministic `URLProtocol` stub used by `StageBArtworkPipelineTests` to verify real
+/// `URLSession` + `AuraBoundedHTTPDownloader` unknown-length pre-allocation admission.
+private final class StageB1StubURLProtocol: URLProtocol, @unchecked Sendable {
+    typealias StubHandler = @Sendable (URL) -> (HTTPURLResponse, [Data], @Sendable () async -> Void)
+    typealias StopHandler = @Sendable (URL) -> Void
+
+    private struct Registry: @unchecked Sendable {
+        var handler: StubHandler?
+        var onStop: StopHandler?
+    }
+
+    private static let registryLock = OSAllocatedUnfairLock<Registry>(initialState: Registry())
+    private let stoppedLock = OSAllocatedUnfairLock<Bool>(initialState: false)
+    private let taskLock = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+
+    static func install(handler: @escaping StubHandler, onStop: @escaping StopHandler) {
+        registryLock.withLock { reg in
+            reg.handler = handler
+            reg.onStop = onStop
+        }
+    }
+
+    static func uninstall() {
+        registryLock.withLock { reg in
+            reg.handler = nil
+            reg.onStop = nil
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.host == "stageb1-http.local"
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        guard let url = request.url,
+              let handler = Self.registryLock.withLock({ $0.handler }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let (response, chunks, waitHook) = handler(url)
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+
+        let deliveryTask = Task<Void, Never> { [weak self] in
+            await waitHook()
+            guard let self, !self.stoppedLock.withLock({ $0 }), !Task.isCancelled else { return }
+            for chunk in chunks {
+                guard !self.stoppedLock.withLock({ $0 }), !Task.isCancelled else { return }
+                self.client?.urlProtocol(self, didLoad: chunk)
+            }
+            guard !self.stoppedLock.withLock({ $0 }), !Task.isCancelled else { return }
+            self.client?.urlProtocolDidFinishLoading(self)
+        }
+        taskLock.withLock { $0 = deliveryTask }
+    }
+
+    override func stopLoading() {
+        stoppedLock.withLock { $0 = true }
+        let existing = taskLock.withLock { t -> Task<Void, Never>? in
+            let current = t
+            t = nil
+            return current
+        }
+        existing?.cancel()
+        if let url = request.url,
+           let onStop = Self.registryLock.withLock({ $0.onStop }) {
+            onStop(url)
+        }
+    }
 }

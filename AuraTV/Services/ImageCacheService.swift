@@ -913,11 +913,21 @@ enum AuraArtworkDecoder {
 // MARK: - Streaming Bounded HTTP Downloader (Enforces Byte Ceiling During Receipt)
 
 final class AuraBoundedHTTPDownloader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private struct ResponseDispositionBox: @unchecked Sendable {
+        let handler: (URLSession.ResponseDisposition) -> Void
+    }
+
     private struct ActiveTransfer {
         let task: URLSessionDataTask
         let maxBytes: Int
+        let budget: AuraEncodedByteBudget
+        let budgetWaiterID: UUID
+        let priorityProvider: @Sendable () -> AuraArtworkPriority
         var data: Data
-        var continuation: CheckedContinuation<Data?, Never>?
+        var lease: AuraEncodedBudgetLease?
+        var continuation: CheckedContinuation<AuraRetainedEncodedPayload?, Never>?
+        var responseCompletion: ResponseDispositionBox?
+        var responseWaitTask: Task<Void, Never>?
         var finished: Bool
     }
 
@@ -931,14 +941,18 @@ final class AuraBoundedHTTPDownloader: NSObject, URLSessionDataDelegate, @unchec
 
     let urlSessionConfiguration: URLSessionConfiguration
 
-    override init() {
-        let config = URLSessionConfiguration.default
-        config.urlCache = nil
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.httpMaximumConnectionsPerHost = 6
-        config.timeoutIntervalForRequest = 20
-        config.timeoutIntervalForResource = 45
-        self.urlSessionConfiguration = config
+    init(configuration: URLSessionConfiguration? = nil) {
+        if let configuration {
+            self.urlSessionConfiguration = configuration
+        } else {
+            let config = URLSessionConfiguration.default
+            config.urlCache = nil
+            config.requestCachePolicy = .reloadIgnoringLocalCacheData
+            config.httpMaximumConnectionsPerHost = 6
+            config.timeoutIntervalForRequest = 20
+            config.timeoutIntervalForResource = 45
+            self.urlSessionConfiguration = config
+        }
         super.init()
     }
 
@@ -967,23 +981,38 @@ final class AuraBoundedHTTPDownloader: NSObject, URLSessionDataDelegate, @unchec
         existing?.invalidateAndCancel()
     }
 
-    func fetch(url: URL, maxBytes: Int) async -> Data? {
+    /// Streams an HTTP artwork response while enforcing `AuraEncodedByteBudget` admission BEFORE
+    /// `completionHandler(.allow)`, capacity reservation, or body accumulation.
+    func fetch(
+        url: URL,
+        maxBytes: Int,
+        budget: AuraEncodedByteBudget,
+        waiterID: UUID,
+        priorityProvider: @escaping @Sendable () -> AuraArtworkPriority
+    ) async -> AuraRetainedEncodedPayload? {
         if Task.isCancelled { return nil }
+        let effectiveMaxBytes = min(max(1, maxBytes), budget.maxBytes)
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         let task = getSession().dataTask(with: request)
         let taskID = task.taskIdentifier
 
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
+            await withCheckedContinuation { (continuation: CheckedContinuation<AuraRetainedEncodedPayload?, Never>) in
                 let shouldStart: Bool = lock.withLock { state in
                     if Task.isCancelled || state.cancelledEarly.remove(taskID) != nil {
                         return false
                     }
                     state.active[taskID] = ActiveTransfer(
                         task: task,
-                        maxBytes: maxBytes,
+                        maxBytes: effectiveMaxBytes,
+                        budget: budget,
+                        budgetWaiterID: waiterID,
+                        priorityProvider: priorityProvider,
                         data: Data(),
+                        lease: nil,
                         continuation: continuation,
+                        responseCompletion: nil,
+                        responseWaitTask: nil,
                         finished: false
                     )
                     return true
@@ -996,33 +1025,66 @@ final class AuraBoundedHTTPDownloader: NSObject, URLSessionDataDelegate, @unchec
                 }
             }
         } onCancel: {
-            let toCancel: (URLSessionDataTask?, CheckedContinuation<Data?, Never>?) = self.lock.withLock { state in
+            let cleanup: (
+                URLSessionDataTask?,
+                CheckedContinuation<AuraRetainedEncodedPayload?, Never>?,
+                ResponseDispositionBox?,
+                Task<Void, Never>?,
+                AuraEncodedBudgetLease?
+            ) = self.lock.withLock { state in
                 guard var t = state.active[taskID], !t.finished else {
                     state.cancelledEarly.insert(taskID)
-                    return (nil, nil)
+                    return (nil, nil, nil, nil, nil)
                 }
                 t.finished = true
                 let cont = t.continuation
                 t.continuation = nil
+                let comp = t.responseCompletion
+                t.responseCompletion = nil
+                let waitTask = t.responseWaitTask
+                t.responseWaitTask = nil
+                let lease = t.lease
+                t.lease = nil
+                t.data.removeAll(keepingCapacity: false)
                 state.active.removeValue(forKey: taskID)
-                return (t.task, cont)
+                return (t.task, cont, comp, waitTask, lease)
             }
-            toCancel.0?.cancel()
-            toCancel.1?.resume(returning: nil)
+            cleanup.3?.cancel()
+            cleanup.2?.handler(.cancel)
+            cleanup.0?.cancel()
+            cleanup.4?.releaseNow()
+            cleanup.1?.resume(returning: nil)
         }
     }
 
-    private func finishTransfer(taskID: Int, result: Data?) {
-        let cont: CheckedContinuation<Data?, Never>? = lock.withLock { state in
+    private func finishTransfer(taskID: Int, payload: AuraRetainedEncodedPayload?) {
+        let cleanup: (
+            CheckedContinuation<AuraRetainedEncodedPayload?, Never>?,
+            ResponseDispositionBox?,
+            Task<Void, Never>?,
+            AuraEncodedBudgetLease?
+        ) = lock.withLock { state in
             state.cancelledEarly.remove(taskID)
-            guard var t = state.active[taskID], !t.finished else { return nil }
+            guard var t = state.active[taskID], !t.finished else { return (nil, nil, nil, nil) }
             t.finished = true
             let c = t.continuation
             t.continuation = nil
+            let comp = t.responseCompletion
+            t.responseCompletion = nil
+            let waitTask = t.responseWaitTask
+            t.responseWaitTask = nil
+            let lease = t.lease
+            t.lease = nil
+            t.data.removeAll(keepingCapacity: false)
             state.active.removeValue(forKey: taskID)
-            return c
+            return (c, comp, waitTask, lease)
         }
-        cont?.resume(returning: result)
+        cleanup.2?.cancel()
+        cleanup.1?.handler(.cancel)
+        if payload == nil {
+            cleanup.3?.releaseNow()
+        }
+        cleanup.0?.resume(returning: payload)
     }
 
     func urlSession(
@@ -1034,55 +1096,194 @@ final class AuraBoundedHTTPDownloader: NSObject, URLSessionDataDelegate, @unchec
         let taskID = dataTask.taskIdentifier
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             completionHandler(.cancel)
-            finishTransfer(taskID: taskID, result: nil)
+            finishTransfer(taskID: taskID, payload: nil)
             return
         }
         let expected = response.expectedContentLength
-        let maxBytes: Int? = lock.withLock { $0.active[taskID]?.maxBytes }
-        if let maxBytes, expected > Int64(maxBytes) {
+
+        // Store completionHandler and snapshot admission metadata under lock before awaiting budget.
+        let admissionPlan: (budget: AuraEncodedByteBudget, waiterID: UUID, priority: AuraArtworkPriority, admissionBytes: Int, maxBytes: Int)? = lock.withLock { state in
+            guard var transfer = state.active[taskID], !transfer.finished else { return nil }
+            if expected > Int64(transfer.maxBytes) {
+                return nil
+            }
+            // Known Content-Length reserves exact bytes; unknown length (`<= 0`) reserves the worst-case
+            // legal ceiling (`maxBytes <= budget.maxBytes`) so transfers are deadlock-free and never
+            // accumulate outside the budget, then immediately shrinks to exact `data.count` on completion.
+            let admissionBytes = expected > 0 ? Int(expected) : transfer.maxBytes
+            transfer.responseCompletion = ResponseDispositionBox(handler: completionHandler)
+            state.active[taskID] = transfer
+            return (transfer.budget, transfer.budgetWaiterID, transfer.priorityProvider(), admissionBytes, transfer.maxBytes)
+        }
+
+        guard let plan = admissionPlan else {
             completionHandler(.cancel)
-            finishTransfer(taskID: taskID, result: nil)
+            finishTransfer(taskID: taskID, payload: nil)
             return
         }
-        if expected > 0, let maxBytes, expected <= Int64(maxBytes) {
-            lock.withLock { state in
-                state.active[taskID]?.data.reserveCapacity(Int(expected))
+
+        let waitTask = Task<Void, Never> { [weak self] in
+            let lease = await plan.budget.reserve(
+                bytes: plan.admissionBytes,
+                waiterID: plan.waiterID,
+                priority: plan.priority
+            )
+            guard let self else {
+                lease?.releaseNow()
+                return
+            }
+
+            enum DispositionAction: Sendable {
+                case allow(ResponseDispositionBox?)
+                case cancel(ResponseDispositionBox?)
+            }
+
+            let action: DispositionAction = self.lock.withLock { state in
+                guard var transfer = state.active[taskID], !transfer.finished else {
+                    return .cancel(nil)
+                }
+                transfer.responseWaitTask = nil
+                let comp = transfer.responseCompletion
+                transfer.responseCompletion = nil
+                guard let lease else {
+                    state.active[taskID] = transfer
+                    return .cancel(comp)
+                }
+                transfer.lease = lease
+                if expected > 0, expected <= Int64(plan.maxBytes) {
+                    transfer.data.reserveCapacity(Int(expected))
+                }
+                state.active[taskID] = transfer
+                return .allow(comp)
+            }
+
+            switch action {
+            case .allow(let comp):
+                comp?.handler(.allow)
+            case .cancel(let comp):
+                lease?.releaseNow()
+                comp?.handler(.cancel)
+                self.finishTransfer(taskID: taskID, payload: nil)
             }
         }
-        completionHandler(.allow)
+
+        let cancelImmediately: Bool = lock.withLock { state in
+            guard var transfer = state.active[taskID], !transfer.finished else { return true }
+            if transfer.responseCompletion == nil && transfer.lease != nil {
+                return false
+            }
+            transfer.responseWaitTask = waitTask
+            state.active[taskID] = transfer
+            return false
+        }
+        if cancelImmediately {
+            waitTask.cancel()
+        }
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         let taskID = dataTask.taskIdentifier
-        let exceeded: Bool = lock.withLock { state in
-            guard var transfer = state.active[taskID], !transfer.finished else { return false }
+
+        // Check bounds and existing lease capacity under lock (no nested locking with budget).
+        enum ChunkCheck {
+            case ignore
+            case exceeded
+            case fits
+            case needsGrowth(lease: AuraEncodedBudgetLease, nextSize: Int)
+        }
+
+        let check: ChunkCheck = lock.withLock { state in
+            guard var transfer = state.active[taskID], !transfer.finished, let lease = transfer.lease else {
+                return .ignore
+            }
             let (nextSize, overflow) = transfer.data.count.addingReportingOverflow(data.count)
             if overflow || nextSize > transfer.maxBytes {
                 transfer.data.removeAll(keepingCapacity: false)
                 state.active[taskID] = transfer
+                return .exceeded
+            }
+            if nextSize <= lease.reservedBytes {
+                transfer.data.append(data)
+                state.active[taskID] = transfer
+                return .fits
+            }
+            return .needsGrowth(lease: lease, nextSize: nextSize)
+        }
+
+        switch check {
+        case .ignore, .fits:
+            return
+        case .exceeded:
+            dataTask.cancel()
+            finishTransfer(taskID: taskID, payload: nil)
+        case .needsGrowth(let lease, let nextSize):
+            // Server delivered more bytes than declared Content-Length: attempt non-blocking growth
+            // outside `self.lock` so neither deadlocks nor budget bypasses can occur.
+            guard lease.tryGrowTo(actualBytes: nextSize) else {
+                dataTask.cancel()
+                finishTransfer(taskID: taskID, payload: nil)
+                return
+            }
+            let appended: Bool = lock.withLock { state in
+                guard var transfer = state.active[taskID], !transfer.finished,
+                      let activeLease = transfer.lease,
+                      transfer.data.count + data.count <= min(transfer.maxBytes, activeLease.reservedBytes) else {
+                    return false
+                }
+                transfer.data.append(data)
+                state.active[taskID] = transfer
                 return true
             }
-            transfer.data.append(data)
-            state.active[taskID] = transfer
-            return false
-        }
-        if exceeded {
-            dataTask.cancel()
-            finishTransfer(taskID: taskID, result: nil)
+            if !appended {
+                dataTask.cancel()
+                finishTransfer(taskID: taskID, payload: nil)
+            }
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         let taskID = task.taskIdentifier
         if error != nil {
-            finishTransfer(taskID: taskID, result: nil)
+            finishTransfer(taskID: taskID, payload: nil)
             return
         }
-        let payload: Data? = lock.withLock { state in
-            guard let t = state.active[taskID], !t.finished else { return nil }
-            return t.data.isEmpty ? nil : t.data
+
+        let completed: (
+            data: Data,
+            lease: AuraEncodedBudgetLease?,
+            continuation: CheckedContinuation<AuraRetainedEncodedPayload?, Never>?,
+            responseCompletion: ResponseDispositionBox?,
+            responseWaitTask: Task<Void, Never>?
+        )? = lock.withLock { state in
+            state.cancelledEarly.remove(taskID)
+            guard var t = state.active[taskID], !t.finished else { return nil }
+            t.finished = true
+            let data = t.data
+            let lease = t.lease
+            let cont = t.continuation
+            let comp = t.responseCompletion
+            let waitTask = t.responseWaitTask
+            t.data = Data()
+            t.lease = nil
+            t.continuation = nil
+            t.responseCompletion = nil
+            t.responseWaitTask = nil
+            state.active.removeValue(forKey: taskID)
+            return (data, lease, cont, comp, waitTask)
         }
-        finishTransfer(taskID: taskID, result: payload)
+
+        guard let completed else { return }
+        completed.responseWaitTask?.cancel()
+        completed.responseCompletion?.handler(.cancel)
+        guard !completed.data.isEmpty, let lease = completed.lease else {
+            completed.lease?.releaseNow()
+            completed.continuation?.resume(returning: nil)
+            return
+        }
+        // Immediately return any surplus from unknown-length or over-estimated Content-Length.
+        lease.shrinkTo(actualBytes: completed.data.count)
+        let retained = AuraRetainedEncodedPayload(data: completed.data, lease: lease)
+        completed.continuation?.resume(returning: retained)
     }
 }
 
@@ -1175,9 +1376,108 @@ actor AuraArtworkConcurrencyGate {
     }
 }
 
-// MARK: - Priority-Ordered Aggregate In-Flight Encoded Byte Budget
+// MARK: - Priority-Ordered Aggregate In-Flight Encoded Byte Budget (Pre-Allocation + Single-Release Lease)
 
-actor AuraEncodedByteBudget {
+final class AuraEncodedBudgetLease: @unchecked Sendable {
+    private struct State {
+        var bytes: Int
+        var released: Bool
+    }
+
+    private let budget: AuraEncodedByteBudget
+    private let state: OSAllocatedUnfairLock<State>
+
+    init(budget: AuraEncodedByteBudget, bytes: Int) {
+        self.budget = budget
+        self.state = OSAllocatedUnfairLock(initialState: State(bytes: max(0, bytes), released: false))
+    }
+
+    var reservedBytes: Int {
+        state.withLock { $0.released ? 0 : $0.bytes }
+    }
+
+    /// Shrinks the active reservation down to `actualBytes` once true payload size is known,
+    /// immediately waking waiting requests without holding surplus budget.
+    func shrinkTo(actualBytes: Int) {
+        let clamped = max(0, actualBytes)
+        let delta: Int = state.withLock { s in
+            guard !s.released, clamped < s.bytes else { return 0 }
+            let d = s.bytes - clamped
+            s.bytes = clamped
+            return d
+        }
+        if delta > 0 {
+            budget.shrink(by: delta)
+        }
+    }
+
+    /// Non-blocking growth when a source exceeds its declared size (e.g. inaccurate Content-Length
+    /// or concurrent file growth). Never blocks, preventing incremental-reservation deadlocks.
+    func tryGrowTo(actualBytes: Int) -> Bool {
+        let clamped = max(0, actualBytes)
+        let needed: Int = state.withLock { s in
+            guard !s.released else { return -1 }
+            return max(0, clamped - s.bytes)
+        }
+        if needed < 0 { return false }
+        if needed == 0 { return true }
+        guard budget.tryReserveAdditional(bytes: needed) else { return false }
+        let accepted: Bool = state.withLock { s in
+            guard !s.released else { return false }
+            s.bytes += needed
+            return true
+        }
+        if !accepted {
+            budget.shrink(by: needed)
+            return false
+        }
+        return true
+    }
+
+    /// Releases the reservation synchronously and idempotently (guaranteed exactly once).
+    func releaseNow() {
+        let toRelease: Int? = state.withLock { s in
+            guard !s.released else { return nil }
+            s.released = true
+            let b = s.bytes
+            s.bytes = 0
+            return b
+        }
+        if let toRelease {
+            budget.releaseLease(bytes: toRelease)
+        }
+    }
+
+    deinit {
+        releaseNow()
+    }
+}
+
+/// Shared encoded payload paired with its single `AuraEncodedBudgetLease`. Multiple decode roles
+/// consuming the same `sourceKey` share one instance without duplicating bytes or double-charging.
+final class AuraRetainedEncodedPayload: @unchecked Sendable {
+    let data: Data
+    private let lease: AuraEncodedBudgetLease
+
+    init(data: Data, lease: AuraEncodedBudgetLease) {
+        self.data = data
+        self.lease = lease
+    }
+
+    var reservedBytes: Int {
+        lease.reservedBytes
+    }
+
+    func releaseLeaseNow() {
+        lease.releaseNow()
+    }
+
+    deinit {
+        lease.releaseNow()
+    }
+}
+
+final class AuraEncodedByteBudget: @unchecked Sendable {
     private struct Waiter {
         let id: UUID
         let sequence: UInt64
@@ -1186,82 +1486,205 @@ actor AuraEncodedByteBudget {
         let continuation: CheckedContinuation<Bool, Never>
     }
 
-    private let maxBytes: Int
-    private var reservedBytes: Int = 0
-    private var nextSequence: UInt64 = 0
-    private var waiters: [Waiter] = []
+    private struct State {
+        var reservedBytes: Int = 0
+        var peakReservedBytes: Int = 0
+        var activeLeaseCount: Int = 0
+        var nextSequence: UInt64 = 0
+        var waiters: [Waiter] = []
+        var cancelledEarly: Set<UUID> = []
+    }
+
+    let maxBytes: Int
+    private let lock = OSAllocatedUnfairLock<State>(initialState: State())
 
     init(maxBytes: Int = 48 * 1024 * 1024) {
         self.maxBytes = max(1, maxBytes)
     }
 
-    /// Reserves encoded payload bytes while waiting behind the decode gate.
-    /// Allows a single valid payload up to `maxBytes` when empty so no legal item deadlocks.
-    func reserve(bytes: Int, waiterID: UUID = UUID(), priority: AuraArtworkPriority) async -> Int? {
+    /// Reserves encoded payload bytes BEFORE allocation or accumulation.
+    /// Enforces priority ordering so lower-priority speculative prefetches cannot starve visible demand.
+    func reserve(
+        bytes: Int,
+        waiterID: UUID = UUID(),
+        priority: AuraArtworkPriority
+    ) async -> AuraEncodedBudgetLease? {
         let safeBytes = max(0, bytes)
         guard safeBytes <= maxBytes else { return nil }
         if Task.isCancelled { return nil }
-        if reservedBytes + safeBytes <= maxBytes || reservedBytes == 0 {
-            reservedBytes += safeBytes
-            return safeBytes
+
+        let grantedImmediately: Bool = lock.withLock { state in
+            if Task.isCancelled || state.cancelledEarly.remove(waiterID) != nil {
+                return false
+            }
+            let headBlocksPriority = state.waiters.first.map { priority < $0.priority } ?? false
+            if !headBlocksPriority, state.reservedBytes + safeBytes <= maxBytes {
+                state.reservedBytes += safeBytes
+                state.activeLeaseCount += 1
+                if state.reservedBytes > state.peakReservedBytes {
+                    state.peakReservedBytes = state.reservedBytes
+                }
+                return true
+            }
+            return false
         }
-        nextSequence &+= 1
-        let seq = nextSequence
+        if grantedImmediately {
+            return AuraEncodedBudgetLease(budget: self, bytes: safeBytes)
+        }
+        if Task.isCancelled { return nil }
+
         let granted = await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                if Task.isCancelled {
-                    continuation.resume(returning: false)
-                    return
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                let immediateResult: Bool? = self.lock.withLock { state in
+                    if Task.isCancelled || state.cancelledEarly.remove(waiterID) != nil {
+                        return false
+                    }
+                    let headBlocksPriority = state.waiters.first.map { priority < $0.priority } ?? false
+                    if !headBlocksPriority, state.reservedBytes + safeBytes <= self.maxBytes {
+                        state.reservedBytes += safeBytes
+                        state.activeLeaseCount += 1
+                        if state.reservedBytes > state.peakReservedBytes {
+                            state.peakReservedBytes = state.reservedBytes
+                        }
+                        return true
+                    }
+                    state.nextSequence &+= 1
+                    state.waiters.append(
+                        Waiter(
+                            id: waiterID,
+                            sequence: state.nextSequence,
+                            bytes: safeBytes,
+                            priority: priority,
+                            continuation: continuation
+                        )
+                    )
+                    Self.sortWaiters(&state.waiters)
+                    return nil
                 }
-                if reservedBytes + safeBytes <= maxBytes || reservedBytes == 0 {
-                    reservedBytes += safeBytes
-                    continuation.resume(returning: true)
-                    return
+                if let immediateResult {
+                    continuation.resume(returning: immediateResult)
                 }
-                waiters.append(Waiter(id: waiterID, sequence: seq, bytes: safeBytes, priority: priority, continuation: continuation))
-                sortWaiters()
             }
         } onCancel: {
-            Task { await self.cancelWaiter(id: waiterID) }
+            let cancelledContinuation: CheckedContinuation<Bool, Never>? = self.lock.withLock { state in
+                if let idx = state.waiters.firstIndex(where: { $0.id == waiterID }) {
+                    return state.waiters.remove(at: idx).continuation
+                }
+                state.cancelledEarly.insert(waiterID)
+                return nil
+            }
+            cancelledContinuation?.resume(returning: false)
         }
-        return granted ? safeBytes : nil
+
+        guard granted else { return nil }
+        return AuraEncodedBudgetLease(budget: self, bytes: safeBytes)
     }
 
     func promote(waiterID: UUID, to newPriority: AuraArtworkPriority) {
-        guard let idx = waiters.firstIndex(where: { $0.id == waiterID }) else { return }
-        if newPriority > waiters[idx].priority {
-            waiters[idx].priority = newPriority
-            sortWaiters()
-        }
-    }
-
-    func release(bytes: Int) {
-        reservedBytes = max(0, reservedBytes - max(0, bytes))
-        var i = 0
-        while i < waiters.count {
-            let candidate = waiters[i]
-            if reservedBytes + candidate.bytes <= maxBytes || reservedBytes == 0 {
-                waiters.remove(at: i)
-                reservedBytes += candidate.bytes
-                candidate.continuation.resume(returning: true)
-            } else {
-                i += 1
+        let toWake: [CheckedContinuation<Bool, Never>] = lock.withLock { state in
+            guard let idx = state.waiters.firstIndex(where: { $0.id == waiterID }) else { return [] }
+            if newPriority > state.waiters[idx].priority {
+                state.waiters[idx].priority = newPriority
+                Self.sortWaiters(&state.waiters)
+                return Self.drainEligibleWaitersLocked(&state, maxBytes: maxBytes)
             }
+            return []
+        }
+        for cont in toWake {
+            cont.resume(returning: true)
         }
     }
 
-    private func sortWaiters() {
+    fileprivate func tryReserveAdditional(bytes: Int) -> Bool {
+        let safe = max(0, bytes)
+        if safe == 0 { return true }
+        return lock.withLock { state in
+            guard state.reservedBytes + safe <= maxBytes else { return false }
+            state.reservedBytes += safe
+            if state.reservedBytes > state.peakReservedBytes {
+                state.peakReservedBytes = state.reservedBytes
+            }
+            return true
+        }
+    }
+
+    fileprivate func shrink(by delta: Int) {
+        let safeDelta = max(0, delta)
+        guard safeDelta > 0 else { return }
+        let toWake: [CheckedContinuation<Bool, Never>] = lock.withLock { state in
+            state.reservedBytes = max(0, state.reservedBytes - safeDelta)
+            return Self.drainEligibleWaitersLocked(&state, maxBytes: maxBytes)
+        }
+        for cont in toWake {
+            cont.resume(returning: true)
+        }
+    }
+
+    fileprivate func releaseLease(bytes: Int) {
+        let safeBytes = max(0, bytes)
+        let toWake: [CheckedContinuation<Bool, Never>] = lock.withLock { state in
+            state.reservedBytes = max(0, state.reservedBytes - safeBytes)
+            state.activeLeaseCount = max(0, state.activeLeaseCount - 1)
+            return Self.drainEligibleWaitersLocked(&state, maxBytes: maxBytes)
+        }
+        for cont in toWake {
+            cont.resume(returning: true)
+        }
+    }
+
+    func snapshot() -> (
+        reservedBytes: Int,
+        peakReservedBytes: Int,
+        activeLeases: Int,
+        waitingCount: Int,
+        topWaiterPriority: AuraArtworkPriority?
+    ) {
+        lock.withLock { state in
+            (
+                state.reservedBytes,
+                state.peakReservedBytes,
+                state.activeLeaseCount,
+                state.waiters.count,
+                state.waiters.first?.priority
+            )
+        }
+    }
+
+    private static func sortWaiters(_ waiters: inout [Waiter]) {
         waiters.sort { lhs, rhs in
             if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
             return lhs.sequence < rhs.sequence
         }
     }
 
-    private func cancelWaiter(id: UUID) {
-        if let idx = waiters.firstIndex(where: { $0.id == id }) {
-            let w = waiters.remove(at: idx)
-            w.continuation.resume(returning: false)
+    private static func drainEligibleWaitersLocked(
+        _ state: inout State,
+        maxBytes: Int
+    ) -> [CheckedContinuation<Bool, Never>] {
+        var woken: [CheckedContinuation<Bool, Never>] = []
+        var idx = 0
+        var highestBlockedPriority: AuraArtworkPriority?
+        while idx < state.waiters.count {
+            let candidate = state.waiters[idx]
+            if let blockedPriority = highestBlockedPriority, candidate.priority < blockedPriority {
+                break
+            }
+            if state.reservedBytes + candidate.bytes <= maxBytes {
+                state.waiters.remove(at: idx)
+                state.reservedBytes += candidate.bytes
+                state.activeLeaseCount += 1
+                if state.reservedBytes > state.peakReservedBytes {
+                    state.peakReservedBytes = state.reservedBytes
+                }
+                woken.append(candidate.continuation)
+            } else {
+                if highestBlockedPriority == nil {
+                    highestBlockedPriority = candidate.priority
+                }
+                idx += 1
+            }
         }
+        return woken
     }
 }
 
@@ -1506,7 +1929,9 @@ final class AuraImageCache {
         let sourceGeneration: UInt64
         let clearEpoch: UInt64
         let prefetchWaiterID: UUID
-        let task: Task<Data?, Never>
+        let budgetWaiterID: UUID
+        let atomicPriority: OSAllocatedUnfairLock<AuraArtworkPriority>
+        let task: Task<AuraRetainedEncodedPayload?, Never>
         var consumerPriorities: [UUID: AuraArtworkPriority]
         var hasVisibleConsumer: Bool
 
@@ -1517,7 +1942,8 @@ final class AuraImageCache {
             sourceGeneration: UInt64,
             clearEpoch: UInt64,
             prefetchWaiterID: UUID,
-            task: Task<Data?, Never>,
+            budgetWaiterID: UUID,
+            task: Task<AuraRetainedEncodedPayload?, Never>,
             initialConsumer: UUID,
             initialPriority: AuraArtworkPriority,
             hasVisibleConsumer: Bool
@@ -1528,6 +1954,8 @@ final class AuraImageCache {
             self.sourceGeneration = sourceGeneration
             self.clearEpoch = clearEpoch
             self.prefetchWaiterID = prefetchWaiterID
+            self.budgetWaiterID = budgetWaiterID
+            self.atomicPriority = OSAllocatedUnfairLock(initialState: initialPriority)
             self.task = task
             self.consumerPriorities = [initialConsumer: initialPriority]
             self.hasVisibleConsumer = hasVisibleConsumer
@@ -1535,6 +1963,14 @@ final class AuraImageCache {
 
         var maxPriority: AuraArtworkPriority {
             consumerPriorities.values.max() ?? .low
+        }
+
+        func syncAtomicPriority(_ priority: AuraArtworkPriority) {
+            atomicPriority.withLock { current in
+                if priority > current {
+                    current = priority
+                }
+            }
         }
     }
 
@@ -1546,7 +1982,6 @@ final class AuraImageCache {
         let sourceGeneration: UInt64
         let clearEpoch: UInt64
         let decodeWaiterID: UUID
-        let budgetWaiterID: UUID
         let task: Task<UIImage?, Never>
         var consumerPriorities: [UUID: AuraArtworkPriority]
         var initiatedByPrefetch: Bool
@@ -1559,7 +1994,6 @@ final class AuraImageCache {
             sourceGeneration: UInt64,
             clearEpoch: UInt64,
             decodeWaiterID: UUID,
-            budgetWaiterID: UUID,
             task: Task<UIImage?, Never>,
             initialConsumer: UUID,
             initialPriority: AuraArtworkPriority,
@@ -1572,7 +2006,6 @@ final class AuraImageCache {
             self.sourceGeneration = sourceGeneration
             self.clearEpoch = clearEpoch
             self.decodeWaiterID = decodeWaiterID
-            self.budgetWaiterID = budgetWaiterID
             self.task = task
             self.consumerPriorities = [initialConsumer: initialPriority]
             self.initiatedByPrefetch = initiatedByPrefetch
@@ -1594,6 +2027,13 @@ final class AuraImageCache {
         let scope: String
         let signature: String
         let task: Task<Void, Never>
+    }
+
+    private enum AuraDiskCacheProbe: Sendable {
+        case miss
+        case onDisk(size: Int)
+        case stagedUnknownSize
+        case oversizedOnDisk
     }
 
     private struct FailureCooldownEntry {
@@ -1701,6 +2141,7 @@ final class AuraImageCache {
         displayPreparer: DisplayPreparer? = nil,
         clock: MonotonicClock? = nil,
         revisionStore: AuraArtworkRevisionStore? = nil,
+        urlSessionConfiguration: URLSessionConfiguration? = nil,
         observeMemoryWarnings: Bool = false,
         forcePrimaryThumbnailFailureForTesting: Bool = false
     ) {
@@ -1727,7 +2168,7 @@ final class AuraImageCache {
         self.forcePrimaryThumbnailFailureForTesting = forcePrimaryThumbnailFailureForTesting
         self.activeDisplayScale = Self.resolveSceneDisplayScale()
         self.legacyDownsampledCacheDir = legacyCleanupDirectory
-        self.httpDownloader = AuraBoundedHTTPDownloader()
+        self.httpDownloader = AuraBoundedHTTPDownloader(configuration: urlSessionConfiguration)
 
         var config = ImagePipeline.Configuration()
         // Disable Nuke's secondary ImageCache so AuraBoundedImageMemoryCache is the single
@@ -1828,6 +2269,22 @@ final class AuraImageCache {
         let counts = await prefetchNetworkGate.snapshotCounts()
         let top = await prefetchNetworkGate.snapshotTopWaiterPriority()
         return (counts.active, counts.waiting, top)
+    }
+
+    func debugDecodeGateSnapshot() async -> (active: Int, waiting: Int, topPriority: AuraArtworkPriority?) {
+        let counts = await decodeGate.snapshotCounts()
+        let top = await decodeGate.snapshotTopWaiterPriority()
+        return (counts.active, counts.waiting, top)
+    }
+
+    func debugEncodedBudgetSnapshot() -> (
+        reservedBytes: Int,
+        peakReservedBytes: Int,
+        activeLeases: Int,
+        waitingCount: Int,
+        topWaiterPriority: AuraArtworkPriority?
+    ) {
+        encodedByteBudget.snapshot()
     }
     #endif
 
@@ -2065,7 +2522,6 @@ final class AuraImageCache {
             let expectedClearEpoch = clearEpoch
             let ownerID = UUID()
             let decodeWaiterID = UUID()
-            let budgetWaiterID = UUID()
             let task = Task<UIImage?, Never>(priority: request.priority.taskPriority) { @MainActor [weak self] in
                 await Task.yield()
                 guard let self else { return nil }
@@ -2092,7 +2548,6 @@ final class AuraImageCache {
                 sourceGeneration: expectedSourceGen,
                 clearEpoch: expectedClearEpoch,
                 decodeWaiterID: decodeWaiterID,
-                budgetWaiterID: budgetWaiterID,
                 task: task,
                 initialConsumer: consumerID,
                 initialPriority: request.priority,
@@ -2118,22 +2573,29 @@ final class AuraImageCache {
         nowVisible: Bool
     ) {
         let dGate = self.decodeGate
-        let bGate = self.encodedByteBudget
         let decodeWaiterID = shared.decodeWaiterID
-        let budgetWaiterID = shared.budgetWaiterID
         Task {
             await dGate.promote(waiterID: decodeWaiterID, to: priority)
-            await bGate.promote(waiterID: budgetWaiterID, to: priority)
         }
         if let sourceLoad = inFlightSourceLoads[shared.sourceKey] {
             if nowVisible {
                 sourceLoad.hasVisibleConsumer = true
             }
+            sourceLoad.syncAtomicPriority(priority)
+            encodedByteBudget.promote(waiterID: sourceLoad.budgetWaiterID, to: priority)
             let pGate = self.prefetchNetworkGate
             let pWaiterID = sourceLoad.prefetchWaiterID
             Task {
                 await pGate.promote(waiterID: pWaiterID, to: priority)
             }
+        }
+    }
+
+    private func releaseEncodedPayloadIfLastConsumer(_ payload: inout AuraRetainedEncodedPayload?) {
+        guard var owned = payload else { return }
+        payload = nil
+        if isKnownUniquelyReferenced(&owned) {
+            owned.releaseLeaseNow()
         }
     }
 
@@ -2165,64 +2627,60 @@ final class AuraImageCache {
 
         let effectivePriority = registration.maxPriority
         let fetchAsPrefetch = registration.initiatedByPrefetch && isPrefetch
-        guard let encodedData = await fetchEncodedData(
+        // Encoded byte admission happens BEFORE allocation/accumulation inside `fetchEncodedData`.
+        var retainedPayload = await fetchEncodedData(
             for: request,
             priority: effectivePriority,
             isPrefetch: fetchAsPrefetch,
             expectedSourceGen: registration.sourceGeneration,
             expectedClearEpoch: registration.clearEpoch
-        ), !encodedData.isEmpty else {
+        )
+        defer { releaseEncodedPayloadIfLastConsumer(&retainedPayload) }
+
+        guard retainedPayload != nil,
+              isWorkStillValid(
+                  bareURLKey: registration.bareURLKey,
+                  expectedSourceGen: registration.sourceGeneration,
+                  expectedClearEpoch: registration.clearEpoch
+              ) else {
             return nil
         }
 
-        guard isWorkStillValid(
-            bareURLKey: registration.bareURLKey,
-            expectedSourceGen: registration.sourceGeneration,
-            expectedClearEpoch: registration.clearEpoch
-        ) else {
-            return nil
-        }
-
-        // Reserve aggregate encoded byte budget so waiting payloads cannot grow unbounded behind decodeGate.
-        let byteBudget = self.encodedByteBudget
-        guard let reservedEncodedBytes = await byteBudget.reserve(
-            bytes: encodedData.count,
-            waiterID: registration.budgetWaiterID,
-            priority: registration.maxPriority
-        ) else {
-            return nil
-        }
-        var releasedEncodedBudget = false
-        func releaseEncodedBudgetOnce() {
-            if !releasedEncodedBudget {
-                releasedEncodedBudget = true
-                let bytes = reservedEncodedBytes
-                Task { await byteBudget.release(bytes: bytes) }
-            }
-        }
-        defer { releaseEncodedBudgetOnce() }
-
-        guard isWorkStillValid(
-            bareURLKey: registration.bareURLKey,
-            expectedSourceGen: registration.sourceGeneration,
-            expectedClearEpoch: registration.clearEpoch
-        ) else {
-            return nil
-        }
-
-        // Acquire bounded decode slot (promoted visible loads jump ahead of low-priority prefetches).
+        // Acquire bounded decode/preparation slot (promoted visible loads jump ahead of low-priority prefetches).
+        // Permit stays held through decode, asynchronous display preparation, and cache insertion so
+        // concurrent display preparations and transient bitmaps remain strictly bounded.
         let gate = self.decodeGate
         let acquired = await gate.acquire(waiterID: registration.decodeWaiterID, priority: registration.maxPriority)
         guard acquired else { return nil }
         var releasedDecodeGate = false
-        func releaseDecodeGateOnce() {
+        func releaseDecodeGateNow() async {
+            if !releasedDecodeGate {
+                releasedDecodeGate = true
+                await gate.release()
+            }
+        }
+        func releaseDecodeGateFallback() {
             if !releasedDecodeGate {
                 releasedDecodeGate = true
                 Task { await gate.release() }
             }
         }
-        defer { releaseDecodeGateOnce() }
+        defer { releaseDecodeGateFallback() }
 
+        let result = await executeDecodeAndPrepare(
+            for: request,
+            registration: registration,
+            retainedPayload: &retainedPayload
+        )
+        await releaseDecodeGateNow()
+        return result
+    }
+
+    private func executeDecodeAndPrepare(
+        for request: AuraArtworkRequest,
+        registration: SharedDecode,
+        retainedPayload: inout AuraRetainedEncodedPayload?
+    ) async -> UIImage? {
         guard isWorkStillValid(
             bareURLKey: registration.bareURLKey,
             expectedSourceGen: registration.sourceGeneration,
@@ -2233,21 +2691,28 @@ final class AuraImageCache {
 
         let maxBytes = self.maxEncodedImageBytes
         let forceFallback = self.forcePrimaryThumbnailFailureForTesting
-        let decodeOutcome: AuraArtworkDecodeOutcome = await AuraBackgroundWork.runNonThrowing(
-            priority: registration.maxPriority.taskPriority
-        ) {
-            guard !Task.isCancelled else { return .failure(.cancelled) }
-            return AuraArtworkDecoder.decodeDetailed(
-                data: encodedData,
-                request: request,
-                maxEncodedBytes: maxBytes,
-                forcePrimaryThumbnailFailureForTesting: forceFallback
-            )
+        let decodeOutcome: AuraArtworkDecodeOutcome
+        do {
+            guard let encodedBytes = retainedPayload?.data, !encodedBytes.isEmpty else {
+                return nil
+            }
+            decodeOutcome = await AuraBackgroundWork.runNonThrowing(
+                priority: registration.maxPriority.taskPriority
+            ) {
+                guard !Task.isCancelled else { return .failure(.cancelled) }
+                return AuraArtworkDecoder.decodeDetailed(
+                    data: encodedBytes,
+                    request: request,
+                    maxEncodedBytes: maxBytes,
+                    forcePrimaryThumbnailFailureForTesting: forceFallback
+                )
+            }
         }
 
-        // Release encoded byte budget immediately once compressed bytes are no longer needed.
-        releaseEncodedBudgetOnce()
-        releaseDecodeGateOnce()
+        // Release encoded payload reference immediately once compressed bytes are no longer needed,
+        // freeing the shared encoded budget lease if we were the last consumer — while keeping
+        // `decodeGate` held across asynchronous display preparation & transient bitmap lifetime.
+        releaseEncodedPayloadIfLastConsumer(&retainedPayload)
 
         guard isWorkStillValid(
             bareURLKey: registration.bareURLKey,
@@ -2341,15 +2806,16 @@ final class AuraImageCache {
         }
     }
 
-    /// Coalesced source acquisition: disk lookup AND network/file download share ONE owner-guarded
-    /// registration per `sourceCacheKey`, eliminating delayed-disk-miss duplicate downloads.
+    /// Coalesced source acquisition: disk lookup, local file read, and network download share ONE
+    /// owner-guarded registration and ONE `AuraEncodedBudgetLease` per `sourceCacheKey`, enforcing
+    /// encoded-byte admission BEFORE allocating or accumulating payload bytes.
     private func fetchEncodedData(
         for request: AuraArtworkRequest,
         priority: AuraArtworkPriority,
         isPrefetch: Bool,
         expectedSourceGen: UInt64,
         expectedClearEpoch: UInt64
-    ) async -> Data? {
+    ) async -> AuraRetainedEncodedPayload? {
         let sourceKey = request.sourceCacheKey
         let bareKey = request.bareSourceKey
         let consumerID = UUID()
@@ -2365,8 +2831,10 @@ final class AuraImageCache {
             }
             metrics.coalescedRequests += 1
             let newMax = existing.maxPriority
+            existing.syncAtomicPriority(newMax)
             if newMax > previousMax || (!isPrefetch && previousMax <= .low) {
                 metrics.priorityPromotions += 1
+                encodedByteBudget.promote(waiterID: existing.budgetWaiterID, to: newMax)
                 let pGate = self.prefetchNetworkGate
                 let waiterID = existing.prefetchWaiterID
                 Task { await pGate.promote(waiterID: waiterID, to: newMax) }
@@ -2378,11 +2846,14 @@ final class AuraImageCache {
             let fetcher = self.customDataFetcher
             let diskCache = self.nukeDataCache
             let pGate = self.prefetchNetworkGate
+            let budget = self.encodedByteBudget
             let maxBytes = self.maxEncodedImageBytes
+            let effectiveMaxBytes = min(maxBytes, budget.maxBytes)
             let ownerID = UUID()
             let prefetchWaiterID = UUID()
+            let budgetWaiterID = UUID()
 
-            let task = Task<Data?, Never>(priority: priority.taskPriority) { @MainActor [weak self] in
+            let task = Task<AuraRetainedEncodedPayload?, Never>(priority: priority.taskPriority) { @MainActor [weak self] in
                 await Task.yield()
                 guard let self else { return nil }
                 defer {
@@ -2404,15 +2875,20 @@ final class AuraImageCache {
                 }
 
                 // 1. Check authoritative encoded disk cache (Nuke DataCache) inside the shared registration.
+                //    Stat on-disk byte size and reserve encoded budget BEFORE reading payload into RAM.
                 if let diskCache {
-                    let diskData: Data? = await AuraBackgroundWork.runNonThrowing(priority: registration.maxPriority.taskPriority) {
-                        guard !Task.isCancelled else { return nil }
-                        guard let data = diskCache.cachedData(for: sourceKey),
-                              !data.isEmpty,
-                              data.count <= maxBytes else {
-                            return nil
+                    let probe: AuraDiskCacheProbe = await AuraBackgroundWork.runNonThrowing(priority: registration.maxPriority.taskPriority) {
+                        guard !Task.isCancelled else { return .miss }
+                        guard diskCache.containsData(for: sourceKey) else { return .miss }
+                        if let fileURL = diskCache.url(for: sourceKey),
+                           let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+                           let fileSize = attrs[.size] as? NSNumber {
+                            let size = fileSize.int64Value
+                            if size <= 0 { return .miss }
+                            if size > Int64(effectiveMaxBytes) { return .oversizedOnDisk }
+                            return .onDisk(size: Int(size))
                         }
-                        return data
+                        return .stagedUnknownSize
                     }
                     guard self.isWorkStillValid(
                         bareURLKey: bareKey,
@@ -2421,9 +2897,98 @@ final class AuraImageCache {
                     ) else {
                         return nil
                     }
-                    if let diskData {
-                        self.metrics.diskHits += 1
-                        return diskData
+                    switch probe {
+                    case .miss:
+                        break
+                    case .oversizedOnDisk:
+                        diskCache.removeData(for: sourceKey)
+                    case .onDisk(let knownSize):
+                        guard let lease = await budget.reserve(
+                            bytes: knownSize,
+                            waiterID: registration.budgetWaiterID,
+                            priority: registration.maxPriority
+                        ) else {
+                            return nil
+                        }
+                        guard self.isWorkStillValid(
+                            bareURLKey: bareKey,
+                            expectedSourceGen: registration.sourceGeneration,
+                            expectedClearEpoch: registration.clearEpoch
+                        ) else {
+                            lease.releaseNow()
+                            return nil
+                        }
+                        let diskData: Data? = await AuraBackgroundWork.runNonThrowing(priority: registration.maxPriority.taskPriority) {
+                            guard !Task.isCancelled else { return nil }
+                            guard let data = diskCache.cachedData(for: sourceKey),
+                                  !data.isEmpty,
+                                  data.count <= effectiveMaxBytes else {
+                                return nil
+                            }
+                            return data
+                        }
+                        guard self.isWorkStillValid(
+                            bareURLKey: bareKey,
+                            expectedSourceGen: registration.sourceGeneration,
+                            expectedClearEpoch: registration.clearEpoch
+                        ) else {
+                            lease.releaseNow()
+                            return nil
+                        }
+                        if let diskData {
+                            if diskData.count < lease.reservedBytes {
+                                lease.shrinkTo(actualBytes: diskData.count)
+                            } else if diskData.count > lease.reservedBytes {
+                                guard lease.tryGrowTo(actualBytes: diskData.count) else {
+                                    lease.releaseNow()
+                                    return nil
+                                }
+                            }
+                            self.metrics.diskHits += 1
+                            return AuraRetainedEncodedPayload(data: diskData, lease: lease)
+                        } else {
+                            lease.releaseNow()
+                        }
+                    case .stagedUnknownSize:
+                        guard let lease = await budget.reserve(
+                            bytes: effectiveMaxBytes,
+                            waiterID: registration.budgetWaiterID,
+                            priority: registration.maxPriority
+                        ) else {
+                            return nil
+                        }
+                        guard self.isWorkStillValid(
+                            bareURLKey: bareKey,
+                            expectedSourceGen: registration.sourceGeneration,
+                            expectedClearEpoch: registration.clearEpoch
+                        ) else {
+                            lease.releaseNow()
+                            return nil
+                        }
+                        let diskData: Data? = await AuraBackgroundWork.runNonThrowing(priority: registration.maxPriority.taskPriority) {
+                            guard !Task.isCancelled else { return nil }
+                            guard let data = diskCache.cachedData(for: sourceKey),
+                                  !data.isEmpty,
+                                  data.count <= effectiveMaxBytes else {
+                                return nil
+                            }
+                            return data
+                        }
+                        guard self.isWorkStillValid(
+                            bareURLKey: bareKey,
+                            expectedSourceGen: registration.sourceGeneration,
+                            expectedClearEpoch: registration.clearEpoch
+                        ) else {
+                            lease.releaseNow()
+                            return nil
+                        }
+                        if let diskData {
+                            lease.shrinkTo(actualBytes: diskData.count)
+                            self.metrics.diskHits += 1
+                            return AuraRetainedEncodedPayload(data: diskData, lease: lease)
+                        } else {
+                            lease.releaseNow()
+                        }
                     }
                 }
 
@@ -2451,61 +3016,156 @@ final class AuraImageCache {
                     return nil
                 }
 
-                // Accurately classify source read origin (network vs local file vs injected test fetcher).
-                if fetcher != nil {
+                // 3. Acquire encoded bytes with pre-allocation budget admission across custom fetcher,
+                //    local file, and HTTP streaming paths.
+                let fetchedPayload: AuraRetainedEncodedPayload
+                if let fetcher {
+                    guard let lease = await budget.reserve(
+                        bytes: effectiveMaxBytes,
+                        waiterID: registration.budgetWaiterID,
+                        priority: registration.maxPriority
+                    ) else {
+                        return nil
+                    }
+                    guard self.isWorkStillValid(
+                        bareURLKey: bareKey,
+                        expectedSourceGen: registration.sourceGeneration,
+                        expectedClearEpoch: registration.clearEpoch
+                    ) else {
+                        lease.releaseNow()
+                        return nil
+                    }
                     self.metrics.customFetcherReads += 1
-                } else if url.isFileURL {
-                    self.metrics.localFileReads += 1
-                } else {
-                    self.metrics.networkFetches += 1
-                }
-
-                let fetchedData: Data? = await AuraBackgroundWork.runNonThrowing(priority: registration.maxPriority.taskPriority) {
-                    guard !Task.isCancelled else { return nil }
-                    if let fetcher {
+                    let fetchedData: Data? = await AuraBackgroundWork.runNonThrowing(priority: registration.maxPriority.taskPriority) {
+                        guard !Task.isCancelled else { return nil }
                         guard let data = try? await fetcher(url),
                               !data.isEmpty,
-                              data.count <= maxBytes else {
+                              data.count <= effectiveMaxBytes else {
                             return nil
                         }
                         return data
                     }
-                    if url.isFileURL {
-                        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-                           let fileSize = attrs[.size] as? NSNumber,
-                           fileSize.int64Value > Int64(maxBytes) {
+                    guard self.isWorkStillValid(
+                        bareURLKey: bareKey,
+                        expectedSourceGen: registration.sourceGeneration,
+                        expectedClearEpoch: registration.clearEpoch
+                    ) else {
+                        lease.releaseNow()
+                        return nil
+                    }
+                    guard let fetchedData else {
+                        lease.releaseNow()
+                        self.metrics.failureCount += 1
+                        self.recordFailureCooldown(key: sourceKey, bareURLKey: bareKey)
+                        return nil
+                    }
+                    lease.shrinkTo(actualBytes: fetchedData.count)
+                    fetchedPayload = AuraRetainedEncodedPayload(data: fetchedData, lease: lease)
+                } else if url.isFileURL {
+                    let fileSize: Int? = await AuraBackgroundWork.runNonThrowing(priority: registration.maxPriority.taskPriority) {
+                        guard !Task.isCancelled else { return nil }
+                        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                              let size = attrs[.size] as? NSNumber else {
                             return nil
                         }
+                        let byteCount = size.int64Value
+                        guard byteCount > 0, byteCount <= Int64(effectiveMaxBytes) else { return nil }
+                        return Int(byteCount)
+                    }
+                    guard self.isWorkStillValid(
+                        bareURLKey: bareKey,
+                        expectedSourceGen: registration.sourceGeneration,
+                        expectedClearEpoch: registration.clearEpoch
+                    ) else {
+                        return nil
+                    }
+                    guard let fileSize else {
+                        self.metrics.failureCount += 1
+                        self.recordFailureCooldown(key: sourceKey, bareURLKey: bareKey)
+                        return nil
+                    }
+                    guard let lease = await budget.reserve(
+                        bytes: fileSize,
+                        waiterID: registration.budgetWaiterID,
+                        priority: registration.maxPriority
+                    ) else {
+                        return nil
+                    }
+                    guard self.isWorkStillValid(
+                        bareURLKey: bareKey,
+                        expectedSourceGen: registration.sourceGeneration,
+                        expectedClearEpoch: registration.clearEpoch
+                    ) else {
+                        lease.releaseNow()
+                        return nil
+                    }
+                    self.metrics.localFileReads += 1
+                    let localData: Data? = await AuraBackgroundWork.runNonThrowing(priority: registration.maxPriority.taskPriority) {
+                        guard !Task.isCancelled else { return nil }
                         guard let data = try? Data(contentsOf: url),
                               !data.isEmpty,
-                              data.count <= maxBytes else {
+                              data.count <= effectiveMaxBytes else {
                             return nil
                         }
                         return data
                     }
-                    return await downloader.fetch(url: url, maxBytes: maxBytes)
-                }
-
-                // Re-check ownership, generation, and cancellation AFTER network/file suspension!
-                guard self.isWorkStillValid(
-                    bareURLKey: bareKey,
-                    expectedSourceGen: registration.sourceGeneration,
-                    expectedClearEpoch: registration.clearEpoch
-                ) else {
-                    return nil
-                }
-
-                guard let fetchedData else {
-                    self.metrics.failureCount += 1
-                    self.recordFailureCooldown(key: sourceKey, bareURLKey: bareKey)
-                    return nil
+                    guard self.isWorkStillValid(
+                        bareURLKey: bareKey,
+                        expectedSourceGen: registration.sourceGeneration,
+                        expectedClearEpoch: registration.clearEpoch
+                    ) else {
+                        lease.releaseNow()
+                        return nil
+                    }
+                    guard let localData else {
+                        lease.releaseNow()
+                        self.metrics.failureCount += 1
+                        self.recordFailureCooldown(key: sourceKey, bareURLKey: bareKey)
+                        return nil
+                    }
+                    if localData.count < lease.reservedBytes {
+                        lease.shrinkTo(actualBytes: localData.count)
+                    } else if localData.count > lease.reservedBytes {
+                        guard lease.tryGrowTo(actualBytes: localData.count) else {
+                            lease.releaseNow()
+                            self.metrics.failureCount += 1
+                            self.recordFailureCooldown(key: sourceKey, bareURLKey: bareKey)
+                            return nil
+                        }
+                    }
+                    fetchedPayload = AuraRetainedEncodedPayload(data: localData, lease: lease)
+                } else {
+                    self.metrics.networkFetches += 1
+                    let priorityBox = registration.atomicPriority
+                    let networkPayload = await downloader.fetch(
+                        url: url,
+                        maxBytes: effectiveMaxBytes,
+                        budget: budget,
+                        waiterID: registration.budgetWaiterID,
+                        priorityProvider: { priorityBox.withLock { $0 } }
+                    )
+                    guard self.isWorkStillValid(
+                        bareURLKey: bareKey,
+                        expectedSourceGen: registration.sourceGeneration,
+                        expectedClearEpoch: registration.clearEpoch
+                    ) else {
+                        networkPayload?.releaseLeaseNow()
+                        return nil
+                    }
+                    guard let networkPayload else {
+                        self.metrics.failureCount += 1
+                        self.recordFailureCooldown(key: sourceKey, bareURLKey: bareKey)
+                        return nil
+                    }
+                    fetchedPayload = networkPayload
                 }
 
                 // Validate encoded image header BEFORE persisting to Nuke DataCache so corrupt or oversized
                 // payloads are never stored on disk.
+                let fetchedBytes = fetchedPayload.data
                 let headerValid: Bool = await AuraBackgroundWork.runNonThrowing(priority: registration.maxPriority.taskPriority) {
                     guard !Task.isCancelled else { return false }
-                    if case .success = AuraArtworkDecoder.validateEncodedHeader(data: fetchedData, maxEncodedBytes: maxBytes) {
+                    if case .success = AuraArtworkDecoder.validateEncodedHeader(data: fetchedBytes, maxEncodedBytes: maxBytes) {
                         return true
                     }
                     return false
@@ -2516,20 +3176,21 @@ final class AuraImageCache {
                     expectedSourceGen: registration.sourceGeneration,
                     expectedClearEpoch: registration.clearEpoch
                 ) else {
+                    fetchedPayload.releaseLeaseNow()
                     return nil
                 }
 
                 if headerValid {
                     if let diskCache {
-                        diskCache.storeData(fetchedData, for: sourceKey)
+                        diskCache.storeData(fetchedPayload.data, for: sourceKey)
                         self.trackDiskKey(sourceKey, forBareURLKey: bareKey)
-                        self.scheduleDiskSweepIfNeeded(bytesWritten: fetchedData.count)
+                        self.scheduleDiskSweepIfNeeded(bytesWritten: fetchedPayload.data.count)
                     }
-                    return fetchedData
+                    return fetchedPayload
                 } else {
-                    // Return bytes to decode pipeline so decodeDetailed records the exact rejection classification,
-                    // without writing rejected bytes to disk.
-                    return fetchedData
+                    // Return retained payload to decode pipeline so decodeDetailed records the exact
+                    // rejection classification, without writing rejected bytes to disk.
+                    return fetchedPayload
                 }
             }
 
@@ -2540,6 +3201,7 @@ final class AuraImageCache {
                 sourceGeneration: expectedSourceGen,
                 clearEpoch: expectedClearEpoch,
                 prefetchWaiterID: prefetchWaiterID,
+                budgetWaiterID: budgetWaiterID,
                 task: task,
                 initialConsumer: consumerID,
                 initialPriority: priority,
