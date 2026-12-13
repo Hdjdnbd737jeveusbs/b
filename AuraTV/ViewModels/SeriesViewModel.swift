@@ -49,8 +49,8 @@ final class SeriesViewModel {
     private var loadGeneration: UInt64 = 0
     private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "Series")
 
-    init(imageCache: AuraImageCache = .shared) {
-        self.imageCache = imageCache
+    init(imageCache: AuraImageCache? = nil) {
+        self.imageCache = imageCache ?? .shared
     }
 
     private enum InitialSeriesCategoryPart: Sendable {

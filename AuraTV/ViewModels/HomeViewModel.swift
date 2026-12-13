@@ -54,9 +54,9 @@ final class HomeViewModel {
 
     init(
         hydrateFromDiskSnapshot: Bool = true,
-        imageCache: AuraImageCache = .shared
+        imageCache: AuraImageCache? = nil
     ) {
-        self.imageCache = imageCache
+        self.imageCache = imageCache ?? .shared
         if hydrateFromDiskSnapshot {
             hydrateFromDiskSnapshotIfNeeded()
         }

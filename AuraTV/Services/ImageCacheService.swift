@@ -601,7 +601,7 @@ final class AuraArtworkRevisionStore {
 
 // MARK: - Apple Image I/O Bounded Off-MainActor Decoder
 
-enum AuraArtworkDecodeFailure: Equatable, Sendable {
+enum AuraArtworkDecodeFailure: Error, Equatable, Sendable {
     case emptyData
     case exceededEncodedByteLimit(actualBytes: Int, limitBytes: Int)
     case invalidMetadata

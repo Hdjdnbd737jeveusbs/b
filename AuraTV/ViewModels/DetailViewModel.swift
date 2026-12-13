@@ -51,8 +51,8 @@ final class DetailViewModel {
     private var seasonLoadGeneration: UInt64 = 0
     private var seasonCache: [Int: [Int: TMDBSeasonDetail]] = [:]
 
-    init(imageCache: AuraImageCache = .shared) {
-        self.imageCache = imageCache
+    init(imageCache: AuraImageCache? = nil) {
+        self.imageCache = imageCache ?? .shared
     }
 
     nonisolated static func isCancellationError(_ error: Error) -> Bool {

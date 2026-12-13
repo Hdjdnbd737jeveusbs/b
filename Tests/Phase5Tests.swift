@@ -4494,6 +4494,7 @@ final class StageBArtworkPipelineTests: XCTestCase {
 
         // Invalidate while V1 is suspended inside display preparation!
         prepCache.invalidateArtwork(urls: [extURL], includeDisk: true)
+        await prepCache.flushDiskCache()
         await prepBarrier.release()
         let resultV1 = await loadV1.value
         XCTAssertNil(resultV1, "Invalidated load suspended in display preparation must discard result")
@@ -4810,15 +4811,22 @@ final class StageBArtworkPipelineTests: XCTestCase {
         XCTAssertEqual(reopenedFetches, 0)
         XCTAssertGreaterThanOrEqual(cacheReader.metricsSnapshot().diskHits, 1)
 
-        // Tight disk limit sweep verification:
+        // Tight disk limit sweep verification: draw high-frequency pattern so encoded JPEG is substantial (> 60 KB),
+        // then write 10 distinct entries (> 4x diskSizeLimit) and verify explicit sweep reduces disk footprint!
         let sweepDir = makeTempDiskDir(name: "DiskSweepBound")
-        let bigPayload = try makeEncodedImageData(width: 1920, height: 1080, format: .png) { ctx, w, h in
-            for stripe in 0..<24 {
-                ctx.setFillColor(UIColor(hue: CGFloat(stripe) / 24.0, saturation: 0.85, brightness: 0.85, alpha: 1.0).cgColor)
-                ctx.fill(CGRect(x: stripe * (w / 24), y: 0, width: w / 24, height: h))
+        let bigPayload = try makeEncodedImageData(width: 1280, height: 720, format: .jpeg) { ctx, w, h in
+            for row in stride(from: 0, to: h, by: 12) {
+                for col in stride(from: 0, to: w, by: 12) {
+                    let seed = (row * 73 + col * 137) % 256
+                    let r = CGFloat((seed * 53) % 255) / 255.0
+                    let g = CGFloat((seed * 97) % 255) / 255.0
+                    let b = CGFloat((seed * 193) % 255) / 255.0
+                    ctx.setFillColor(UIColor(red: r, green: g, blue: b, alpha: 1.0).cgColor)
+                    ctx.fill(CGRect(x: col, y: row, width: 12, height: 12))
+                }
             }
         }
-        let sweepLimit = max(bigPayload.count * 2, 128 * 1024)
+        let sweepLimit = max(bigPayload.count * 2, 16 * 1024)
         let sweepCache = AuraImageCache(
             memoryCostLimit: 16 * 1024 * 1024,
             memoryCountLimit: 16,
@@ -4826,12 +4834,13 @@ final class StageBArtworkPipelineTests: XCTestCase {
             diskSizeLimit: sweepLimit,
             dataFetcher: { _ in bigPayload }
         )
-        for idx in 0..<8 {
-            let u = URL(string: "https://fixture.local/sweep_\(idx).png")!
+        for idx in 0..<10 {
+            let u = URL(string: "https://fixture.local/sweep_\(idx).jpg")!
             _ = await sweepCache.loadUIImage(for: sweepCache.makeRequest(url: u, role: .shelfCard))
         }
         await sweepCache.flushDiskCache()
         let dirSizeBefore = directoryAllocatedBytes(at: sweepDir)
+        XCTAssertGreaterThan(dirSizeBefore, sweepLimit, "Pre-sweep disk directory must exceed diskSizeLimit so sweep must evict")
         await sweepCache.flushAndSweepDiskCache()
         let dirSizeAfter = directoryAllocatedBytes(at: sweepDir)
         XCTAssertGreaterThanOrEqual(sweepCache.metricsSnapshot().diskSweepCount, 1)

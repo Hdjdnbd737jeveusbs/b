@@ -181,10 +181,10 @@ final class SearchViewModel {
     init(
         debounceInterval: Duration = .milliseconds(300),
         searchExecutor: SearchExecutor? = nil,
-        imageCache: AuraImageCache = .shared
+        imageCache: AuraImageCache? = nil
     ) {
         self.debounceInterval = debounceInterval
-        self.imageCache = imageCache
+        self.imageCache = imageCache ?? .shared
         self.searchExecutor = searchExecutor ?? { query in
             try await Self.executeLiveSearch(query: query, backend: .live(service: TMDBService.shared))
         }

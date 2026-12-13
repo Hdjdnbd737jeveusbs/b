@@ -65,8 +65,8 @@ final class AppThemeCoordinator {
     private var glowGeneration: UInt64 = 0
     private var homePreviewGeneration: UInt64 = 0
 
-    init(imageCache: AuraImageCache = .shared) {
-        self.imageCache = imageCache
+    init(imageCache: AuraImageCache? = nil) {
+        self.imageCache = imageCache ?? .shared
     }
 
     func updateFocusedArtwork(
@@ -134,8 +134,7 @@ final class AppThemeCoordinator {
         glowTask = Task { @MainActor [weak self] in
             guard let self else { return }
             let color = await self.imageCache.extractGlowColor(for: colorSourceURL)
-            guard let self,
-                  !Task.isCancelled,
+            guard !Task.isCancelled,
                   self.artworkGeneration == expectedArtworkGen,
                   self.glowGeneration == expectedGlowGen else {
                 return

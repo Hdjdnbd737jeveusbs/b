@@ -49,8 +49,8 @@ final class MoviesViewModel {
     private var loadGeneration: UInt64 = 0
     private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "Movies")
 
-    init(imageCache: AuraImageCache = .shared) {
-        self.imageCache = imageCache
+    init(imageCache: AuraImageCache? = nil) {
+        self.imageCache = imageCache ?? .shared
     }
 
     private enum InitialMovieCategoryPart: Sendable {
