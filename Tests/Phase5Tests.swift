@@ -4354,8 +4354,10 @@ final class StageBArtworkPipelineTests: XCTestCase {
 
         // 6. Release T2 -> both T2 and T3 receive green V2 image!
         await barrier.release(2, data: imgV2)
-        let img2 = try XCTUnwrap(await t2.value)
-        let img3 = try XCTUnwrap(await t3.value)
+        let rawImg2 = await t2.value
+        let rawImg3 = await t3.value
+        let img2 = try XCTUnwrap(rawImg2)
+        let img3 = try XCTUnwrap(rawImg3)
         let pixel2 = try XCTUnwrap(sampleRGBA(from: try XCTUnwrap(img2.cgImage), x: 16, yFromTop: 16))
         XCTAssertGreaterThan(pixel2.g, 180)
         XCTAssertNotNil(img3.cgImage)
@@ -4575,7 +4577,8 @@ final class StageBArtworkPipelineTests: XCTestCase {
         )
         let reqV2 = fastCache.makeRequest(url: extURL, role: .shelfCard)
         XCTAssertNotEqual(reqV1.revisionToken, reqV2.revisionToken, "Invalidation must bump content revision for stable external URLs")
-        let imgV2 = try XCTUnwrap(await fastCache.loadUIImage(for: reqV2))
+        let rawImgV2 = await fastCache.loadUIImage(for: reqV2)
+        let imgV2 = try XCTUnwrap(rawImgV2)
         let greenPx = try XCTUnwrap(sampleRGBA(from: try XCTUnwrap(imgV2.cgImage), x: 16, yFromTop: 16))
         XCTAssertGreaterThan(greenPx.g, 180)
 
