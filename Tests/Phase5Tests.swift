@@ -3732,8 +3732,11 @@ final class StageBArtworkPipelineTests: XCTestCase {
         if case .failure(.emptyData) = AuraArtworkDecoder.decodeDetailed(data: Data(), request: tallReq) {} else {
             XCTFail("Expected .emptyData rejection")
         }
-        if case .failure(.invalidMetadata) = AuraArtworkDecoder.decodeDetailed(data: Data([0xDE, 0xAD, 0xBE, 0xEF]), request: tallReq) {} else {
-            XCTFail("Expected .invalidMetadata rejection")
+        if case .failure(let corruptReason) = AuraArtworkDecoder.decodeDetailed(data: Data([0xDE, 0xAD, 0xBE, 0xEF]), request: tallReq) {
+            XCTAssertTrue(corruptReason.isHardPayloadRejection, "Corrupt non-image bytes must be hard-rejected without fallback")
+            XCTAssertEqual(corruptReason, .unsupportedFormat)
+        } else {
+            XCTFail("Expected hard payload rejection (.unsupportedFormat) for corrupt non-image bytes")
         }
         if case .failure(.exceededEncodedByteLimit) = AuraArtworkDecoder.decodeDetailed(data: smallData, request: tallReq, maxEncodedBytes: 64) {} else {
             XCTFail("Expected .exceededEncodedByteLimit rejection")
