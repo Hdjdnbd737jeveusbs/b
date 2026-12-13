@@ -1955,7 +1955,7 @@ final class AuraImageCache {
         diskBytesWrittenSinceSweep = 0
         lastDiskSweepInstant = now
 
-        diskSweepTask = Task(priority: .utility) { [weak self] in
+        diskSweepTask = Task(priority: .utility) { @MainActor [weak self] in
             await AuraBackgroundWork.runNonThrowing(priority: .utility) {
                 diskCache.flush()
                 diskCache.sweep()
@@ -2066,7 +2066,7 @@ final class AuraImageCache {
             let ownerID = UUID()
             let decodeWaiterID = UUID()
             let budgetWaiterID = UUID()
-            let task = Task<UIImage?, Never>(priority: request.priority.taskPriority) { [weak self] in
+            let task = Task<UIImage?, Never>(priority: request.priority.taskPriority) { @MainActor [weak self] in
                 await Task.yield()
                 guard let self else { return nil }
                 defer {
@@ -2382,7 +2382,7 @@ final class AuraImageCache {
             let ownerID = UUID()
             let prefetchWaiterID = UUID()
 
-            let task = Task<Data?, Never>(priority: priority.taskPriority) { [weak self] in
+            let task = Task<Data?, Never>(priority: priority.taskPriority) { @MainActor [weak self] in
                 await Task.yield()
                 guard let self else { return nil }
                 defer {
@@ -2594,7 +2594,7 @@ final class AuraImageCache {
             }
             let ownerID = UUID()
             metrics.prefetchRequestsStarted += 1
-            let task = Task(priority: .utility) { [weak self] in
+            let task = Task(priority: .utility) { @MainActor [weak self] in
                 guard let self, !Task.isCancelled else { return }
                 defer {
                     if self.prefetchTasks[key]?.ownerID == ownerID {
@@ -2718,7 +2718,7 @@ final class AuraImageCache {
         }
 
         let ownerID = UUID()
-        let task = Task(priority: .utility) { [weak self] in
+        let task = Task(priority: .utility) { @MainActor [weak self] in
             guard let self else { return }
             defer {
                 if self.batchTasks[scopedKey]?.ownerID == ownerID {
@@ -3048,10 +3048,12 @@ enum AuraImageLoadResolver {
         return result
     }
 
-    /// Resolves the highest-priority available candidate in order.
+    /// Resolves the highest-priority available candidate in order on the MainActor so
+    /// caller-supplied cache/view closures never hop onto a background cooperative thread.
+    @MainActor
     static func resolveFirstAvailable<ImageResult>(
         candidates: [URL],
-        loader: (URL) async -> ImageResult?
+        loader: @MainActor (URL) async -> ImageResult?
     ) async -> (url: URL, image: ImageResult)? {
         for candidate in candidates {
             guard !Task.isCancelled else { return nil }
@@ -3063,7 +3065,7 @@ enum AuraImageLoadResolver {
         return nil
     }
 
-    /// Resolves candidates with provisional same-identity upgrade semantics:
+    /// Resolves candidates with provisional same-identity upgrade semantics strictly on `@MainActor`:
     /// - If index `0` (primary) is warm in memory, returns immediately as final (`isProvisional = false`).
     /// - If a lower-priority candidate `k > 0` is warm in memory while primary is cold, emits `k`
     ///   as provisional and CONTINUES attempting higher-priority candidates `0 ..< k`.
@@ -3071,11 +3073,12 @@ enum AuraImageLoadResolver {
     /// - If a higher-priority candidate succeeds, emits it as final.
     /// - If all `0 ..< k` fail, commits `k` as final.
     /// - If all candidates fail, returns `nil` (exhausted).
+    @MainActor
     static func resolveOrderedWithProvisional<ImageResult>(
         candidates: [URL],
-        warmLookup: (URL) -> ImageResult?,
-        asyncLoader: (URL) async -> ImageResult?,
-        onProvisional: (URL, Int, ImageResult) -> Void
+        warmLookup: @MainActor (URL) -> ImageResult?,
+        asyncLoader: @MainActor (URL) async -> ImageResult?,
+        onProvisional: @MainActor (URL, Int, ImageResult) -> Void
     ) async -> (url: URL, index: Int, image: ImageResult, fromMemory: Bool)? {
         guard !candidates.isEmpty else { return nil }
 

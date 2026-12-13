@@ -4332,9 +4332,18 @@ final class StageBArtworkPipelineTests: XCTestCase {
         let t1 = Task { @MainActor in await cache.loadUIImage(for: req) }
         await barrier.waitForInvocation(1)
 
-        // 2. Cancel T1 -> T1 detaches immediately, clearing the map slot while invocation 1 is still running!
+        // 2. Cancel T1 -> onCancel detaches T1 and clears the active slots IMMEDIATELY even though
+        //    non-cooperative invocation 1 is still blocked inside the fetcher!
+        //    Do NOT await t1.value before releasing invocation 1 (invocation 1 is intentionally non-cooperative).
         t1.cancel()
-        _ = await t1.value
+        for _ in 0..<200 {
+            if cache.debugActiveDecodeCount == 0 && cache.debugActiveSourceLoadCount == 0 {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        XCTAssertEqual(cache.debugActiveDecodeCount, 0)
+        XCTAssertEqual(cache.debugActiveSourceLoadCount, 0)
 
         // 3. Start replacement T2 for the exact same key -> enters invocation 2.
         let t2 = Task { @MainActor in await cache.loadUIImage(for: req) }
@@ -4343,8 +4352,9 @@ final class StageBArtworkPipelineTests: XCTestCase {
         // 4. Complete LATE cancelled T1 (invocation 1) while T2 is in flight!
         //    Owner-guarded defer MUST NOT remove T2 from inFlightDecodes or inFlightSourceLoads.
         await barrier.release(1, data: imgV1)
-        await Task.yield()
-        await Task.yield()
+        _ = await t1.value
+        XCTAssertEqual(cache.debugActiveDecodeCount, 1, "Late T1 defer must not remove replacement T2 decode registration")
+        XCTAssertEqual(cache.debugActiveSourceLoadCount, 1, "Late T1 defer must not remove replacement T2 source registration")
 
         // 5. T3 joins the SAME key -> MUST coalesce onto T2 (zero 3rd invocation!).
         let t3 = Task { @MainActor in await cache.loadUIImage(for: req) }
@@ -4912,12 +4922,19 @@ final class StageBArtworkPipelineTests: XCTestCase {
         var asyncAttempts: [URL] = []
         let upgraded = await AuraImageLoadResolver.resolveOrderedWithProvisional(
             candidates: [primaryURL, warmFallbackURL],
-            warmLookup: { $0 == warmFallbackURL ? "WARM_W1280" : nil },
+            warmLookup: { candidate in
+                XCTAssertTrue(Thread.isMainThread, "warmLookup must execute strictly on MainActor")
+                return candidate == warmFallbackURL ? "WARM_W1280" : nil
+            },
             asyncLoader: { url in
+                XCTAssertTrue(Thread.isMainThread, "asyncLoader must execute strictly on MainActor")
                 asyncAttempts.append(url)
                 return url == primaryURL ? "FINAL_ORIGINAL" : nil
             },
-            onProvisional: { url, _, _ in provisionalEvents.append(url) }
+            onProvisional: { url, _, _ in
+                XCTAssertTrue(Thread.isMainThread, "onProvisional must execute strictly on MainActor")
+                provisionalEvents.append(url)
+            }
         )
         XCTAssertEqual(provisionalEvents, [warmFallbackURL], "Warm same-title w1280 should display provisionally")
         XCTAssertEqual(asyncAttempts, [primaryURL], "Cold primary original must still be fetched")
