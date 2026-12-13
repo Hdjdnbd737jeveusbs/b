@@ -3582,8 +3582,8 @@ final class StageBArtworkPipelineTests: XCTestCase {
                 XCTAssertLessThanOrEqual(extremeReq.targetPixelHeight, Int(cap.height), "\(role) extreme height exceeded cap")
             }
         }
-        let upNext1x = AuraArtworkRequest.make(url: url, role: .upNextCard, logicalSize: CGSize(width: 176, height: 99), displayScale: 1.0)
-        let upNext2x = AuraArtworkRequest.make(url: url, role: .upNextCard, logicalSize: CGSize(width: 176, height: 99), displayScale: 2.0)
+        let upNext1x = AuraArtworkRequest.make(url: url, role: .upNextThumbnail, logicalSize: CGSize(width: 176, height: 99), displayScale: 1.0)
+        let upNext2x = AuraArtworkRequest.make(url: url, role: .upNextThumbnail, logicalSize: CGSize(width: 176, height: 99), displayScale: 2.0)
         XCTAssertLessThanOrEqual(upNext1x.targetPixelHeight, 108, "Up Next 1x height must clamp after rounding (<= 108, not 128)")
         XCTAssertLessThanOrEqual(upNext2x.targetPixelHeight, 216, "Up Next 2x height must clamp after rounding (<= 216, not 224)")
         let legacyUpNext1x = AuraArtworkRequest.legacy(url: url, targetSize: CGSize(width: 176, height: 99), displayScale: 1.0)
