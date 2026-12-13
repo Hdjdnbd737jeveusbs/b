@@ -173,8 +173,11 @@ enum AuraDesignMetrics {
     static let detailPlayIconCapsuleMinWidth: CGFloat = 52
     /// Approved A1-6 nominal label geometry for minimal `.plain` circular controls (prepared for Stage D HUD).
     static let minimalCircleLabelSize: CGFloat = 32
-    /// Approved A5-3 inter-control spacing between horizontal `.plain` capsule season tabs.
+    /// Approved A5-3 nominal inter-capsule spacing token (~22pt).
     static let detailSeasonSpacing: CGFloat = 22
+    /// Text-to-text spacing between bare `.plain` capsule season tabs accounting for tvOS 27.2's
+    /// outward `.plain` focus capsule projection so adjacent focus frames never overlap.
+    static let detailSeasonTextSpacing: CGFloat = 62
     static let detailCastAvatarSize: CGFloat = 150
 
     /// Featured 16:9 Continue Watching card geometry aligned with Home shelves.

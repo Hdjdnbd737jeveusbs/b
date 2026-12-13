@@ -496,7 +496,7 @@ struct AuraHorizontalSeasonSelector: View {
     private var seasonScrollBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             ScrollViewReader { proxy in
-                HStack(spacing: AuraDesignMetrics.detailSeasonSpacing) {
+                HStack(spacing: AuraDesignMetrics.detailSeasonTextSpacing) {
                     ForEach(seasons) { season in
                         AuraSeasonTabButton(
                             title: AuraSeasonDisplayOrdering.label(for: season),
@@ -512,7 +512,16 @@ struct AuraHorizontalSeasonSelector: View {
                 }
                 .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
                 .padding(.vertical, AuraDesignMetrics.detailActionFocusClearancePadding)
-                .onChange(of: focusedSeasonNumber.wrappedValue) { _, newValue in
+                .onChange(of: focusedSeasonNumber.wrappedValue) { oldValue, newValue in
+                    // When entering the compact season bar from above/below (e.g. a wide Resume pill),
+                    // route initial focus to the currently selected season rather than an adjacent tab.
+                    if oldValue == nil,
+                       let entered = newValue,
+                       entered != selectedSeasonNumber,
+                       seasons.contains(where: { $0.seasonNumber == selectedSeasonNumber }) {
+                        focusedSeasonNumber.wrappedValue = selectedSeasonNumber
+                        return
+                    }
                     guard let newValue else { return }
                     withAnimation(.easeInOut(duration: 0.18)) {
                         proxy.scrollTo(newValue, anchor: .center)
@@ -569,11 +578,10 @@ private struct AuraSeasonTabButton: View {
                     isSelected ? AuraColorSystem.adaptivePrimaryInk : AuraColorSystem.adaptiveSecondaryInk
                 )
                 .lineLimit(1)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
         }
         .buttonStyle(.plain)
         .buttonBorderShape(.capsule)
+        .controlSize(.small)
         .focused(focusedSeasonNumber, equals: seasonNumber)
         .accessibilityIdentifier("series-season-pill-\(seasonNumber)")
         .accessibilityLabel(title)
