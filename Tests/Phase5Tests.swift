@@ -1463,6 +1463,43 @@ final class Phase5Tests: XCTestCase {
     }
 
     @MainActor
+    func testPhase12_1C1NativeControlFoundationTokensAndPrimitives() {
+        // Approved Control Laboratory geometry tokens: A4-2-52, A1-6, A5-3.
+        XCTAssertEqual(AuraDesignMetrics.detailPlayIconCapsuleMinWidth, 52)
+        XCTAssertEqual(AuraDesignMetrics.minimalCircleLabelSize, 32)
+        XCTAssertEqual(AuraDesignMetrics.detailSeasonSpacing, 22)
+
+        // Verify A1-6 minimal circular control (symbol convenience + custom label), A4-2-52 Play capsule,
+        // A2-1 native Menu, and A3-3b `.regularMaterial` container compile and expose expected metadata.
+        let minimalSymbol = AuraNativeMinimalCircleButton(
+            systemImage: AuraSymbols.subtitles,
+            accessibilityTitle: "Subtitles",
+            isSelected: true
+        ) {}
+        XCTAssertEqual(minimalSymbol.accessibilityTitle, "Subtitles")
+        XCTAssertTrue(minimalSymbol.isSelected)
+
+        let minimalCustom = AuraNativeMinimalCircleButton(
+            accessibilityTitle: "Subtitle Style",
+            accessibilityHintText: "Adjust subtitle appearance"
+        ) {} label: {
+            Text("Aa")
+        }
+        XCTAssertEqual(minimalCustom.accessibilityTitle, "Subtitle Style")
+
+        let compactPlay = AuraNativePlayCapsuleButton(title: "Play", iconOnly: true) {}
+        XCTAssertTrue(compactPlay.iconOnly)
+        XCTAssertEqual(compactPlay.title, "Play")
+
+        let moreMenu = AuraNativeMoreMenu {
+            Button("Choose Stream Source...") {}
+        }
+        XCTAssertEqual(moreMenu.accessibilityTitle, "More Options")
+
+        _ = Text("Container").auraNativeMaterialContainerSurface(cornerRadius: 24)
+    }
+
+    @MainActor
     func testPhase5NativeDetailFixturesAndOfflinePreviewSeed() {
         #if DEBUG
         XCTAssertTrue(AuraTVApp.isPreviewFixtureArgument("SeriesDetail"))

@@ -169,7 +169,12 @@ enum AuraDesignMetrics {
     /// Shared Detail screen vertical top content offset & section rhythm aligning Movie and Series heroes.
     static let detailHeroTopInset: CGFloat = 112
     static let detailSectionSpacing: CGFloat = 28
-    static let detailPlayIconCapsuleMinWidth: CGFloat = 104
+    /// Approved A4-2-52 icon-only Play label minimum width (renders compact ~112×52pt unfocused capsule).
+    static let detailPlayIconCapsuleMinWidth: CGFloat = 52
+    /// Approved A1-6 nominal label geometry for minimal `.plain` circular controls (prepared for Stage D HUD).
+    static let minimalCircleLabelSize: CGFloat = 32
+    /// Approved A5-3 inter-control spacing between horizontal `.plain` capsule season tabs.
+    static let detailSeasonSpacing: CGFloat = 22
     static let detailCastAvatarSize: CGFloat = 150
 
     /// Featured 16:9 Continue Watching card geometry aligned with Home shelves.
@@ -325,7 +330,8 @@ struct AuraNativeCapsuleButton: View {
     }
 }
 
-/// Genuine native primary Play/Resume capsule button with icon-only Play mode, optional inline progress track, and long-press stream picker support.
+/// Genuine native primary Play/Resume capsule button with approved A4-2-52 compact icon-only Play mode,
+/// optional inline progress track, and long-press stream picker support.
 struct AuraNativePlayCapsuleButton: View {
     let title: String
     var progress: Double? = nil
@@ -341,42 +347,46 @@ struct AuraNativePlayCapsuleButton: View {
             guard CFAbsoluteTimeGetCurrent() >= suppressTapUntil else { return }
             action()
         } label: {
-            Group {
-                if let progress, progress > 0 && progress < 0.90 {
-                    AuraNativePlayProgressLabel(remainingTimeText: title, progress: progress)
-                        .padding(.horizontal, 14)
-                } else if iconOnly {
-                    Image(systemName: AuraSymbols.play)
-                        .font(AuraTypography.actionLabel)
-                        .frame(minWidth: AuraDesignMetrics.detailPlayIconCapsuleMinWidth, minHeight: 32)
-                        .padding(.horizontal, 4)
-                } else {
-                    HStack(spacing: 10) {
-                        Image(systemName: AuraSymbols.play)
-                            .font(AuraTypography.actionLabel)
-                        Text(title)
-                            .font(AuraTypography.actionLabel)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 14)
-                }
-            }
-            .frame(minHeight: 32)
-            .background {
-                if let onLongPress {
-                    TvOSPlayLongPressBridge(isEnabled: isFocused) {
-                        suppressTapUntil = CFAbsoluteTimeGetCurrent() + 1.1
-                        onLongPress()
+            labelContent
+                .background {
+                    if let onLongPress {
+                        TvOSPlayLongPressBridge(isEnabled: isFocused) {
+                            suppressTapUntil = CFAbsoluteTimeGetCurrent() + 1.1
+                            onLongPress()
+                        }
                     }
                 }
-            }
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
+        .controlSize(.small)
         .accessibilityLabel(title)
         .accessibilityHint("Starts playback. Press and hold to choose another stream.")
         .onPlayPauseCommand {
             action()
+        }
+    }
+
+    @ViewBuilder
+    private var labelContent: some View {
+        if let progress, progress > 0 && progress < 0.90 {
+            AuraNativePlayProgressLabel(remainingTimeText: title, progress: progress)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 32)
+        } else if iconOnly {
+            Image(systemName: AuraSymbols.play)
+                .font(AuraTypography.actionLabel)
+                .frame(minWidth: AuraDesignMetrics.detailPlayIconCapsuleMinWidth, minHeight: 32)
+        } else {
+            HStack(spacing: 10) {
+                Image(systemName: AuraSymbols.play)
+                    .font(AuraTypography.actionLabel)
+                Text(title)
+                    .font(AuraTypography.actionLabel)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 32)
         }
     }
 }
@@ -417,7 +427,78 @@ struct AuraNativeCircleButton: View {
     }
 }
 
-/// Genuine native circular `Menu` control (`•••` More Options) for detail action bars.
+/// Default SF Symbol content for `AuraNativeMinimalCircleButton` matching approved Lab A1-6 glyph sizing.
+struct AuraNativeMinimalSymbolIcon: View {
+    let systemImage: String
+    var font: Font = .system(size: 22, weight: .semibold)
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(font)
+    }
+}
+
+/// Approved A1-6 minimal circular tvOS 27.2 control primitive (`.plain` + `.circle` + `.small`, nominal 32×32 label).
+/// Renders a bare unfocused glyph and genuine native white circular focus treatment; prepared for Stage D HUD controls
+/// without altering Liquid Glass circular buttons (`AuraNativeCircleButton`) used in detail action bars.
+struct AuraNativeMinimalCircleButton<LabelContent: View>: View {
+    let accessibilityTitle: String
+    var accessibilityHintText: String? = nil
+    var isSelected: Bool = false
+    let action: () -> Void
+    @ViewBuilder var label: () -> LabelContent
+
+    init(
+        accessibilityTitle: String,
+        accessibilityHintText: String? = nil,
+        isSelected: Bool = false,
+        action: @escaping () -> Void,
+        @ViewBuilder label: @escaping () -> LabelContent
+    ) {
+        self.accessibilityTitle = accessibilityTitle
+        self.accessibilityHintText = accessibilityHintText
+        self.isSelected = isSelected
+        self.action = action
+        self.label = label
+    }
+
+    var body: some View {
+        Button(action: action) {
+            label()
+                .frame(
+                    width: AuraDesignMetrics.minimalCircleLabelSize,
+                    height: AuraDesignMetrics.minimalCircleLabelSize
+                )
+        }
+        .buttonStyle(.plain)
+        .buttonBorderShape(.circle)
+        .controlSize(.small)
+        .accessibilityLabel(accessibilityTitle)
+        .accessibilityHint(accessibilityHintText ?? "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+extension AuraNativeMinimalCircleButton where LabelContent == AuraNativeMinimalSymbolIcon {
+    init(
+        systemImage: String,
+        accessibilityTitle: String,
+        accessibilityHintText: String? = nil,
+        isSelected: Bool = false,
+        iconFont: Font = .system(size: 22, weight: .semibold),
+        action: @escaping () -> Void
+    ) {
+        self.accessibilityTitle = accessibilityTitle
+        self.accessibilityHintText = accessibilityHintText
+        self.isSelected = isSelected
+        self.action = action
+        self.label = {
+            AuraNativeMinimalSymbolIcon(systemImage: systemImage, font: iconFont)
+        }
+    }
+}
+
+/// Genuine native circular `Menu` control (`•••` More Options) for detail action bars (approved A2-1).
 struct AuraNativeMoreMenu<MenuContent: View>: View {
     var accessibilityTitle: String = "More Options"
     @ViewBuilder var menuContent: () -> MenuContent
@@ -433,6 +514,7 @@ struct AuraNativeMoreMenu<MenuContent: View>: View {
         .menuStyle(.button)
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
+        .controlSize(.small)
         .accessibilityLabel(accessibilityTitle)
     }
 }
@@ -470,8 +552,37 @@ struct AuraNativePlayProgressLabel: View {
     }
 }
 
-// MARK: - Native Floating Liquid Glass Container Surface
+// MARK: - Native Floating Container Surfaces (A3-3b Material & Legacy Stage D Retention)
 
+/// Approved A3-3b custom content container surface using native `.regularMaterial` with accessibility fallbacks
+/// for Reduce Transparency and Increased Contrast.
+private struct AuraNativeMaterialContainerSurfaceModifier: ViewModifier {
+    let cornerRadius: CGFloat
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if reduceTransparency || contrast == .increased {
+            content
+                .background(AuraColorSystem.reducedTransparencySurface, in: shape)
+                .overlay(
+                    shape.stroke(
+                        Color.white.opacity(AuraAccessibility.hairlineOpacity(increasedContrast: contrast == .increased)),
+                        lineWidth: 1
+                    )
+                )
+        } else {
+            content
+                .background(.regularMaterial, in: shape)
+        }
+    }
+}
+
+/// Legacy heavily tinted glass container retained exclusively for protected Stage D player surfaces
+/// and Control Laboratory A3-4 baseline comparison until Stage D migration.
 private struct AuraNativeGlassContainerSurfaceModifier: ViewModifier {
     let cornerRadius: CGFloat
 
@@ -498,7 +609,12 @@ private struct AuraNativeGlassContainerSurfaceModifier: ViewModifier {
 }
 
 extension View {
-    /// Applies a genuine native tvOS 27.2 Liquid Glass container surface with accessibility fallbacks.
+    /// Applies the approved A3-3b native `.regularMaterial` custom content container surface with accessibility fallbacks.
+    func auraNativeMaterialContainerSurface(cornerRadius: CGFloat = 16) -> some View {
+        modifier(AuraNativeMaterialContainerSurfaceModifier(cornerRadius: cornerRadius))
+    }
+
+    /// Legacy tinted Liquid Glass container surface retained for protected Stage D player surfaces and Lab baseline.
     func auraNativeGlassContainerSurface(cornerRadius: CGFloat = 16) -> some View {
         modifier(AuraNativeGlassContainerSurfaceModifier(cornerRadius: cornerRadius))
     }

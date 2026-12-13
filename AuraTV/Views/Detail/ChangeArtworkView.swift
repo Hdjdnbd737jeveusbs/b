@@ -913,7 +913,7 @@ struct ChangeArtworkView: View {
                 .focusSection()
             }
         }
-        .auraNativeGlassContainerSurface(cornerRadius: 28)
+        .auraNativeMaterialContainerSurface(cornerRadius: 28)
     }
 
     // MARK: - Persistence & Data Loading

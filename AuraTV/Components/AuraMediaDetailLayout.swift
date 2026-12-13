@@ -496,7 +496,7 @@ struct AuraHorizontalSeasonSelector: View {
     private var seasonScrollBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             ScrollViewReader { proxy in
-                HStack(spacing: 64) {
+                HStack(spacing: AuraDesignMetrics.detailSeasonSpacing) {
                     ForEach(seasons) { season in
                         AuraSeasonTabButton(
                             title: AuraSeasonDisplayOrdering.label(for: season),
@@ -549,6 +549,9 @@ struct AuraHorizontalSeasonSelector: View {
     }
 }
 
+/// Approved A5-3 compact intrinsic native `.plain` capsule season tab:
+/// bare unfocused typography with stronger semantic emphasis on the selected season, and native tvOS 27.2
+/// `.plain` white capsule focus without hardcoded width bloat or manual focus fills.
 private struct AuraSeasonTabButton: View {
     let title: String
     let seasonNumber: Int
@@ -558,49 +561,16 @@ private struct AuraSeasonTabButton: View {
 
     @ScaledMetric(relativeTo: .callout) private var labelFontSize: CGFloat = 20
 
-    private var isFocused: Bool {
-        focusedSeasonNumber.wrappedValue == seasonNumber
-    }
-
-    private var labelFontWeight: Font.Weight {
-        (isFocused || isSelected) ? .semibold : .medium
-    }
-
-    private var labelForeground: Color {
-        if isFocused {
-            return .black
-        }
-        return isSelected ? .white : .white.opacity(0.68)
-    }
-
-    private var backgroundShape: Capsule {
-        Capsule(style: .continuous)
-    }
-
-    @ViewBuilder
-    private var pillLabel: some View {
-        VStack(spacing: 3) {
-            Text(title)
-                .font(.system(size: labelFontSize, weight: labelFontWeight))
-                .foregroundStyle(labelForeground)
-                .lineLimit(1)
-
-            Capsule(style: .continuous)
-                .fill(isSelected && !isFocused ? Color.white.opacity(0.92) : Color.clear)
-                .frame(width: 24, height: 3)
-        }
-        .padding(.horizontal, 24)
-        .padding(.top, 8)
-        .padding(.bottom, 5)
-        .frame(minWidth: 164, minHeight: 44)
-        .background(isFocused ? Color.white : Color.white.opacity(0.001), in: backgroundShape)
-        .contentShape(backgroundShape)
-        .contentShape(.hoverEffect, backgroundShape)
-    }
-
     var body: some View {
         Button(action: action) {
-            pillLabel
+            Text(title)
+                .font(.system(size: labelFontSize, weight: isSelected ? .bold : .medium))
+                .foregroundStyle(
+                    isSelected ? AuraColorSystem.adaptivePrimaryInk : AuraColorSystem.adaptiveSecondaryInk
+                )
+                .lineLimit(1)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
         }
         .buttonStyle(.plain)
         .buttonBorderShape(.capsule)

@@ -155,6 +155,9 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertTrue(season3Pill.waitForExistence(timeout: 8), "Expected horizontal Season 3 pill")
         XCTAssertEqual(season1Pill.frame.minY, season2Pill.frame.minY, accuracy: 6, "Season pills must sit horizontally on the same row")
         XCTAssertLessThan(season1Pill.frame.maxX, season2Pill.frame.minX)
+        // Phase 12.1-C1 (A5-3): compact intrinsic .plain capsule pills with ~22pt spacing (replacing 164pt bloat & 64pt gap).
+        XCTAssertLessThanOrEqual(season1Pill.frame.width, 150, "A5-3 Season 1 pill must use compact intrinsic width without legacy 164pt bloat")
+        XCTAssertLessThanOrEqual(season2Pill.frame.minX - season1Pill.frame.maxX, 40, "A5-3 inter-season spacing must stay compact (~22pt) without legacy 64pt gap")
 
         let metadataLine = app.descendants(matching: .any).matching(identifier: "detail-metadata-line").firstMatch
         XCTAssertTrue(metadataLine.waitForExistence(timeout: 8), "Expected inline Series detail metadata line")
@@ -674,7 +677,8 @@ final class PlayerRemoteTests: XCTestCase {
         waitForFocus(moviePlay)
         XCTAssertFalse(app.staticTexts["Play"].exists, "Standard Movie Play capsule must be icon-only with no visible 'Play' text")
         XCTAssertGreaterThanOrEqual(moviePlay.frame.width, 100)
-        XCTAssertLessThanOrEqual(moviePlay.frame.width, 180)
+        // Phase 12.1-C1 (A4-2-52): compact icon-only Play capsule (~112pt unfocused / ~120pt focused, replacing ~172-180pt baseline).
+        XCTAssertLessThanOrEqual(moviePlay.frame.width, 145)
         XCTAssertEqual(movieWatched.frame.width, movieWatched.frame.height, accuracy: 6)
 
         // Phase 08.1: Verify inline gray rating metadata with ZERO 4K / Dolby Vision / Recently Added / Season claims
