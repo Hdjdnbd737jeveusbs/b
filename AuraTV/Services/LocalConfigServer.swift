@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 import Security
@@ -27,6 +28,8 @@ struct LocalConfigPendingApproval: Identifiable, Equatable, Sendable {
     let action: LocalConfigSensitiveAction
     let detail: String
     let requestedAt: Date
+    let sessionID: UUID
+    let bodyDigest: Data
 }
 
 struct LocalConfigHTTPRequest: Sendable {
@@ -101,9 +104,21 @@ final class LocalConfigServer {
     private var boundHost: String = "127.0.0.1"
     private var boundPort: UInt16 = 0
     private var rawPairingCode: String = ""
-    private var activeSessionToken: String? = nil
+    private var sessionID = UUID()
+    private var activeSessionToken: String? = nil {
+        didSet {
+            sessionID = UUID()
+            pendingApproval = nil
+            grantedApproval = nil
+            activeApprovalSummary = nil
+        }
+    }
     private var activeNonces: Set<String> = []
-    private var grantedApproval: (action: LocalConfigSensitiveAction, expiresAt: Date)? = nil
+    private struct Grant {
+        let request: LocalConfigPendingApproval
+        let expiresAt: Date
+    }
+    private var grantedApproval: Grant?
 
     var activeConnectionCount: Int { activeConnections.count }
 
@@ -182,14 +197,18 @@ final class LocalConfigServer {
         statusMessage = "New pairing code generated. Waiting for phone."
     }
 
-    func approvePendingAction() {
-        guard isRunning, !isSessionExpired(), let pending = pendingApproval else {
+    func approvePendingAction(id: UUID) {
+        guard let pending = pendingApproval, pending.id == id else { return }
+        let now = nowProvider()
+        guard isRunning, !isLockedOut, !isSessionExpired(), activeSessionToken != nil,
+              pending.sessionID == sessionID, now >= pending.requestedAt,
+              now.timeIntervalSince(pending.requestedAt) < Self.approvalLifetimeSeconds else {
             pendingApproval = nil
             activeApprovalSummary = nil
             return
         }
-        let expiry = nowProvider().addingTimeInterval(Self.approvalLifetimeSeconds)
-        grantedApproval = (action: pending.action, expiresAt: expiry)
+        let expiry = now.addingTimeInterval(Self.approvalLifetimeSeconds)
+        grantedApproval = Grant(request: pending, expiresAt: expiry)
         pendingApproval = nil
         activeApprovalSummary = "Approved once: \(pending.action.displayTitle) (valid 60s)"
         statusMessage = activeApprovalSummary ?? "Approved on Apple TV"
@@ -441,7 +460,7 @@ final class LocalConfigServer {
                 return Self.jsonResponse(status: 403, ok: false, key: "error", value: "Invalid or replayed request token.")
             }
             let nextNonce = issueNonce()
-            guard consumeExplicitTVApproval(for: .backupExport, detail: "Phone requested a credential-free backup download.") else {
+            guard let _ = consumeExplicitTVApproval(for: .backupExport, body: request.body, detail: "Phone requested a credential-free backup download.") else {
                 return Self.approvalRequiredResponse(nextNonce: nextNonce)
             }
             guard let context = modelContext else {
@@ -481,7 +500,7 @@ final class LocalConfigServer {
                 return Self.jsonResponse(status: 403, ok: false, key: "error", value: "Invalid or replayed request token.")
             }
             let nextNonce = issueNonce()
-            guard consumeExplicitTVApproval(for: .backupRestore, detail: "Phone requested restoring preferences and library metadata (\(request.body.count) bytes).") else {
+            guard let grant = consumeExplicitTVApproval(for: .backupRestore, body: request.body, detail: "Phone requested restoring preferences and library metadata (\(request.body.count) bytes).") else {
                 return Self.approvalRequiredResponse(nextNonce: nextNonce)
             }
             guard let context = modelContext else {
@@ -499,6 +518,10 @@ final class LocalConfigServer {
                         value: "Backups containing API keys or addon credentials cannot be uploaded over plaintext HTTP.",
                         extraHeaders: ["X-AuraTV-Next-Nonce": nextNonce]
                     )
+                }
+                guard isRunning, grant.request.sessionID == sessionID, isAuthenticatedRequest(request),
+                      nowProvider() < grant.expiresAt, !Task.isCancelled else {
+                    return Self.jsonResponse(status: 403, ok: false, key: "error", value: "Restore authorization expired.")
                 }
                 let summary = try AuraBackupService.restoreSnapshot(
                     snapshot,
@@ -541,7 +564,7 @@ final class LocalConfigServer {
                 return Self.jsonResponse(status: 403, ok: false, key: "error", value: "Invalid or replayed request token.")
             }
             let nextNonce = issueNonce()
-            guard consumeExplicitTVApproval(for: .fontUpload, detail: "Phone requested installing a custom subtitle font (\(request.body.count) bytes).") else {
+            guard let _ = consumeExplicitTVApproval(for: .fontUpload, body: request.body, detail: "Phone requested installing a custom subtitle font (\(request.body.count) bytes).") else {
                 return Self.approvalRequiredResponse(nextNonce: nextNonce)
             }
             do {
@@ -666,27 +689,26 @@ final class LocalConfigServer {
         return false
     }
 
-    private func consumeExplicitTVApproval(for action: LocalConfigSensitiveAction, detail: String) -> Bool {
+    private func consumeExplicitTVApproval(
+        for action: LocalConfigSensitiveAction, body: Data, detail: String
+    ) -> Grant? {
         let now = nowProvider()
+        // Each retry needs a fresh nonce. Only the operation and raw body stay stable.
+        let digest = Data(SHA256.hash(data: body))
         if let grant = grantedApproval {
-            if now < grant.expiresAt, grant.action == action {
-                grantedApproval = nil
-                activeApprovalSummary = nil
-                return true
-            }
-            if now >= grant.expiresAt {
-                grantedApproval = nil
-                activeApprovalSummary = nil
+            grantedApproval = nil
+            activeApprovalSummary = nil
+            if now < grant.expiresAt, grant.request.sessionID == sessionID,
+               grant.request.action == action, grant.request.bodyDigest == digest {
+                return grant
             }
         }
         pendingApproval = LocalConfigPendingApproval(
-            id: UUID(),
-            action: action,
-            detail: detail,
-            requestedAt: now
+            id: UUID(), action: action, detail: detail, requestedAt: now,
+            sessionID: sessionID, bodyDigest: digest
         )
         statusMessage = "Approval requested on Apple TV: \(action.displayTitle)"
-        return false
+        return nil
     }
 
     private func isValidHostHeader(_ hostHeader: String?) -> Bool {

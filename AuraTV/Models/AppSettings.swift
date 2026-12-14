@@ -21,12 +21,22 @@ struct AuraStoredCredentials: Equatable, Sendable {
     var aiTranslationApiKey: String = ""
 }
 
+enum AuraCredentialError: LocalizedError {
+    case unavailable
+    var errorDescription: String? { "Could not access or save credentials in Keychain." }
+}
+
 protocol AuraCredentialStorage: Sendable {
+    func checkedString(for key: AuraCredentialKey) throws -> String?
     func string(for key: AuraCredentialKey) -> String?
     @discardableResult
     func set(_ value: String, for key: AuraCredentialKey) -> Bool
     @discardableResult
     func remove(for key: AuraCredentialKey) -> Bool
+}
+
+extension AuraCredentialStorage {
+    func checkedString(for key: AuraCredentialKey) throws -> String? { string(for: key) }
 }
 
 final class InMemoryAuraCredentialStorage: AuraCredentialStorage, Sendable {
@@ -70,6 +80,10 @@ final class AuraKeychainStore: AuraCredentialStorage, Sendable {
     }
 
     func string(for key: AuraCredentialKey) -> String? {
+        try? checkedString(for: key)
+    }
+
+    func checkedString(for key: AuraCredentialKey) throws -> String? {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
@@ -79,10 +93,11 @@ final class AuraKeychainStore: AuraCredentialStorage, Sendable {
         ]
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess,
               let data = result as? Data,
               let value = String(data: data, encoding: .utf8) else {
-            return nil
+            throw AuraCredentialError.unavailable
         }
         return value
     }
@@ -140,10 +155,9 @@ final class AuraKeychainStore: AuraCredentialStorage, Sendable {
         func migrate(_ legacyValue: String, key: AuraCredentialKey, clear: () -> Void) {
             let trimmed = legacyValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return }
-            let existing = (store.string(for: key) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if existing.isEmpty {
-                _ = store.set(trimmed, for: key)
-            }
+            guard let existing = try? (store.checkedString(for: key) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+            guard !existing.isEmpty || store.set(trimmed, for: key) else { return }
             clear()
             didModify = true
         }
@@ -181,21 +195,24 @@ final class AuraKeychainStore: AuraCredentialStorage, Sendable {
     static func saveCredentials(
         _ credentials: AuraStoredCredentials,
         clearing settings: AppSettings? = nil,
-        store: AuraCredentialStorage = AuraKeychainStore.shared
-    ) {
-        _ = store.set(credentials.tmdbApiKey, for: .tmdbApiKey)
-        _ = store.set(credentials.mdblistApiKey, for: .mdblistApiKey)
-        _ = store.set(credentials.subdlApiKey, for: .subdlApiKey)
-        _ = store.set(credentials.openSubtitlesApiKey, for: .openSubtitlesApiKey)
-        _ = store.set(credentials.aiTranslationApiKey, for: .aiTranslationApiKey)
-
-        if let settings {
-            settings.tmdbApiKey = ""
-            settings.mdblistApiKey = ""
-            settings.subdlApiKey = ""
-            settings.openSubtitlesApiKey = ""
-            settings.aiTranslationApiKey = ""
+        store: AuraCredentialStorage = AuraKeychainStore.shared,
+        preserveEmpty: Bool = false
+    ) throws {
+        func persist(_ value: String, key: AuraCredentialKey, clear: () -> Void) throws {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if preserveEmpty && trimmed.isEmpty { return }
+            let existing = try store.checkedString(for: key)
+            if existing != trimmed {
+                guard store.set(trimmed, for: key) else { throw AuraCredentialError.unavailable }
+            }
+            clear()
         }
+
+        try persist(credentials.tmdbApiKey, key: .tmdbApiKey) { settings?.tmdbApiKey = "" }
+        try persist(credentials.mdblistApiKey, key: .mdblistApiKey) { settings?.mdblistApiKey = "" }
+        try persist(credentials.subdlApiKey, key: .subdlApiKey) { settings?.subdlApiKey = "" }
+        try persist(credentials.openSubtitlesApiKey, key: .openSubtitlesApiKey) { settings?.openSubtitlesApiKey = "" }
+        try persist(credentials.aiTranslationApiKey, key: .aiTranslationApiKey) { settings?.aiTranslationApiKey = "" }
     }
 }
 

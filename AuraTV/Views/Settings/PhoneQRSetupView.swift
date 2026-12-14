@@ -112,7 +112,7 @@ struct PhoneQRSetupView: View {
 
                             HStack(spacing: 16) {
                                 Button {
-                                    server.approvePendingAction()
+                                    server.approvePendingAction(id: pending.id)
                                     focusedControl = .done
                                 } label: {
                                     Text("Approve Once (60s)")

@@ -26,6 +26,7 @@ final class SettingsViewModel {
 
     // MARK: - Published State
 
+    private var loadedCredentials = AuraStoredCredentials()
     var tmdbApiKey: String = ""
     var aioStreamsUrl: String = ""
     var aioStreamsAdditionalUrls: String = ""
@@ -217,6 +218,7 @@ final class SettingsViewModel {
                     try? context.save()
                 }
                 let credentials = AuraKeychainStore.loadCredentials(for: settings)
+                loadedCredentials = credentials
                 tmdbApiKey = credentials.tmdbApiKey
                 AIOStreamsService.shared.migrateLegacyManifestsIfNeeded(
                     primary: settings.aioStreamsUrl,
@@ -352,7 +354,11 @@ final class SettingsViewModel {
                 openSubtitlesApiKey: openSubtitlesApiKey.trimmingCharacters(in: .whitespacesAndNewlines),
                 aiTranslationApiKey: aiTranslationApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             )
-            AuraKeychainStore.saveCredentials(credentials, clearing: settings)
+            // Saving unrelated preferences must not require Keychain access.
+            if credentials != loadedCredentials {
+                try AuraKeychainStore.saveCredentials(credentials, clearing: settings)
+                loadedCredentials = credentials
+            }
 
             settings.aioStreamsUrl = aioStreamsUrl
             settings.aioStreamsAdditionalUrls = aioStreamsAdditionalUrls

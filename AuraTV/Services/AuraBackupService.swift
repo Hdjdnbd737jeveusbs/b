@@ -262,30 +262,21 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
     }
 
     @MainActor
+    @discardableResult
     func apply(
         to model: AppSettings,
         credentialStore: AuraCredentialStorage = AuraKeychainStore.shared,
         preserveExistingManifestsWhenEmpty: Bool = false
-    ) {
-        // Store any imported non-empty credentials in Keychain without writing plaintext into SwiftData;
-        // preserve existing Keychain credentials when restoring a credential-redacted backup.
-        let importedTMDB = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let importedMDBList = mdblistApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let importedSubDL = subdlApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let importedOpenSubtitles = openSubtitlesApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let importedAIKey = aiTranslationApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if !importedTMDB.isEmpty { _ = credentialStore.set(importedTMDB, for: .tmdbApiKey) }
-        if !importedMDBList.isEmpty { _ = credentialStore.set(importedMDBList, for: .mdblistApiKey) }
-        if !importedSubDL.isEmpty { _ = credentialStore.set(importedSubDL, for: .subdlApiKey) }
-        if !importedOpenSubtitles.isEmpty { _ = credentialStore.set(importedOpenSubtitles, for: .openSubtitlesApiKey) }
-        if !importedAIKey.isEmpty { _ = credentialStore.set(importedAIKey, for: .aiTranslationApiKey) }
-
-        model.tmdbApiKey = ""
-        model.mdblistApiKey = ""
-        model.subdlApiKey = ""
-        model.openSubtitlesApiKey = ""
-        model.aiTranslationApiKey = ""
+    ) -> Bool {
+        let imported = AuraStoredCredentials(
+            tmdbApiKey: tmdbApiKey, mdblistApiKey: mdblistApiKey, subdlApiKey: subdlApiKey,
+            openSubtitlesApiKey: openSubtitlesApiKey, aiTranslationApiKey: aiTranslationApiKey
+        )
+        do {
+            try AuraKeychainStore.saveCredentials(imported, clearing: model, store: credentialStore, preserveEmpty: true)
+        } catch {
+            return false
+        }
 
         if !preserveExistingManifestsWhenEmpty || !aioStreamsUrl.isEmpty || !aioStreamsAdditionalUrls.isEmpty {
             model.aioStreamsUrl = aioStreamsUrl
@@ -360,6 +351,7 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         if let traktScrobbleEnabled {
             model.traktScrobbleEnabled = traktScrobbleEnabled
         }
+        return true
     }
 }
 
@@ -688,16 +680,16 @@ enum AuraBackupService {
             targetSettings = first
         } else {
             targetSettings = AppSettings()
-            context.insert(targetSettings)
         }
         let isRedactedAddonSection = !snapshot.hasManagedAddons && snapshot.installedAddons.isEmpty
         if let dto = snapshot.settings {
-            dto.apply(
+            guard dto.apply(
                 to: targetSettings,
                 credentialStore: credentialStore,
                 preserveExistingManifestsWhenEmpty: isRedactedAddonSection
-            )
+            ) else { throw AuraCredentialError.unavailable }
         }
+        if existingSettings.isEmpty { context.insert(targetSettings) }
 
         let oldHistory = try context.fetch(FetchDescriptor<WatchHistory>())
         for item in oldHistory { context.delete(item) }

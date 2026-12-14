@@ -162,7 +162,7 @@ final class Phase2FeaturesTests: XCTestCase {
         settings.subtitleLanguage = "ar"
         settings.homeHeroStyle = "compact"
         settings.preferredArtworkLanguage = "ar"
-        AuraKeychainStore.saveCredentials(
+        try AuraKeychainStore.saveCredentials(
             AuraStoredCredentials(tmdbApiKey: "test-tmdb-key"),
             clearing: settings,
             store: sourceCredentialStore
@@ -503,6 +503,102 @@ final class SEC01SecurityReadinessTests: XCTestCase {
     }
 
     // MARK: 2. Keychain Migration, Safe Backup Redaction & HTTPS URL Enforcement
+    private struct FailingStore: AuraCredentialStorage {
+        func string(for key: AuraCredentialKey) -> String? {
+            key == .mdblistApiKey ? "authoritative" : nil
+        }
+        func set(_ value: String, for key: AuraCredentialKey) -> Bool { false }
+        func remove(for key: AuraCredentialKey) -> Bool { false }
+    }
+
+    @MainActor
+    func testCredentialFailuresPreserveLegacyAndThrowOnSaveAndRestore() throws {
+        let container = try makeInMemoryContainer()
+        let context = container.mainContext
+        let (suite, defaults) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(tmdbApiKey: "legacy", mdblistApiKey: "obsolete")
+        context.insert(settings)
+        try context.save()
+        let store = FailingStore()
+        XCTAssertTrue(AuraKeychainStore.migrateLegacyCredentials(from: settings, store: store))
+        XCTAssertEqual(settings.mdblistApiKey, "")
+        XCTAssertFalse(AuraKeychainStore.migrateLegacyCredentials(from: settings, store: store))
+        XCTAssertEqual(settings.tmdbApiKey, "legacy")
+        XCTAssertThrowsError(try AuraKeychainStore.saveCredentials(
+            AuraStoredCredentials(tmdbApiKey: "replacement"), clearing: settings, store: store
+        ))
+        XCTAssertEqual(settings.tmdbApiKey, "legacy")
+        let full = AuraBackupService.createSnapshot(
+            context: context, defaults: defaults, includeCredentials: true, credentialStore: store
+        )
+        XCTAssertThrowsError(try AuraBackupService.restoreSnapshot(
+            full, context: context, defaults: defaults, syncRuntimeSingletons: false, credentialStore: store
+        ))
+        let redacted = AuraBackupService.createSnapshot(context: context, defaults: defaults)
+        _ = try AuraBackupService.restoreSnapshot(
+            redacted, context: context, defaults: defaults, syncRuntimeSingletons: false, credentialStore: store
+        )
+        XCTAssertEqual(settings.tmdbApiKey, "legacy")
+    }
+
+    @MainActor
+    func testRestoreApprovalRequiresExactBodyCurrentSessionAndFreshNonce() async throws {
+        let container = try makeInMemoryContainer()
+        let context = container.mainContext
+        let (suite, defaults) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(subtitleLanguage: "ar")
+        context.insert(settings)
+        try context.save()
+        let body = try AuraBackupService.exportJSONData(context: context, defaults: defaults) + Data([0x20])
+        settings.subtitleLanguage = "en"
+        try context.save()
+        let other = Data(body.dropLast()) + Data([0x0A])
+        let server = LocalConfigServer()
+        let clock = MutableClock(Date())
+        let code = server.startForTesting(context: context, defaults: defaults, now: { clock.now() })
+        let headers = ["host": "127.0.0.1:8089", "origin": "http://127.0.0.1:8089"]
+        let pair = LocalConfigHTTPRequest(
+            method: "POST", path: "/pair", headers: headers, body: Data("pairing_code=\(code)".utf8)
+        )
+        var session = await server.handleHTTPRequest(pair)
+        @MainActor
+        func restore(_ data: Data, after response: LocalConfigHTTPResponse) async throws -> LocalConfigHTTPResponse {
+            var fields = headers
+            fields["cookie"] = try XCTUnwrap(extractSessionCookie(from: session.headers["Set-Cookie"]))
+            fields["x-auratv-nonce"] = try XCTUnwrap(response.headers["X-AuraTV-Next-Nonce"])
+            return await server.handleHTTPRequest(
+                LocalConfigHTTPRequest(method: "POST", path: "/restore", headers: fields, body: data)
+            )
+        }
+
+        let prompt = try await restore(other, after: session)
+        XCTAssertEqual(prompt.status, 403)
+        server.approvePendingAction(id: try XCTUnwrap(server.pendingApproval?.id))
+        let substituted = try await restore(body, after: prompt)
+        XCTAssertEqual(substituted.status, 403)
+        server.approvePendingAction(id: try XCTUnwrap(server.pendingApproval?.id))
+        session = await server.handleHTTPRequest(pair)
+        let replaced = try await restore(body, after: session)
+        XCTAssertEqual(replaced.status, 403)
+        server.approvePendingAction(id: try XCTUnwrap(server.pendingApproval?.id))
+        clock.advance(by: LocalConfigServer.approvalLifetimeSeconds + 1)
+        let expired = try await restore(body, after: replaced)
+        XCTAssertEqual(expired.status, 403)
+        XCTAssertEqual(settings.subtitleLanguage, "en")
+        XCTAssertEqual(server.savedSubmissionsCount, 0)
+        server.approvePendingAction(id: try XCTUnwrap(server.pendingApproval?.id))
+        let accepted = try await restore(body, after: expired)
+        XCTAssertEqual(accepted.status, 200)
+        XCTAssertEqual(settings.subtitleLanguage, "ar")
+        let replay = try await restore(body, after: expired)
+        XCTAssertEqual(replay.status, 403)
+        let reused = try await restore(body, after: accepted)
+        XCTAssertEqual(reused.status, 403)
+        XCTAssertEqual(server.savedSubmissionsCount, 1)
+    }
+
 
     @MainActor
     func testLegacySwiftDataCredentialsMigrateToKeychainAndStayRedactedInBackups() async throws {
@@ -799,7 +895,7 @@ final class SEC01SecurityReadinessTests: XCTestCase {
         XCTAssertEqual(server.pendingApproval?.action, .backupExport)
 
         // Replaying the consumed nonce MUST fail with 403 even after approval.
-        server.approvePendingAction()
+        server.approvePendingAction(id: try XCTUnwrap(server.pendingApproval?.id))
         let replayAttempt = await server.handleHTTPRequest(
             LocalConfigHTTPRequest(
                 method: "POST",
@@ -891,7 +987,7 @@ final class SEC01SecurityReadinessTests: XCTestCase {
         )
         XCTAssertEqual(restorePrompt.status, 403)
         XCTAssertEqual(server.pendingApproval?.action, .backupRestore)
-        server.approvePendingAction()
+        server.approvePendingAction(id: try XCTUnwrap(server.pendingApproval?.id))
 
         nonce = try XCTUnwrap(restorePrompt.headers["X-AuraTV-Next-Nonce"])
         let rejectedSecretRestore = await server.handleHTTPRequest(
