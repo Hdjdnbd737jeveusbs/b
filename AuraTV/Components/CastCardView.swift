@@ -4,8 +4,8 @@ import SwiftUI
 
 struct CastCardView: View {
     let member: TMDBCastMember
-    let focusedMember: FocusState<Int?>.Binding
-    private let imageSize = AuraDesignMetrics.detailCastAvatarSize
+    var focusedMember: FocusState<Int?>.Binding? = nil
+    var imageSize = AuraDesignMetrics.detailCastAvatarSize
 
     @ScaledMetric(relativeTo: .footnote) private var nameFontSize: CGFloat = 16
     @ScaledMetric(relativeTo: .caption2) private var characterFontSize: CGFloat = 14
@@ -19,19 +19,26 @@ struct CastCardView: View {
 
     var body: some View {
         VStack(spacing: AuraDesignMetrics.artworkClearance(imageSize)) {
-            NavigationLink {
-                PersonDetailView(
-                    personId: member.id,
-                    initialName: member.name,
-                    initialProfilePath: member.profilePath
-                )
-            } label: {
-                CastPortrait(profilePath: member.profilePath, imageSize: imageSize)
-                    .equatable()
+            let portrait = CastPortrait(profilePath: member.profilePath, imageSize: imageSize)
+                .equatable()
+            Group {
+                if let focusedMember {
+                    NavigationLink {
+                        PersonDetailView(
+                            personId: member.id,
+                            initialName: member.name,
+                            initialProfilePath: member.profilePath
+                        )
+                    } label: {
+                        portrait
+                    }
+                    .focused(focusedMember, equals: member.id)
+                } else {
+                    Button(action: {}) { portrait }
+                }
             }
             .buttonStyle(.card)
             .buttonBorderShape(.circle)
-            .focused(focusedMember, equals: member.id)
             .accessibilityIdentifier("card-cast-\(member.id)")
             .accessibilityLabel(accessibilityText)
 

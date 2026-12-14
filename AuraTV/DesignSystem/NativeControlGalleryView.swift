@@ -536,7 +536,7 @@ struct NativeControlGalleryView: View {
             HStack(alignment: .top, spacing: 40) {
                 PosterCardView(movie: previewMovie, isWatched: true, posterWidth: 200, memoryTabKey: nil)
                 SeriesCardView(series: previewSeries, cardWidth: 340, memoryTabKey: nil)
-                CastCardView(member: previewCast, imageSize: 132, wrapInButton: true)
+                CastCardView(member: previewCast, imageSize: 132)
 
                 Button {
                     lastActionMessage = ".card Information Row"
