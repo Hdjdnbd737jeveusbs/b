@@ -439,12 +439,8 @@ struct SettingsView: View {
                 // Compact 2-column summary & quick-control tiles
                 LazyVGrid(columns: gridColumns, spacing: 18) {
                     ForEach(tiles) { tile in
-                        SettingsSummaryTileButton(
-                            tile: tile,
-                            isFocused: focusTarget == .tile(tile.id),
-                            reduceTransparency: reduceTransparency
-                        )
-                        .focused($focusTarget, equals: .tile(tile.id))
+                        SettingsSummaryTileButton(tile: tile)
+                            .focused($focusTarget, equals: .tile(tile.id))
                     }
                 }
 
@@ -1728,41 +1724,26 @@ private struct SettingsCategoryRowButton: View, Equatable {
 
 private struct SettingsSummaryTileButton: View {
     let tile: SettingsSummaryTileItem
-    let isFocused: Bool
-    let reduceTransparency: Bool
-
-    private var tileSurface: Color {
-        if isFocused {
-            return .white
-        }
-        return reduceTransparency ? AuraColorSystem.reducedTransparencySurface : Color.white.opacity(0.06)
-    }
 
     var body: some View {
         Button(action: tile.action) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(tile.label)
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(isFocused ? Color.black.opacity(0.64) : AuraColorSystem.metadataGray)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
 
                 Text(tile.value)
                     .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(isFocused ? .black : .white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
             .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
             .padding(.horizontal, 24)
             .padding(.vertical, 18)
-            .background(tileSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(isFocused ? Color.clear : Color.white.opacity(0.11), lineWidth: 1)
-            )
-            .auraNativeArtworkFocusShape(cornerRadius: 18)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.card)
+        .buttonBorderShape(.roundedRectangle(radius: 18))
         .accessibilityIdentifier(tile.accessibilityId)
         .accessibilityLabel("\(tile.label), \(tile.value)")
     }

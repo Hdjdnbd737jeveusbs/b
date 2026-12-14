@@ -647,7 +647,7 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
     }
 
     private var cardContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
             ZStack(alignment: .topLeading) {
                 if let url = candidateURLs.first {
                     AuraCachedImage(

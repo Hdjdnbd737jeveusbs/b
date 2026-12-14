@@ -180,6 +180,12 @@ enum AuraDesignMetrics {
     static let detailSeasonTextSpacing: CGFloat = 62
     static let detailCastAvatarSize: CGFloat = 150
 
+    /// Reserve one edge of the artwork plus a small gap before the next label or tile.
+    /// This is a layout allowance only. tvOS owns the actual lift, including Reduce Motion.
+    static func artworkClearance(_ extent: CGFloat) -> CGFloat {
+        max(10, (extent * 0.05).rounded(.up) + 4)
+    }
+
     /// Featured 16:9 Continue Watching card geometry aligned with Home shelves.
     static let continueWatchingCardSize = CGSize(width: 336, height: 189)
 

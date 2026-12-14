@@ -1320,7 +1320,7 @@ private struct HomeLandscapeCardContent: View {
     private let cardSize = AuraDesignMetrics.homeShelfCardSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
             ZStack(alignment: .topTrailing) {
                 let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
                     paths: [backdropPath, fallbackPath],
@@ -1476,7 +1476,7 @@ struct AddonCatalogMediaCard: View, Equatable {
 
     var body: some View {
         NavigationLink(destination: CatalogItemDestinationView(item: item)) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
                 ZStack {
                     let addonURLs = AuraArtworkURLBuilder.candidateURLs(
                         paths: [item.background, item.poster],

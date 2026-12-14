@@ -88,7 +88,7 @@ private struct AuraCatalogCardVisualBody: View, Equatable {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
             ZStack(alignment: .topTrailing) {
                 let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
                     paths: model.orderedBackdropCandidatePaths,

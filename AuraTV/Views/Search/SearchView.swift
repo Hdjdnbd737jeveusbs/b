@@ -498,7 +498,7 @@ private struct SearchResultCardView: View, Equatable {
 
     var body: some View {
         Button(action: onActivate) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
                 let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
                     paths: [result.backdropPath, result.posterPath],
                     role: .catalogCard

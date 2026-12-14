@@ -95,7 +95,7 @@ struct EpisodeCardView: View, Equatable {
 
     var body: some View {
         Button(action: { onPlay?() }) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
                 // Exact 16:9 336x189 episode still fitting 5 cards cleanly across 1920pt
                 ZStack(alignment: .bottomLeading) {
                     Group {

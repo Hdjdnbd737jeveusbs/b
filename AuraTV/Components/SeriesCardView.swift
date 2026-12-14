@@ -55,7 +55,7 @@ struct SeriesCardView: View, Equatable {
                 initialVoteAverage: series.voteAverage
             )
         ) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardHeight)) {
                 ZStack {
                     let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
                         paths: [overrideBackdropPath, series.backdropPath, series.posterPath],

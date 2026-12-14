@@ -449,6 +449,17 @@ struct ChangeArtworkView: View {
         case seasonPosters = "Season Posters"
         case logos = "Logos"
         var id: String { rawValue }
+
+        var cardSize: CGSize {
+            switch self {
+            case .posters, .seasonPosters:
+                return CGSize(width: 135, height: 202)
+            case .backdrops:
+                return CGSize(width: 360, height: 202)
+            case .logos:
+                return CGSize(width: 300, height: 170)
+            }
+        }
     }
 
     enum ArtworkFocus: Hashable {
@@ -872,41 +883,33 @@ struct ChangeArtworkView: View {
                 .frame(maxWidth: .infinity, minHeight: 224)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    ScrollViewReader { proxy in
-                        LazyHStack(spacing: 20) {
-                            ForEach(Array(currentAssets.enumerated()), id: \.element.filePath) { idx, asset in
-                                ArtworkThumbnailCardView(
-                                    index: idx,
-                                    asset: asset,
-                                    tab: selectedTab,
-                                    isFocused: focusedAssetPath == asset.filePath,
-                                    isPreviewed: draft.activePreviewPath(for: selectedTab) == asset.filePath,
-                                    isCommitted: draft.committedPath(for: selectedTab) == asset.filePath,
-                                    isMultiEnabled: draft.pendingRotationEnabled,
-                                    isMultiSelected: isAssetMultiSelected(asset.filePath),
-                                    onActivate: {
-                                        if draft.pendingRotationEnabled && selectedTab != .logos {
-                                            toggleMultiArtwork(asset.filePath)
-                                        } else {
-                                            draft.preview(asset.filePath, category: selectedTab)
-                                            focusTarget = .apply
-                                        }
+                    LazyHStack(spacing: max(20, AuraDesignMetrics.artworkClearance(selectedTab.cardSize.width))) {
+                        ForEach(Array(currentAssets.enumerated()), id: \.element.filePath) { idx, asset in
+                            ArtworkThumbnailCardView(
+                                index: idx,
+                                asset: asset,
+                                tab: selectedTab,
+                                isFocused: focusedAssetPath == asset.filePath,
+                                isPreviewed: draft.activePreviewPath(for: selectedTab) == asset.filePath,
+                                isCommitted: draft.committedPath(for: selectedTab) == asset.filePath,
+                                isMultiEnabled: draft.pendingRotationEnabled,
+                                isMultiSelected: isAssetMultiSelected(asset.filePath),
+                                onActivate: {
+                                    if draft.pendingRotationEnabled && selectedTab != .logos {
+                                        toggleMultiArtwork(asset.filePath)
+                                    } else {
+                                        draft.preview(asset.filePath, category: selectedTab)
+                                        focusTarget = .apply
                                     }
-                                )
-                                .equatable()
-                                .focused($focusTarget, equals: .asset(asset.filePath))
-                                .id(asset.filePath)
-                            }
-                        }
-                        .padding(.horizontal, 26)
-                        .padding(.vertical, 18)
-                        .onChange(of: focusTarget) { _, newTarget in
-                            guard case .asset(let newPath) = newTarget else { return }
-                            withAnimation(AuraAccessibility.effectiveAnimation(.easeInOut(duration: 0.18), reduceMotion: reduceMotion)) {
-                                proxy.scrollTo(newPath, anchor: .center)
-                            }
+                                }
+                            )
+                            .equatable()
+                            .focused($focusTarget, equals: .asset(asset.filePath))
+                            .id(asset.filePath)
                         }
                     }
+                    .padding(.horizontal, 26)
+                    .padding(.vertical, 18)
                 }
                 .scrollClipDisabled()
                 .frame(height: 238)
@@ -1131,16 +1134,7 @@ private struct ArtworkThumbnailCardView: View, Equatable {
         lhs.isMultiSelected == rhs.isMultiSelected
     }
 
-    private var cardSize: CGSize {
-        switch tab {
-        case .posters, .seasonPosters:
-            return CGSize(width: 135, height: 202)
-        case .backdrops:
-            return CGSize(width: 360, height: 202)
-        case .logos:
-            return CGSize(width: 300, height: 170)
-        }
-    }
+    private var cardSize: CGSize { tab.cardSize }
 
     private var thumbnailRole: AuraArtworkRole {
         switch tab {
@@ -1232,13 +1226,6 @@ private struct ArtworkThumbnailCardView: View, Equatable {
                 }
             }
             .frame(width: cardSize.width, height: cardSize.height)
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(
-                        isFocused ? Color.white : (isPreviewed ? Color.white.opacity(0.65) : Color.white.opacity(0.14)),
-                        lineWidth: isFocused ? 3.0 : (isPreviewed ? 2.0 : 1.0)
-                    )
-            )
             .auraNativeArtworkFocusShape(cornerRadius: 12)
         }
         .buttonStyle(.borderless)

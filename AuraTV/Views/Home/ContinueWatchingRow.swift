@@ -184,7 +184,7 @@ private struct ContinueWatchingCard: View, Equatable {
 
     var body: some View {
         NavigationLink(destination: destinationView) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
                 // Clean 16:9 Card Artwork + Bottom-Inset Rounded Progress Bar (Titles & Episode Info Below Card)
                 ZStack(alignment: .bottomLeading) {
                     imageContent

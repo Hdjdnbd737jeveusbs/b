@@ -513,33 +513,19 @@ struct MovieDetailView: View {
                 let castList = Array(viewModel.cast.prefix(20))
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 32) {
+                    LazyHStack(alignment: .top, spacing: 32) {
                         ForEach(Array(castList.enumerated()), id: \.element.id) { idx, member in
-                            NavigationLink(
-                                destination: PersonDetailView(
-                                    personId: member.id,
-                                    initialName: member.name,
-                                    initialProfilePath: member.profilePath
-                                )
-                            ) {
-                                CastCardView(member: member, imageSize: 150, wrapInButton: false)
-                                    .equatable()
-                            }
-                            .buttonStyle(.borderless)
-                            .buttonBorderShape(.circle)
-                            .focused($focusedCastMemberId, equals: member.id)
-                            .accessibilityIdentifier("card-cast-\(member.id)")
-                            .accessibilityLabel(member.character.map { "\(member.name) as \($0)" } ?? member.name)
-                            .onAppear {
-                                AuraImageCache.shared.prefetchWindow(
-                                    items: castList,
-                                    currentIndex: idx,
-                                    lookahead: 6,
-                                    role: .castAvatar
-                                ) { candidate in
-                                    AuraArtworkURLBuilder.primaryURL(path: candidate.profilePath, role: .castAvatar)
+                            CastCardView(member: member, focusedMember: $focusedCastMemberId)
+                                .onAppear {
+                                    AuraImageCache.shared.prefetchWindow(
+                                        items: castList,
+                                        currentIndex: idx,
+                                        lookahead: 6,
+                                        role: .castAvatar
+                                    ) { candidate in
+                                        AuraArtworkURLBuilder.primaryURL(path: candidate.profilePath, role: .castAvatar)
+                                    }
                                 }
-                            }
                         }
                     }
                     .padding(.horizontal, 80)
@@ -686,10 +672,6 @@ struct MovieDetailView: View {
         focusRestoreTask?.cancel()
         focusRestoreTask = Task { @MainActor in
             await Task.yield()
-            guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork, activeTrailer == nil else { return }
-            focusedButton = nil
-            focusedCastMemberId = castId
-            try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork, activeTrailer == nil else { return }
             focusedButton = nil
             focusedCastMemberId = castId

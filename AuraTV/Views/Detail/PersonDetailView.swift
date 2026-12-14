@@ -673,7 +673,7 @@ private struct PersonPlayerGridCard: View {
 
     var body: some View {
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
                 let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
                     paths: [credit.backdropPath, credit.posterPath],
                     role: .catalogCard

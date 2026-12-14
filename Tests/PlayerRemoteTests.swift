@@ -409,6 +409,8 @@ final class PlayerRemoteTests: XCTestCase {
             context: "Phase72_03b_Series_CardFocused"
         )
         settleArtwork(seconds: 0.4)
+        XCTAssertGreaterThan(secondSeriesCard.frame.minX, firstSeriesCard.frame.maxX,
+                             "Focused landscape artwork must clear the preceding card")
         attachScreenshot(named: "Phase72_03b_Series_CardFocused", in: app)
         let fourthSeriesCard = app.buttons["card-series-100088"]
         let fifthSeriesCard = app.buttons["card-series-60059"]
@@ -739,6 +741,13 @@ final class PlayerRemoteTests: XCTestCase {
         }
         XCTAssertEqual(castFocusedFrame.width, castFocusedFrame.height, accuracy: 8, "Native circular Cast focus must wrap the 150x150 circular portrait rather than a tall rectangular slab")
         settleArtwork(seconds: 1.8)
+        let castName = app.staticTexts[castFocusedId.replacingOccurrences(of: "card-cast-", with: "cast-name-")]
+        XCTAssertTrue(castName.waitForExistence(timeout: 4))
+        XCTAssertGreaterThan(castName.frame.minY, focusedCastCard.frame.maxY,
+                             "The actor name must remain outside the focused portrait")
+        if similarAfterScroll.exists {
+            XCTAssertGreaterThan(focusedCastCard.frame.minY, similarAfterScroll.frame.maxY)
+        }
         attachScreenshot(named: "Phase08_04_MovieDetail_CastFocused", in: app)
 
         // Push PersonDetailView from focused Cast card and verify clean Menu dismissal returns focus to Cast
@@ -1293,7 +1302,28 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertFalse(option1Asset.isEmpty)
         XCTAssertNotEqual(option1Asset, option0Asset, "Previewing option1 must load a distinct artwork asset")
         settleArtwork(seconds: 0.4)
+        XCTAssertGreaterThan(option1.frame.minX, option0.frame.maxX)
         attachScreenshot(named: "Phase09_09_ChangeArtwork_AltPreview", in: app)
+
+        // Enter the segmented picker from the second backdrop and select Posters.
+        remote.press(.up)
+        let picker = app.descendants(matching: .any).matching(identifier: "artwork-category-picker").firstMatch
+        let poster = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'artwork-option-' AND label BEGINSWITH 'Posters option' AND hasFocus == true"
+        )).firstMatch
+        if !poster.waitForExistence(timeout: 1) {
+            waitForFocus(picker)
+            if !elementOrDescendantHasFocus(app.buttons["Posters"]) {
+                remote.press(.right)
+            }
+            if !poster.waitForExistence(timeout: 1), elementOrDescendantHasFocus(picker) {
+                remote.press(.select)
+            }
+        }
+        XCTAssertTrue(poster.waitForExistence(timeout: 8))
+        settleArtwork(seconds: 0.6)
+        XCTAssertEqual(poster.frame.width / max(poster.frame.height, 1), 135.0 / 202.0, accuracy: 0.06)
+        attachScreenshot(named: "Phase12_C2_PortraitFocused", in: app)
 
         // Menu/Back dismisses WITHOUT saving and restores focus to detail-artwork-button
         remote.press(.menu)
