@@ -858,7 +858,7 @@ final class HomeViewModel {
         }
 
         let snapshot = TopShelfSnapshot(
-            tmdbApiKey: service.apiKey,
+            tmdbApiKey: "",
             updatedAt: Date(),
             continueWatching: cwEntries,
             featured: featuredEntries

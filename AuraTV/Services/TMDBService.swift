@@ -47,7 +47,7 @@ final class TMDBService: Sendable {
     private let imageBaseURL = "https://image.tmdb.org/t/p/"
 
     private struct State: Sendable {
-        var apiKey: String = "d767cb12181edaa01840442c704329be"
+        var apiKey: String = ""
         var logoCache: [String: String] = [:]
         var noLogoKeys: Set<String> = []
         var inFlightLogoTasks: [String: Task<String?, Never>] = [:]
@@ -55,11 +55,11 @@ final class TMDBService: Sendable {
 
     private static let maxLogoCacheEntries: Int = 600
 
-    /// The API key used for all requests. Set from AppSettings via the UI layer.
-    /// Falls back to the built-in default key so the app works out of the box.
+    /// The user-configured TMDB v3 API key loaded from Keychain via Settings.
+    /// Requests fail gracefully with `TMDBError.missingAPIKey` until configured.
     var apiKey: String {
         get { state.withLock { $0.apiKey } }
-        set { state.withLock { $0.apiKey = newValue } }
+        set { state.withLock { $0.apiKey = newValue.trimmingCharacters(in: .whitespacesAndNewlines) } }
     }
 
     // MARK: Private
@@ -142,6 +142,8 @@ final class TMDBService: Sendable {
                 excludingMovieId: id,
                 limit: 10
             )
+        } catch TMDBError.missingAPIKey {
+            throw TMDBError.missingAPIKey
         } catch {
             let fallback: TMDBResponse<TMDBMovie> = try await request(
                 endpoint: "movie/\(id)/similar",
@@ -216,6 +218,8 @@ final class TMDBService: Sendable {
                 excludingSeriesId: id,
                 limit: 10
             )
+        } catch TMDBError.missingAPIKey {
+            throw TMDBError.missingAPIKey
         } catch {
             let fallback: TMDBResponse<TMDBSeries> = try await request(
                 endpoint: "tv/\(id)/similar",
@@ -522,13 +526,32 @@ final class TMDBService: Sendable {
         )
     }
 
+    /// Strips sensitive query credentials (such as `api_key=...`) from error messages before logging.
+    nonisolated static func sanitizedErrorDescription(_ error: Error) -> String {
+        if let urlError = error as? URLError {
+            return "URLError(\(urlError.code.rawValue))"
+        }
+        return redactSecrets(in: error.localizedDescription)
+    }
+
+    nonisolated static func redactSecrets(in text: String) -> String {
+        guard let regex = try? NSRegularExpression(
+            pattern: "(?i)(api_key|token|key|secret)=([^&\\s\"']+)",
+            options: []
+        ) else {
+            return text
+        }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "$1=<redacted>")
+    }
+
     // MARK: - Generic Request
 
     private func request<T: Decodable>(
         endpoint: String,
         queryItems: [URLQueryItem] = []
     ) async throws -> T {
-        let snapshotKey = apiKey
+        let snapshotKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !snapshotKey.isEmpty else {
             throw TMDBError.missingAPIKey
         }
@@ -555,7 +578,8 @@ final class TMDBService: Sendable {
         } catch let urlError as URLError where urlError.code == .cancelled {
             throw CancellationError()
         } catch {
-            Self.logger.error("Network error for \(endpoint, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            let safeDetail = Self.sanitizedErrorDescription(error)
+            Self.logger.error("Network error for \(endpoint, privacy: .public): \(safeDetail, privacy: .public)")
             throw TMDBError.networkError(error)
         }
 
@@ -574,7 +598,8 @@ final class TMDBService: Sendable {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            Self.logger.error("Decoding error for \(endpoint, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            let safeDetail = Self.sanitizedErrorDescription(error)
+            Self.logger.error("Decoding error for \(endpoint, privacy: .public): \(safeDetail, privacy: .public)")
             throw TMDBError.decodingError(error)
         }
     }

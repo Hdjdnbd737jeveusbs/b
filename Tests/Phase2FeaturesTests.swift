@@ -156,12 +156,17 @@ final class Phase2FeaturesTests: XCTestCase {
         let sourceContainer = try ModelContainer(for: schema, configurations: [sourceConfig])
         let sourceContext = sourceContainer.mainContext
 
+        let sourceCredentialStore = InMemoryAuraCredentialStorage()
         let settings = AppSettings()
-        settings.tmdbApiKey = "test-tmdb-key"
         settings.aioStreamsUrl = "https://stremio.example/manifest.json"
         settings.subtitleLanguage = "ar"
         settings.homeHeroStyle = "compact"
         settings.preferredArtworkLanguage = "ar"
+        AuraKeychainStore.saveCredentials(
+            AuraStoredCredentials(tmdbApiKey: "test-tmdb-key"),
+            clearing: settings,
+            store: sourceCredentialStore
+        )
         sourceContext.insert(settings)
 
         let fixedDate = Date(timeIntervalSince1970: 1_760_000_000)
@@ -252,8 +257,27 @@ final class Phase2FeaturesTests: XCTestCase {
         )
         isolatedDefaults.set(try JSONEncoder().encode(seriesPref), forKey: "\(SeriesPlaybackPreferencesStore.seriesKeyPrefix)1399")
 
-        // Export JSON data
-        let exportedData = try AuraBackupService.exportJSONData(context: sourceContext, defaults: isolatedDefaults)
+        // 1. Default export MUST redact sensitive API keys and addon manifest URLs.
+        let redactedData = try AuraBackupService.exportJSONData(
+            context: sourceContext,
+            defaults: isolatedDefaults,
+            credentialStore: sourceCredentialStore
+        )
+        let decodedRedacted = try AuraBackupService.decodeAndValidate(redactedData)
+        XCTAssertEqual(decodedRedacted.schemaVersion, AuraBackupSnapshot.currentSchemaVersion)
+        XCTAssertEqual(decodedRedacted.settings?.tmdbApiKey, "")
+        XCTAssertEqual(decodedRedacted.settings?.aioStreamsUrl, "")
+        XCTAssertTrue(decodedRedacted.installedAddons.isEmpty)
+        XCTAssertEqual(decodedRedacted.settings?.preferredArtworkLanguage, "ar")
+        XCTAssertEqual(decodedRedacted.homeCatalogLayout, [customRow])
+
+        // 2. Explicit credential-included export round-trips secrets via Keychain without storing plaintext in SwiftData.
+        let exportedData = try AuraBackupService.exportJSONData(
+            context: sourceContext,
+            defaults: isolatedDefaults,
+            includeCredentials: true,
+            credentialStore: sourceCredentialStore
+        )
         let decoded = try AuraBackupService.decodeAndValidate(exportedData)
 
         XCTAssertEqual(decoded.schemaVersion, AuraBackupSnapshot.currentSchemaVersion)
@@ -266,7 +290,7 @@ final class Phase2FeaturesTests: XCTestCase {
         XCTAssertEqual(decoded.watchedEpisodesBySeries["1399"], ["S01E01", "S01E02"])
         XCTAssertEqual(decoded.seriesPreferencesBySeries["1399"]?.preferredResolution, "4K")
 
-        // Restore into a completely separate clean destination container & UserDefaults suite
+        // Restore into a completely separate clean destination container, UserDefaults suite & credential store
         let destSuite = "com.auratv.tests.phase2.dest.\(UUID().uuidString)"
         let destDefaults = UserDefaults(suiteName: destSuite)!
         destDefaults.removePersistentDomain(forName: destSuite)
@@ -275,12 +299,14 @@ final class Phase2FeaturesTests: XCTestCase {
         let destConfig = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         let destContainer = try ModelContainer(for: schema, configurations: [destConfig])
         let destContext = destContainer.mainContext
+        let destCredentialStore = InMemoryAuraCredentialStorage()
 
         let summary = try AuraBackupService.restoreSnapshot(
             decoded,
             context: destContext,
             defaults: destDefaults,
-            syncRuntimeSingletons: false
+            syncRuntimeSingletons: false,
+            credentialStore: destCredentialStore
         )
 
         XCTAssertEqual(summary.historyCount, 1)
@@ -290,7 +316,8 @@ final class Phase2FeaturesTests: XCTestCase {
         XCTAssertEqual(summary.layoutRowCount, 1)
 
         let restoredSettings = try destContext.fetch(FetchDescriptor<AppSettings>())
-        XCTAssertEqual(restoredSettings.first?.tmdbApiKey, "test-tmdb-key")
+        XCTAssertEqual(restoredSettings.first?.tmdbApiKey, "", "Plaintext SwiftData tmdbApiKey must stay empty after Keychain restore")
+        XCTAssertEqual(destCredentialStore.string(for: .tmdbApiKey), "test-tmdb-key")
         XCTAssertEqual(restoredSettings.first?.subtitleLanguage, "ar")
         XCTAssertEqual(restoredSettings.first?.homeHeroStyle, "compact")
 
@@ -404,5 +431,544 @@ final class Phase2FeaturesTests: XCTestCase {
 
         let filtered = TMDBService.filterRecommendedMovies(candidates, excludingMovieId: 10, limit: 2)
         XCTAssertEqual(filtered.map(\.id), [30, 40])
+    }
+}
+
+// MARK: - SEC-01 Open Source Release Readiness Regression Tests
+
+final class SEC01SecurityReadinessTests: XCTestCase {
+
+    private final class MutableClock: @unchecked Sendable {
+        private var current: Date
+        init(_ start: Date) { self.current = start }
+        func now() -> Date { current }
+        func advance(by seconds: TimeInterval) { current = current.addingTimeInterval(seconds) }
+    }
+
+    @MainActor
+    private func makeInMemoryContainer() throws -> ModelContainer {
+        let schema = Schema([
+            AppSettings.self,
+            WatchHistory.self,
+            WatchlistItem.self,
+            CustomArtwork.self
+        ])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        return try ModelContainer(for: schema, configurations: [config])
+    }
+
+    private func makeIsolatedDefaults() -> (suite: String, defaults: UserDefaults) {
+        let suite = "com.auratv.tests.sec01.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return (suite, defaults)
+    }
+
+    private func extractSessionCookie(from setCookieHeader: String?) -> String? {
+        guard let setCookieHeader else { return nil }
+        return setCookieHeader.split(separator: ";").first.map(String.init)
+    }
+
+    // MARK: 1. Missing TMDB Credentials & Log Redaction
+
+    func testMissingTMDBCredentialsFailGracefullyWithoutCrashAndRedactSecrets() async {
+        let originalKey = TMDBService.shared.apiKey
+        defer { TMDBService.shared.apiKey = originalKey }
+
+        TMDBService.shared.apiKey = "   "
+        XCTAssertEqual(TMDBService.shared.apiKey, "")
+
+        do {
+            _ = try await TMDBService.shared.fetchTrendingMovies(page: 1)
+            XCTFail("Expected TMDBError.missingAPIKey when API key is unset")
+        } catch TMDBError.missingAPIKey {
+            // Expected
+        } catch {
+            XCTFail("Expected TMDBError.missingAPIKey, got \(error)")
+        }
+
+        do {
+            _ = try await TMDBService.shared.fetchSimilarMovies(id: 550)
+            XCTFail("Expected TMDBError.missingAPIKey for fetchSimilarMovies")
+        } catch TMDBError.missingAPIKey {
+            // Expected without redundant fallback calls
+        } catch {
+            XCTFail("Expected TMDBError.missingAPIKey, got \(error)")
+        }
+
+        let leakedMessage = "Request failed for https://api.themoviedb.org/3/movie/550?api_key=secret12345&page=1"
+        let redacted = TMDBService.redactSecrets(in: leakedMessage)
+        XCTAssertFalse(redacted.contains("secret12345"))
+        XCTAssertTrue(redacted.contains("api_key=<redacted>"))
+    }
+
+    // MARK: 2. Keychain Migration, Safe Backup Redaction & HTTPS URL Enforcement
+
+    @MainActor
+    func testLegacySwiftDataCredentialsMigrateToKeychainAndStayRedactedInBackups() async throws {
+        let container = try makeInMemoryContainer()
+        let context = container.mainContext
+        let (suite, defaults) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = InMemoryAuraCredentialStorage()
+        let legacySettings = AppSettings(
+            tmdbApiKey: "legacy-tmdb",
+            mdblistApiKey: "legacy-mdblist",
+            subdlApiKey: "legacy-subdl",
+            openSubtitlesApiKey: "legacy-opensub",
+            subtitleFontName: "The Year of The Camel",
+            aiTranslationApiKey: "legacy-ai"
+        )
+        context.insert(legacySettings)
+        try context.save()
+
+        let migrated = AuraKeychainStore.migrateLegacyCredentials(from: legacySettings, store: store)
+        XCTAssertTrue(migrated)
+        XCTAssertEqual(legacySettings.tmdbApiKey, "")
+        XCTAssertEqual(legacySettings.mdblistApiKey, "")
+        XCTAssertEqual(legacySettings.subdlApiKey, "")
+        XCTAssertEqual(legacySettings.openSubtitlesApiKey, "")
+        XCTAssertEqual(legacySettings.aiTranslationApiKey, "")
+
+        let loaded = AuraKeychainStore.loadCredentials(for: legacySettings, store: store)
+        XCTAssertEqual(loaded.tmdbApiKey, "legacy-tmdb")
+        XCTAssertEqual(loaded.mdblistApiKey, "legacy-mdblist")
+        XCTAssertEqual(loaded.subdlApiKey, "legacy-subdl")
+        XCTAssertEqual(loaded.openSubtitlesApiKey, "legacy-opensub")
+        XCTAssertEqual(loaded.aiTranslationApiKey, "legacy-ai")
+
+        // Default export must not leak any Keychain credential.
+        let exported = try AuraBackupService.exportJSONData(
+            context: context,
+            defaults: defaults,
+            credentialStore: store
+        )
+        let exportedString = String(decoding: exported, as: UTF8.self)
+        XCTAssertFalse(exportedString.contains("legacy-tmdb"))
+        XCTAssertFalse(exportedString.contains("legacy-mdblist"))
+        XCTAssertFalse(exportedString.contains("legacy-subdl"))
+        XCTAssertFalse(exportedString.contains("legacy-opensub"))
+        XCTAssertFalse(exportedString.contains("legacy-ai"))
+
+        // Restoring a redacted backup must preserve existing Keychain credentials and normalize retired fonts.
+        let decoded = try AuraBackupService.decodeAndValidate(exported)
+        XCTAssertEqual(decoded.settings?.subtitleFontName, "IBM Plex Sans Arabic")
+        try AuraBackupService.restoreSnapshot(
+            decoded,
+            context: context,
+            defaults: defaults,
+            syncRuntimeSingletons: false,
+            credentialStore: store
+        )
+        XCTAssertEqual(store.string(for: .tmdbApiKey), "legacy-tmdb")
+        XCTAssertEqual(legacySettings.subtitleFontName, "IBM Plex Sans Arabic")
+
+        // Remote backup restore URL must reject plaintext http:// URLs.
+        do {
+            _ = try await AuraBackupService.restoreFromBackupURL(
+                "http://example.com/auratv-backup.json",
+                context: context,
+                defaults: defaults
+            )
+            XCTFail("Expected invalidBackupURL for plaintext http:// backup URL")
+        } catch AuraBackupError.invalidBackupURL {
+            // Expected
+        }
+    }
+
+    // MARK: 3. LocalConfigServer Authentication, Lockout, Expiration & Shutdown
+
+    @MainActor
+    func testLocalConfigServerEnforcesPairingLockoutExpirationAndShutdown() async throws {
+        let container = try makeInMemoryContainer()
+        let context = container.mainContext
+        let (suite, defaults) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let clock = MutableClock(Date(timeIntervalSince1970: 1_760_000_000))
+        let server = LocalConfigServer()
+        let code = server.startForTesting(context: context, defaults: defaults, now: { clock.now() })
+        XCTAssertEqual(code.count, 8)
+
+        let baseHeaders = [
+            "host": "127.0.0.1:8089",
+            "origin": "http://127.0.0.1:8089",
+            "content-type": "application/x-www-form-urlencoded"
+        ]
+
+        // Unauthenticated protected requests must fail closed.
+        let unauthBackup = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(method: "POST", path: "/backup/download", headers: baseHeaders, body: Data())
+        )
+        XCTAssertEqual(unauthBackup.status, 401)
+
+        let unauthRestore = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(method: "POST", path: "/restore", headers: baseHeaders, body: Data("{}".utf8))
+        )
+        XCTAssertEqual(unauthRestore.status, 401)
+
+        let unauthSave = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(method: "POST", path: "/save", headers: baseHeaders, body: Data("tmdb_key=abc".utf8))
+        )
+        XCTAssertEqual(unauthSave.status, 401)
+
+        // Pairing page HTML must never leak the pairing code.
+        let rootPage = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(method: "GET", path: "/", headers: ["host": "127.0.0.1:8089"], body: Data())
+        )
+        XCTAssertEqual(rootPage.status, 200)
+        XCTAssertFalse(String(decoding: rootPage.body, as: UTF8.self).contains(code))
+
+        // Five invalid attempts must lock out pairing (429).
+        for attempt in 1...LocalConfigServer.maxFailedPairAttempts {
+            let badPair = await server.handleHTTPRequest(
+                LocalConfigHTTPRequest(
+                    method: "POST",
+                    path: "/pair",
+                    headers: baseHeaders,
+                    body: Data("pairing_code=00000000".utf8)
+                )
+            )
+            XCTAssertEqual(badPair.status, attempt < LocalConfigServer.maxFailedPairAttempts ? 401 : 429)
+        }
+        XCTAssertTrue(server.isLockedOut)
+
+        // Even the correct code is rejected while locked out.
+        let blockedCorrect = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(
+                method: "POST",
+                path: "/pair",
+                headers: baseHeaders,
+                body: Data("pairing_code=\(code)".utf8)
+            )
+        )
+        XCTAssertEqual(blockedCorrect.status, 429)
+
+        // Rotating the pairing code clears lockout and issues a fresh session.
+        let freshCode = server.startForTesting(context: context, defaults: defaults, now: { clock.now() })
+        let pairResp = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(
+                method: "POST",
+                path: "/pair",
+                headers: baseHeaders,
+                body: Data("pairing_code=\(freshCode)".utf8)
+            )
+        )
+        XCTAssertEqual(pairResp.status, 200)
+        let sessionCookie = try XCTUnwrap(extractSessionCookie(from: pairResp.headers["Set-Cookie"]))
+
+        // Advance clock past TTL -> session expires cleanly.
+        clock.advance(by: LocalConfigServer.sessionLifetimeSeconds + 1)
+        let expiredResp = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(
+                method: "POST",
+                path: "/backup/download",
+                headers: [
+                    "host": "127.0.0.1:8089",
+                    "origin": "http://127.0.0.1:8089",
+                    "cookie": sessionCookie
+                ],
+                body: Data()
+            )
+        )
+        XCTAssertEqual(expiredResp.status, 401)
+        XCTAssertFalse(server.isPaired)
+
+        // Explicit shutdown invalidates server immediately.
+        server.stop()
+        XCTAssertFalse(server.isRunning)
+        XCTAssertNil(server.pairingCodeDisplay)
+        let stoppedResp = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(method: "GET", path: "/", headers: ["host": "127.0.0.1:8089"], body: Data())
+        )
+        XCTAssertEqual(stoppedResp.status, 503)
+    }
+
+    // MARK: 4. Replay Protection, Explicit TV Approval, Plaintext Credential Blocking & Origin/Method Validation
+
+    @MainActor
+    func testLocalConfigServerEnforcesReplayProtectionTVApprovalOriginAndNoPlaintextSecrets() async throws {
+        let container = try makeInMemoryContainer()
+        let context = container.mainContext
+        let (suite, defaults) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let settings = AppSettings(subtitleLanguage: "ar", homeHeroStyle: "compact")
+        context.insert(settings)
+        try context.save()
+
+        let clock = MutableClock(Date(timeIntervalSince1970: 1_760_000_000))
+        let server = LocalConfigServer()
+        let code = server.startForTesting(context: context, defaults: defaults, now: { clock.now() })
+
+        // Pair cleanly.
+        let pairResp = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(
+                method: "POST",
+                path: "/pair",
+                headers: [
+                    "host": "127.0.0.1:8089",
+                    "origin": "http://127.0.0.1:8089",
+                    "content-type": "application/x-www-form-urlencoded"
+                ],
+                body: Data("pairing_code=\(code)".utf8)
+            )
+        )
+        XCTAssertEqual(pairResp.status, 200)
+        let cookie = try XCTUnwrap(extractSessionCookie(from: pairResp.headers["Set-Cookie"]))
+        var nonce = try XCTUnwrap(pairResp.headers["X-AuraTV-Next-Nonce"])
+
+        // Plaintext HTTP credential submission (/save) is explicitly forbidden even when authenticated.
+        let saveResp = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(
+                method: "POST",
+                path: "/save",
+                headers: [
+                    "host": "127.0.0.1:8089",
+                    "origin": "http://127.0.0.1:8089",
+                    "cookie": cookie,
+                    "x-auratv-nonce": nonce
+                ],
+                body: Data("tmdb_key=plaintext-secret".utf8)
+            )
+        )
+        XCTAssertEqual(saveResp.status, 403)
+
+        // Cross-origin POST, wrong Host header, and wrong HTTP methods are rejected.
+        let crossOrigin = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(
+                method: "POST",
+                path: "/backup/download",
+                headers: [
+                    "host": "127.0.0.1:8089",
+                    "origin": "https://attacker.example",
+                    "cookie": cookie,
+                    "x-auratv-nonce": nonce
+                ],
+                body: Data()
+            )
+        )
+        XCTAssertEqual(crossOrigin.status, 403)
+
+        let badHost = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(
+                method: "GET",
+                path: "/",
+                headers: ["host": "evil.rebind.example:8089"],
+                body: Data()
+            )
+        )
+        XCTAssertEqual(badHost.status, 403)
+
+        let legacyGetBackup = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(
+                method: "GET",
+                path: "/backup.json",
+                headers: ["host": "127.0.0.1:8089", "cookie": cookie],
+                body: Data()
+            )
+        )
+        XCTAssertEqual(legacyGetBackup.status, 405)
+
+        let wrongMethodRestore = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(
+                method: "GET",
+                path: "/restore",
+                headers: ["host": "127.0.0.1:8089", "cookie": cookie],
+                body: Data()
+            )
+        )
+        XCTAssertEqual(wrongMethodRestore.status, 405)
+
+        // Authenticated backup download requires explicit TV approval first.
+        let firstDownloadAttempt = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(
+                method: "POST",
+                path: "/backup/download",
+                headers: [
+                    "host": "127.0.0.1:8089",
+                    "origin": "http://127.0.0.1:8089",
+                    "cookie": cookie,
+                    "x-auratv-nonce": nonce
+                ],
+                body: Data()
+            )
+        )
+        XCTAssertEqual(firstDownloadAttempt.status, 403)
+        XCTAssertEqual(server.pendingApproval?.action, .backupExport)
+
+        // Replaying the consumed nonce MUST fail with 403 even after approval.
+        server.approvePendingAction()
+        let replayAttempt = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(
+                method: "POST",
+                path: "/backup/download",
+                headers: [
+                    "host": "127.0.0.1:8089",
+                    "origin": "http://127.0.0.1:8089",
+                    "cookie": cookie,
+                    "x-auratv-nonce": nonce
+                ],
+                body: Data()
+            )
+        )
+        XCTAssertEqual(replayAttempt.status, 403)
+
+        // Using the fresh nonce succeeds once and returns a credential-redacted JSON snapshot.
+        nonce = try XCTUnwrap(firstDownloadAttempt.headers["X-AuraTV-Next-Nonce"])
+        let approvedDownload = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(
+                method: "POST",
+                path: "/backup/download",
+                headers: [
+                    "host": "127.0.0.1:8089",
+                    "origin": "http://127.0.0.1:8089",
+                    "cookie": cookie,
+                    "x-auratv-nonce": nonce
+                ],
+                body: Data()
+            )
+        )
+        XCTAssertEqual(approvedDownload.status, 200)
+        let downloadedSnapshot = try AuraBackupService.decodeAndValidate(approvedDownload.body)
+        XCTAssertEqual(downloadedSnapshot.settings?.tmdbApiKey, "")
+        XCTAssertEqual(downloadedSnapshot.settings?.homeHeroStyle, "compact")
+
+        // Single-use TV approval was consumed; a second download requires approval again.
+        nonce = try XCTUnwrap(approvedDownload.headers["X-AuraTV-Next-Nonce"])
+        let secondDownload = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(
+                method: "POST",
+                path: "/backup/download",
+                headers: [
+                    "host": "127.0.0.1:8089",
+                    "origin": "http://127.0.0.1:8089",
+                    "cookie": cookie,
+                    "x-auratv-nonce": nonce
+                ],
+                body: Data()
+            )
+        )
+        XCTAssertEqual(secondDownload.status, 403)
+
+        // Restore over plaintext HTTP rejects any payload containing embedded API keys.
+        var secretSnapshot = downloadedSnapshot
+        if var s = secretSnapshot.settings {
+            s.tmdbApiKey = "forbidden-plaintext-key"
+            secretSnapshot = AuraBackupSnapshot(
+                schemaVersion: secretSnapshot.schemaVersion,
+                exportedAt: secretSnapshot.exportedAt,
+                appVersion: secretSnapshot.appVersion,
+                settings: s,
+                watchHistory: secretSnapshot.watchHistory,
+                watchlist: secretSnapshot.watchlist,
+                customArtwork: secretSnapshot.customArtwork,
+                installedAddons: secretSnapshot.installedAddons,
+                hasManagedAddons: secretSnapshot.hasManagedAddons,
+                homeCatalogLayout: secretSnapshot.homeCatalogLayout,
+                subtitleSyncOffsets: secretSnapshot.subtitleSyncOffsets,
+                globalPreferredAudioLanguage: secretSnapshot.globalPreferredAudioLanguage,
+                recentSearches: secretSnapshot.recentSearches,
+                watchedEpisodesBySeries: secretSnapshot.watchedEpisodesBySeries,
+                seriesPreferencesBySeries: secretSnapshot.seriesPreferencesBySeries
+            )
+        }
+        let secretPayload = try AuraBackupService.encodeSnapshot(secretSnapshot)
+        nonce = try XCTUnwrap(secondDownload.headers["X-AuraTV-Next-Nonce"])
+        let restorePrompt = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(
+                method: "POST",
+                path: "/restore",
+                headers: [
+                    "host": "127.0.0.1:8089",
+                    "origin": "http://127.0.0.1:8089",
+                    "cookie": cookie,
+                    "x-auratv-nonce": nonce
+                ],
+                body: secretPayload
+            )
+        )
+        XCTAssertEqual(restorePrompt.status, 403)
+        XCTAssertEqual(server.pendingApproval?.action, .backupRestore)
+        server.approvePendingAction()
+
+        nonce = try XCTUnwrap(restorePrompt.headers["X-AuraTV-Next-Nonce"])
+        let rejectedSecretRestore = await server.handleHTTPRequest(
+            LocalConfigHTTPRequest(
+                method: "POST",
+                path: "/restore",
+                headers: [
+                    "host": "127.0.0.1:8089",
+                    "origin": "http://127.0.0.1:8089",
+                    "cookie": cookie,
+                    "x-auratv-nonce": nonce
+                ],
+                body: secretPayload
+            )
+        )
+        XCTAssertEqual(rejectedSecretRestore.status, 400)
+    }
+
+    // MARK: 5. Bounded HTTP Parser (Oversized & Malformed Requests)
+
+    func testRawHTTPParserRejectsOversizedHeadersBodiesAndMalformedRequests() {
+        let hugeHeader = Data(("GET / HTTP/1.1\r\nX-Pad: " + String(repeating: "a", count: 9000) + "\r\n\r\n").utf8)
+        if case .headerTooLarge = LocalConfigServer.parseRawHTTPRequest(hugeHeader, isEOF: true) {
+            // Expected
+        } else {
+            XCTFail("Expected .headerTooLarge")
+        }
+
+        let hugeBodyHeader = Data("POST /restore HTTP/1.1\r\nHost: 127.0.0.1:8089\r\nContent-Length: 99999999\r\n\r\n".utf8)
+        if case .payloadTooLarge = LocalConfigServer.parseRawHTTPRequest(hugeBodyHeader, isEOF: false) {
+            // Expected
+        } else {
+            XCTFail("Expected .payloadTooLarge")
+        }
+
+        let duplicateCL = Data("POST /pair HTTP/1.1\r\nHost: 127.0.0.1:8089\r\nContent-Length: 4\r\nContent-Length: 4\r\n\r\ntest".utf8)
+        if case .malformed = LocalConfigServer.parseRawHTTPRequest(duplicateCL, isEOF: true) {
+            // Expected
+        } else {
+            XCTFail("Expected .malformed for duplicate Content-Length")
+        }
+
+        let chunked = Data("POST /pair HTTP/1.1\r\nHost: 127.0.0.1:8089\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n".utf8)
+        if case .malformed = LocalConfigServer.parseRawHTTPRequest(chunked, isEOF: true) {
+            // Expected
+        } else {
+            XCTFail("Expected .malformed for Transfer-Encoding: chunked")
+        }
+    }
+
+    // MARK: 6. Bundled Arabic Font Compliance & Legacy Fallback
+
+    func testRetiredPersonalUseFontRemovedAndMigratesSafelyToIBMPlexSansArabic() throws {
+        XCTAssertEqual(SubtitleStyle.defaultFontName, "IBM Plex Sans Arabic")
+        XCTAssertEqual(SubtitleStyle().fontName, "IBM Plex Sans Arabic")
+        XCTAssertEqual(SubtitleStyle.normalizedFontName("The Year of The Camel"), "IBM Plex Sans Arabic")
+        XCTAssertEqual(SubtitleStyle.normalizedFontName("TheYearofTheCamel-Medium"), "IBM Plex Sans Arabic")
+        XCTAssertEqual(SubtitleStyle.normalizedFontName(""), "IBM Plex Sans Arabic")
+
+        let legacyJSON = Data(#"{"fontName":"The Year of The Camel","fontSize":58}"#.utf8)
+        let decodedStyle = try JSONDecoder().decode(SubtitleStyle.self, from: legacyJSON)
+        XCTAssertEqual(decodedStyle.fontName, "IBM Plex Sans Arabic")
+
+        let fonts = SubtitleProcessor.availableFonts
+        XCTAssertFalse(fonts.contains("The Year of The Camel"))
+        XCTAssertTrue(fonts.contains("IBM Plex Sans Arabic"))
+        XCTAssertTrue(fonts.contains("Tajawal"))
+
+        let appFonts = Bundle.main.infoDictionary?["UIAppFonts"] as? [String] ?? []
+        XCTAssertFalse(appFonts.contains { $0.localizedCaseInsensitiveContains("TheYearofTheCamel") })
+        XCTAssertTrue(appFonts.contains("IBMPlexSansArabic-Medium.ttf"))
+        XCTAssertTrue(appFonts.contains("Tajawal-Medium.ttf"))
+
+        let licenseURL = try XCTUnwrap(Bundle.main.url(forResource: "THIRD_PARTY_FONT_LICENSES", withExtension: "txt"))
+        let licenseText = try String(contentsOf: licenseURL, encoding: .utf8)
+        XCTAssertTrue(licenseText.contains("SIL OPEN FONT LICENSE Version 1.1"))
+        XCTAssertTrue(licenseText.contains("IBM Plex Sans Arabic"))
+        XCTAssertTrue(licenseText.contains("Tajawal"))
     }
 }

@@ -3787,15 +3787,16 @@ final class PlayerViewModel {
             telemetry.stats.activeEngine = playerEngineName
             streamEngineLabel = playerEngineName
 
-            SubtitleService.shared.subdlApiKey = settings.subdlApiKey
-            SubtitleService.shared.openSubtitlesApiKey = settings.openSubtitlesApiKey
+            let storedCredentials = AuraKeychainStore.loadCredentials(for: settings)
+            SubtitleService.shared.subdlApiKey = storedCredentials.subdlApiKey
+            SubtitleService.shared.openSubtitlesApiKey = storedCredentials.openSubtitlesApiKey
 
             let targetCode = settings.aiTranslationTargetLanguage.isEmpty ? "ar" : settings.aiTranslationTargetLanguage
             let targetName = SettingsViewModel.languageOptions.first(where: { $0.code == targetCode })?.name ?? targetCode.uppercased()
             aiTranslationConfig = SubtitleTranslationConfig(
                 enabled: settings.aiTranslationEnabled,
                 provider: settings.aiTranslationProvider,
-                apiKey: settings.aiTranslationApiKey,
+                apiKey: storedCredentials.aiTranslationApiKey,
                 targetLanguageCode: targetCode,
                 targetLanguageName: targetName,
                 customEndpoint: settings.aiTranslationCustomEndpoint,

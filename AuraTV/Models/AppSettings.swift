@@ -1,10 +1,210 @@
 import Foundation
 import SwiftData
+import Security
+import os
+
+// MARK: - Keychain Credential Storage (Public Apple Security Framework)
+
+enum AuraCredentialKey: String, CaseIterable, Sendable {
+    case tmdbApiKey = "tmdb_api_key"
+    case mdblistApiKey = "mdblist_api_key"
+    case subdlApiKey = "subdl_api_key"
+    case openSubtitlesApiKey = "opensubtitles_api_key"
+    case aiTranslationApiKey = "ai_translation_api_key"
+}
+
+struct AuraStoredCredentials: Equatable, Sendable {
+    var tmdbApiKey: String = ""
+    var mdblistApiKey: String = ""
+    var subdlApiKey: String = ""
+    var openSubtitlesApiKey: String = ""
+    var aiTranslationApiKey: String = ""
+}
+
+protocol AuraCredentialStorage: Sendable {
+    func string(for key: AuraCredentialKey) -> String?
+    @discardableResult
+    func set(_ value: String, for key: AuraCredentialKey) -> Bool
+    @discardableResult
+    func remove(for key: AuraCredentialKey) -> Bool
+}
+
+final class InMemoryAuraCredentialStorage: AuraCredentialStorage, Sendable {
+    private let lock = OSAllocatedUnfairLock(initialState: [AuraCredentialKey: String]())
+
+    init(initialValues: [AuraCredentialKey: String] = [:]) {
+        lock.withLock { $0 = initialValues }
+    }
+
+    func string(for key: AuraCredentialKey) -> String? {
+        lock.withLock { $0[key] }
+    }
+
+    @discardableResult
+    func set(_ value: String, for key: AuraCredentialKey) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        lock.withLock { state in
+            if trimmed.isEmpty {
+                state.removeValue(forKey: key)
+            } else {
+                state[key] = trimmed
+            }
+        }
+        return true
+    }
+
+    @discardableResult
+    func remove(for key: AuraCredentialKey) -> Bool {
+        lock.withLock { $0.removeValue(forKey: key) }
+        return true
+    }
+}
+
+final class AuraKeychainStore: AuraCredentialStorage, Sendable {
+    static let shared = AuraKeychainStore()
+
+    let service: String
+
+    init(service: String = "com.auratv.AuraTV.credentials") {
+        self.service = service
+    }
+
+    func string(for key: AuraCredentialKey) -> String? {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: key.rawValue,
+            kSecReturnData: kCFBooleanTrue as Any,
+            kSecMatchLimit: kSecMatchLimitOne
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess,
+              let data = result as? Data,
+              let value = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return value
+    }
+
+    @discardableResult
+    func set(_ value: String, for key: AuraCredentialKey) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return remove(for: key)
+        }
+        let encoded = Data(trimmed.utf8)
+        let baseQuery: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: key.rawValue
+        ]
+        let attributes: [CFString: Any] = [
+            kSecValueData: encoded,
+            kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return true
+        }
+        if updateStatus == errSecItemNotFound {
+            var addQuery = baseQuery
+            addQuery[kSecValueData] = encoded
+            addQuery[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+        }
+        return false
+    }
+
+    @discardableResult
+    func remove(for key: AuraCredentialKey) -> Bool {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: key.rawValue
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+
+    /// Migrates any legacy plaintext credentials stored in SwiftData `AppSettings` into Keychain
+    /// and clears the plaintext SwiftData fields. Returns `true` if `settings` was modified.
+    @MainActor
+    @discardableResult
+    static func migrateLegacyCredentials(
+        from settings: AppSettings,
+        store: AuraCredentialStorage = AuraKeychainStore.shared
+    ) -> Bool {
+        var didModify = false
+
+        func migrate(_ legacyValue: String, key: AuraCredentialKey, clear: () -> Void) {
+            let trimmed = legacyValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            let existing = (store.string(for: key) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if existing.isEmpty {
+                _ = store.set(trimmed, for: key)
+            }
+            clear()
+            didModify = true
+        }
+
+        migrate(settings.tmdbApiKey, key: .tmdbApiKey) { settings.tmdbApiKey = "" }
+        migrate(settings.mdblistApiKey, key: .mdblistApiKey) { settings.mdblistApiKey = "" }
+        migrate(settings.subdlApiKey, key: .subdlApiKey) { settings.subdlApiKey = "" }
+        migrate(settings.openSubtitlesApiKey, key: .openSubtitlesApiKey) { settings.openSubtitlesApiKey = "" }
+        migrate(settings.aiTranslationApiKey, key: .aiTranslationApiKey) { settings.aiTranslationApiKey = "" }
+
+        return didModify
+    }
+
+    @MainActor
+    static func loadCredentials(
+        for settings: AppSettings? = nil,
+        store: AuraCredentialStorage = AuraKeychainStore.shared
+    ) -> AuraStoredCredentials {
+        func resolved(_ key: AuraCredentialKey, fallback: String) -> String {
+            let stored = (store.string(for: key) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !stored.isEmpty { return stored }
+            return fallback.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        return AuraStoredCredentials(
+            tmdbApiKey: resolved(.tmdbApiKey, fallback: settings?.tmdbApiKey ?? ""),
+            mdblistApiKey: resolved(.mdblistApiKey, fallback: settings?.mdblistApiKey ?? ""),
+            subdlApiKey: resolved(.subdlApiKey, fallback: settings?.subdlApiKey ?? ""),
+            openSubtitlesApiKey: resolved(.openSubtitlesApiKey, fallback: settings?.openSubtitlesApiKey ?? ""),
+            aiTranslationApiKey: resolved(.aiTranslationApiKey, fallback: settings?.aiTranslationApiKey ?? "")
+        )
+    }
+
+    @MainActor
+    static func saveCredentials(
+        _ credentials: AuraStoredCredentials,
+        clearing settings: AppSettings? = nil,
+        store: AuraCredentialStorage = AuraKeychainStore.shared
+    ) {
+        _ = store.set(credentials.tmdbApiKey, for: .tmdbApiKey)
+        _ = store.set(credentials.mdblistApiKey, for: .mdblistApiKey)
+        _ = store.set(credentials.subdlApiKey, for: .subdlApiKey)
+        _ = store.set(credentials.openSubtitlesApiKey, for: .openSubtitlesApiKey)
+        _ = store.set(credentials.aiTranslationApiKey, for: .aiTranslationApiKey)
+
+        if let settings {
+            settings.tmdbApiKey = ""
+            settings.mdblistApiKey = ""
+            settings.subdlApiKey = ""
+            settings.openSubtitlesApiKey = ""
+            settings.aiTranslationApiKey = ""
+        }
+    }
+}
 
 @Model
 class AppSettings {
     @Attribute(.unique) var id: String = "default"
-    var tmdbApiKey: String = "d767cb12181edaa01840442c704329be"
+    // Legacy plaintext credential fields retained empty for SwiftData schema migration compatibility;
+    // active credentials are stored in Apple Keychain Services via AuraKeychainStore.
+    var tmdbApiKey: String = ""
     var aioStreamsUrl: String = ""
     var aioStreamsAdditionalUrls: String = ""
     var mdblistApiKey: String = ""
@@ -17,7 +217,7 @@ class AppSettings {
     var openSubtitlesApiKey: String = ""
     var subtitleFontSize: Double = 58.0
     var subtitleFontWeight: String = "Medium"
-    var subtitleFontName: String = "The Year of The Camel"
+    var subtitleFontName: String = "IBM Plex Sans Arabic"
     var subtitleTextColor: String = "Light Gray"
     var subtitleTextOpacity: Double = 0.80
     var subtitleBackgroundOpacity: Double = 0.0
@@ -110,7 +310,7 @@ class AppSettings {
 
     init(
         id: String = "default",
-        tmdbApiKey: String = "d767cb12181edaa01840442c704329be",
+        tmdbApiKey: String = "",
         aioStreamsUrl: String = "",
         aioStreamsAdditionalUrls: String = "",
         mdblistApiKey: String = "",
@@ -121,7 +321,7 @@ class AppSettings {
         openSubtitlesApiKey: String = "",
         subtitleFontSize: Double = 58.0,
         subtitleFontWeight: String = "Medium",
-        subtitleFontName: String = "The Year of The Camel",
+        subtitleFontName: String = "IBM Plex Sans Arabic",
         subtitleTextColor: String = "Light Gray",
         subtitleTextOpacity: Double = 0.80,
         subtitleBackgroundOpacity: Double = 0.0,

@@ -38,7 +38,6 @@
         <string>IBMPlexSansArabic-Bold.ttf</string>
         <string>Tajawal-Regular.ttf</string>
         <string>Tajawal-Medium.ttf</string>
-        <string>TheYearofTheCamel-Medium.otf</string>
         <string>Tajawal-Bold.ttf</string>
     </array>
     <key>UIBackgroundModes</key>
@@ -46,7 +45,7 @@
         <string>audio</string>
     </array>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>AuraTV runs a temporary local web server during Phone QR Setup so you can enter API keys and manifest URLs from your phone.</string>
+    <string>AuraTV runs a temporary authenticated local server during Phone QR Setup so you can upload custom subtitle fonts and transfer credential-free preference backups from your phone.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

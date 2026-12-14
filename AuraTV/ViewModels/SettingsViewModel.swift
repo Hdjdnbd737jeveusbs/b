@@ -42,7 +42,7 @@ final class SettingsViewModel {
     var openSubtitlesApiKey: String = ""
     var subtitleFontSize: Double = 58.0
     var subtitleFontWeight: String = "Medium"
-    var subtitleFontName: String = "The Year of The Camel"
+    var subtitleFontName: String = SubtitleStyle.defaultFontName
     var subtitleTextColor: String = "Light Gray"
     var subtitleTextOpacity: Double = 0.80
     var subtitleBackgroundOpacity: Double = 0.0
@@ -207,25 +207,35 @@ final class SettingsViewModel {
         do {
             let results = try context.fetch(descriptor)
             if let settings = results.first {
-                tmdbApiKey = settings.tmdbApiKey
+                var needsMigrationSave = AuraKeychainStore.migrateLegacyCredentials(from: settings)
+                let normalizedFont = SubtitleStyle.normalizedFontName(settings.subtitleFontName)
+                if settings.subtitleFontName != normalizedFont {
+                    settings.subtitleFontName = normalizedFont
+                    needsMigrationSave = true
+                }
+                if needsMigrationSave {
+                    try? context.save()
+                }
+                let credentials = AuraKeychainStore.loadCredentials(for: settings)
+                tmdbApiKey = credentials.tmdbApiKey
                 AIOStreamsService.shared.migrateLegacyManifestsIfNeeded(
                     primary: settings.aioStreamsUrl,
                     additional: settings.aioStreamsAdditionalUrls
                 )
                 aioStreamsUrl = AIOStreamsService.shared.manifestURL
                 aioStreamsAdditionalUrls = AIOStreamsService.shared.additionalManifestURLs
-                mdblistApiKey = settings.mdblistApiKey
+                mdblistApiKey = credentials.mdblistApiKey
                 preferredQuality = settings.preferredQuality
                 preferredLanguage = settings.preferredLanguage
                 subtitleLanguage = settings.subtitleLanguage
                 secondarySubtitleLanguage = settings.secondarySubtitleLanguage
                 subtitleAutoMode = settings.subtitleAutoMode
 
-                subdlApiKey = settings.subdlApiKey
-                openSubtitlesApiKey = settings.openSubtitlesApiKey
+                subdlApiKey = credentials.subdlApiKey
+                openSubtitlesApiKey = credentials.openSubtitlesApiKey
                 subtitleFontSize = settings.subtitleFontSize
                 subtitleFontWeight = settings.subtitleFontWeight
-                subtitleFontName = settings.subtitleFontName
+                subtitleFontName = normalizedFont
                 subtitleTextColor = Self.subtitleColorOptions.contains(settings.subtitleTextColor)
                     ? settings.subtitleTextColor
                     : "Light Gray"
@@ -240,7 +250,7 @@ final class SettingsViewModel {
                 aiTranslationProvider = Self.aiTranslationProviderOptions.contains(settings.aiTranslationProvider)
                     ? settings.aiTranslationProvider
                     : "OpenAI"
-                aiTranslationApiKey = settings.aiTranslationApiKey
+                aiTranslationApiKey = credentials.aiTranslationApiKey
                 aiTranslationTargetLanguage = settings.aiTranslationTargetLanguage.isEmpty ? "ar" : settings.aiTranslationTargetLanguage
                 aiTranslationCustomEndpoint = settings.aiTranslationCustomEndpoint.isEmpty
                     ? "http://localhost:11434/v1/chat/completions"
@@ -334,20 +344,27 @@ final class SettingsViewModel {
             let enabledUrls = AIOStreamsService.shared.enabledAddons.map(\.url)
             aioStreamsUrl = enabledUrls.first ?? ""
             aioStreamsAdditionalUrls = enabledUrls.dropFirst().joined(separator: "\n")
-            settings.tmdbApiKey = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let credentials = AuraStoredCredentials(
+                tmdbApiKey: tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                mdblistApiKey: mdblistApiKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                subdlApiKey: subdlApiKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                openSubtitlesApiKey: openSubtitlesApiKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                aiTranslationApiKey: aiTranslationApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            AuraKeychainStore.saveCredentials(credentials, clearing: settings)
+
             settings.aioStreamsUrl = aioStreamsUrl
             settings.aioStreamsAdditionalUrls = aioStreamsAdditionalUrls
-            settings.mdblistApiKey = mdblistApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             settings.preferredQuality = preferredQuality
             settings.preferredLanguage = preferredLanguage
             settings.subtitleLanguage = subtitleLanguage
             settings.secondarySubtitleLanguage = secondarySubtitleLanguage
             settings.subtitleAutoMode = subtitleAutoMode
 
-            settings.subdlApiKey = subdlApiKey
-            settings.openSubtitlesApiKey = openSubtitlesApiKey
             settings.subtitleFontSize = subtitleFontSize
             settings.subtitleFontWeight = subtitleFontWeight
+            subtitleFontName = SubtitleStyle.normalizedFontName(subtitleFontName)
             settings.subtitleFontName = subtitleFontName
             settings.subtitleTextColor = subtitleTextColor
             settings.subtitleTextOpacity = min(max(subtitleTextOpacity, 0.40), 1.0)
@@ -359,7 +376,6 @@ final class SettingsViewModel {
 
             settings.aiTranslationEnabled = aiTranslationEnabled
             settings.aiTranslationProvider = aiTranslationProvider
-            settings.aiTranslationApiKey = aiTranslationApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             settings.aiTranslationTargetLanguage = aiTranslationTargetLanguage
             settings.aiTranslationCustomEndpoint = aiTranslationCustomEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
             settings.aiTranslationModel = aiTranslationModel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -417,12 +433,12 @@ final class SettingsViewModel {
 
             try context.save()
 
-            TMDBService.shared.apiKey = settings.tmdbApiKey
+            TMDBService.shared.apiKey = credentials.tmdbApiKey
             AIOStreamsService.shared.manifestURL = settings.aioStreamsUrl
             AIOStreamsService.shared.additionalManifestURLs = settings.aioStreamsAdditionalUrls
-            MDBListService.shared.apiKey = mdblistApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            SubtitleService.shared.subdlApiKey = subdlApiKey
-            SubtitleService.shared.openSubtitlesApiKey = openSubtitlesApiKey
+            MDBListService.shared.apiKey = credentials.mdblistApiKey
+            SubtitleService.shared.subdlApiKey = credentials.subdlApiKey
+            SubtitleService.shared.openSubtitlesApiKey = credentials.openSubtitlesApiKey
         } catch {
             self.error = error.localizedDescription
         }

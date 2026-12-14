@@ -155,9 +155,26 @@ enum SubtitleSyncStatusKind: String, Equatable, Sendable {
 }
 
 struct SubtitleStyle: Codable, Hashable {
+    static let defaultFontName = "IBM Plex Sans Arabic"
+
+    private static let retiredFontNames: Set<String> = [
+        "the year of the camel",
+        "theyearofthecamel",
+        "theyearofthecamel-medium"
+    ]
+
+    static func normalizedFontName(_ rawName: String) -> String {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return defaultFontName }
+        if retiredFontNames.contains(trimmed.lowercased()) {
+            return defaultFontName
+        }
+        return trimmed
+    }
+
     var fontSize: Double = 58.0
     var fontWeight: String = "Medium"
-    var fontName: String = "The Year of The Camel"
+    var fontName: String = SubtitleStyle.defaultFontName
     var textColor: String = "Light Gray"
     var textOpacity: Double = 0.80
     var backgroundOpacity: Double = 0.0
@@ -210,7 +227,7 @@ struct SubtitleStyle: Codable, Hashable {
     init(
         fontSize: Double = 58.0,
         fontWeight: String = "Medium",
-        fontName: String = "The Year of The Camel",
+        fontName: String = SubtitleStyle.defaultFontName,
         textColor: String = "Light Gray",
         textOpacity: Double = 0.80,
         backgroundOpacity: Double = 0.0,
@@ -219,7 +236,7 @@ struct SubtitleStyle: Codable, Hashable {
     ) {
         self.fontSize = fontSize
         self.fontWeight = fontWeight
-        self.fontName = fontName
+        self.fontName = Self.normalizedFontName(fontName)
         self.textColor = textColor
         self.textOpacity = textOpacity
         self.backgroundOpacity = backgroundOpacity
@@ -231,7 +248,8 @@ struct SubtitleStyle: Codable, Hashable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 58.0
         self.fontWeight = try c.decodeIfPresent(String.self, forKey: .fontWeight) ?? "Medium"
-        self.fontName = try c.decodeIfPresent(String.self, forKey: .fontName) ?? "The Year of The Camel"
+        let decodedFont = try c.decodeIfPresent(String.self, forKey: .fontName) ?? Self.defaultFontName
+        self.fontName = Self.normalizedFontName(decodedFont)
         self.textColor = try c.decodeIfPresent(String.self, forKey: .textColor) ?? "Light Gray"
         self.textOpacity = try c.decodeIfPresent(Double.self, forKey: .textOpacity) ?? 0.80
         self.backgroundOpacity = try c.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? 0.0
@@ -240,10 +258,11 @@ struct SubtitleStyle: Codable, Hashable {
     }
 
     var fontDisplayName: String {
-        if fontName.isEmpty || fontName == "System" {
+        let resolved = Self.normalizedFontName(fontName)
+        if resolved == "System" {
             return "San Francisco"
         }
-        return fontName
+        return resolved
     }
 
     var sizeDisplayLabel: String {
@@ -301,12 +320,10 @@ struct SubtitleStyle: Codable, Hashable {
             }
         }()
 
-        if fontName == "The Year of The Camel" {
-            return .custom("TheYearofTheCamel-Medium", fixedSize: fontSize)
-        }
-        if fontName == "System" || fontName.isEmpty {
+        let resolvedName = Self.normalizedFontName(fontName)
+        if resolvedName == "System" {
             return .system(size: fontSize, weight: weight)
-        } else if fontName == "IBM Plex Sans Arabic" {
+        } else if resolvedName == "IBM Plex Sans Arabic" {
             let psName: String
             switch fontWeight.lowercased() {
             case "regular": psName = "IBMPlexSansArabic-Regular"
@@ -314,7 +331,7 @@ struct SubtitleStyle: Codable, Hashable {
             default: psName = "IBMPlexSansArabic-Bold"
             }
             return .custom(psName, size: fontSize)
-        } else if fontName == "Tajawal" {
+        } else if resolvedName == "Tajawal" {
             let psName: String
             switch fontWeight.lowercased() {
             case "regular": psName = "Tajawal-Regular"
@@ -323,7 +340,7 @@ struct SubtitleStyle: Codable, Hashable {
             }
             return .custom(psName, size: fontSize)
         } else {
-            return .custom(fontName, size: fontSize)
+            return .custom(resolvedName, size: fontSize)
         }
     }
 }

@@ -4,23 +4,17 @@ import TVServices
 // MARK: - Top Shelf Content Provider Extension (AuraTVTopShelf.appex)
 
 final class ContentProvider: TVTopShelfContentProvider {
-    private static let defaultTMDBKey = "d767cb12181edaa01840442c704329be"
-
     override func loadTopShelfContent(completionHandler: @escaping (TVTopShelfContent?) -> Void) {
         let snapshot = TopShelfSharedStore.load()
         let continueEntries = snapshot?.continueWatching ?? []
         let featuredEntries = snapshot?.featured ?? []
 
-        if !featuredEntries.isEmpty || !continueEntries.isEmpty {
-            completionHandler(Self.buildContent(continueEntries: continueEntries, featuredEntries: featuredEntries))
+        guard !featuredEntries.isEmpty || !continueEntries.isEmpty else {
+            completionHandler(nil)
             return
         }
 
-        let apiKey = (snapshot?.tmdbApiKey.isEmpty == false ? snapshot?.tmdbApiKey : nil) ?? Self.defaultTMDBKey
-        Self.fetchTrendingFallback(apiKey: apiKey) { fetched in
-            let content = Self.buildContent(continueEntries: continueEntries, featuredEntries: fetched)
-            completionHandler(content)
-        }
+        completionHandler(Self.buildContent(continueEntries: continueEntries, featuredEntries: featuredEntries))
     }
 
     private static func buildContent(
@@ -76,44 +70,5 @@ final class ContentProvider: TVTopShelfContentProvider {
             return URL(string: path)
         }
         return URL(string: "https://image.tmdb.org/t/p/\(size)\(path)")
-    }
-
-    private static func fetchTrendingFallback(
-        apiKey: String,
-        completion: @escaping ([TopShelfEntry]) -> Void
-    ) {
-        guard let encoded = apiKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://api.themoviedb.org/3/trending/movie/day?api_key=\(encoded)") else {
-            completion([])
-            return
-        }
-
-        struct Response: Decodable {
-            struct Item: Decodable {
-                let id: Int
-                let title: String
-                let poster_path: String?
-            }
-            let results: [Item]
-        }
-
-        URLSession.shared.dataTask(with: url) { data, _, _ in
-            guard let data,
-                  let decoded = try? JSONDecoder().decode(Response.self, from: data) else {
-                completion([])
-                return
-            }
-            let entries = decoded.results.prefix(10).map {
-                TopShelfEntry(
-                    tmdbId: $0.id,
-                    mediaType: "movie",
-                    title: $0.title,
-                    subtitle: nil,
-                    imagePath: $0.poster_path,
-                    isContinueWatching: false
-                )
-            }
-            completion(entries)
-        }.resume()
     }
 }

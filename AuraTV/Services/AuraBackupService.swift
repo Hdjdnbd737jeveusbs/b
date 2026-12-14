@@ -174,20 +174,36 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
     }
 
     @MainActor
-    init(from model: AppSettings) {
-        self.tmdbApiKey = model.tmdbApiKey
-        self.aioStreamsUrl = model.aioStreamsUrl
-        self.aioStreamsAdditionalUrls = model.aioStreamsAdditionalUrls
-        self.mdblistApiKey = model.mdblistApiKey
+    init(
+        from model: AppSettings,
+        includeCredentials: Bool = false,
+        credentialStore: AuraCredentialStorage = AuraKeychainStore.shared
+    ) {
+        if includeCredentials {
+            let credentials = AuraKeychainStore.loadCredentials(for: model, store: credentialStore)
+            self.tmdbApiKey = credentials.tmdbApiKey
+            self.aioStreamsUrl = model.aioStreamsUrl
+            self.aioStreamsAdditionalUrls = model.aioStreamsAdditionalUrls
+            self.mdblistApiKey = credentials.mdblistApiKey
+            self.subdlApiKey = credentials.subdlApiKey
+            self.openSubtitlesApiKey = credentials.openSubtitlesApiKey
+            self.aiTranslationApiKey = credentials.aiTranslationApiKey
+        } else {
+            self.tmdbApiKey = ""
+            self.aioStreamsUrl = ""
+            self.aioStreamsAdditionalUrls = ""
+            self.mdblistApiKey = ""
+            self.subdlApiKey = ""
+            self.openSubtitlesApiKey = ""
+            self.aiTranslationApiKey = ""
+        }
         self.preferredQuality = model.preferredQuality
         self.preferredLanguage = model.preferredLanguage
         self.subtitleLanguage = model.subtitleLanguage
 
-        self.subdlApiKey = model.subdlApiKey
-        self.openSubtitlesApiKey = model.openSubtitlesApiKey
         self.subtitleFontSize = model.subtitleFontSize
         self.subtitleFontWeight = model.subtitleFontWeight
-        self.subtitleFontName = model.subtitleFontName
+        self.subtitleFontName = SubtitleStyle.normalizedFontName(model.subtitleFontName)
         self.subtitleTextColor = model.subtitleTextColor
         self.subtitleTextOpacity = model.subtitleTextOpacity
         self.subtitleBackgroundOpacity = model.subtitleBackgroundOpacity
@@ -200,7 +216,6 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
 
         self.aiTranslationEnabled = model.aiTranslationEnabled
         self.aiTranslationProvider = model.aiTranslationProvider
-        self.aiTranslationApiKey = model.aiTranslationApiKey
         self.aiTranslationTargetLanguage = model.aiTranslationTargetLanguage
         self.aiTranslationCustomEndpoint = model.aiTranslationCustomEndpoint
         self.aiTranslationModel = model.aiTranslationModel
@@ -247,20 +262,42 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
     }
 
     @MainActor
-    func apply(to model: AppSettings) {
-        model.tmdbApiKey = tmdbApiKey
-        model.aioStreamsUrl = aioStreamsUrl
-        model.aioStreamsAdditionalUrls = aioStreamsAdditionalUrls
-        model.mdblistApiKey = mdblistApiKey
+    func apply(
+        to model: AppSettings,
+        credentialStore: AuraCredentialStorage = AuraKeychainStore.shared,
+        preserveExistingManifestsWhenEmpty: Bool = false
+    ) {
+        // Store any imported non-empty credentials in Keychain without writing plaintext into SwiftData;
+        // preserve existing Keychain credentials when restoring a credential-redacted backup.
+        let importedTMDB = tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let importedMDBList = mdblistApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let importedSubDL = subdlApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let importedOpenSubtitles = openSubtitlesApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let importedAIKey = aiTranslationApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if !importedTMDB.isEmpty { _ = credentialStore.set(importedTMDB, for: .tmdbApiKey) }
+        if !importedMDBList.isEmpty { _ = credentialStore.set(importedMDBList, for: .mdblistApiKey) }
+        if !importedSubDL.isEmpty { _ = credentialStore.set(importedSubDL, for: .subdlApiKey) }
+        if !importedOpenSubtitles.isEmpty { _ = credentialStore.set(importedOpenSubtitles, for: .openSubtitlesApiKey) }
+        if !importedAIKey.isEmpty { _ = credentialStore.set(importedAIKey, for: .aiTranslationApiKey) }
+
+        model.tmdbApiKey = ""
+        model.mdblistApiKey = ""
+        model.subdlApiKey = ""
+        model.openSubtitlesApiKey = ""
+        model.aiTranslationApiKey = ""
+
+        if !preserveExistingManifestsWhenEmpty || !aioStreamsUrl.isEmpty || !aioStreamsAdditionalUrls.isEmpty {
+            model.aioStreamsUrl = aioStreamsUrl
+            model.aioStreamsAdditionalUrls = aioStreamsAdditionalUrls
+        }
         model.preferredQuality = preferredQuality
         model.preferredLanguage = preferredLanguage
         model.subtitleLanguage = subtitleLanguage
 
-        model.subdlApiKey = subdlApiKey
-        model.openSubtitlesApiKey = openSubtitlesApiKey
         model.subtitleFontSize = subtitleFontSize
         model.subtitleFontWeight = subtitleFontWeight
-        model.subtitleFontName = subtitleFontName
+        model.subtitleFontName = SubtitleStyle.normalizedFontName(subtitleFontName)
         model.subtitleTextColor = subtitleTextColor
         model.subtitleTextOpacity = subtitleTextOpacity
         model.subtitleBackgroundOpacity = subtitleBackgroundOpacity
@@ -273,7 +310,6 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
 
         model.aiTranslationEnabled = aiTranslationEnabled
         model.aiTranslationProvider = aiTranslationProvider
-        model.aiTranslationApiKey = aiTranslationApiKey
         model.aiTranslationTargetLanguage = aiTranslationTargetLanguage
         model.aiTranslationCustomEndpoint = aiTranslationCustomEndpoint
         model.aiTranslationModel = aiTranslationModel
@@ -450,7 +486,7 @@ enum AuraBackupError: LocalizedError {
         case .missingBackupSections:
             return "JSON does not contain valid AuraTV backup data."
         case .invalidBackupURL:
-            return "Please enter a valid http:// or https:// .json URL."
+            return "Please enter a valid https:// .json URL."
         case .downloadFailed(let detail):
             return "Failed to fetch backup: \(detail)"
         }
@@ -523,9 +559,18 @@ enum AuraBackupService {
     }
 
     @MainActor
-    static func createSnapshot(context: ModelContext, defaults: UserDefaults = .standard) -> AuraBackupSnapshot {
+    static func createSnapshot(
+        context: ModelContext,
+        defaults: UserDefaults = .standard,
+        includeCredentials: Bool = false,
+        credentialStore: AuraCredentialStorage = AuraKeychainStore.shared
+    ) -> AuraBackupSnapshot {
         let settingsDTO = (try? context.fetch(FetchDescriptor<AppSettings>()).first).map {
-            BackupAppSettingsDTO(from: $0)
+            BackupAppSettingsDTO(
+                from: $0,
+                includeCredentials: includeCredentials,
+                credentialStore: credentialStore
+            )
         }
 
         let historyDTOs = ((try? context.fetch(FetchDescriptor<WatchHistory>(
@@ -540,19 +585,27 @@ enum AuraBackupService {
             BackupCustomArtworkDTO(from: $0)
         }
 
-        let installedAddons: [InstalledJSONAddon] = {
-            if let data = defaults.data(forKey: AIOStreamsService.installedAddonsDefaultsKey),
-               let decoded = try? JSONDecoder().decode([InstalledJSONAddon].self, from: data) {
-                return decoded
-            }
-            if defaults === UserDefaults.standard {
-                return AIOStreamsService.shared.installedAddons
-            }
-            return []
-        }()
-
-        let hasManagedAddons = defaults.bool(forKey: AIOStreamsService.managedAddonsFlagKey)
-            || !installedAddons.isEmpty
+        let installedAddons: [InstalledJSONAddon]
+        let hasManagedAddons: Bool
+        if includeCredentials {
+            let loadedAddons: [InstalledJSONAddon] = {
+                if let data = defaults.data(forKey: AIOStreamsService.installedAddonsDefaultsKey),
+                   let decoded = try? JSONDecoder().decode([InstalledJSONAddon].self, from: data) {
+                    return decoded
+                }
+                if defaults === UserDefaults.standard {
+                    return AIOStreamsService.shared.installedAddons
+                }
+                return []
+            }()
+            installedAddons = loadedAddons
+            hasManagedAddons = defaults.bool(forKey: AIOStreamsService.managedAddonsFlagKey) || !loadedAddons.isEmpty
+        } else {
+            // Manifest URLs frequently embed Debrid/service credentials inside their URL paths;
+            // omit them from credential-redacted backups.
+            installedAddons = []
+            hasManagedAddons = false
+        }
 
         let homeLayout = HomeCatalogRowConfig.load(from: defaults)
 
@@ -604,8 +657,18 @@ enum AuraBackupService {
     }
 
     @MainActor
-    static func exportJSONData(context: ModelContext, defaults: UserDefaults = .standard) throws -> Data {
-        let snapshot = createSnapshot(context: context, defaults: defaults)
+    static func exportJSONData(
+        context: ModelContext,
+        defaults: UserDefaults = .standard,
+        includeCredentials: Bool = false,
+        credentialStore: AuraCredentialStorage = AuraKeychainStore.shared
+    ) throws -> Data {
+        let snapshot = createSnapshot(
+            context: context,
+            defaults: defaults,
+            includeCredentials: includeCredentials,
+            credentialStore: credentialStore
+        )
         return try encodeSnapshot(snapshot)
     }
 
@@ -615,7 +678,8 @@ enum AuraBackupService {
         _ snapshot: AuraBackupSnapshot,
         context: ModelContext,
         defaults: UserDefaults = .standard,
-        syncRuntimeSingletons: Bool = true
+        syncRuntimeSingletons: Bool = true,
+        credentialStore: AuraCredentialStorage = AuraKeychainStore.shared
     ) throws -> AuraBackupRestoreSummary {
         // 1. Restore SwiftData entities first and save atomically before mutating UserDefaults.
         let existingSettings = try context.fetch(FetchDescriptor<AppSettings>())
@@ -626,8 +690,13 @@ enum AuraBackupService {
             targetSettings = AppSettings()
             context.insert(targetSettings)
         }
+        let isRedactedAddonSection = !snapshot.hasManagedAddons && snapshot.installedAddons.isEmpty
         if let dto = snapshot.settings {
-            dto.apply(to: targetSettings)
+            dto.apply(
+                to: targetSettings,
+                credentialStore: credentialStore,
+                preserveExistingManifestsWhenEmpty: isRedactedAddonSection
+            )
         }
 
         let oldHistory = try context.fetch(FetchDescriptor<WatchHistory>())
@@ -687,12 +756,14 @@ enum AuraBackupService {
 
         try context.save()
 
-        // 2. Restore UserDefaults keys.
-        defaults.set(snapshot.hasManagedAddons || !snapshot.installedAddons.isEmpty, forKey: AIOStreamsService.managedAddonsFlagKey)
-        if let addonsData = try? JSONEncoder().encode(snapshot.installedAddons) {
-            defaults.set(addonsData, forKey: AIOStreamsService.installedAddonsDefaultsKey)
-        } else {
-            defaults.removeObject(forKey: AIOStreamsService.installedAddonsDefaultsKey)
+        // 2. Restore UserDefaults keys (preserve existing addons when restoring a credential-redacted backup).
+        if !isRedactedAddonSection {
+            defaults.set(snapshot.hasManagedAddons || !snapshot.installedAddons.isEmpty, forKey: AIOStreamsService.managedAddonsFlagKey)
+            if let addonsData = try? JSONEncoder().encode(snapshot.installedAddons) {
+                defaults.set(addonsData, forKey: AIOStreamsService.installedAddonsDefaultsKey)
+            } else {
+                defaults.removeObject(forKey: AIOStreamsService.installedAddonsDefaultsKey)
+            }
         }
 
         let resolvedLayoutToSave: [HomeCatalogRowConfig]
@@ -759,12 +830,11 @@ enum AuraBackupService {
 
         // 3. Synchronize runtime singletons when restoring live app storage.
         if syncRuntimeSingletons {
-            if !targetSettings.tmdbApiKey.isEmpty {
-                TMDBService.shared.apiKey = targetSettings.tmdbApiKey
-            }
-            MDBListService.shared.apiKey = targetSettings.mdblistApiKey
-            SubtitleService.shared.subdlApiKey = targetSettings.subdlApiKey
-            SubtitleService.shared.openSubtitlesApiKey = targetSettings.openSubtitlesApiKey
+            let credentials = AuraKeychainStore.loadCredentials(for: targetSettings, store: credentialStore)
+            TMDBService.shared.apiKey = credentials.tmdbApiKey
+            MDBListService.shared.apiKey = credentials.mdblistApiKey
+            SubtitleService.shared.subdlApiKey = credentials.subdlApiKey
+            SubtitleService.shared.openSubtitlesApiKey = credentials.openSubtitlesApiKey
             AIOStreamsService.shared.reloadFromPersistedDefaults()
             HomeCatalogLayoutStore.shared.applyRestoredLayout(resolvedLayoutToSave, defaults: defaults)
         }
@@ -785,7 +855,8 @@ enum AuraBackupService {
         defaults: UserDefaults = .standard,
         session: URLSession = .shared
     ) async throws -> AuraBackupRestoreSummary {
-        guard let url = AIOStreamsService.validatedStrictJSONURL(from: rawURL) else {
+        guard let url = AIOStreamsService.validatedStrictJSONURL(from: rawURL),
+              url.scheme?.lowercased() == "https" else {
             throw AuraBackupError.invalidBackupURL
         }
 

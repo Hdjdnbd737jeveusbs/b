@@ -3,7 +3,7 @@ import SwiftData
 import CoreImage
 import CoreImage.CIFilterBuiltins
 
-// MARK: - Setup via Phone (QR Code) Screen
+// MARK: - Setup via Phone (Authenticated Local Pairing Screen)
 
 struct PhoneQRSetupView: View {
     @Environment(\.modelContext) private var modelContext
@@ -16,6 +16,9 @@ struct PhoneQRSetupView: View {
     @FocusState private var focusedControl: QRControl?
 
     private enum QRControl: Hashable {
+        case approve
+        case deny
+        case newCode
         case done
     }
 
@@ -26,19 +29,19 @@ struct PhoneQRSetupView: View {
             Color.auraBackground.ignoresSafeArea()
 
             HStack(spacing: 56) {
-                // LEFT: QR Code Card + URL
-                VStack(spacing: 22) {
+                // LEFT: QR Code Card + URL + On-TV Pairing Code
+                VStack(spacing: 20) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 24)
                             .fill(Color.white)
-                            .frame(width: 340, height: 340)
+                            .frame(width: 320, height: 320)
 
                         if let urlStr = server.setupURLString, let qrImage = generateQRCode(from: urlStr) {
                             Image(decorative: qrImage, scale: 1.0)
                                 .interpolation(.none)
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
-                                .frame(width: 292, height: 292)
+                                .frame(width: 274, height: 274)
                         } else {
                             ProgressView()
                                 .scaleEffect(1.6)
@@ -46,17 +49,33 @@ struct PhoneQRSetupView: View {
                         }
                     }
 
+                    if let pairingCode = server.pairingCodeDisplay {
+                        VStack(spacing: 6) {
+                            Text("PAIRING CODE")
+                                .font(.system(size: 13, weight: .semibold))
+                                .tracking(1.6)
+                                .foregroundStyle(Color.auraSecondaryText)
+
+                            Text(pairingCode)
+                                .font(.system(size: 38, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 24)
+                                .padding(.vertical, 10)
+                                .background(Color.white.opacity(0.10), in: Capsule())
+                        }
+                    }
+
                     VStack(spacing: 6) {
                         Text(server.setupURLString ?? "Starting local endpoint...")
-                            .font(.system(size: 22, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 10)
-                            .background(Color.white.opacity(0.08), in: Capsule())
+                            .font(.system(size: 20, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 8)
+                            .background(Color.white.opacity(0.06), in: Capsule())
 
                         HStack(spacing: 8) {
                             Circle()
-                                .fill(server.isRunning ? Color.green : Color.orange)
+                                .fill(server.isLockedOut ? Color.red : (server.isRunning ? Color.green : Color.orange))
                                 .frame(width: 9, height: 9)
                             Text(server.lastSavedSummary ?? server.statusMessage)
                                 .font(.system(size: 16, weight: .medium))
@@ -66,42 +85,90 @@ struct PhoneQRSetupView: View {
                         }
                     }
                 }
-                .frame(width: 420)
+                .frame(width: 430)
 
-                // RIGHT: Instructions + Live Status + Done Button
-                VStack(alignment: .leading, spacing: 26) {
+                // RIGHT: Instructions, Explicit TV Authorization Prompt & Controls
+                VStack(alignment: .leading, spacing: 24) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Label("Setup via Phone (QR Code)", systemImage: "qrcode.viewfinder")
-                            .font(.system(size: 46, weight: .bold))
+                        Label("Phone Local Tools (QR Pairing)", systemImage: "qrcode.viewfinder")
+                            .font(.system(size: 42, weight: .bold))
                             .foregroundStyle(.white)
 
-                        Text("Scan with your phone camera to paste manifest URLs and API keys, upload custom subtitle fonts, or download and restore a full JSON backup. The local server stops automatically when you close this screen.")
-                            .font(.system(size: 21))
+                        Text("Scan to upload custom subtitle fonts or transfer credential-free preference backups. Sessions expire after 5 minutes and close immediately when you leave this screen. Enter API keys and manifest URLs directly in AuraTV Settings using Apple TV's encrypted iPhone keyboard.")
+                            .font(.system(size: 20))
                             .foregroundStyle(.white.opacity(0.75))
                             .lineSpacing(4)
                     }
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        statusRow(
-                            title: "AIOStreams / Stremio",
-                            value: settingsViewModel.aioStreamsUrl.isEmpty ? "Not Set" : "Configured",
-                            isConfigured: !settingsViewModel.aioStreamsUrl.isEmpty
+                    if let pending = server.pendingApproval {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Label("Approval Required: \(pending.action.displayTitle)", systemImage: "checkmark.shield")
+                                .font(.system(size: 22, weight: .bold))
+                                .foregroundStyle(.white)
+
+                            Text(pending.detail)
+                                .font(.system(size: 17))
+                                .foregroundStyle(.white.opacity(0.8))
+
+                            HStack(spacing: 16) {
+                                Button {
+                                    server.approvePendingAction()
+                                    focusedControl = .done
+                                } label: {
+                                    Text("Approve Once (60s)")
+                                        .font(AuraTypography.actionLabel)
+                                        .padding(.horizontal, 20)
+                                        .frame(minHeight: 34)
+                                }
+                                .buttonStyle(.glass)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
+                                .focused($focusedControl, equals: .approve)
+
+                                Button(role: .destructive) {
+                                    server.denyPendingAction()
+                                    focusedControl = .done
+                                } label: {
+                                    Text("Deny")
+                                        .font(AuraTypography.actionLabel)
+                                        .padding(.horizontal, 20)
+                                        .frame(minHeight: 34)
+                                }
+                                .buttonStyle(.glass)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
+                                .focused($focusedControl, equals: .deny)
+                            }
+                        }
+                        .padding(22)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18)
+                                .stroke(Color.white.opacity(0.16), lineWidth: 1)
                         )
-                        statusRow(
-                            title: "TMDB API Key",
-                            value: settingsViewModel.tmdbApiKey.isEmpty ? "Not Set" : "Configured",
-                            isConfigured: !settingsViewModel.tmdbApiKey.isEmpty
-                        )
-                        statusRow(
-                            title: "MDBList Ratings",
-                            value: settingsViewModel.mdblistApiKey.isEmpty ? "Optional" : "Configured",
-                            isConfigured: !settingsViewModel.mdblistApiKey.isEmpty
-                        )
-                        statusRow(
-                            title: "AI Translation (\(settingsViewModel.aiTranslationProvider))",
-                            value: settingsViewModel.aiTranslationApiKey.isEmpty ? "Optional" : "Configured",
-                            isConfigured: !settingsViewModel.aiTranslationApiKey.isEmpty
-                        )
+                    } else {
+                        VStack(alignment: .leading, spacing: 12) {
+                            statusRow(
+                                title: "AIOStreams / Stremio",
+                                value: settingsViewModel.aioStreamsUrl.isEmpty ? "Configure in Settings" : "Configured",
+                                isConfigured: !settingsViewModel.aioStreamsUrl.isEmpty
+                            )
+                            statusRow(
+                                title: "TMDB API Key",
+                                value: settingsViewModel.tmdbApiKey.isEmpty ? "Configure in Settings" : "Stored in Keychain",
+                                isConfigured: !settingsViewModel.tmdbApiKey.isEmpty
+                            )
+                            statusRow(
+                                title: "MDBList Ratings",
+                                value: settingsViewModel.mdblistApiKey.isEmpty ? "Optional" : "Stored in Keychain",
+                                isConfigured: !settingsViewModel.mdblistApiKey.isEmpty
+                            )
+                            statusRow(
+                                title: "AI Translation (\(settingsViewModel.aiTranslationProvider))",
+                                value: settingsViewModel.aiTranslationApiKey.isEmpty ? "Optional" : "Stored in Keychain",
+                                isConfigured: !settingsViewModel.aiTranslationApiKey.isEmpty
+                            )
+                        }
                     }
 
                     if let err = server.errorMessage {
@@ -110,25 +177,45 @@ struct PhoneQRSetupView: View {
                             .foregroundStyle(.orange)
                     }
 
-                    Button {
-                        server.stop()
-                        dismiss()
-                    } label: {
-                        Text("Done")
-                            .font(AuraTypography.actionLabel)
-                            .padding(.horizontal, 24)
-                            .frame(minHeight: 34)
+                    HStack(spacing: 16) {
+                        Button {
+                            server.rotatePairingCode()
+                        } label: {
+                            Text("New Pairing Code")
+                                .font(AuraTypography.actionLabel)
+                                .padding(.horizontal, 22)
+                                .frame(minHeight: 34)
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .focused($focusedControl, equals: .newCode)
+
+                        Button {
+                            server.stop()
+                            dismiss()
+                        } label: {
+                            Text("Done")
+                                .font(AuraTypography.actionLabel)
+                                .padding(.horizontal, 24)
+                                .frame(minHeight: 34)
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .focused($focusedControl, equals: .done)
                     }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
-                    .focused($focusedControl, equals: .done)
                 }
-                .frame(maxWidth: 680, alignment: .leading)
+                .frame(maxWidth: 700, alignment: .leading)
             }
-            .padding(70)
+            .padding(64)
         }
         .defaultFocus($focusedControl, .done)
+        .onChange(of: server.pendingApproval?.id) { _, newValue in
+            if newValue != nil {
+                focusedControl = .approve
+            }
+        }
         .onAppear {
             server.start(context: modelContext) {
                 settingsViewModel.loadSettings(context: modelContext)
