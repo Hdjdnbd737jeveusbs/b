@@ -61,17 +61,17 @@ enum LocalConfigHTTPParseResult: Sendable {
 @MainActor
 final class LocalConfigServer {
     // Security policy constants
-    static let sessionLifetimeSeconds: TimeInterval = 300
-    static let approvalLifetimeSeconds: TimeInterval = 60
-    static let maxFailedPairAttempts: Int = 5
-    static let maxConcurrentConnections: Int = 8
-    static let connectionTimeoutSeconds: TimeInterval = 10
-    static let maxHeaderBytes: Int = 8 * 1024
-    static let maxControlBodyBytes: Int = 16 * 1024
-    static let maxBackupBodyBytes: Int = AuraBackupService.maxBackupBytes
-    static let maxFontBodyBytes: Int = ImportedSubtitleFonts.maximumBytes
-    static let maxTotalBodyBytes: Int = max(AuraBackupService.maxBackupBytes, ImportedSubtitleFonts.maximumBytes)
-    private static let maxActiveNonces: Int = 16
+    nonisolated static let sessionLifetimeSeconds: TimeInterval = 300
+    nonisolated static let approvalLifetimeSeconds: TimeInterval = 60
+    nonisolated static let maxFailedPairAttempts: Int = 5
+    nonisolated static let maxConcurrentConnections: Int = 8
+    nonisolated static let connectionTimeoutSeconds: TimeInterval = 10
+    nonisolated static let maxHeaderBytes: Int = 8 * 1024
+    nonisolated static let maxControlBodyBytes: Int = 16 * 1024
+    nonisolated static let maxBackupBodyBytes: Int = AuraBackupService.maxBackupBytes
+    nonisolated static let maxFontBodyBytes: Int = ImportedSubtitleFonts.maximumBytes
+    nonisolated static let maxTotalBodyBytes: Int = max(AuraBackupService.maxBackupBytes, ImportedSubtitleFonts.maximumBytes)
+    private nonisolated static let maxActiveNonces: Int = 16
 
     // Observable TV UI state
     var isRunning: Bool = false
@@ -95,8 +95,8 @@ final class LocalConfigServer {
     private var activeConnections: [UUID: HTTPClientConnection] = [:]
     private weak var modelContext: ModelContext?
     private var backupDefaults: UserDefaults = .standard
-    private var onConfigSaved: (() -> Void)?
-    private var nowProvider: @Sendable () -> Date = Date.init
+    @ObservationIgnored private var onConfigSaved: (() -> Void)?
+    @ObservationIgnored private var nowProvider: () -> Date = { Date() }
 
     private var boundHost: String = "127.0.0.1"
     private var boundPort: UInt16 = 0
@@ -118,7 +118,7 @@ final class LocalConfigServer {
         self.modelContext = context
         self.backupDefaults = defaults
         self.onConfigSaved = onConfigSaved
-        self.nowProvider = Date.init
+        self.nowProvider = { Date() }
         self.errorMessage = nil
         self.statusMessage = "Starting local pairing server..."
         rotatePairingSessionLocked()
@@ -158,7 +158,7 @@ final class LocalConfigServer {
         defaults: UserDefaults = .standard,
         host: String = "127.0.0.1",
         port: UInt16 = 8089,
-        now: @escaping @Sendable () -> Date = Date.init,
+        now: @escaping () -> Date = { Date() },
         onConfigSaved: @escaping () -> Void = {}
     ) -> String {
         stop()
@@ -900,7 +900,7 @@ final class LocalConfigServer {
         return result
     }
 
-    private static func baseSecurityHeaders(extra: [String: String] = [:]) -> [String: String] {
+    private nonisolated static func baseSecurityHeaders(extra: [String: String] = [:]) -> [String: String] {
         var headers: [String: String] = [
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
@@ -924,7 +924,7 @@ final class LocalConfigServer {
         )
     }
 
-    private static func plainTextResponse(status: Int, text: String) -> LocalConfigHTTPResponse {
+    private nonisolated static func plainTextResponse(status: Int, text: String) -> LocalConfigHTTPResponse {
         LocalConfigHTTPResponse(
             status: status,
             contentType: "text/plain; charset=utf-8",

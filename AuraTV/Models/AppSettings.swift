@@ -55,7 +55,7 @@ final class InMemoryAuraCredentialStorage: AuraCredentialStorage, Sendable {
 
     @discardableResult
     func remove(for key: AuraCredentialKey) -> Bool {
-        lock.withLock { $0.removeValue(forKey: key) }
+        lock.withLock { _ = $0.removeValue(forKey: key) }
         return true
     }
 }
