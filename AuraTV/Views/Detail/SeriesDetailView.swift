@@ -112,7 +112,8 @@ struct SeriesDetailView: View {
     @FocusState private var isSpoilerToggleFocused: Bool
     @FocusState private var focusedCastMemberId: Int?
     @State private var lastActionButton: AuraDetailFocusButton = .play
-    @State private var lastFocusedCastMemberId: Int?
+    @State private var presentedActor: TMDBCastMember?
+    @State private var castReturnID: Int?
     @State private var didApplyInitialFocus: Bool = false
     @State private var restoreEpisodeToken: String? = nil
     @State private var restoreEpisodeTick: Int = 0
@@ -193,9 +194,13 @@ struct SeriesDetailView: View {
             similarSeriesSection
                 .focusSection()
         }
+        .navigationDestination(item: $presentedActor) { actor in
+            PersonDetailView(personId: actor.id, initialName: actor.name, initialProfilePath: actor.profilePath)
+        }
+        .defaultFocus($focusedCastMemberId, castReturnID)
         .defaultFocus(
             $focusedButton,
-            (didApplyInitialFocus || lastFocusedCastMemberId != nil) ? nil : (Self.initialDetailFocusFromArguments ?? .play)
+            (didApplyInitialFocus || castReturnID != nil) ? nil : (Self.initialDetailFocusFromArguments ?? .play)
         )
         .onAppear {
             AuraNavigationMemory.shared.pushDetail(id: detailToken) { dismiss() }
@@ -206,37 +211,22 @@ struct SeriesDetailView: View {
                     detailEntered = true
                 }
             }
-            if !didApplyInitialFocus, let initial = Self.initialDetailFocusFromArguments {
+            if castReturnID == nil, !didApplyInitialFocus, let initial = Self.initialDetailFocusFromArguments {
                 didApplyInitialFocus = true
                 if focusedButton == nil {
                     focusedButton = initial
                 }
-            } else if let castId = lastFocusedCastMemberId, focusedSeasonNumber == nil {
-                didApplyInitialFocus = true
-                focusedButton = nil
-                focusedCastMemberId = castId
-                focusRestoreTask?.cancel()
-                focusRestoreTask = Task { @MainActor in
-                    await Task.yield()
-                    guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork, activeTrailer == nil else { return }
-                    focusedButton = nil
-                    focusedCastMemberId = castId
-                }
             }
         }
-        .onChange(of: focusedButton) { _, newValue in
-            if newValue != nil && didApplyInitialFocus {
-                lastFocusedCastMemberId = nil
-            }
+        .onChange(of: presentedActor) { previous, current in
+            guard current == nil, let actor = previous else { return }
+            focusedButton = nil
+            focusedSeasonNumber = nil
+            focusedCastMemberId = actor.id
         }
-        .onChange(of: focusedSeasonNumber) { _, newValue in
-            if newValue != nil && didApplyInitialFocus {
-                lastFocusedCastMemberId = nil
-            }
-        }
-        .onChange(of: focusedCastMemberId) { _, newValue in
-            if let newValue {
-                lastFocusedCastMemberId = newValue
+        .onChange(of: focusedCastMemberId) { _, current in
+            if presentedActor == nil, let current, current == castReturnID {
+                castReturnID = nil
             }
         }
         .onDisappear {
@@ -276,29 +266,32 @@ struct SeriesDetailView: View {
                 backdropPath: effectiveBackdropPath
             )
             startBackgroundEpisodePrefetch()
-            #if DEBUG
-            if let target = AuraDetailFocusButton.launchFocusArgument {
-                if target == "season" {
-                    await Task.yield()
-                    focusedSeasonNumber = viewModel.selectedSeasonNumber
-                } else if target == "episode", let firstEp = viewModel.seasonDetail?.episodes?.first {
-                    await Task.yield()
-                    restoreEpisodeToken = "S\(firstEp.seasonNumber)E\(firstEp.episodeNumber)"
-                    restoreEpisodeTick += 1
-                } else if target == "cast", let firstCast = viewModel.cast.first {
-                    await Task.yield()
-                    focusedCastMemberId = firstCast.id
+            if !didApplyInitialFocus && castReturnID == nil && focusedCastMemberId == nil {
+                didApplyInitialFocus = true
+                #if DEBUG
+                if let target = AuraDetailFocusButton.launchFocusArgument {
+                    if target == "season" {
+                        await Task.yield()
+                        focusedSeasonNumber = viewModel.selectedSeasonNumber
+                    } else if target == "episode", let firstEp = viewModel.seasonDetail?.episodes?.first {
+                        await Task.yield()
+                        restoreEpisodeToken = "S\(firstEp.seasonNumber)E\(firstEp.episodeNumber)"
+                        restoreEpisodeTick += 1
+                    } else if target == "cast", let firstCast = viewModel.cast.first {
+                        await Task.yield()
+                        focusedCastMemberId = firstCast.id
+                    } else if focusedButton == nil {
+                        focusedButton = Self.initialDetailFocusFromArguments ?? .play
+                    }
                 } else if focusedButton == nil {
-                    focusedButton = Self.initialDetailFocusFromArguments ?? .play
+                    focusedButton = .play
                 }
-            } else if focusedButton == nil {
-                focusedButton = .play
+                #else
+                if focusedButton == nil {
+                    focusedButton = .play
+                }
+                #endif
             }
-            #else
-            if focusedButton == nil {
-                focusedButton = .play
-            }
-            #endif
             if forceStreamPickerOnAppear && !didTriggerAutoPlay {
                 didTriggerAutoPlay = true
                 playSeries(forcePicker: true)
@@ -693,7 +686,12 @@ struct SeriesDetailView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 32) {
                         ForEach(Array(castList.enumerated()), id: \.element.id) { idx, member in
-                            CastCardView(member: member, focusedMember: $focusedCastMemberId)
+                            CastCardView(member: member, focusedMember: $focusedCastMemberId, onSelect: {
+                                focusRestoreTask?.cancel()
+                                didApplyInitialFocus = true
+                                castReturnID = member.id
+                                presentedActor = member
+                            })
                                 .onAppear {
                                     AuraImageCache.shared.prefetchWindow(
                                         items: castList,

@@ -5,6 +5,7 @@ import SwiftUI
 struct CastCardView: View {
     let member: TMDBCastMember
     var focusedMember: FocusState<Int?>.Binding? = nil
+    var onSelect: () -> Void = {}
     var imageSize = AuraDesignMetrics.detailCastAvatarSize
 
     @ScaledMetric(relativeTo: .footnote) private var nameFontSize: CGFloat = 16
@@ -19,28 +20,24 @@ struct CastCardView: View {
 
     var body: some View {
         VStack(spacing: AuraDesignMetrics.artworkClearance(imageSize)) {
-            let portrait = CastPortrait(profilePath: member.profilePath, imageSize: imageSize)
-                .equatable()
+            let button = Button(action: onSelect) {
+                CastPortrait(profilePath: member.profilePath, imageSize: imageSize)
+                    .equatable()
+            }
             Group {
                 if let focusedMember {
-                    NavigationLink {
-                        PersonDetailView(
-                            personId: member.id,
-                            initialName: member.name,
-                            initialProfilePath: member.profilePath
-                        )
-                    } label: {
-                        portrait
-                    }
-                    .focused(focusedMember, equals: member.id)
+                    button.focused(focusedMember, equals: member.id)
                 } else {
-                    Button(action: {}) { portrait }
+                    button
                 }
             }
             .buttonStyle(.card)
             .buttonBorderShape(.circle)
             .accessibilityIdentifier("card-cast-\(member.id)")
             .accessibilityLabel(accessibilityText)
+            // At 150 pt the native card extends 20 pt below its layout frame.
+            // Add 16 to the existing 12 pt gap, leaving 8 pt clear at full lift.
+            .padding(.bottom, focusedMember == nil ? 0 : 16)
 
             // Actor Name
             Text(member.name)

@@ -98,7 +98,8 @@ struct MovieDetailView: View {
     @FocusState private var focusedButton: AuraDetailFocusButton?
     @FocusState private var focusedCastMemberId: Int?
     @State private var lastActionButton: AuraDetailFocusButton = .play
-    @State private var lastFocusedCastMemberId: Int?
+    @State private var presentedActor: TMDBCastMember?
+    @State private var castReturnID: Int?
     @State private var didApplyInitialFocus: Bool = false
 
     private var resolvedTitle: String? {
@@ -172,9 +173,13 @@ struct MovieDetailView: View {
             collectionSection
                 .focusSection()
         }
+        .navigationDestination(item: $presentedActor) { actor in
+            PersonDetailView(personId: actor.id, initialName: actor.name, initialProfilePath: actor.profilePath)
+        }
+        .defaultFocus($focusedCastMemberId, castReturnID)
         .defaultFocus(
             $focusedButton,
-            (didApplyInitialFocus || lastFocusedCastMemberId != nil) ? nil : Self.initialDetailFocusFromArguments
+            (didApplyInitialFocus || castReturnID != nil) ? nil : Self.initialDetailFocusFromArguments
         )
     }
 
@@ -190,24 +195,21 @@ struct MovieDetailView: View {
                         detailEntered = true
                     }
                 }
-                if !didApplyInitialFocus, let initial = AuraDetailFocusButton.initialButtonFromLaunchArguments {
+                if castReturnID == nil, !didApplyInitialFocus, let initial = AuraDetailFocusButton.initialButtonFromLaunchArguments {
                     didApplyInitialFocus = true
                     if focusedButton == nil {
                         focusedButton = initial
                     }
-                } else if let castId = lastFocusedCastMemberId {
-                    didApplyInitialFocus = true
-                    restoreCastFocusAfterNavigationPop(castId: castId)
                 }
             }
-            .onChange(of: focusedButton) { _, newValue in
-                if newValue != nil && didApplyInitialFocus {
-                    lastFocusedCastMemberId = nil
-                }
+            .onChange(of: presentedActor) { previous, current in
+                guard current == nil, let actor = previous else { return }
+                focusedButton = nil
+                focusedCastMemberId = actor.id
             }
-            .onChange(of: focusedCastMemberId) { _, newValue in
-                if let newValue {
-                    lastFocusedCastMemberId = newValue
+            .onChange(of: focusedCastMemberId) { _, current in
+                if presentedActor == nil, let current, current == castReturnID {
+                    castReturnID = nil
                 }
             }
             .onDisappear {
@@ -266,15 +268,16 @@ struct MovieDetailView: View {
                     backdropPath: effectiveBackdropPath
                 )
                 #if DEBUG
-                if AuraDetailFocusButton.launchFocusArgument == "cast", let firstCast = viewModel.cast.first {
+                if !didApplyInitialFocus, AuraDetailFocusButton.launchFocusArgument == "cast", let firstCast = viewModel.cast.first {
                     await Task.yield()
+                    didApplyInitialFocus = true
                     focusedCastMemberId = firstCast.id
-                } else if !didApplyInitialFocus && focusedButton == nil && focusedCastMemberId == nil && lastFocusedCastMemberId == nil {
+                } else if !didApplyInitialFocus && focusedButton == nil && focusedCastMemberId == nil && castReturnID == nil {
                     didApplyInitialFocus = true
                     focusedButton = Self.initialDetailFocusFromArguments
                 }
                 #else
-                if !didApplyInitialFocus && focusedButton == nil && focusedCastMemberId == nil && lastFocusedCastMemberId == nil {
+                if !didApplyInitialFocus && focusedButton == nil && focusedCastMemberId == nil && castReturnID == nil {
                     didApplyInitialFocus = true
                     focusedButton = Self.initialDetailFocusFromArguments
                 }
@@ -515,7 +518,12 @@ struct MovieDetailView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 32) {
                         ForEach(Array(castList.enumerated()), id: \.element.id) { idx, member in
-                            CastCardView(member: member, focusedMember: $focusedCastMemberId)
+                            CastCardView(member: member, focusedMember: $focusedCastMemberId, onSelect: {
+                                focusRestoreTask?.cancel()
+                                didApplyInitialFocus = true
+                                castReturnID = member.id
+                                presentedActor = member
+                            })
                                 .onAppear {
                                     AuraImageCache.shared.prefetchWindow(
                                         items: castList,
@@ -663,18 +671,6 @@ struct MovieDetailView: View {
             await Task.yield()
             guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork, activeTrailer == nil else { return }
             focusedButton = target
-        }
-    }
-
-    private func restoreCastFocusAfterNavigationPop(castId: Int) {
-        focusedButton = nil
-        focusedCastMemberId = castId
-        focusRestoreTask?.cancel()
-        focusRestoreTask = Task { @MainActor in
-            await Task.yield()
-            guard !Task.isCancelled, !showPlayer, !showStreamPicker, !showChangeArtwork, activeTrailer == nil else { return }
-            focusedButton = nil
-            focusedCastMemberId = castId
         }
     }
 
