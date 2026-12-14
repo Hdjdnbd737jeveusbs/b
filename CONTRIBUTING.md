@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest. This project is maintained by an independent developer and is preparing for an open-source release. Until the project-wide license is finalized, please discuss proposed contributions rather than submitting code for redistribution.
+Thanks for your interest. This project is maintained by an independent developer. Original project code is licensed under MIT. Contributions to that code should be submitted under the same license; submit only material you have the right to contribute. Discuss proposed third-party additions before submitting them.
 
 ## Workflow
 

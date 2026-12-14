@@ -19,4 +19,4 @@ Root licenses do not automatically cover embedded binary frameworks. FFmpeg, lib
 
 The currently retained Arabic font families (IBM Plex Sans Arabic and Tajawal) have bundled OFL notices in AuraTV/Resources/Fonts/THIRD_PARTY_FONT_LICENSES.txt. Artwork, icons, fixtures and external metadata/services have separate rights and terms.
 
-No repository-wide license has been finalized. Keep all applicable third-party notices and do not distribute binaries until the release-specific review is complete.
+The root MIT LICENSE applies to original project code for which the maintainer holds licensing rights. It does not replace third-party licenses or authorize redistribution of independently owned assets or historical third-party material. Keep all applicable third-party notices and do not distribute binaries until the release-specific review is complete.

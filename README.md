@@ -2,7 +2,7 @@
 
 Native tvOS media client built with Swift and SwiftUI.
 
-> **Development preview:** AuraTV is the working project name. The source is visible for review; a project-wide open-source license and public distribution clearance are still pending. No supported public binary release is available.
+> **Development preview:** AuraTV is the working project name. The original project code is available under the MIT License; third-party materials have separate terms. Binary distribution clearance is still pending. No supported public binary release is available.
 
 AuraTV focuses on native remote navigation, accessible Apple platform controls, personal media organization, artwork management and playback of content from user-configured, authorized sources.
 
@@ -40,4 +40,4 @@ GitHub is the intended distribution channel. CI artifacts are development output
 
 ## License status
 
-The original-code license is pending maintainer approval and rights review. Third-party components and assets retain their applicable licenses. Public source visibility alone does not make the entire project open source. Binary redistribution requires separate verification of linked libraries and assets.
+The [MIT License](LICENSE) applies to original project code for which the maintainer holds licensing rights. Third-party code, fonts, artwork, trademarks and other separately licensed materials are not relicensed by this notice; see [third-party licensing status](docs/THIRD_PARTY.md). Binary redistribution requires separate verification of linked libraries and assets. This license does not retroactively authorize redistribution of third-party material in earlier commits.
