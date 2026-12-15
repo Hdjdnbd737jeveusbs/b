@@ -565,7 +565,12 @@ private struct SubtitleLayerHostView: View {
 // MARK: - Isolated Chrome, HUD & Overlays Host
 
 private struct PlayerChromeHostView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var viewModel: PlayerViewModel
+
+    private var panelTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing))
+    }
     let telemetry: PlaybackTelemetryState
     let session: PlayerSessionCoordinators
     let performTeardown: () -> Void
@@ -674,7 +679,7 @@ private struct PlayerChromeHostView: View {
                         dismissSubtitleSyncSheet()
                     }
                 )
-                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+                .transition(panelTransition)
             }
 
             if viewModel.showSubtitleStyleSheet {
@@ -683,7 +688,7 @@ private struct PlayerChromeHostView: View {
                     currentOffsetText: SubtitleSyncEngine.formatOffset(viewModel.subtitleSyncSettings.manualOffset),
                     isASSTrackActive: viewModel.isASSTrackActive,
                     onOpenSync: {
-                        viewModel.lastOpenedModalControl = .subtitleStyle
+                        if viewModel.lastOpenedModalControl == nil { viewModel.lastOpenedModalControl = .subtitleStyle }
                         viewModel.showSubtitleStyleSheet = false
                         viewModel.showSubtitleSyncSheet = true
                         viewModel.refreshSubtitleHUDShift()
@@ -692,7 +697,7 @@ private struct PlayerChromeHostView: View {
                         dismissSubtitleStyleSheet()
                     }
                 )
-                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+                .transition(panelTransition)
             }
 
             if viewModel.showSyncToLineSheet {
@@ -710,7 +715,7 @@ private struct PlayerChromeHostView: View {
                         dismissSyncToLineSheet()
                     }
                 )
-                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+                .transition(panelTransition)
             }
 
             PlaybackStatsHostView(
@@ -877,7 +882,7 @@ private struct PlayerChromeHostView: View {
 
     private func dismissSubtitleSyncSheet() {
         viewModel.saveSubtitlePreferences()
-        withAnimation(AuraFocusStyle.overlaySpring) {
+        withAnimation(reduceMotion ? nil : AuraFocusStyle.overlaySpring) {
             viewModel.showSubtitleSyncSheet = false
         }
         restoreFocusAfterModalDismiss(defaultControl: .subtitles)
@@ -885,14 +890,14 @@ private struct PlayerChromeHostView: View {
 
     private func dismissSubtitleStyleSheet() {
         viewModel.saveSubtitlePreferences()
-        withAnimation(AuraFocusStyle.overlaySpring) {
+        withAnimation(reduceMotion ? nil : AuraFocusStyle.overlaySpring) {
             viewModel.showSubtitleStyleSheet = false
         }
         restoreFocusAfterModalDismiss(defaultControl: .subtitleStyle)
     }
 
     private func dismissSyncToLineSheet() {
-        withAnimation(AuraFocusStyle.overlaySpring) {
+        withAnimation(reduceMotion ? nil : AuraFocusStyle.overlaySpring) {
             viewModel.showSyncToLineSheet = false
         }
         restoreFocusAfterModalDismiss(defaultControl: .subtitles)
@@ -943,13 +948,13 @@ private struct PlayerChromeHostView: View {
             viewModel.showStreamPicker = false
             restoreFocusAfterModalDismiss(defaultControl: .chapters)
         } else if viewModel.showAudioPicker {
-            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .audio) }
+            withAnimation(reduceMotion ? nil : AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .audio) }
         } else if viewModel.showSubtitlePicker {
-            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .subtitles) }
+            withAnimation(reduceMotion ? nil : AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .subtitles) }
         } else if viewModel.showOptionsMenu {
-            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .chapters) }
+            withAnimation(reduceMotion ? nil : AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .chapters) }
         } else if viewModel.showInfoPanel {
-            withAnimation(AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .info) }
+            withAnimation(reduceMotion ? nil : AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .info) }
         } else if viewModel.showUpNextOverlay && !viewModel.isHUDVisible {
             viewModel.dismissUpNext()
         } else if viewModel.isHUDVisible {

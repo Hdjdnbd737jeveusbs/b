@@ -3,7 +3,6 @@ import SwiftUI
 // MARK: - Native Compact Subtitle Style Popover (Anchored Above Bottom-Right Aa Control)
 
 struct SubtitleStyleSheet: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Binding var style: SubtitleStyle
     var currentOffsetText: String = "+0.00 s"
     var isASSTrackActive: Bool = false
@@ -25,12 +24,6 @@ struct SubtitleStyleSheet: View {
 
     @FocusState private var focusedRow: StyleFocusTarget?
 
-    private var groupFill: Color {
-        reduceTransparency
-            ? AuraColorSystem.reducedTransparencySurface
-            : Color.white.opacity(0.06)
-    }
-
     var body: some View {
         VStack(alignment: .trailing) {
             Spacer()
@@ -38,32 +31,31 @@ struct SubtitleStyleSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     Text("Subtitles & Captions")
-                        .font(.system(size: 26, weight: .bold))
-                        .foregroundStyle(.white)
+                        .modifier(AuraTypography.ScaledFont(26, .bold, relativeTo: .title3))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
 
                     Spacer()
 
                     Text("Aa")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.68))
+                        .modifier(AuraTypography.ScaledFont(18, .semibold, relativeTo: .callout))
+                        .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 8)
 
                 if isASSTrackActive {
                     HStack(spacing: 8) {
                         Image(systemName: "sparkles")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.75))
+                            .modifier(AuraTypography.ScaledFont(16, .semibold, relativeTo: .caption))
+                            .foregroundStyle(.secondary)
                         Text("Original ASS/SSA formatting is preserved for this track.")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.72))
+                            .modifier(AuraTypography.ScaledFont(16, .medium, relativeTo: .caption))
+                            .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(groupFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("subtitle-style-ass-notice")
                 }
@@ -71,8 +63,8 @@ struct SubtitleStyleSheet: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Subtitle Style")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.58))
+                            .modifier(AuraTypography.ScaledFont(16, .semibold, relativeTo: .caption))
+                            .foregroundStyle(.secondary)
                             .padding(.horizontal, 8)
 
                         VStack(spacing: 4) {
@@ -161,12 +153,11 @@ struct SubtitleStyleSheet: View {
                             }
                         }
                         .padding(6)
-                        .background(groupFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
                         if let onOpenSync {
                             Text("Subtitle Sync")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.58))
+                                .modifier(AuraTypography.ScaledFont(16, .semibold, relativeTo: .caption))
+                                .foregroundStyle(.secondary)
                                 .padding(.horizontal, 8)
 
                             VStack(spacing: 4) {
@@ -180,12 +171,11 @@ struct SubtitleStyleSheet: View {
                                 )
                             }
                             .padding(6)
-                            .background(groupFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         }
                     }
                     .padding(.vertical, 2)
                 }
-                .frame(maxHeight: 460)
+                .frame(maxHeight: 520)
 
                 HStack {
                     AuraNativeCapsuleButton(title: "Done", action: onDismiss)
@@ -198,22 +188,17 @@ struct SubtitleStyleSheet: View {
             }
             .padding(20)
             .frame(width: 530)
-            .auraNativeGlassContainerSurface(cornerRadius: 24)
+            .auraNativeMaterialContainerSurface(cornerRadius: 22)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("subtitle-style-popover")
             .padding(.trailing, 80)
-            .padding(.bottom, 196)
+            .padding(.bottom, PlayerPanelLayout.bottomInset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .focusSection()
         .defaultFocus($focusedRow, .size)
         .onAppear {
             focusedRow = .size
-            DispatchQueue.main.async {
-                if focusedRow == nil {
-                    focusedRow = .size
-                }
-            }
         }
         .onExitCommand {
             onDismiss()
@@ -232,12 +217,12 @@ struct SubtitleStyleSheet: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
-                    .font(.system(size: 20, weight: .medium))
+                    .modifier(AuraTypography.ScaledFont(20, .medium, relativeTo: .callout))
                     .foregroundStyle(.primary)
                     .frame(width: 26)
 
                 Text(title)
-                    .font(.system(size: 22, weight: .medium))
+                    .modifier(AuraTypography.ScaledFont(22, .medium, relativeTo: .body))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
@@ -254,22 +239,20 @@ struct SubtitleStyleSheet: View {
                     }
 
                     Text(value)
-                        .font(.system(size: 19, weight: .medium))
+                        .modifier(AuraTypography.ScaledFont(19, .medium, relativeTo: .callout))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
 
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .semibold))
+                        .modifier(AuraTypography.ScaledFont(16, .semibold, relativeTo: .caption))
                         .foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 12)
-            .frame(minHeight: 46)
+            .playerPanelLabel(minHeight: 46)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle)
-        .controlSize(.small)
+        .playerPanelRow()
         .focused($focusedRow, equals: target)
         .accessibilityIdentifier(id)
         .accessibilityValue(value)

@@ -2018,6 +2018,19 @@ final class PlayerRemoteTests: XCTestCase {
         if !waitForFocusResult(embTrack101, in: app, context: "Phase10_3->FocusAltEmbeddedTrack") {
             XCTFail("Expected D-Pad down to focus embedded English PGS track")
         }
+        XCTAssertEqual(extTrack2.value as? String, "Selected", "Moving focus must preserve the selected track")
+        XCTAssertFalse(embTrack101.isSelected)
+        for id in 102...105 {
+            remote.press(.down)
+            waitForFocus(app.buttons["subtitle-emb-\(id)"])
+        }
+        remote.press(.down)
+        waitForFocus(app.buttons["subtitle-open-sync"])
+        attachScreenshot(named: "StageD_SubtitleInventoryEnd", in: app)
+        for id in (101...105).reversed() {
+            remote.press(.up)
+            waitForFocus(app.buttons["subtitle-emb-\(id)"])
+        }
         settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase10_3_03_Subtitles_AltTrackFocused", in: app)
 
