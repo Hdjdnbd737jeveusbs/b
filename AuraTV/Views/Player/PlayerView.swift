@@ -762,6 +762,8 @@ private struct PlayerChromeHostView: View {
         .animation(.easeInOut(duration: 0.22), value: viewModel.isHUDVisible)
         .sheet(isPresented: $viewModel.showStreamPicker, onDismiss: {
             streamSheetActive = false
+            guard !viewModel.isFadingToBlackForExit else { return }
+            restoreFocusAfterModalDismiss(defaultControl: .chapters)
         }) {
             let episodeBadge = (viewModel.mediaType == "series" && viewModel.seasonNumber != nil && viewModel.episodeNumber != nil)
                 ? "S\(viewModel.seasonNumber!) · E\(viewModel.episodeNumber!)"
@@ -797,22 +799,18 @@ private struct PlayerChromeHostView: View {
                 onSelect: { stream in
                     viewModel.cancelManualStreamRefresh()
                     viewModel.switchStream(stream)
-                    restoreFocusAfterModalDismiss(defaultControl: .chapters)
                 },
                 onDismiss: {
                     viewModel.cancelManualStreamRefresh()
                     viewModel.showStreamPicker = false
-                    if viewModel.streamURL == nil && !viewModel.isResolvingStreams {
+                    if !viewModel.hasStartedPlayback && viewModel.streamURL == nil && !viewModel.isResolvingStreams {
                         fadeToBlackAndExit()
-                    } else {
-                        restoreFocusAfterModalDismiss(defaultControl: .chapters)
                     }
                 }
             )
             .presentationBackground(Color.black)
             .onAppear {
                 streamSheetActive = true
-                viewModel.requestedHUDFocusControl = viewModel.lastOpenedModalControl ?? .chapters
                 if viewModel.availableStreams.isEmpty && !viewModel.isResolvingStreams {
                     viewModel.refreshStreamsForManualPicker()
                 }
@@ -952,7 +950,6 @@ private struct PlayerChromeHostView: View {
             dismissSyncToLineSheet()
         } else if viewModel.showStreamPicker {
             viewModel.showStreamPicker = false
-            restoreFocusAfterModalDismiss(defaultControl: .chapters)
         } else if viewModel.showAudioPicker {
             withAnimation(reduceMotion ? nil : AuraFocusStyle.overlaySpring) { viewModel.dismissHUDPopover(defaultControl: .audio) }
         } else if viewModel.showSubtitlePicker {
