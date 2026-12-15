@@ -114,7 +114,7 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
                         heroContent()
                             .frame(
                                 maxWidth: geometry.size.width * 0.58,
-                                minHeight: geometry.size.height * 0.50,
+                                minHeight: geometry.size.height * AuraDesignMetrics.detailHeroMinHeightFraction,
                                 alignment: .topLeading
                             )
                             .padding(.leading, AuraDesignMetrics.screenHorizontalInset)

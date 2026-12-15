@@ -293,12 +293,18 @@ struct StreamPickerSheet: View {
         let currentItems = identifiedStreams
         let streamIdentitySignature = currentItems.map(\.stableId)
 
-        ZStack(alignment: .bottom) {
-            Color.black.ignoresSafeArea()
+        GeometryReader { geometry in
+            // The player presents this picker in a narrower system sheet.
+            // Spend the spare width on margins, not on clipping the fourth card.
+            let fourCardRowWidth = 4 * StreamPickerCardView.width + 3 * Self.cardSpacing + 12
+            let horizontalInset = min(86, max(12, (geometry.size.width - fourCardRowWidth) / 2))
+            ZStack(alignment: .bottom) {
+                Color.black.ignoresSafeArea()
 
-            upperBackdropLayer
+                upperBackdropLayer
 
-            bottomDockPanel(items: currentItems)
+                bottomDockPanel(items: currentItems, horizontalInset: horizontalInset)
+            }
         }
         .ignoresSafeArea()
         .defaultFocus($focusedControl, initialFocusTarget)
@@ -444,13 +450,15 @@ struct StreamPickerSheet: View {
 
     // MARK: - Full-Width, Bottom-Anchored Source Shelf
 
-    private func bottomDockPanel(items: [AuraIdentifiedStream]) -> some View {
+    private static let cardSpacing: CGFloat = 24
+
+    private func bottomDockPanel(items: [AuraIdentifiedStream], horizontalInset: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 20) {
             dockHeaderBar
 
             dockContentRow(items: items)
         }
-        .padding(.horizontal, 86)
+        .padding(.horizontal, horizontalInset)
         .padding(.top, 36)
         .padding(.bottom, 36)
         .frame(maxWidth: .infinity, minHeight: 420, alignment: .topLeading)
@@ -607,7 +615,7 @@ struct StreamPickerSheet: View {
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 ScrollViewReader { proxy in
-                    LazyHStack(spacing: 24) {
+                    LazyHStack(spacing: Self.cardSpacing) {
                         ForEach(items, id: \.stableId) { item in
                             StreamPickerCardView(
                                 index: item.index,
@@ -648,6 +656,8 @@ struct StreamPickerSheet: View {
 // MARK: - Horizontal Stream Card (4 Across Primary Dock Viewport)
 
 private struct StreamPickerCardView: View, Equatable {
+    static let width: CGFloat = 412
+
     let index: Int
     let stream: StremioStream
     let isActive: Bool
@@ -733,7 +743,7 @@ private struct StreamPickerCardView: View, Equatable {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
-            .frame(width: 412, height: 132)
+            .frame(width: Self.width, height: 132)
             .background(cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)

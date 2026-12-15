@@ -201,7 +201,8 @@ enum AuraDesignMetrics {
     static let detailShelfCardSpacing = homeShelfCardSpacing
 
     /// Shared Detail screen vertical top content offset & section rhythm aligning Movie and Series heroes.
-    static let detailHeroTopInset: CGFloat = 112
+    static let detailHeroTopInset: CGFloat = 148
+    static let detailHeroMinHeightFraction: CGFloat = 0.52
     static let detailSectionSpacing: CGFloat = 28
     /// Approved A4-2-52 icon-only Play label minimum width (renders compact ~112×52pt unfocused capsule).
     static let detailPlayIconCapsuleMinWidth: CGFloat = 52

@@ -455,7 +455,7 @@ struct ChangeArtworkView: View {
             case .posters, .seasonPosters:
                 return CGSize(width: 135, height: 202)
             case .backdrops:
-                return CGSize(width: 360, height: 202)
+                return AuraDesignMetrics.landscapeCardSize
             case .logos:
                 return CGSize(width: 300, height: 170)
             }
@@ -912,7 +912,7 @@ struct ChangeArtworkView: View {
                     .padding(.vertical, 18)
                 }
                 .scrollClipDisabled()
-                .frame(height: 238)
+                .frame(height: max(238, selectedTab.cardSize.height + 36))
                 .focusSection()
             }
         }
