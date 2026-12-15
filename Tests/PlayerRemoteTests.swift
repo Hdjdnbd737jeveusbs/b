@@ -1457,28 +1457,59 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertFalse(recovery.exists)
         app.terminate()
 
-        // The actual add-on detail view must render episode metadata without TMDB.
+        // Launch the production catalog destination with a deterministic add-on and no TMDB match.
         app.launchArguments = ["-screenshotTab", "AddonSeriesDetail"]
         app.launch()
+        let play = app.buttons["detail-play-button"]
         let s1 = app.buttons["series-season-pill-1"]
         let s2 = app.buttons["series-season-pill-2"]
-        XCTAssertTrue(s1.waitForExistence(timeout: 12))
-        XCTAssertTrue(s2.waitForExistence(timeout: 8))
+        XCTAssertTrue(play.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["detail-watched-button"].exists)
+        XCTAssertTrue(app.buttons["detail-more-menu"].exists)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "detail-metadata-line").firstMatch.exists)
+        XCTAssertTrue(s1.waitForExistence(timeout: 8))
+        XCTAssertTrue(s2.exists)
         XCTAssertTrue(app.buttons["episode-card-S1-E1"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["episode-card-S2-E3"].exists)
+        XCTAssertTrue(waitForFocusResult(play, in: app, context: "AddonSeries->Play"))
+        attachScreenshot(named: "AddonSeries_Initial", in: app)
+        remote.press(.down)
         XCTAssertTrue(waitForFocusResult(s1, in: app, context: "AddonSeries->Season1"))
         remote.press(.right)
         XCTAssertTrue(waitForFocusResult(s2, in: app, context: "AddonSeries->Season2"))
         remote.press(.select)
         let addonEpisode = app.buttons["episode-card-S2-E3"]
+        let opaqueEpisode = app.buttons["episode-card-S2-E4"]
         XCTAssertTrue(addonEpisode.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["episode-card-S1-E1"].exists)
         remote.press(.down)
         XCTAssertTrue(waitForFocusResult(addonEpisode, in: app, context: "AddonSeries->Episode3"))
         attachScreenshot(named: "AddonSeries_S2_E3", in: app)
+        remote.press(.right)
+        XCTAssertTrue(waitForFocusResult(opaqueEpisode, in: app, context: "AddonSeries->Episode4"))
+        remote.press(.select)
+        XCTAssertTrue(app.alerts.staticTexts["Requested series/custom-episode-four"].waitForExistence(timeout: 8),
+                      "Playing an add-on episode must request its exact opaque provider ID")
+        remote.press(.select)
+        XCTAssertTrue(waitForFocusResult(opaqueEpisode, in: app, context: "AddonSeries->ReturnEpisode4"))
+        app.terminate()
+
+        app.launchArguments = ["-screenshotTab", "AddonSeriesDetail", "-previewAddonResume"]
+        app.launch()
+        XCTAssertTrue(app.buttons["episode-card-S2-E3"].waitForExistence(timeout: 12))
+        XCTAssertTrue(waitForFocusResult(play, in: app, context: "AddonSeries->Resume"))
+        XCTAssertTrue(play.label.contains("Resume S2, E3"))
+        attachScreenshot(named: "AddonSeries_Resume", in: app)
         remote.press(.select)
         XCTAssertTrue(app.alerts.staticTexts["Requested series/tt99999999:2:3"].waitForExistence(timeout: 8),
-                      "Playing an add-on episode must request its exact provider ID")
+                      "Resume must route to the stored episode, not the series or episode one")
+        app.terminate()
+
+        app.launchArguments = ["-screenshotTab", "AddonSeriesDetail", "-previewAddonEmpty"]
+        app.launch()
+        let retryEpisodes = app.buttons["series-episodes-retry"]
+        XCTAssertTrue(retryEpisodes.waitForExistence(timeout: 12))
+        XCTAssertFalse(play.isEnabled, "Missing episode metadata must not send a series-level playback request")
         app.terminate()
 
         // 1. Search Initial State with Native Horizontal Keyboard + Approved Guidance

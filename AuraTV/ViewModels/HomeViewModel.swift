@@ -237,7 +237,7 @@ final class HomeViewModel {
 
                 let cwSlice = Array(self.continueWatching.prefix(12))
                 let cwMovieIds = Set(cwSlice.filter { $0.mediaType != "series" }.map(\.tmdbId))
-                let cwSeriesIds = Set(cwSlice.filter { $0.mediaType == "series" }.map(\.tmdbId))
+                let cwSeriesIds = Set(cwSlice.filter { $0.mediaType == "series" && $0.tmdbId > 0 }.map(\.tmdbId))
                 let moviesForLogos = currentShowMovies ? Array(movies.results.prefix(10)) : []
                 let seriesForLogos = currentShowTV ? Array(series.results.prefix(10)) : []
 
@@ -808,7 +808,7 @@ final class HomeViewModel {
 
     @MainActor
     func syncTopShelfSnapshot() {
-        let cwEntries: [TopShelfEntry] = continueWatching.prefix(10).map { item in
+        let cwEntries: [TopShelfEntry] = continueWatching.filter { $0.tmdbId > 0 }.prefix(10).map { item in
             let subtitle: String
             if item.mediaType == "series", let s = item.seasonNumber, let e = item.episodeNumber {
                 if let epTitle = item.episodeTitle, !epTitle.isEmpty {

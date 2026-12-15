@@ -73,6 +73,13 @@ struct HomeView: View {
 
     @State private var homePlayerViewModel: PlayerViewModel?
     @State private var showHomePlayer = false
+    @State private var addonResume: AddonHomeResume?
+
+    private struct AddonHomeResume: Identifiable, Hashable {
+        let item: StremioMetaPreview
+        let forcePicker: Bool
+        var id: String { item.id }
+    }
     @State private var pendingHomePlayerPresentation = false
     @State private var showHomeStreamPicker = false
     @State private var pendingHomePlaybackRequest: HomePlaybackRequest?
@@ -438,6 +445,21 @@ struct HomeView: View {
             AppThemeCoordinator.shared.clearHomePreview()
             viewModel.stopPrefetchingHomeImages()
         }
+        .navigationDestination(item: $addonResume) { request in
+            SeriesDetailView(
+                tmdbId: AuraAddonSeriesIdentity.localID(for: request.item.id),
+                autoPlayOnAppear: !request.forcePicker,
+                forceStreamPickerOnAppear: request.forcePicker,
+                initialTitle: request.item.displayName,
+                initialOverview: request.item.description,
+                initialPosterPath: request.item.poster,
+                initialBackdropPath: request.item.background,
+                initialLogoPath: request.item.logo,
+                initialYear: request.item.releaseInfo ?? request.item.year,
+                initialVoteAverage: request.item.imdbRating.flatMap(Double.init),
+                addonItem: request.item
+            )
+        }
         .fullScreenCover(isPresented: $showHomePlayer) {
             if let playerVM = homePlayerViewModel {
                 PlayerView(viewModel: playerVM)
@@ -729,6 +751,14 @@ struct HomeView: View {
     }
 
     private func launchPlayback(_ request: HomePlaybackRequest, forcePicker: Bool) {
+        if request.mediaType == "series", request.tmdbId < 0 {
+            guard let item = AuraAddonSeriesIdentity.item(forLocalID: request.tmdbId) else {
+                homeStreamError = "This add-on series is not available. Open it from the catalog."
+                return
+            }
+            addonResume = AddonHomeResume(item: item, forcePicker: forcePicker)
+            return
+        }
         let externalName = settingsList.first?.externalPlayer ?? "Built-in AetherEngine"
         let historyMatch = viewModel.continueWatching.first(where: {
             $0.tmdbId == request.tmdbId && $0.mediaType == request.mediaType
@@ -1646,6 +1676,8 @@ private struct AddonCatalogContextMenuModifier: ViewModifier {
 
 struct CatalogItemDestinationView: View {
     let item: StremioMetaPreview
+    var addonMetadataLoader: ((String, String) async -> (addonName: String, meta: StremioMeta)?)? = nil
+    var addonStreamLoader: ((String, String) async throws -> [StremioStream])? = nil
 
     @State private var resolvedMovieId: Int?
     @State private var resolvedSeriesId: Int?
@@ -1658,7 +1690,7 @@ struct CatalogItemDestinationView: View {
         let initVote = item.imdbRating.flatMap(Double.init)
 
         Group {
-            if let directId = item.tmdbIdIfAvailable {
+            if let directId = item.tmdbIdIfAvailable, directId > 0 {
                 if item.normalizedMediaType == "series" {
                     SeriesDetailView(
                         tmdbId: directId,
@@ -1666,6 +1698,7 @@ struct CatalogItemDestinationView: View {
                         initialOverview: item.description,
                         initialPosterPath: initPoster,
                         initialBackdropPath: initBackdrop,
+                        initialLogoPath: item.logo,
                         initialYear: initYear,
                         initialVoteAverage: initVote
                     )
@@ -1710,12 +1743,26 @@ struct CatalogItemDestinationView: View {
                             .foregroundStyle(AuraColorSystem.supportingLabel)
                     }
                 }
+            } else if item.normalizedMediaType == "series" {
+                SeriesDetailView(
+                    tmdbId: AuraAddonSeriesIdentity.localID(for: item.id),
+                    initialTitle: item.displayName,
+                    initialOverview: item.description,
+                    initialPosterPath: initPoster,
+                    initialBackdropPath: initBackdrop,
+                    initialLogoPath: item.logo,
+                    initialYear: initYear,
+                    initialVoteAverage: initVote,
+                    addonItem: item,
+                    addonMetadataLoader: addonMetadataLoader,
+                    addonStreamLoader: addonStreamLoader
+                )
             } else {
                 AddonCustomMetaDetailView(item: item)
             }
         }
         .task(id: item.id) {
-            if item.tmdbIdIfAvailable != nil {
+            if item.tmdbIdIfAvailable.map({ $0 > 0 }) == true || addonMetadataLoader != nil {
                 isResolving = false
                 return
             }
@@ -1725,11 +1772,6 @@ struct CatalogItemDestinationView: View {
                 if item.normalizedMediaType == "series" {
                     if let tvId = found.tvResults?.first?.id {
                         resolvedSeriesId = tvId
-                        isResolving = false
-                        return
-                    }
-                    if let mvId = found.movieResults?.first?.id {
-                        resolvedMovieId = mvId
                         isResolving = false
                         return
                     }
@@ -1747,7 +1789,9 @@ struct CatalogItemDestinationView: View {
                 }
             }
 
-            if let searchResp = try? await TMDBService.shared.searchMulti(query: item.displayName, page: 1) {
+            // Don't silently route an unresolved add-on series to a similarly titled work.
+            if item.normalizedMediaType != "series",
+               let searchResp = try? await TMDBService.shared.searchMulti(query: item.displayName, page: 1) {
                 let targetType = item.normalizedMediaType == "series" ? "tv" : "movie"
                 if let match = searchResp.results.first(where: { $0.mediaType == targetType })
                     ?? searchResp.results.first(where: { $0.mediaType == "movie" || $0.mediaType == "tv" }) {
@@ -1766,40 +1810,17 @@ struct CatalogItemDestinationView: View {
 
 struct AddonCustomMetaDetailView: View {
     let item: StremioMetaPreview
-    var metadataLoader: ((String, String) async -> (addonName: String, meta: StremioMeta)?)? = nil
-    var episodeStreamLoader: ((String, String) async throws -> [StremioStream])? = nil
-
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query private var settingsList: [AppSettings]
 
     @State private var meta: StremioMeta?
     @State private var metaSourceName: String?
-    @State private var isLoadingMetadata = true
-    @State private var episodes: [AuraAddonEpisode] = []
-    @State private var selectedSeason: Int = 1
-    @State private var requestedEpisode: AuraAddonEpisode?
-    @FocusState private var focusedSeasonNumber: Int?
-    @FocusState private var isSpoilerToggleFocused: Bool
-
-    private var isSeries: Bool { item.normalizedMediaType == "series" }
     private var addonMediaType: String {
         let type = item.type?.lowercased() ?? item.normalizedMediaType
         return type == "tv" ? "series" : type
     }
 
-    private var seasons: [TMDBSeason] {
-        let grouped = Dictionary(grouping: episodes, by: \.season)
-        return AuraSeasonDisplayOrdering.orderedSeasons(from: grouped.map { season, entries in
-            TMDBSeason(id: season, name: season == 0 ? "Specials" : "Season \(season)",
-                       seasonNumber: season, episodeCount: entries.count,
-                       posterPath: nil, overview: nil, airDate: nil)
-        })
-    }
-
-    private var episodeBadge: String? {
-        requestedEpisode.map { "S\($0.season) · E\($0.number)" }
-    }
     @State private var availableStreams: [StremioStream] = []
     @State private var selectedStream: StremioStream?
     @State private var isLoadingStreams = false
@@ -1856,7 +1877,7 @@ struct AddonCustomMetaDetailView: View {
             }
         }
         .task {
-            playFocused = !isSeries
+            playFocused = true
             await loadMetadata()
         }
         .sheet(isPresented: $showStreamPicker, onDismiss: {
@@ -1878,23 +1899,10 @@ struct AddonCustomMetaDetailView: View {
     }
 
     private func loadMetadata() async {
-        isLoadingMetadata = true
-        defer { isLoadingMetadata = false }
-        let type = addonMediaType
-        let fetched: (addonName: String, meta: StremioMeta)?
-        if let metadataLoader {
-            fetched = await metadataLoader(type, item.id)
-        } else {
-            fetched = await AIOStreamsService.shared.fetchMetaFromEnabledAddons(type: type, stremioId: item.id)
-        }
+        let fetched = await AIOStreamsService.shared.fetchMetaFromEnabledAddons(type: addonMediaType, stremioId: item.id)
         guard !Task.isCancelled, let fetched else { return }
         meta = fetched.meta
         metaSourceName = fetched.addonName
-        if isSeries {
-            episodes = AuraAddonEpisode.resolve(fetched.meta.videos ?? [], seriesID: item.id)
-            selectedSeason = seasons.first?.seasonNumber ?? 1
-            focusedSeasonNumber = seasons.first?.seasonNumber
-        }
     }
 
     private var streamPickerSheetContent: some View {
@@ -1903,15 +1911,13 @@ struct AddonCustomMetaDetailView: View {
             streams: availableStreams,
             selectedStream: selectedStream,
             isLoadingMore: isLoadingMoreStreams,
-            subtitle: requestedEpisode?.video.displayTitle,
             mediaType: item.normalizedMediaType,
             backdropPath: effectiveBackdrop,
             posterPath: meta?.poster ?? item.poster,
             logoPath: meta?.logo,
             metadataText: metadataLineText.isEmpty ? nil : metadataLineText,
-            contextBadgeText: episodeBadge,
             onRetry: {
-                fetchStreams(forcePicker: true, episode: requestedEpisode)
+                fetchStreams(forcePicker: true)
             },
             onSelect: { stream in
                 isLoadingMoreStreams = false
@@ -1976,69 +1982,10 @@ struct AddonCustomMetaDetailView: View {
                     .frame(maxWidth: 860, alignment: .leading)
             }
 
-            if isSeries {
-                addonEpisodesSection
-            } else {
-                actionButtonsRow
-            }
+            actionButtonsRow
         }
         .padding(.horizontal, 80)
         .padding(.bottom, 84)
-    }
-
-    @ViewBuilder
-    private var addonEpisodesSection: some View {
-        if isLoadingMetadata {
-            ProgressView("Loading Episodes…")
-        } else if episodes.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("No episodes available from this add-on.")
-                    .foregroundStyle(AuraColorSystem.supportingLabel)
-                AuraNativeCapsuleButton(title: "Retry Episodes", systemImage: AuraSymbols.rewatch) {
-                    Task { await loadMetadata() }
-                }
-            }
-            .focusSection()
-        } else {
-            VStack(alignment: .leading, spacing: 14) {
-                AuraHorizontalSeasonSelector(
-                    seasons: seasons,
-                    selectedSeasonNumber: selectedSeason,
-                    focusedSeasonNumber: $focusedSeasonNumber,
-                    isSpoilerToggleFocused: $isSpoilerToggleFocused,
-                    onSelectSeason: { selectedSeason = $0 }
-                )
-                let row = episodes.filter { $0.season == selectedSeason }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: AuraDesignMetrics.detailShelfCardSpacing) {
-                        ForEach(Array(row.enumerated()), id: \.element.id) { index, episode in
-                            // The integer ID is local to this card adapter; the provider ID
-                            // remains the SwiftUI identity and is used for the stream request.
-                            EpisodeCardView(
-                                episode: TMDBEpisode(
-                                    id: index, name: episode.video.displayTitle,
-                                    overview: episode.video.overview,
-                                    episodeNumber: episode.number, seasonNumber: episode.season,
-                                    stillPath: episode.video.thumbnail, airDate: episode.video.released,
-                                    voteAverage: nil, runtime: nil
-                                ),
-                                fallbackBackdropPath: effectiveBackdrop,
-                                onPlay: { fetchStreams(forcePicker: false, episode: episode) },
-                                onChooseSource: { fetchStreams(forcePicker: true, episode: episode) }
-                            )
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, AuraDesignMetrics.detailActionFocusClearancePadding)
-                }
-                .id(selectedSeason)
-                .scrollClipDisabled()
-                .focusSection()
-                if isLoadingStreams {
-                    ProgressView("Loading Streams…")
-                }
-            }
-        }
     }
 
     private var actionButtonsRow: some View {
@@ -2062,11 +2009,10 @@ struct AddonCustomMetaDetailView: View {
         }
     }
 
-    private func fetchStreams(forcePicker: Bool, episode: AuraAddonEpisode? = nil) {
-        guard !isLoadingStreams, !isSeries || episode != nil else { return }
+    private func fetchStreams(forcePicker: Bool) {
+        guard !isLoadingStreams else { return }
         let stremioType = addonMediaType
-        let targetID = episode?.id ?? item.id
-        requestedEpisode = episode
+        let targetID = item.id
         availableStreams = []
         selectedStream = nil
         isLoadingStreams = true
@@ -2074,17 +2020,11 @@ struct AddonCustomMetaDetailView: View {
         streamError = nil
         Task {
             do {
-                let streams: [StremioStream]
-                if let episodeStreamLoader {
-                    streams = try await episodeStreamLoader(stremioType, targetID)
-                } else {
-                    streams = try await AIOStreamsService.shared.fetchStreamsProgressive(
-                        type: stremioType,
-                        stremioId: targetID
-                    ) { partial, stillLoading in
-                        availableStreams = partial
-                        isLoadingMoreStreams = stillLoading
-                    }
+                let streams = try await AIOStreamsService.shared.fetchStreamsProgressive(
+                    type: stremioType, stremioId: targetID
+                ) { partial, stillLoading in
+                    availableStreams = partial
+                    isLoadingMoreStreams = stillLoading
                 }
                 isLoadingStreams = false
                 isLoadingMoreStreams = false
@@ -2120,15 +2060,10 @@ struct AddonCustomMetaDetailView: View {
             posterPath: meta?.poster ?? item.poster,
             tmdbId: abs(item.id.hashValue),
             mediaType: item.normalizedMediaType,
-            seasonNumber: requestedEpisode?.season,
-            episodeNumber: requestedEpisode?.number,
-            episodeTitle: requestedEpisode?.video.displayTitle,
-            episodeStillPath: requestedEpisode?.video.thumbnail,
             imdbId: item.imdbIdIfAvailable ?? item.id,
             availableStreams: availableStreams,
             selectedStream: stream
         )
-        playerVM.addonStreamTarget = requestedEpisode.map { (type: addonMediaType, id: $0.id) }
         playerVM.loadSubtitleSettingsFromPreferences(context: modelContext)
         playerViewModel = playerVM
         if showStreamPicker {

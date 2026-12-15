@@ -2004,7 +2004,8 @@ final class PlayerViewModel {
 
     @MainActor
     func refreshStreamsForManualPicker(force: Bool = false) {
-        guard (force || availableStreams.isEmpty), tmdbId > 0, (force || !isResolvingStreams) else { return }
+        guard (force || availableStreams.isEmpty), (tmdbId > 0 || addonStreamTarget != nil),
+              (force || !isResolvingStreams) else { return }
         let targetId = tmdbId
         let type = mediaType
         let targetSeason = seasonNumber ?? 1

@@ -366,6 +366,9 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
     let isWatched: Bool
     let hasCustomArtwork: Bool
     let isInWatchlist: Bool
+    var playAvailable = true
+    var artworkAvailable = true
+    var trailerAvailable = true
     let focusedButton: FocusState<AuraDetailFocusButton?>.Binding
     let onPlay: (Bool) -> Void
     let onRewatch: () -> Void
@@ -395,6 +398,7 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
             }
             .focused(focusedButton, equals: .play)
             .accessibilityIdentifier("detail-play-button")
+            .disabled(!playAvailable)
 
             if showRewatch {
                 AuraNativeCapsuleButton(title: "Rewatch", systemImage: AuraSymbols.rewatch) {
@@ -416,30 +420,36 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
             .focused(focusedButton, equals: .watched)
             .accessibilityIdentifier("detail-watched-button")
 
-            AuraNativeCircleButton(
-                systemImage: AuraSymbols.artwork,
-                accessibilityTitle: "Change Artwork",
-                isSelected: hasCustomArtwork
-            ) {
-                onFocusRecorded(.artwork)
-                onOpenArtwork()
+            if artworkAvailable {
+                AuraNativeCircleButton(
+                    systemImage: AuraSymbols.artwork,
+                    accessibilityTitle: "Change Artwork",
+                    isSelected: hasCustomArtwork
+                ) {
+                    onFocusRecorded(.artwork)
+                    onOpenArtwork()
+                }
+                .focused(focusedButton, equals: .artwork)
+                .accessibilityIdentifier("detail-artwork-button")
             }
-            .focused(focusedButton, equals: .artwork)
-            .accessibilityIdentifier("detail-artwork-button")
 
             AuraNativeMoreMenu {
-                Button {
-                    onFocusRecorded(.more)
-                    onPlay(true)
-                } label: {
-                    Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
+                if playAvailable {
+                    Button {
+                        onFocusRecorded(.more)
+                        onPlay(true)
+                    } label: {
+                        Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
+                    }
                 }
 
-                Button {
-                    onFocusRecorded(.more)
-                    onWatchTrailer()
-                } label: {
-                    Label("Watch Trailer", systemImage: AuraSymbols.trailer)
+                if trailerAvailable {
+                    Button {
+                        onFocusRecorded(.more)
+                        onWatchTrailer()
+                    } label: {
+                        Label("Watch Trailer", systemImage: AuraSymbols.trailer)
+                    }
                 }
 
                 Button {
@@ -452,11 +462,13 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
                     )
                 }
 
-                Button {
-                    onFocusRecorded(.more)
-                    onOpenArtwork()
-                } label: {
-                    Label("Change Artwork...", systemImage: AuraSymbols.artwork)
+                if artworkAvailable {
+                    Button {
+                        onFocusRecorded(.more)
+                        onOpenArtwork()
+                    } label: {
+                        Label("Change Artwork...", systemImage: AuraSymbols.artwork)
+                    }
                 }
 
                 Button {

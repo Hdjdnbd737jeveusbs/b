@@ -658,6 +658,27 @@ struct StremioMetaVideo: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// A separate, deterministic local identity for the existing watch-history and watchlist stores.
+enum AuraAddonSeriesIdentity {
+    static func localID(for seriesID: String) -> Int {
+        let hash = seriesID.utf8.reduce(UInt64(14695981039346656037)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+        return -Int((hash & 0x3FFF_FFFF_FFFF_FFFF) + 1)
+    }
+
+    static func remember(_ item: StremioMetaPreview) {
+        if let data = try? JSONEncoder().encode(item) {
+            UserDefaults.standard.set(data, forKey: "auratv.addonSeries.\(localID(for: item.id))")
+        }
+    }
+
+    static func item(forLocalID id: Int) -> StremioMetaPreview? {
+        guard id < 0, let data = UserDefaults.standard.data(forKey: "auratv.addonSeries.\(id)"),
+              let item = try? JSONDecoder().decode(StremioMetaPreview.self, from: data),
+              localID(for: item.id) == id else { return nil }
+        return item
+    }
+}
+
 /// A playable episode resolved from addon metadata, not from a TMDB series lookup.
 struct AuraAddonEpisode: Identifiable, Hashable, Sendable {
     let id: String

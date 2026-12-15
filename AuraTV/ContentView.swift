@@ -810,10 +810,21 @@ private struct HomeRecoveryPreviewHostView: View {
 }
 
 private struct AddonSeriesDetailPreviewHostView: View {
-    @State private var previewContainer: ModelContainer = ScreenshotPreviewStoreFactory.makeSeriesDetailPreviewContainer()
+    @State private var previewContainer: ModelContainer = {
+        let container = ScreenshotPreviewStoreFactory.makeSeriesDetailPreviewContainer()
+        if ProcessInfo.processInfo.arguments.contains("-previewAddonResume") {
+            container.mainContext.insert(WatchHistory(
+                tmdbId: AuraAddonSeriesIdentity.localID(for: "tt99999999"), mediaType: "series",
+                title: "Addon Series Fixture", currentTime: 720, totalDuration: 3000,
+                seasonNumber: 2, episodeNumber: 3
+            ))
+            try? container.mainContext.save()
+        }
+        return container
+    }()
 
     var body: some View {
-        AddonCustomMetaDetailView(
+        CatalogItemDestinationView(
             item: StremioMetaPreview(
                 id: "tt99999999", type: "series", name: "Addon Series Fixture", title: nil,
                 poster: nil, posterShape: nil,
@@ -821,17 +832,19 @@ private struct AddonSeriesDetailPreviewHostView: View {
                 logo: nil, description: "A series opened from an installed add-on.",
                 releaseInfo: "2025", imdbRating: nil, genres: nil, year: nil
             ),
-            metadataLoader: { _, _ in
+            addonMetadataLoader: { _, _ in
+                if ProcessInfo.processInfo.arguments.contains("-previewAddonEmpty") { return nil }
                 let fixture = """
-                {"id":"tt99999999","type":"series","name":"Addon Series Fixture","videos":[
-                  {"id":"tt99999999:1:1","season":1,"episode":1,"title":"First Season"},
-                  {"id":"tt99999999:2:3","season":2,"episode":3,"title":"Third Episode"}
+                {"id":"tt99999999","type":"series","name":"Addon Series Fixture","genres":["Drama","Mystery"],"imdbRating":"8.1","videos":[
+                  {"id":"tt99999999:1:1","season":1,"episode":1,"title":"First Episode","thumbnail":"https://image.tmdb.org/t/p/w780/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg"},
+                  {"id":"tt99999999:2:3","season":2,"episode":3,"title":"Third Episode"},
+                  {"id":"custom-episode-four","season":2,"episode":4,"title":"Fourth Episode"}
                 ]}
                 """
                 guard let meta = try? JSONDecoder().decode(StremioMeta.self, from: Data(fixture.utf8)) else { return nil }
                 return ("Test Add-on", meta)
             },
-            episodeStreamLoader: { type, id in
+            addonStreamLoader: { type, id in
                 throw NSError(
                     domain: "AddonSeriesPreview", code: 1,
                     userInfo: [NSLocalizedDescriptionKey: "Requested \(type)/\(id)"]

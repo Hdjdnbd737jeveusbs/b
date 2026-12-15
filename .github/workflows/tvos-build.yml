@@ -695,6 +695,39 @@ jobs:
             --xcresult-dir "$PWD/build/exported_core_attachments" \
             --out-dir "$PWD/screenshots_shard1"
 
+      - name: Export add-on series design evidence
+        run: |
+          python3 - <<'PYTHON'
+          import importlib.util
+          import pathlib
+          import shutil
+
+          module_path = pathlib.Path(".github/scripts/export_screenshots.py")
+          spec = importlib.util.spec_from_file_location("screenshots", module_path)
+          exporter = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(exporter)
+          keys = ["AddonSeries_Initial", "AddonSeries_S2_E3", "AddonSeries_Resume"]
+          files = exporter.load_xcresult_attachments("build/exported_core_attachments", keys)
+          missing = sorted(set(keys) - files.keys())
+          if missing:
+              raise SystemExit(f"Missing add-on series UI evidence: {missing}")
+          output = pathlib.Path("build/addon-series-visual-evidence")
+          output.mkdir(parents=True, exist_ok=True)
+          for key, source in files.items():
+              if exporter.read_png_dimensions(source) != (3840, 2160):
+                  raise SystemExit(f"Unexpected dimensions for {key}")
+              shutil.copyfile(source, output / f"{key}.png")
+          PYTHON
+
+      - name: Upload add-on series design evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: AuraTV-AddonSeries-VisualEvidence
+          path: build/addon-series-visual-evidence/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload Shard 1 production screenshots (intermediate)
         uses: actions/upload-artifact@v7
         with:

@@ -33,6 +33,14 @@ final class Phase5Tests: XCTestCase {
         XCTAssertTrue(AuraAddonEpisode.resolve([videos[2]], seriesID: "custom:series").isEmpty)
     }
 
+    func testAddonSeriesHasStableLocalIdentityOutsideTMDBNamespace() {
+        XCTAssertEqual(AuraAddonSeriesIdentity.localID(for: "tt99999999"), -3985040617755126190)
+        XCTAssertLessThan(AuraAddonSeriesIdentity.localID(for: "custom:series"), 0)
+        XCTAssertNotEqual(AuraAddonSeriesIdentity.localID(for: "custom:series"),
+                          AuraAddonSeriesIdentity.localID(for: "custom:other"))
+        XCTAssertNil(AuraAddonSeriesIdentity.item(forLocalID: 1396))
+    }
+
     // MARK: - Helpers
 
     private func makeStream(

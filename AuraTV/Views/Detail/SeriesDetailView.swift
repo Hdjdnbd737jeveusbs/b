@@ -15,6 +15,9 @@ struct SeriesDetailView: View {
     var initialLogoPath: String? = nil
     var initialYear: String? = nil
     var initialVoteAverage: Double? = nil
+    var addonItem: StremioMetaPreview? = nil
+    var addonMetadataLoader: ((String, String) async -> (addonName: String, meta: StremioMeta)?)? = nil
+    var addonStreamLoader: ((String, String) async throws -> [StremioStream])? = nil
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -50,6 +53,64 @@ struct SeriesDetailView: View {
     @State private var pendingEpisodeTitle: String?
     @State private var pendingEpisodeStillPath: String?
     @State private var seriesImdbId: String?
+    @State private var addonEpisodes: [AuraAddonEpisode] = []
+    @State private var isLoadingAddonEpisodes = true
+
+    private var usesAddonIdentity: Bool { tmdbId < 0 }
+
+    private var displaySeasons: [TMDBSeason] {
+        if !usesAddonIdentity { return AuraSeasonDisplayOrdering.orderedSeasons(from: viewModel.seriesDetail?.seasons ?? []) }
+        return AuraSeasonDisplayOrdering.orderedSeasons(from: Dictionary(grouping: addonEpisodes, by: \.season).map { season, episodes in
+            TMDBSeason(id: season, name: season == 0 ? "Specials" : "Season \(season)",
+                       seasonNumber: season, episodeCount: episodes.count,
+                       posterPath: nil, overview: nil, airDate: nil)
+        })
+    }
+
+    private var addonDisplayEpisodes: [TMDBEpisode] {
+        addonEpisodes.enumerated().map { index, item in
+            TMDBEpisode(id: index, name: item.video.title ?? item.video.name ?? "Episode \(item.number)",
+                        overview: item.video.overview, episodeNumber: item.number, seasonNumber: item.season,
+                        stillPath: item.video.thumbnail, airDate: item.video.released, voteAverage: nil, runtime: nil)
+        }
+    }
+
+    private func loadAddonSeries() async {
+        guard let item = addonItem ?? AuraAddonSeriesIdentity.item(forLocalID: tmdbId) else {
+            isLoadingAddonEpisodes = false
+            return
+        }
+        if addonMetadataLoader == nil { AuraAddonSeriesIdentity.remember(item) }
+        seriesImdbId = item.imdbIdIfAvailable
+        viewModel.loadWatchProgress(tmdbId: tmdbId, mediaType: "series", context: modelContext)
+        viewModel.checkWatchlistStatus(tmdbId: tmdbId, mediaType: "series", context: modelContext)
+        isLoadingAddonEpisodes = true
+        defer { isLoadingAddonEpisodes = false }
+        let fetched: (addonName: String, meta: StremioMeta)?
+        if let addonMetadataLoader {
+            fetched = await addonMetadataLoader("series", item.id)
+        } else {
+            fetched = await AIOStreamsService.shared.fetchMetaFromEnabledAddons(
+                type: "series", stremioId: item.id, preferPlayableEpisodes: true
+            )
+        }
+        guard !Task.isCancelled, let fetched else { return }
+        viewModel.addonMeta = fetched.meta
+        viewModel.addonMetaSourceName = fetched.addonName
+        let resolved = AuraAddonEpisode.resolve(fetched.meta.videos ?? [], seriesID: item.id)
+        // A season and episode identify one shelf slot and one watch-progress record.
+        var occupied = Set<String>()
+        addonEpisodes = resolved.filter { occupied.insert("S\($0.season)E\($0.number)").inserted }
+        let tracked = viewModel.watchProgress?.seasonNumber
+        let season = tracked.flatMap { target in displaySeasons.first { $0.seasonNumber == target }?.seasonNumber }
+            ?? displaySeasons.first?.seasonNumber ?? 1
+        selectAddonSeason(season)
+    }
+
+    private func selectAddonSeason(_ season: Int) {
+        viewModel.selectedSeasonNumber = season
+        viewModel.seasonDetail = TMDBSeasonDetail(episodes: addonDisplayEpisodes.filter { $0.seasonNumber == season })
+    }
 
     private var customArtwork: CustomArtwork? {
         let key = CustomArtwork.makeKey(tmdbId: tmdbId, mediaType: "series")
@@ -57,15 +118,15 @@ struct SeriesDetailView: View {
     }
 
     private var effectivePosterPath: String? {
-        customArtwork?.customPosterPath ?? viewModel.seriesDetail?.posterPath ?? initialPosterPath
+        customArtwork?.customPosterPath ?? viewModel.seriesDetail?.posterPath ?? viewModel.addonMeta?.poster ?? initialPosterPath
     }
 
     private var effectiveBackdropPath: String? {
-        customArtwork?.customBackdropPath ?? viewModel.seriesDetail?.backdropPath ?? initialBackdropPath ?? effectivePosterPath
+        customArtwork?.customBackdropPath ?? viewModel.seriesDetail?.backdropPath ?? viewModel.addonMeta?.background ?? initialBackdropPath ?? effectivePosterPath
     }
 
     private var effectiveLogoPath: String? {
-        customArtwork?.customLogoPath ?? viewModel.logoPath ?? initialLogoPath
+        customArtwork?.customLogoPath ?? viewModel.logoPath ?? viewModel.addonMeta?.logo ?? initialLogoPath
     }
 
     private var preferredQuality: String {
@@ -131,15 +192,21 @@ struct SeriesDetailView: View {
     }
 
     private var resolvedTitle: String? {
-        viewModel.seriesDetail?.name ?? initialTitle
+        viewModel.seriesDetail?.name ?? viewModel.addonMeta?.name ?? initialTitle
     }
 
     private var resolvedYear: String? {
-        viewModel.seriesDetail?.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil } ?? initialYear
+        viewModel.seriesDetail?.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil } ?? viewModel.addonMeta?.releaseInfo ?? initialYear
     }
 
     private var resolvedMetadataItems: [String] {
-        guard let detail = viewModel.seriesDetail else { return [] }
+        guard let detail = viewModel.seriesDetail else {
+            guard usesAddonIdentity else { return [] }
+            let count = displaySeasons.filter { $0.seasonNumber > 0 }.count
+            let countLabel = count > 0 ? "\(count) Season\(count == 1 ? "" : "s")" : nil
+            let genre = (viewModel.addonMeta?.genres ?? addonItem?.genres ?? []).prefix(2).joined(separator: ", ")
+            return [resolvedYear, countLabel, genre.isEmpty ? nil : genre].compactMap { $0 }
+        }
         let year = detail.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
         let cert = viewModel.certification.flatMap { $0.isEmpty ? nil : $0 }
         let seasonsText = detail.numberOfSeasons.flatMap { n in
@@ -254,10 +321,14 @@ struct SeriesDetailView: View {
             }
         }
         .task {
-            await viewModel.loadSeriesDetail(id: tmdbId, context: modelContext)
-            #if DEBUG
-            viewModel.applyOfflineSeriesManySeasonsIfRequested()
-            #endif
+            if usesAddonIdentity {
+                await loadAddonSeries()
+            } else {
+                await viewModel.loadSeriesDetail(id: tmdbId, context: modelContext)
+                #if DEBUG
+                viewModel.applyOfflineSeriesManySeasonsIfRequested()
+                #endif
+            }
             if seriesImdbId == nil, let imdb = viewModel.resolvedImdbId {
                 seriesImdbId = imdb
             }
@@ -268,6 +339,9 @@ struct SeriesDetailView: View {
             startBackgroundEpisodePrefetch()
             if !didApplyInitialFocus && castReturnID == nil && focusedCastMemberId == nil {
                 didApplyInitialFocus = true
+                if usesAddonIdentity {
+                    if activeEpisode != nil { focusedButton = .play }
+                } else {
                 #if DEBUG
                 if let target = AuraDetailFocusButton.launchFocusArgument {
                     if target == "season" {
@@ -291,6 +365,7 @@ struct SeriesDetailView: View {
                     focusedButton = .play
                 }
                 #endif
+                }
             }
             if forceStreamPickerOnAppear && !didTriggerAutoPlay {
                 didTriggerAutoPlay = true
@@ -339,7 +414,7 @@ struct SeriesDetailView: View {
                 isLoadingMore: isLoadingMoreStreams || isLoadingStreams,
                 subtitle: streamPickerTitle,
                 mediaType: "series",
-                tmdbId: tmdbId,
+                tmdbId: usesAddonIdentity ? nil : tmdbId,
                 backdropPath: effectiveBackdropPath ?? pendingEpisodeStillPath,
                 posterPath: effectivePosterPath,
                 logoPath: effectiveLogoPath,
@@ -435,7 +510,9 @@ struct SeriesDetailView: View {
             get: { streamError != nil },
             set: { if !$0 { streamError = nil } }
         )) {
-            Button("OK", role: .cancel) {}
+            Button("OK", role: .cancel) {
+                if usesAddonIdentity { restoreSeriesDetailFocus() }
+            }
         } message: {
             Text(streamError ?? "Unknown error")
         }
@@ -466,7 +543,19 @@ struct SeriesDetailView: View {
     }
 
     private var activeEpisode: TMDBEpisode? {
-        viewModel.resolveActiveEpisode(tmdbId: tmdbId)
+        guard usesAddonIdentity else { return viewModel.resolveActiveEpisode(tmdbId: tmdbId) }
+        let ordered = displaySeasons.flatMap { season in addonDisplayEpisodes.filter { $0.seasonNumber == season.seasonNumber } }
+        if let progress = viewModel.watchProgress,
+           let index = ordered.firstIndex(where: { $0.seasonNumber == progress.seasonNumber && $0.episodeNumber == progress.episodeNumber }) {
+            let ep = ordered[index]
+            if !progress.isCompleted && progress.progress < 0.90 && !EpisodeWatchedStore.isWatched(tmdbId: tmdbId, season: ep.seasonNumber, episode: ep.episodeNumber) {
+                return ep
+            }
+            if let next = ordered.dropFirst(index + 1).first(where: { !EpisodeWatchedStore.isWatched(tmdbId: tmdbId, season: $0.seasonNumber, episode: $0.episodeNumber) }) {
+                return next
+            }
+        }
+        return viewModel.resolveActiveEpisode(tmdbId: tmdbId)
     }
 
     // MARK: - Unified Detail Action Bar
@@ -512,6 +601,9 @@ struct SeriesDetailView: View {
             isWatched: viewModel.isWatched,
             hasCustomArtwork: customArtwork != nil,
             isInWatchlist: viewModel.isInWatchlist,
+            playAvailable: !usesAddonIdentity || currentEp != nil,
+            artworkAvailable: !usesAddonIdentity,
+            trailerAvailable: !usesAddonIdentity,
             focusedButton: $focusedButton,
             onPlay: { forcePicker in
                 lastLaunchFromEpisode = false
@@ -525,7 +617,7 @@ struct SeriesDetailView: View {
                 viewModel.toggleWatched(
                     tmdbId: tmdbId,
                     mediaType: "series",
-                    title: viewModel.seriesDetail?.name ?? "",
+                    title: resolvedTitle ?? "",
                     posterPath: effectivePosterPath,
                     backdropPath: effectiveBackdropPath,
                     context: modelContext
@@ -538,7 +630,7 @@ struct SeriesDetailView: View {
                 viewModel.toggleWatchlist(
                     tmdbId: tmdbId,
                     mediaType: "series",
-                    title: viewModel.seriesDetail?.name ?? "",
+                    title: resolvedTitle ?? "",
                     posterPath: effectivePosterPath,
                     backdropPath: effectiveBackdropPath,
                     context: modelContext
@@ -551,11 +643,13 @@ struct SeriesDetailView: View {
                 lastActionButton = btn
             }
         ) {
-            Button {
-                lastActionButton = .more
-                rewatchSeries()
-            } label: {
-                Label("Restart from S1 • E1", systemImage: AuraSymbols.rewatch)
+            if !usesAddonIdentity || !addonEpisodes.isEmpty {
+                Button {
+                    lastActionButton = .more
+                    rewatchSeries()
+                } label: {
+                    Label(usesAddonIdentity ? "Restart Series" : "Restart from S1 • E1", systemImage: AuraSymbols.rewatch)
+                }
             }
         }
     }
@@ -564,11 +658,23 @@ struct SeriesDetailView: View {
 
     @ViewBuilder
     private var episodesSection: some View {
-        let orderedSeasons = AuraSeasonDisplayOrdering.orderedSeasons(
-            from: viewModel.seriesDetail?.seasons ?? []
-        )
+        let orderedSeasons = displaySeasons
 
-        if !orderedSeasons.isEmpty || !(viewModel.seasonDetail?.episodes?.isEmpty ?? true) {
+        if usesAddonIdentity && isLoadingAddonEpisodes && orderedSeasons.isEmpty {
+            ProgressView("Loading Episodes…")
+                .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+        } else if usesAddonIdentity && orderedSeasons.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("No episodes available from this add-on.")
+                    .foregroundStyle(AuraColorSystem.supportingLabel)
+                AuraNativeCapsuleButton(title: "Retry Episodes", systemImage: AuraSymbols.rewatch) {
+                    Task { await loadAddonSeries() }
+                }
+                .accessibilityIdentifier("series-episodes-retry")
+            }
+            .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+            .focusSection()
+        } else if !orderedSeasons.isEmpty || !(viewModel.seasonDetail?.episodes?.isEmpty ?? true) {
             VStack(alignment: .leading, spacing: 14) {
                 if !orderedSeasons.isEmpty || blurUnwatchedThumbnails || hideUnwatchedDescriptions {
                     AuraHorizontalSeasonSelector(
@@ -580,6 +686,10 @@ struct SeriesDetailView: View {
                         isSpoilerToggleFocused: $isSpoilerToggleFocused,
                         onSelectSeason: { newSeason in
                             guard newSeason != viewModel.selectedSeasonNumber else { return }
+                            if usesAddonIdentity {
+                                selectAddonSeason(newSeason)
+                                return
+                            }
                             Task {
                                 await viewModel.loadSeasonDetail(
                                     seriesId: tmdbId,
@@ -786,7 +896,7 @@ struct SeriesDetailView: View {
     // MARK: - Background Preloading & Playback Helpers
 
     private func startBackgroundEpisodePrefetch() {
-        guard let ep = activeEpisode else { return }
+        guard !usesAddonIdentity, let ep = activeEpisode else { return }
         let pref = SeriesPlaybackPreferencesStore.load(seriesId: tmdbId)
         let quality = pref?.preferredResolution ?? preferredQuality
         let provider = pref?.preferredProvider
@@ -824,7 +934,7 @@ struct SeriesDetailView: View {
                 stillPath: ep.stillPath,
                 forcePicker: forcePicker
             )
-        } else {
+        } else if !usesAddonIdentity {
             let s = viewModel.watchProgress?.seasonNumber ?? viewModel.selectedSeasonNumber
             let e = viewModel.watchProgress?.episodeNumber ?? 1
             fetchAndPlayEpisode(season: s, episode: e, title: nil, stillPath: nil, forcePicker: forcePicker)
@@ -832,6 +942,8 @@ struct SeriesDetailView: View {
     }
 
     private func rewatchSeries() {
+        let addonFirst = displaySeasons.first.flatMap { first in addonDisplayEpisodes.first { $0.seasonNumber == first.seasonNumber } }
+        if usesAddonIdentity && addonFirst == nil { return }
         if let progress = viewModel.watchProgress {
             let previousTime = progress.currentTime
             let previousCompleted = progress.isCompleted
@@ -839,8 +951,8 @@ struct SeriesDetailView: View {
             let previousEpisode = progress.episodeNumber
             progress.currentTime = 0
             progress.isCompleted = false
-            progress.seasonNumber = 1
-            progress.episodeNumber = 1
+            progress.seasonNumber = addonFirst?.seasonNumber ?? 1
+            progress.episodeNumber = addonFirst?.episodeNumber ?? 1
             do {
                 try modelContext.save()
             } catch {
@@ -851,6 +963,12 @@ struct SeriesDetailView: View {
                 Logger(subsystem: "com.auratv.AuraTV", category: "Persistence")
                     .error("Failed to reset series watch progress for rewatch: \(error.localizedDescription, privacy: .public)")
             }
+        }
+        if let addonFirst, usesAddonIdentity {
+            selectAddonSeason(addonFirst.seasonNumber)
+            fetchAndPlayEpisode(season: addonFirst.seasonNumber, episode: addonFirst.episodeNumber,
+                                title: addonFirst.name, stillPath: addonFirst.stillPath)
+            return
         }
         if let firstEp = viewModel.seasonDetail?.episodes?.first(where: { $0.episodeNumber == 1 }) {
             playEpisode(episode: firstEp)
@@ -905,6 +1023,15 @@ struct SeriesDetailView: View {
         pendingEpisodeNumber = episode
         pendingEpisodeTitle = title
         pendingEpisodeStillPath = stillPath
+
+        if usesAddonIdentity {
+            guard let target = addonEpisodes.first(where: { $0.season == season && $0.number == episode }) else {
+                streamError = "This episode is no longer available from the add-on."
+                return
+            }
+            fetchAddonEpisode(target, title: title, stillPath: stillPath, forcePicker: forcePicker, autoPlayBest: autoPlayBest)
+            return
+        }
 
         let externalName = settingsList.first?.externalPlayer ?? "Built-in AetherEngine"
         if !forcePicker && (autoPlayBestStreamEnabled || playAtOnceEnabled || autoPlayBest) && externalName == "Built-in AetherEngine" {
@@ -1069,6 +1196,59 @@ struct SeriesDetailView: View {
         }
     }
 
+    private func fetchAddonEpisode(
+        _ target: AuraAddonEpisode, title: String?, stillPath: String?, forcePicker: Bool, autoPlayBest: Bool
+    ) {
+        activeStreamFetchTask?.cancel()
+        streamError = nil
+        streamPickerError = nil
+        availableStreams = []
+        selectedStream = nil
+        isLoadingStreams = !forcePicker
+        isLoadingMoreStreams = true
+        if forcePicker { showStreamPicker = true }
+
+        activeStreamFetchTask = Task {
+            do {
+                let streams: [StremioStream]
+                if let addonStreamLoader {
+                    streams = try await addonStreamLoader("series", target.id)
+                } else {
+                    streams = try await AIOStreamsService.shared.fetchStreamsProgressive(type: "series", stremioId: target.id) { partial, loading in
+                        guard !Task.isCancelled, forcePicker else { return }
+                        availableStreams = partial
+                        isLoadingMoreStreams = loading
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                isLoadingStreams = false
+                isLoadingMoreStreams = false
+                availableStreams = streams
+                let chosen = StreamAutoSelector.selectBestStream(from: streams)
+                    ?? streams.first(where: { $0.url?.isEmpty == false })
+                if streams.isEmpty {
+                    let message = "No playable streams found for S\(target.season):E\(target.number)."
+                    if forcePicker { streamPickerError = message } else { streamError = message }
+                } else if !forcePicker && (autoPlayBest || autoPlayBestStreamEnabled || playAtOnceEnabled || streams.count == 1),
+                          let chosen, let rawURL = chosen.url, let url = URL(string: rawURL) {
+                    selectedStream = chosen
+                    startPlayback(url: url, stream: chosen, season: target.season, episode: target.number,
+                                  episodeTitle: title, stillPath: stillPath,
+                                  resumeFrom: autoPlayBest ? 0 : effectiveResumeTime(forSeason: target.season, episode: target.number))
+                } else {
+                    selectedStream = chosen
+                    showStreamPicker = true
+                }
+            } catch {
+                guard !Task.isCancelled, !DetailViewModel.isCancellationError(error) else { return }
+                isLoadingStreams = false
+                isLoadingMoreStreams = false
+                if forcePicker { streamPickerError = error.localizedDescription }
+                else { streamError = error.localizedDescription }
+            }
+        }
+    }
+
     private func startPlayback(
         url: URL,
         stream: StremioStream? = nil,
@@ -1079,12 +1259,17 @@ struct SeriesDetailView: View {
         resumeFrom: Double = 0
     ) {
         let detail = viewModel.seriesDetail
-        let currentEpisodes = viewModel.seasonDetail?.episodes ?? []
+        let currentEpisodes = usesAddonIdentity
+            ? addonDisplayEpisodes.filter { $0.seasonNumber == season }
+            : viewModel.seasonDetail?.episodes ?? []
         let nextEp = currentEpisodes.first(where: {
-            $0.seasonNumber == season && $0.episodeNumber == episode + 1
-        })
+            $0.seasonNumber == season && $0.episodeNumber > episode
+                && (usesAddonIdentity || $0.episodeNumber == episode + 1)
+        }) ?? (usesAddonIdentity ? displaySeasons
+            .drop(while: { $0.seasonNumber != season }).dropFirst()
+            .compactMap { next in addonDisplayEpisodes.first { $0.seasonNumber == next.seasonNumber } }.first : nil)
 
-        let seriesTitle = detail?.name ?? "Series"
+        let seriesTitle = resolvedTitle ?? "Series"
         let displayTitle = episodeTitle.map { "\(seriesTitle) — S\(season) • E\(episode): \($0)" } ?? seriesTitle
         let externalName = settingsList.first?.externalPlayer ?? "Built-in AetherEngine"
 
@@ -1105,7 +1290,7 @@ struct SeriesDetailView: View {
             playerVM.configure(
                 url: url,
                 title: seriesTitle,
-                overview: detail?.overview ?? "",
+                overview: resolvedOverview ?? "",
                 backdropPath: effectiveBackdropPath,
                 posterPath: effectivePosterPath,
                 logoPath: effectiveLogoPath,
@@ -1138,6 +1323,9 @@ struct SeriesDetailView: View {
                 runtimeMinutes: epRuntime,
                 genresSummary: (genresSummary?.isEmpty == false ? genresSummary : nil)
             )
+            if usesAddonIdentity, let target = addonEpisodes.first(where: { $0.season == season && $0.number == episode }) {
+                playerVM.addonStreamTarget = (type: "series", id: target.id)
+            }
             playerVM.loadSubtitleSettingsFromPreferences(context: modelContext)
             playerViewModel = playerVM
             if showStreamPicker {

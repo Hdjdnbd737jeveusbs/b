@@ -108,6 +108,7 @@ struct TitleLogoView: View {
                 return
             }
 
+            guard tmdbId > 0 else { return }
             let path = await TMDBService.shared.fetchBestLogoPath(mediaType: mediaType, id: tmdbId)
             guard !Task.isCancelled,
                   self.taskIdentityKey == expectedTaskKey,

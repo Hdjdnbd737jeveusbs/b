@@ -1366,7 +1366,8 @@ extension AIOStreamsService {
 
     func fetchMetaFromEnabledAddons(
         type: String,
-        stremioId: String
+        stremioId: String,
+        preferPlayableEpisodes: Bool = false
     ) async -> (addonName: String, meta: StremioMeta)? {
         let metaAddons = enabledMetaAddons
         guard !metaAddons.isEmpty, !stremioId.isEmpty else { return nil }
@@ -1397,12 +1398,16 @@ extension AIOStreamsService {
         }
 
         guard !targets.isEmpty else { return nil }
-        return await Self.performFetchMeta(targets: targets, session: session)
+        return await Self.performFetchMeta(
+            targets: targets, session: session,
+            episodeSeriesID: preferPlayableEpisodes && targetType == "series" ? stremioId : nil
+        )
     }
 
     private nonisolated static func performFetchMeta(
         targets: [AddonURLTarget],
-        session: URLSession
+        session: URLSession,
+        episodeSeriesID: String?
     ) async -> (String, StremioMeta)? {
         var candidates: [(addonName: String, meta: StremioMeta)] = []
 
@@ -1420,9 +1425,17 @@ extension AIOStreamsService {
             }
         }
 
-        guard let best = candidates.max(by: { Self.metaRichnessScore($0.meta) < Self.metaRichnessScore($1.meta) }) else {
-            return nil
-        }
+        let best = candidates.map { candidate in
+            let count = episodeSeriesID.map { seriesID in
+                AuraAddonEpisode.resolve(candidate.meta.videos ?? [], seriesID: seriesID).count
+            } ?? 0
+            return (candidate: candidate, playableCount: count, richness: Self.metaRichnessScore(candidate.meta))
+        }.max { lhs, rhs in
+            if lhs.playableCount != rhs.playableCount { return lhs.playableCount < rhs.playableCount }
+            if lhs.richness != rhs.richness { return lhs.richness < rhs.richness }
+            return lhs.candidate.addonName > rhs.candidate.addonName
+        }?.candidate
+        guard let best else { return nil }
         return (best.addonName, best.meta)
     }
 
