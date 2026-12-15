@@ -8,6 +8,11 @@ enum PlayerPanelLayout {
     // Leave a stable lane below the two subtitle preview panels without
     // changing the cue position or moving the panel for every cue.
     static let subtitlePreviewBottomInset: CGFloat = 352
+
+    // A plain tvOS button's focused platter grows outside its layout bounds.
+    // Keep that growth inside the scroll viewport instead of clipping its corners.
+    static let focusRowHorizontalGutter: CGFloat = 38
+    static let focusRowVerticalGutter: CGFloat = 14
 }
 
 extension View {
@@ -504,8 +509,8 @@ private struct SubtitlePickerPopover: View {
 
                                     Spacer()
                                 }
-                                .padding(.horizontal, 12)
-                                .playerFlatPanelLabel(minHeight: 44)
+                                .padding(.horizontal, 4)
+                                .playerFlatPanelLabel(minHeight: 42)
                             }
                             .playerFlatPanelRow()
                             .focused($focusedRow, equals: .search)
@@ -646,8 +651,8 @@ private struct SubtitlePickerPopover: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .padding(.horizontal, PlayerPanelLayout.focusRowHorizontalGutter)
+                .padding(.vertical, PlayerPanelLayout.focusRowVerticalGutter)
             }
             .frame(maxHeight: 540)
             .padding(12)
@@ -711,8 +716,8 @@ private struct SubtitlePickerPopover: View {
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 12)
-            .playerFlatPanelLabel(minHeight: 44)
+            .padding(.horizontal, 4)
+            .playerFlatPanelLabel(minHeight: 42)
         }
         .playerFlatPanelRow()
         .focused($focusedRow, equals: target)
@@ -759,8 +764,8 @@ private struct SubtitlePickerPopover: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 12)
-            .playerFlatPanelLabel(minHeight: 44)
+            .padding(.horizontal, 4)
+            .playerFlatPanelLabel(minHeight: 42)
         }
         .playerFlatPanelRow()
         .focused($focusedRow, equals: target)
@@ -833,7 +838,7 @@ private struct AudioPickerPopover: View {
         #endif
 
         let trackCount = max(1, viewModel.availableAudioTracks.count)
-        let listHeight = min(410, CGFloat(trackCount) * 68 + 102)
+        let listHeight = min(410, CGFloat(trackCount) * 68 + 110)
 
         VStack(alignment: .trailing) {
             Spacer()
@@ -895,7 +900,7 @@ private struct AudioPickerPopover: View {
 
                                         Spacer(minLength: 0)
                                     }
-                                    .padding(.horizontal, 12)
+                                    .padding(.horizontal, 4)
                                     .padding(.vertical, 6)
                                     .playerFlatPanelLabel(minHeight: 46)
                                 }
@@ -927,7 +932,7 @@ private struct AudioPickerPopover: View {
 
                                         Spacer(minLength: 0)
                                     }
-                                    .padding(.horizontal, 12)
+                                    .padding(.horizontal, 4)
                                     .playerFlatPanelLabel(minHeight: 46)
                                 }
                                 .playerFlatPanelRow()
@@ -961,7 +966,7 @@ private struct AudioPickerPopover: View {
                                         .modifier(AuraTypography.ScaledFont(21, .medium, relativeTo: .body))
                                         .foregroundStyle(.secondary)
                                 }
-                                .padding(.horizontal, 12)
+                                .padding(.horizontal, 4)
                                 .playerFlatPanelLabel(minHeight: 46)
                             }
                             .playerFlatPanelRow()
@@ -969,8 +974,8 @@ private struct AudioPickerPopover: View {
                             .accessibilityIdentifier("audio-dialogue-boost")
                             .accessibilityValue(viewModel.dialogueBoostEnabled ? "On" : "Off")
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                        .padding(.horizontal, PlayerPanelLayout.focusRowHorizontalGutter)
+                        .padding(.vertical, PlayerPanelLayout.focusRowVerticalGutter)
                     }
                     .frame(maxHeight: listHeight)
                     .onAppear {

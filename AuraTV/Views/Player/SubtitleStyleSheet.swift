@@ -173,8 +173,8 @@ struct SubtitleStyleSheet: View {
                             .padding(6)
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, PlayerPanelLayout.focusRowHorizontalGutter - 6)
+                    .padding(.vertical, PlayerPanelLayout.focusRowVerticalGutter)
                 }
                 .frame(maxHeight: 552)
 
@@ -250,7 +250,7 @@ struct SubtitleStyleSheet: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 4)
             .playerFlatPanelLabel(minHeight: 46)
         }
         .playerFlatPanelRow()
