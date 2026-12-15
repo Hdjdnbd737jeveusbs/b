@@ -79,25 +79,18 @@ struct SeriesCardView: View, Equatable {
                     }
                 }
                 .frame(width: cardWidth, height: cardHeight)
-                .auraNativeArtworkFocusShape(cornerRadius: 14)
+                .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
 
-                VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
-                    Text(series.name)
-                        .font(AuraTypography.artworkTitle)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-
+                AuraArtworkLabels(title: series.name, width: cardWidth) {
                     AuraMediaMetadataLineView(
                         year: cardYear,
                         rating: series.voteAverage,
                         genre: cardGenre,
                         fallbackText: "TV Series",
                         placement: .afterYear,
-                        foregroundColor: AuraColorSystem.supportingLabel,
-                        textFont: AuraTypography.artworkMetadata
+                        foregroundColor: AuraColorSystem.supportingLabel
                     )
                 }
-                .frame(width: cardWidth, alignment: .leading)
             }
         }
         .buttonStyle(.borderless)

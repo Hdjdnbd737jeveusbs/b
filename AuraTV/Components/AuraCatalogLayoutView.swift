@@ -119,26 +119,18 @@ private struct AuraCatalogCardVisualBody: View, Equatable {
                         .padding(10)
                 }
             }
-            .frame(width: cardSize.width, height: cardSize.height)
-            .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+            .auraShelfArtwork(size: cardSize)
 
-            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
-                Text(model.title)
-                    .font(AuraTypography.artworkTitle)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
+            AuraArtworkLabels(title: model.title, width: cardSize.width) {
                 AuraMediaMetadataLineView(
                     year: model.year,
                     rating: model.rating,
                     genre: model.genre,
                     fallbackText: model.fallbackSubtitle,
                     placement: .afterYear,
-                    foregroundColor: AuraColorSystem.supportingLabel,
-                    textFont: AuraTypography.artworkMetadata
+                    foregroundColor: AuraColorSystem.supportingLabel
                 )
             }
-            .frame(width: cardSize.width, alignment: .leading)
         }
     }
 

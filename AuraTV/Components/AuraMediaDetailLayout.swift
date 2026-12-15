@@ -315,9 +315,10 @@ struct AuraDetailHeroIdentityBlock: View {
                         rating: preferredRating,
                         genre: nil,
                         placement: .trailing,
+                        fontSize: AuraTypography.detailMetadataSize,
+                        starSize: 16,
                         foregroundColor: AuraColorSystem.supportingLabel,
-                        ratingColor: .primary,
-                        textFont: AuraTypography.cardSubtitle
+                        ratingColor: .primary
                     )
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("detail-metadata-line")
@@ -344,7 +345,7 @@ struct AuraDetailHeroIdentityBlock: View {
 
             if let overview, !overview.isEmpty {
                 Text(overview)
-                    .font(.caption)
+                    .modifier(AuraTypography.detailSynopsis)
                     .foregroundStyle(AuraColorSystem.supportingLabel)
                     .lineLimit(3)
                     .lineSpacing(5)
@@ -693,26 +694,18 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
                         .padding(10)
                 }
             }
-            .frame(width: cardSize.width, height: cardSize.height)
-            .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+            .auraShelfArtwork(size: cardSize)
 
-            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
-                Text(title)
-                    .font(AuraTypography.artworkTitle)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
+            AuraArtworkLabels(title: title, width: cardSize.width) {
                 AuraMediaMetadataLineView(
                     year: year,
                     rating: rating,
                     genre: genre,
                     fallbackText: fallbackSubtitle,
                     placement: .afterYear,
-                    foregroundColor: AuraColorSystem.supportingLabel,
-                    textFont: AuraTypography.artworkMetadata
+                    foregroundColor: AuraColorSystem.supportingLabel
                 )
             }
-            .frame(width: cardSize.width, alignment: .leading)
         }
     }
 }

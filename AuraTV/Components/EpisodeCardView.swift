@@ -188,22 +188,15 @@ struct EpisodeCardView: View, Equatable {
                         .padding(.bottom, 10)
                     }
                 }
-                .frame(width: cardSize.width, height: cardSize.height)
-                .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+                .auraShelfArtwork(size: cardSize)
 
                 // Episode Number · Title & Duration below artwork (matches approved Series layout)
-                VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
-                    Text("S\(episode.seasonNumber), E\(episode.episodeNumber) · \(episode.name)")
-                        .font(AuraTypography.artworkTitle)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-
+                AuraArtworkLabels(title: "S\(episode.seasonNumber), E\(episode.episodeNumber) · \(episode.name)", width: cardSize.width) {
                     Text(primarySubtitleText)
-                        .font(AuraTypography.artworkMetadata)
+                        .modifier(AuraTypography.artworkMetadata)
                         .foregroundStyle(AuraColorSystem.supportingLabel)
                         .lineLimit(1)
                 }
-                .frame(width: cardSize.width, alignment: .leading)
             }
         }
         .buttonStyle(.borderless)

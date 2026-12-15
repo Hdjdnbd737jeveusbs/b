@@ -96,10 +96,32 @@ enum AuraTypography {
     /// Section title (`Continue Watching`, `Trending`, `Cast`).
     static let sectionTitle = Font.title3.weight(.bold)
 
-    /// Compact browsing shelves use the tvOS caption pair at their native text sizes.
-    static let shelfHeading = Font.headline.bold()
-    static let artworkTitle = Font.caption.weight(.semibold)
-    static let artworkMetadata = Font.caption2.weight(.medium)
+    /// Keep compact tvOS baselines while scaling in the consuming view's environment.
+    struct ScaledFont: ViewModifier {
+        @ScaledMetric private var size: CGFloat
+        private let weight: Font.Weight
+
+        init(_ points: CGFloat, _ weight: Font.Weight, relativeTo style: Font.TextStyle) {
+            _size = ScaledMetric(wrappedValue: points, relativeTo: style)
+            self.weight = weight
+        }
+
+        func body(content: Content) -> some View {
+            content.font(.system(size: size, weight: weight))
+        }
+    }
+
+    static var shelfHeading: ScaledFont { .init(26, .bold, relativeTo: .title3) }
+    static var artworkTitle: ScaledFont { .init(20, .semibold, relativeTo: .callout) }
+    static let artworkMetadataSize: CGFloat = 16
+    static var artworkMetadata: ScaledFont { .init(artworkMetadataSize, .medium, relativeTo: .caption) }
+    static var detailSynopsis: ScaledFont { .init(22, .regular, relativeTo: .body) }
+    static var compactBody: ScaledFont { .init(19, .regular, relativeTo: .body) }
+    static var listSynopsis: ScaledFont { .init(artworkMetadataSize, .regular, relativeTo: .caption) }
+    static var statusLabel: ScaledFont { .init(20, .medium, relativeTo: .callout) }
+    static var summaryMetadata: ScaledFont { .init(detailMetadataSize, .medium, relativeTo: .callout) }
+    static let detailMetadataSize: CGFloat = 23
+    static let spotlightMetadataSize: CGFloat = 20
 
     /// Primary card and row title.
     static let cardTitle = Font.callout.weight(.semibold)
@@ -175,8 +197,8 @@ enum AuraDesignMetrics {
     static let landscapeCardSize = CGSize(width: 400, height: 225)
 
     /// Shared Detail screen episode & recommendation 16:9 card geometry (5 cards visible across 1920pt).
-    static let detailShelfCardSize = CGSize(width: 336, height: 189)
-    static let detailShelfCardSpacing: CGFloat = 28
+    static let detailShelfCardSize = homeShelfCardSize
+    static let detailShelfCardSpacing = homeShelfCardSpacing
 
     /// Shared Detail screen vertical top content offset & section rhythm aligning Movie and Series heroes.
     static let detailHeroTopInset: CGFloat = 112
@@ -198,7 +220,7 @@ enum AuraDesignMetrics {
         max(10, (extent * 0.05).rounded(.up) + 4)
     }
 
-    static let artworkMetadataSpacing: CGFloat = 5
+    static let artworkMetadataSpacing: CGFloat = 4
 
     /// Leave room below native artwork lift without changing tile or cast geometry.
     static func artworkTitleSpacing(_ height: CGFloat) -> CGFloat {
@@ -647,6 +669,11 @@ extension View {
         modifier(AuraNativeGlassContainerSurfaceModifier(cornerRadius: cornerRadius))
     }
 
+    func auraShelfArtwork(size: CGSize) -> some View {
+        frame(width: size.width, height: size.height)
+            .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+    }
+
     /// Targets native tvOS `.borderless` depth, specular highlight, and lift strictly at a clipped artwork box
     /// while leaving labels underneath un-plattered.
     func auraNativeArtworkFocusShape(cornerRadius: CGFloat) -> some View {
@@ -669,6 +696,25 @@ extension View {
     }
 }
 
+/// Labels stay outside the lifted artwork and inherit the card's accessibility grouping.
+struct AuraArtworkLabels<Metadata: View>: View {
+    let title: String
+    let width: CGFloat
+    @ViewBuilder let metadata: () -> Metadata
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
+            Text(title)
+                .modifier(AuraTypography.artworkTitle)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            metadata()
+        }
+        .frame(width: width, alignment: .leading)
+    }
+}
+
 // MARK: - Shared Monochrome Metadata Line (Neutral Gray SF Symbol Star + Year/Genre)
 
 /// Renders compact single-line metadata with a neutral gray SF Symbol star (`star.fill`),
@@ -685,14 +731,13 @@ struct AuraMediaMetadataLineView: View {
     let genre: String?
     var fallbackText: String? = nil
     var placement: RatingPlacement = .afterYear
-    var fontSize: CGFloat = 16
+    var fontSize: CGFloat = AuraTypography.artworkMetadataSize
     var starSize: CGFloat? = nil
     var foregroundColor: Color = AuraColorSystem.metadataGray
     var starColor: Color = AuraColorSystem.metadataGray
     var ratingColor: Color? = nil
-    var textFont: Font? = nil
 
-    @ScaledMetric(relativeTo: .caption) private var scaledTextOffset: CGFloat = 0
+    @ScaledMetric(relativeTo: .caption) private var metadataScale: CGFloat = 1
 
     static func accessibleText(
         year: String?,
@@ -743,11 +788,11 @@ struct AuraMediaMetadataLineView: View {
     }
 
     private var effectiveFontSize: CGFloat {
-        fontSize + scaledTextOffset * 0.25
+        fontSize * metadataScale
     }
 
     private var resolvedStarSize: CGFloat {
-        starSize ?? max(11, effectiveFontSize - 2)
+        (starSize ?? max(11, fontSize * 0.8)) * metadataScale
     }
 
     var body: some View {
@@ -755,7 +800,7 @@ struct AuraMediaMetadataLineView: View {
         if !hasPrimaryTokens {
             if let fallbackText, !fallbackText.isEmpty {
                 Text(fallbackText)
-                    .font(textFont ?? .system(size: effectiveFontSize, weight: .medium))
+                    .font(.system(size: effectiveFontSize, weight: .medium))
                     .foregroundStyle(foregroundColor)
                     .lineLimit(1)
             }
@@ -786,7 +831,7 @@ struct AuraMediaMetadataLineView: View {
                     ratingCluster(formattedRating)
                 }
             }
-            .font(textFont ?? .system(size: effectiveFontSize, weight: .medium))
+            .font(.system(size: effectiveFontSize, weight: .medium))
             .foregroundStyle(foregroundColor)
             .lineLimit(1)
         }
@@ -795,10 +840,10 @@ struct AuraMediaMetadataLineView: View {
     private func ratingCluster(_ score: String) -> some View {
         HStack(spacing: 4) {
             Image(systemName: AuraSymbols.rating)
-                .font(textFont?.weight(.semibold) ?? .system(size: resolvedStarSize, weight: .semibold))
+                .font(.system(size: resolvedStarSize, weight: .semibold))
                 .foregroundStyle(starColor)
             Text(score)
-                .font((textFont?.weight(.semibold) ?? .system(size: effectiveFontSize, weight: .semibold)).monospacedDigit())
+                .font(.system(size: effectiveFontSize, weight: .semibold).monospacedDigit())
                 .foregroundStyle(ratingColor ?? foregroundColor)
         }
     }

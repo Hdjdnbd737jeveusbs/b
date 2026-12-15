@@ -498,9 +498,10 @@ struct SpotlightCarouselView: View {
                 rating: displayVote,
                 genre: preview.mediaType == "series" ? "Series" : "Movie",
                 placement: .trailing,
+                fontSize: AuraTypography.spotlightMetadataSize,
+                starSize: 15,
                 foregroundColor: AuraColorSystem.supportingLabel,
-                ratingColor: .primary,
-                textFont: AuraTypography.cardSubtitle
+                ratingColor: .primary
             )
         case .spotlight(let movie):
             metadataRow(for: movie)
@@ -562,9 +563,10 @@ struct SpotlightCarouselView: View {
             rating: vote,
             genre: genres,
             placement: .trailing,
+            fontSize: AuraTypography.spotlightMetadataSize,
+            starSize: 15,
             foregroundColor: AuraColorSystem.supportingLabel,
-            ratingColor: .primary,
-            textFont: AuraTypography.cardSubtitle
+            ratingColor: .primary
         )
     }
 

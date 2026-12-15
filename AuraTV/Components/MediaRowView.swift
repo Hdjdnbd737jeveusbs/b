@@ -9,7 +9,7 @@ struct MediaRowView<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
             Text(title)
-                .font(AuraTypography.shelfHeading)
+                .modifier(AuraTypography.shelfHeading)
                 .foregroundStyle(.primary)
                 .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 

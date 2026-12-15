@@ -425,7 +425,7 @@ struct SeriesDetailView: View {
                             .scaleEffect(1.5)
                             .tint(.white)
                         Text("Finding streams...")
-                            .font(AuraTypography.artworkMetadata)
+                            .modifier(AuraTypography.statusLabel)
                             .foregroundStyle(.primary)
                     }
                 }
@@ -677,7 +677,7 @@ struct SeriesDetailView: View {
         if !viewModel.cast.isEmpty {
             VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
                 Text("Cast")
-                    .font(AuraTypography.shelfHeading)
+                    .modifier(AuraTypography.shelfHeading)
                     .foregroundStyle(.primary)
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
@@ -724,7 +724,7 @@ struct SeriesDetailView: View {
         if !similar.isEmpty {
             VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
                 Text("More Like This")
-                    .font(AuraTypography.shelfHeading)
+                    .modifier(AuraTypography.shelfHeading)
                     .foregroundStyle(.primary)
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 

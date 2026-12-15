@@ -285,7 +285,7 @@ private struct MovieListRowView<ExtraMenu: View>: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 12) {
                         Text(movie.title)
-                            .font(AuraTypography.artworkTitle)
+                            .modifier(AuraTypography.artworkTitle)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
 
@@ -302,13 +302,12 @@ private struct MovieListRowView<ExtraMenu: View>: View {
                         genre: TMDBGenres.movieGenreNames(for: movie.genreIds).first,
                         fallbackText: "Movie",
                         placement: .afterYear,
-                        foregroundColor: AuraColorSystem.supportingLabel,
-                        textFont: AuraTypography.artworkMetadata
+                        foregroundColor: AuraColorSystem.supportingLabel
                     )
 
                     if let overview = movie.overview, !overview.isEmpty {
                         Text(overview)
-                            .font(.caption2)
+                            .modifier(AuraTypography.listSynopsis)
                             .foregroundStyle(AuraColorSystem.supportingLabel)
                             .lineLimit(2)
                     }

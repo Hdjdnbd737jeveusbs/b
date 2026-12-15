@@ -813,7 +813,7 @@ struct ChangeArtworkView: View {
                 .id(previewedLogoPath ?? defaultLogoPath ?? title)
 
                 Text(statusCaptionText)
-                    .font(AuraTypography.artworkMetadata)
+                    .modifier(AuraTypography.artworkMetadata)
                     .foregroundStyle(AuraColorSystem.supportingLabel)
                     .lineLimit(1)
                     .accessibilityIdentifier("artwork-preview-status")

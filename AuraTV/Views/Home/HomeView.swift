@@ -1352,26 +1352,18 @@ private struct HomeLandscapeCardContent: View {
                         .padding(10)
                 }
             }
-            .frame(width: cardSize.width, height: cardSize.height)
-            .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+            .auraShelfArtwork(size: cardSize)
 
-            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
-                Text(title)
-                    .font(AuraTypography.artworkTitle)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
+            AuraArtworkLabels(title: title, width: cardSize.width) {
                 AuraMediaMetadataLineView(
                     year: year,
                     rating: rating,
                     genre: genre,
                     fallbackText: fallbackSubtitle,
                     placement: .afterYear,
-                    foregroundColor: AuraColorSystem.supportingLabel,
-                    textFont: AuraTypography.artworkMetadata
+                    foregroundColor: AuraColorSystem.supportingLabel
                 )
             }
-            .frame(width: cardSize.width, alignment: .leading)
         }
     }
 
@@ -1496,26 +1488,18 @@ struct AddonCatalogMediaCard: View, Equatable {
                         cardPlaceholder
                     }
                 }
-                .frame(width: cardSize.width, height: cardSize.height)
-                .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+                .auraShelfArtwork(size: cardSize)
 
-                VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
-                    Text(item.displayName)
-                        .font(AuraTypography.artworkTitle)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-
+                AuraArtworkLabels(title: item.displayName, width: cardSize.width) {
                     AuraMediaMetadataLineView(
                         year: cardYear,
                         rating: cardRating,
                         genre: cardGenre,
                         fallbackText: typeLabel,
                         placement: .afterYear,
-                        foregroundColor: AuraColorSystem.supportingLabel,
-                        textFont: AuraTypography.artworkMetadata
+                        foregroundColor: AuraColorSystem.supportingLabel
                     )
                 }
-                .frame(width: cardSize.width, alignment: .leading)
             }
         }
         .buttonStyle(.borderless)
@@ -1699,7 +1683,7 @@ struct CatalogItemDestinationView: View {
                     VStack(spacing: 18) {
                         ProgressView().tint(.white)
                         Text("Loading \(item.displayName)...")
-                            .font(AuraTypography.cardSubtitle)
+                            .modifier(AuraTypography.summaryMetadata)
                             .foregroundStyle(AuraColorSystem.supportingLabel)
                     }
                 }
@@ -1912,7 +1896,7 @@ struct AddonCustomMetaDetailView: View {
 
             if !metadataLineText.isEmpty {
                 Text(metadataLineText)
-                    .font(AuraTypography.cardSubtitle)
+                    .modifier(AuraTypography.summaryMetadata)
                     .foregroundStyle(AuraColorSystem.supportingLabel)
             }
 

@@ -354,7 +354,7 @@ struct PersonDetailView: View {
 
                 if let metadataLine {
                     Text(metadataLine)
-                        .font(AuraTypography.cardSubtitle)
+                        .modifier(AuraTypography.summaryMetadata)
                         .foregroundStyle(AuraColorSystem.supportingLabel)
                         .lineLimit(1)
                         .accessibilityIdentifier("person-detail-metadata")
@@ -393,7 +393,7 @@ struct PersonDetailView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
             Text(title)
-                .font(AuraTypography.shelfHeading)
+                .modifier(AuraTypography.shelfHeading)
                 .foregroundStyle(.primary)
                 .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
@@ -478,7 +478,7 @@ struct PersonDetailView: View {
     private func loadingGridPlaceholder(cardSize: CGSize, gridColumns: [GridItem]) -> some View {
         VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
             Text("Known For")
-                .font(AuraTypography.shelfHeading)
+                .modifier(AuraTypography.shelfHeading)
                 .foregroundStyle(.primary)
                 .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
@@ -502,7 +502,7 @@ struct PersonDetailView: View {
                 bioExpanded.toggle()
             } label: {
                 Text(bio)
-                    .font(.caption2)
+                    .modifier(AuraTypography.compactBody)
                     .foregroundStyle(AuraColorSystem.supportingLabel)
                     .lineSpacing(5)
                     .lineLimit(bioExpanded ? nil : 4)
@@ -691,31 +691,22 @@ private struct PersonPlayerGridCard: View {
                         AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "film")
                             .frame(width: cardSize.width, height: cardSize.height)
                     }
-                    .frame(width: cardSize.width, height: cardSize.height)
-                    .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+                    .auraShelfArtwork(size: cardSize)
                 } else {
                     AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "film")
-                        .frame(width: cardSize.width, height: cardSize.height)
-                        .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+                        .auraShelfArtwork(size: cardSize)
                 }
 
-                VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
-                    Text(credit.displayTitle)
-                        .font(AuraTypography.artworkTitle)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-
+                AuraArtworkLabels(title: credit.displayTitle, width: cardSize.width) {
                     AuraMediaMetadataLineView(
                         year: credit.releaseYear,
                         rating: credit.voteAverage,
                         genre: nil,
                         fallbackText: credit.isTVSeries ? "TV Series" : "Movie",
                         placement: .afterYear,
-                        foregroundColor: AuraColorSystem.supportingLabel,
-                        textFont: AuraTypography.artworkMetadata
+                        foregroundColor: AuraColorSystem.supportingLabel
                     )
                 }
-                .frame(width: cardSize.width, alignment: .leading)
             }
         }
         .buttonStyle(.borderless)

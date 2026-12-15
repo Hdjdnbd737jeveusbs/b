@@ -154,11 +154,11 @@ struct SearchView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Find something to watch")
-                        .font(AuraTypography.shelfHeading)
+                        .modifier(AuraTypography.shelfHeading)
                         .foregroundStyle(.primary)
 
                     Text("Type a title, or a network (HBO, CBS), a studio (Pixar, A24) or a franchise (MCU, LOTR, ASOIAF).\nPick one to view details and available streams.")
-                        .font(.caption)
+                        .modifier(AuraTypography.compactBody)
                         .foregroundStyle(AuraColorSystem.supportingLabel)
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
@@ -237,11 +237,11 @@ struct SearchView: View {
                 .foregroundStyle(AuraColorSystem.supportingLabel)
 
             Text("Search Unavailable")
-                .font(AuraTypography.shelfHeading)
+                .modifier(AuraTypography.shelfHeading)
                 .foregroundStyle(.primary)
 
             Text(message)
-                .font(.caption)
+                .modifier(AuraTypography.compactBody)
                 .foregroundStyle(AuraColorSystem.supportingLabel)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 720)
@@ -277,11 +277,11 @@ struct SearchView: View {
                 .foregroundStyle(AuraColorSystem.supportingLabel)
 
             Text("No Results for \"\(trimmedQuery)\"")
-                .font(AuraTypography.shelfHeading)
+                .modifier(AuraTypography.shelfHeading)
                 .foregroundStyle(.primary)
 
             Text("Try a different title, network, studio, or franchise.")
-                .font(.caption)
+                .modifier(AuraTypography.compactBody)
                 .foregroundStyle(AuraColorSystem.supportingLabel)
 
             AuraNativeCapsuleButton(title: "Clear Search", systemImage: AuraSymbols.dismiss) {
@@ -399,7 +399,7 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
             HStack(spacing: 12) {
                 Text(title)
-                    .font(AuraTypography.shelfHeading)
+                    .modifier(AuraTypography.shelfHeading)
                     .foregroundStyle(.primary)
 
                 Text("\(items.count)")
@@ -518,26 +518,18 @@ private struct SearchResultCardView: View, Equatable {
                         placeholder
                     }
                 }
-                .frame(width: cardSize.width, height: cardSize.height)
-                .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+                .auraShelfArtwork(size: cardSize)
 
-                VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
-                    Text(result.displayTitle)
-                        .font(AuraTypography.artworkTitle)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-
+                AuraArtworkLabels(title: result.displayTitle, width: cardSize.width) {
                     AuraMediaMetadataLineView(
                         year: yearString,
                         rating: result.voteAverage,
                         genre: mediaKindLabel,
                         fallbackText: mediaKindLabel,
                         placement: .afterYear,
-                        foregroundColor: AuraColorSystem.supportingLabel,
-                        textFont: AuraTypography.artworkMetadata
+                        foregroundColor: AuraColorSystem.supportingLabel
                     )
                 }
-                .frame(width: cardSize.width, alignment: .leading)
             }
         }
         .buttonStyle(.borderless)

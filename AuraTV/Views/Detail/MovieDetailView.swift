@@ -397,7 +397,7 @@ struct MovieDetailView: View {
                                 .scaleEffect(1.5)
                                 .tint(.white)
                             Text("Finding streams...")
-                                .font(AuraTypography.artworkMetadata)
+                                .modifier(AuraTypography.statusLabel)
                                 .foregroundStyle(.primary)
                         }
                     }
@@ -510,7 +510,7 @@ struct MovieDetailView: View {
         if !viewModel.cast.isEmpty {
             VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
                 Text("Cast")
-                    .font(AuraTypography.shelfHeading)
+                    .modifier(AuraTypography.shelfHeading)
                     .foregroundStyle(.primary)
                     .padding(.horizontal, 80)
 
@@ -561,7 +561,7 @@ struct MovieDetailView: View {
         if parts.count > 1, !collectionTitle.isEmpty {
             VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
                 Text("Part of \(collectionTitle)")
-                    .font(AuraTypography.shelfHeading)
+                    .modifier(AuraTypography.shelfHeading)
                     .foregroundStyle(.primary)
                     .padding(.horizontal, 80)
 
@@ -620,7 +620,7 @@ struct MovieDetailView: View {
         if !similar.isEmpty {
             VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
                 Text("More Like This")
-                    .font(AuraTypography.shelfHeading)
+                    .modifier(AuraTypography.shelfHeading)
                     .foregroundStyle(.primary)
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
