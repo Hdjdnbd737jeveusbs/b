@@ -1425,18 +1425,25 @@ extension AIOStreamsService {
             }
         }
 
-        let best = candidates.map { candidate in
-            let count = episodeSeriesID.map { seriesID in
-                AuraAddonEpisode.resolve(candidate.meta.videos ?? [], seriesID: seriesID).count
-            } ?? 0
-            return (candidate: candidate, playableCount: count, richness: Self.metaRichnessScore(candidate.meta))
-        }.max { lhs, rhs in
-            if lhs.playableCount != rhs.playableCount { return lhs.playableCount < rhs.playableCount }
-            if lhs.richness != rhs.richness { return lhs.richness < rhs.richness }
-            return lhs.candidate.addonName > rhs.candidate.addonName
-        }?.candidate
-        guard let best else { return nil }
-        return (best.addonName, best.meta)
+        var best: (addonName: String, meta: StremioMeta)?
+        var bestPlayableCount = -1
+        var bestRichness = -1
+        for candidate in candidates {
+            var playableCount = 0
+            if let seriesID = episodeSeriesID {
+                playableCount = AuraAddonEpisode.resolve(candidate.meta.videos ?? [], seriesID: seriesID).count
+            }
+            let richness = Self.metaRichnessScore(candidate.meta)
+            let winsTie = best.map { candidate.addonName < $0.addonName } ?? true
+            if playableCount > bestPlayableCount
+                || (playableCount == bestPlayableCount && richness > bestRichness)
+                || (playableCount == bestPlayableCount && richness == bestRichness && winsTie) {
+                best = candidate
+                bestPlayableCount = playableCount
+                bestRichness = richness
+            }
+        }
+        return best
     }
 
     private nonisolated static func fetchSingleMeta(
