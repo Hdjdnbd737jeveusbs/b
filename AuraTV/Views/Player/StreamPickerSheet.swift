@@ -209,7 +209,7 @@ enum AuraStreamPickerFocusResolver {
     }
 }
 
-// MARK: - Stream Picker Sheet (Approved Hero Backdrop + Compact Floating Bottom Dock)
+// MARK: - Stream Picker Sheet (Cinematic Header and Full-Width Source Shelf)
 
 struct StreamPickerSheet: View {
     let title: String
@@ -299,8 +299,6 @@ struct StreamPickerSheet: View {
             upperBackdropLayer
 
             bottomDockPanel(items: currentItems)
-                .padding(.horizontal, 48)
-                .padding(.bottom, 40)
         }
         .ignoresSafeArea()
         .defaultFocus($focusedControl, initialFocusTarget)
@@ -342,7 +340,7 @@ struct StreamPickerSheet: View {
         GeometryReader { geometry in
             let height = geometry.size.height
 
-            ZStack(alignment: .bottomLeading) {
+            ZStack(alignment: .topLeading) {
                 Group {
                     if let heroArtworkURL = heroArtworkURLs.first {
                         AuraCachedImage(
@@ -380,8 +378,8 @@ struct StreamPickerSheet: View {
                 LinearGradient(
                     stops: [
                         .init(color: .clear, location: 0.22),
-                        .init(color: Color.black.opacity(0.62), location: 0.54),
-                        .init(color: Color.black, location: 0.78),
+                        .init(color: Color.black.opacity(0.46), location: 0.59),
+                        .init(color: Color.black, location: 0.88),
                         .init(color: Color.black, location: 1.0)
                     ],
                     startPoint: .top,
@@ -435,8 +433,8 @@ struct StreamPickerSheet: View {
                     }
                 }
                 .frame(maxWidth: geometry.size.width * 0.56, alignment: .leading)
-                .padding(.leading, AuraDesignMetrics.screenHorizontalInset)
-                .padding(.bottom, 340)
+                .padding(.leading, AuraDesignMetrics.screenHorizontalInset + 20)
+                .padding(.top, height * 0.13)
             }
             .frame(width: geometry.size.width, height: height, alignment: .topLeading)
         }
@@ -444,7 +442,7 @@ struct StreamPickerSheet: View {
         .allowsHitTesting(false)
     }
 
-    // MARK: - Compact Floating Bottom Presentation Dock Panel
+    // MARK: - Full-Width, Bottom-Anchored Source Shelf
 
     private func bottomDockPanel(items: [AuraIdentifiedStream]) -> some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -452,9 +450,16 @@ struct StreamPickerSheet: View {
 
             dockContentRow(items: items)
         }
-        .padding(.horizontal, 36)
-        .padding(.vertical, 26)
-        .auraNativeGlassContainerSurface(cornerRadius: 28)
+        .padding(.horizontal, 86)
+        .padding(.top, 36)
+        .padding(.bottom, 36)
+        .frame(maxWidth: .infinity, minHeight: 420, alignment: .topLeading)
+        .auraNativeMaterialContainerSurface(cornerRadius: 0)
+        .overlay(alignment: .top) {
+            Divider()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     private var dockHeaderBar: some View {
@@ -462,7 +467,7 @@ struct StreamPickerSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 12) {
                     Text("Select Stream")
-                        .font(.system(size: 28, weight: .bold))
+                        .modifier(AuraTypography.ScaledFont(34, .bold, relativeTo: .title3))
                         .foregroundStyle(.white)
 
                     if isLoadingMore && !streams.isEmpty {
@@ -481,7 +486,7 @@ struct StreamPickerSheet: View {
                 }
 
                 Text(effectiveSubtitle)
-                    .font(.system(size: 18, weight: .medium))
+                    .modifier(AuraTypography.ScaledFont(20, .medium, relativeTo: .callout))
                     .foregroundStyle(AuraColorSystem.metadataGray)
                     .lineLimit(1)
             }
@@ -634,7 +639,7 @@ struct StreamPickerSheet: View {
                 }
             }
             .scrollClipDisabled()
-            .frame(height: 158)
+            .frame(height: 210)
             .focusSection()
         }
     }
@@ -703,7 +708,7 @@ private struct StreamPickerCardView: View, Equatable {
                     }
 
                     Text(presentation.headline)
-                        .font(.system(size: 19, weight: .bold))
+                        .modifier(AuraTypography.ScaledFont(24, .bold, relativeTo: .body))
                         .foregroundStyle(primaryColor)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -711,7 +716,7 @@ private struct StreamPickerCardView: View, Equatable {
 
                 if let detailLine = presentation.detailLine {
                     Text(detailLine)
-                        .font(.system(size: 16, weight: .medium))
+                        .modifier(AuraTypography.ScaledFont(20, .medium, relativeTo: .callout))
                         .foregroundStyle(secondaryColor)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -719,7 +724,7 @@ private struct StreamPickerCardView: View, Equatable {
 
                 if let sourceLine = presentation.sourceLine {
                     Text(sourceLine)
-                        .font(.system(size: 14, weight: .regular))
+                        .modifier(AuraTypography.ScaledFont(17, .regular, relativeTo: .caption))
                         .foregroundStyle(tertiaryColor)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -728,7 +733,7 @@ private struct StreamPickerCardView: View, Equatable {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
-            .frame(width: 412, height: 132)
+            .frame(width: 412, height: 176)
             .background(cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)

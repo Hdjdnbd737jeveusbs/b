@@ -236,8 +236,9 @@ enum AuraDesignMetrics {
     static let catalogRowVerticalSpacing: CGFloat = 32
     static let catalogShelfRowSpacing: CGFloat = 20
     static let catalogHeroHeaderHeight: CGFloat = 740
-    // Reveal more of the image-only hero before the first four-card row.
-    static let catalogGridTopOffset: CGFloat = 530
+    // Keep part of the hero outside the focus-driven scrolling viewport.
+    static let catalogGridViewportTopInset: CGFloat = 144
+    static let catalogGridTopOffset: CGFloat = 500
     static let catalogListTopOffset: CGFloat = 442
 
     /// Computes exact 16:9 pixel-aligned card size for a fixed column count inside available content width.

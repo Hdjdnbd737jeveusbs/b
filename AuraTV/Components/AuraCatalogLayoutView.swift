@@ -282,6 +282,7 @@ struct AuraCatalogLayoutView<
     @State private var resolvedHeroState: AuraArtworkResolvedState?
     @State private var heroUpdateTask: Task<Void, Never>?
     @State private var didApplyInitialFocus: Bool = false
+    @State private var gridHeroFadeStep: Int = 0
 
     private static var debugCatalogFocusArgument: String? {
         #if DEBUG
@@ -344,6 +345,8 @@ struct AuraCatalogLayoutView<
         GeometryReader { geometry in
             let horizontalInset = AuraDesignMetrics.screenHorizontalInset
             let spacing = AuraDesignMetrics.catalogGridSpacing
+            let showsGrid = !items.isEmpty && !useListMode
+            let gridViewportInset = showsGrid ? AuraDesignMetrics.catalogGridViewportTopInset : 0
             let totalWidth = geometry.size.width + geometry.safeAreaInsets.leading + geometry.safeAreaInsets.trailing
             let availableWidth = max(totalWidth - (horizontalInset * 2), 320)
             let cardSize = AuraDesignMetrics.catalogGridCardSize(
@@ -366,10 +369,19 @@ struct AuraCatalogLayoutView<
                     )
                 }
 
+                // A first card can make the focus engine scroll immediately. Keep
+                // the grid's artwork independent of that content translation.
+                if showsGrid {
+                    heroImageOnlyHeader
+                        .opacity(1 - Double(gridHeroFadeStep) / 20)
+                }
+
                 ScrollViewReader { scrollProxy in
                     ScrollView(.vertical, showsIndicators: false) {
                         ZStack(alignment: .top) {
-                            heroImageOnlyHeader
+                            if !showsGrid {
+                                heroImageOnlyHeader
+                            }
 
                             VStack(alignment: .leading, spacing: 36) {
                                 if items.isEmpty {
@@ -402,14 +414,21 @@ struct AuraCatalogLayoutView<
                             }
                             .padding(
                                 .top,
-                                useListMode || items.isEmpty
-                                    ? AuraDesignMetrics.catalogListTopOffset
-                                    : AuraDesignMetrics.catalogGridTopOffset
+                                showsGrid
+                                    ? AuraDesignMetrics.catalogGridTopOffset - gridViewportInset
+                                    : AuraDesignMetrics.catalogListTopOffset
                             )
                         }
                     }
                     .scrollClipDisabled()
+                    .onScrollGeometryChange(for: Int.self) { scroll in
+                        let travel = scroll.contentOffset.y + scroll.contentInsets.top
+                        return Int(min(1, max(0, (travel - 180) / 300)) * 20)
+                    } action: { _, step in
+                        if showsGrid { gridHeroFadeStep = step }
+                    }
                     .focusSection()
+                    .padding(.top, gridViewportInset)
                     .onChange(of: navMemory.restoreTick(for: tabKey)) { _, _ in
                         if let scrollTarget = AuraNavigationMemory.shared.lastScrollId(for: tabKey) {
                             scrollProxy.scrollTo(scrollTarget, anchor: .center)
