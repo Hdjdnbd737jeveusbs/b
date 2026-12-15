@@ -92,23 +92,10 @@ struct PlayerHUDView: View {
             }
         }
         .ignoresSafeArea()
-        .defaultFocus($focusedControl, Optional(viewModel.requestedHUDFocusControl ?? .subtitles))
-        .onChange(of: focusedControl) { _, control in
-            if let control, !controlsUnavailable {
-                if viewModel.requestedHUDFocusControl == control {
-                    viewModel.requestedHUDFocusControl = nil
-                }
-                viewModel.resetHUDTimer()
-            }
-        }
-        // Re-enable the HUD before consuming the originating control. Nested
-        // panels keep the modal flag set until the last presentation closes.
         .onChange(of: controlsUnavailable, initial: true) { _, presented in
             if presented {
                 viewModel.pauseHUDTimer()
                 focusedControl = nil
-            } else {
-                focusedControl = viewModel.requestedHUDFocusControl ?? .subtitles
             }
         }
     }
@@ -189,6 +176,21 @@ private struct PlayerHUDBottomBar: View {
     let isDisabled: Bool
     var focusedControl: FocusState<HUDFocusTarget?>.Binding
 
+    @Namespace private var hudScope
+    @Environment(\.resetFocus) private var resetFocus
+    @State private var restoredControl: HUDFocusTarget = .subtitles
+
+    private var preferredControl: HUDFocusTarget {
+        viewModel.requestedHUDFocusControl ?? restoredControl
+    }
+
+    private func applyRequestedHUDFocus() {
+        guard !isDisabled, viewModel.requestedHUDFocusControl != nil else { return }
+        // Let tvOS resolve the preferred button. Writing the binding here would
+        // make a requested value indistinguishable from a focus-engine receipt.
+        resetFocus(in: hudScope)
+    }
+
     private var popoverAnimation: Animation? {
         reduceMotion ? nil : AuraFocusStyle.overlaySpring
     }
@@ -222,6 +224,7 @@ private struct PlayerHUDBottomBar: View {
                     ) {
                         viewModel.togglePlayPause()
                     }
+                    .prefersDefaultFocus(preferredControl == .playPause, in: hudScope)
 
                     Spacer()
 
@@ -245,6 +248,7 @@ private struct PlayerHUDBottomBar: View {
                                 viewModel.showInfoPanel = false
                             }
                         }
+                        .prefersDefaultFocus(preferredControl == .subtitles, in: hudScope)
 
                         PlayerHUDIconButton(
                             textLabel: "Aa",
@@ -265,6 +269,7 @@ private struct PlayerHUDBottomBar: View {
                             }
                             viewModel.refreshSubtitleHUDShift()
                         }
+                        .prefersDefaultFocus(preferredControl == .subtitleStyle, in: hudScope)
 
                         PlayerHUDIconButton(
                             icon: "waveform",
@@ -283,6 +288,7 @@ private struct PlayerHUDBottomBar: View {
                                 viewModel.showInfoPanel = false
                             }
                         }
+                        .prefersDefaultFocus(preferredControl == .audio, in: hudScope)
 
                         PlayerHUDIconButton(
                             icon: "list.bullet.rectangle",
@@ -301,6 +307,7 @@ private struct PlayerHUDBottomBar: View {
                                 viewModel.showInfoPanel = false
                             }
                         }
+                        .prefersDefaultFocus(preferredControl == .chapters, in: hudScope)
 
                         PlayerHUDIconButton(
                             icon: "info.circle",
@@ -319,6 +326,7 @@ private struct PlayerHUDBottomBar: View {
                                 viewModel.showOptionsMenu = false
                             }
                         }
+                        .prefersDefaultFocus(preferredControl == .info, in: hudScope)
                     }
                 }
                 .focusSection()
@@ -354,6 +362,20 @@ private struct PlayerHUDBottomBar: View {
         }
         .disabled(isDisabled)
         .allowsHitTesting(!isDisabled)
+        .focusScope(hudScope)
+        // A nonce issued during a sheet becomes observable once onDismiss
+        // releases the HUD. Multiple changes in the same update coalesce.
+        .onChange(of: isDisabled ? nil : viewModel.focusRestoreNonce, initial: true) { _, nonce in
+            if nonce != nil { applyRequestedHUDFocus() }
+        }
+        .onChange(of: focusedControl.wrappedValue) { _, control in
+            guard !isDisabled, let control else { return }
+            if viewModel.requestedHUDFocusControl == control {
+                restoredControl = control
+                viewModel.requestedHUDFocusControl = nil
+            }
+            viewModel.resetHUDTimer()
+        }
     }
 }
 

@@ -812,6 +812,7 @@ private struct PlayerChromeHostView: View {
             .presentationBackground(Color.black)
             .onAppear {
                 streamSheetActive = true
+                viewModel.requestedHUDFocusControl = viewModel.lastOpenedModalControl ?? .chapters
                 if viewModel.availableStreams.isEmpty && !viewModel.isResolvingStreams {
                     viewModel.refreshStreamsForManualPicker()
                 }
