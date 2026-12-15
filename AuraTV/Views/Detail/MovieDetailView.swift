@@ -29,7 +29,6 @@ struct MovieDetailView: View {
     @State private var headerBlurProgress: CGFloat = 0
     @State private var detailEntered = false
     @State private var ambientGlowColor: Color? = nil
-    @ScaledMetric(relativeTo: .title3) private var sectionHeaderFontSize: CGFloat = 26
 
     // Streaming & Subtitles state
     @State private var showStreamPicker = false
@@ -398,8 +397,8 @@ struct MovieDetailView: View {
                                 .scaleEffect(1.5)
                                 .tint(.white)
                             Text("Finding streams...")
-                                .font(.system(size: 20, weight: .medium))
-                                .foregroundStyle(.white)
+                                .font(AuraTypography.artworkMetadata)
+                                .foregroundStyle(.primary)
                         }
                     }
                 }
@@ -509,10 +508,10 @@ struct MovieDetailView: View {
     @ViewBuilder
     private var castSection: some View {
         if !viewModel.cast.isEmpty {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
                 Text("Cast")
-                    .font(.system(size: sectionHeaderFontSize, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(AuraTypography.shelfHeading)
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, 80)
 
                 let castList = Array(viewModel.cast.prefix(20))
@@ -560,10 +559,10 @@ struct MovieDetailView: View {
             : (viewModel.movieDetail?.belongsToCollection?.name ?? "")
 
         if parts.count > 1, !collectionTitle.isEmpty {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
                 Text("Part of \(collectionTitle)")
-                    .font(.system(size: sectionHeaderFontSize, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(AuraTypography.shelfHeading)
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, 80)
 
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -619,10 +618,10 @@ struct MovieDetailView: View {
         let collectionIds = Set(viewModel.collectionParts.map(\.id))
         let similar = viewModel.similarMovies.filter { $0.id != tmdbId && !collectionIds.contains($0.id) }
         if !similar.isEmpty {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
                 Text("More Like This")
-                    .font(.system(size: sectionHeaderFontSize, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(AuraTypography.shelfHeading)
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
                 ScrollView(.horizontal, showsIndicators: false) {

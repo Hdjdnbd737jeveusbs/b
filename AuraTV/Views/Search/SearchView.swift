@@ -10,10 +10,6 @@ struct SearchView: View {
     @State private var lastSelectedResultKey: String?
     @FocusState private var focusedItem: SearchFocusTarget?
 
-    @ScaledMetric(relativeTo: .title3) private var sectionHeaderSize: CGFloat = 26
-    @ScaledMetric(relativeTo: .title3) private var guidanceTitleSize: CGFloat = 28
-    @ScaledMetric(relativeTo: .body) private var guidanceBodySize: CGFloat = 19
-
     enum SearchFocusTarget: Hashable {
         case clear
         case retry
@@ -153,17 +149,17 @@ struct SearchView: View {
             HStack(alignment: .top, spacing: 20) {
                 Image(systemName: "plus.magnifyingglass")
                     .font(.system(size: 32, weight: .light))
-                    .foregroundStyle(AuraColorSystem.metadataGray)
+                    .foregroundStyle(AuraColorSystem.supportingLabel)
                     .padding(.top, 3)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Find something to watch")
-                        .font(.system(size: guidanceTitleSize, weight: .bold))
-                        .foregroundStyle(.white)
+                        .font(AuraTypography.shelfHeading)
+                        .foregroundStyle(.primary)
 
                     Text("Type a title, or a network (HBO, CBS), a studio (Pixar, A24) or a franchise (MCU, LOTR, ASOIAF).\nPick one to view details and available streams.")
-                        .font(.system(size: guidanceBodySize, weight: .regular))
-                        .foregroundStyle(AuraColorSystem.metadataGray)
+                        .font(.caption)
+                        .foregroundStyle(AuraColorSystem.supportingLabel)
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -189,7 +185,7 @@ struct SearchView: View {
             HStack {
                 Text("Recent Searches")
                     .font(.system(size: 21, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.84))
+                    .foregroundStyle(.primary)
                 Spacer()
                 AuraNativeCapsuleButton(title: "Clear", systemImage: "trash") {
                     viewModel.clearRecentSearches()
@@ -225,7 +221,7 @@ struct SearchView: View {
                 .tint(.white)
             Text("Searching…")
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(AuraColorSystem.metadataGray)
+                .foregroundStyle(AuraColorSystem.supportingLabel)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -238,15 +234,15 @@ struct SearchView: View {
             Spacer()
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 46, weight: .light))
-                .foregroundStyle(AuraColorSystem.metadataGray)
+                .foregroundStyle(AuraColorSystem.supportingLabel)
 
             Text("Search Unavailable")
-                .font(.system(size: guidanceTitleSize, weight: .bold))
-                .foregroundStyle(.white)
+                .font(AuraTypography.shelfHeading)
+                .foregroundStyle(.primary)
 
             Text(message)
-                .font(.system(size: guidanceBodySize))
-                .foregroundStyle(AuraColorSystem.metadataGray)
+                .font(.caption)
+                .foregroundStyle(AuraColorSystem.supportingLabel)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 720)
 
@@ -278,15 +274,15 @@ struct SearchView: View {
             Spacer()
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 46, weight: .light))
-                .foregroundStyle(AuraColorSystem.metadataGray)
+                .foregroundStyle(AuraColorSystem.supportingLabel)
 
             Text("No Results for \"\(trimmedQuery)\"")
-                .font(.system(size: guidanceTitleSize, weight: .bold))
-                .foregroundStyle(.white)
+                .font(AuraTypography.shelfHeading)
+                .foregroundStyle(.primary)
 
             Text("Try a different title, network, studio, or franchise.")
-                .font(.system(size: guidanceBodySize))
-                .foregroundStyle(AuraColorSystem.metadataGray)
+                .font(.caption)
+                .foregroundStyle(AuraColorSystem.supportingLabel)
 
             AuraNativeCapsuleButton(title: "Clear Search", systemImage: AuraSymbols.dismiss) {
                 viewModel.clearSearch()
@@ -328,7 +324,7 @@ struct SearchView: View {
                         if let banner = viewModel.matchedContextBanner {
                             Text(banner)
                                 .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.92))
+                                .foregroundStyle(.primary)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 7)
                                 .background(Color.white.opacity(0.10), in: Capsule(style: .continuous))
@@ -400,15 +396,15 @@ struct SearchView: View {
         horizontalInset: CGFloat,
         cardSize: CGSize
     ) -> some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
             HStack(spacing: 12) {
                 Text(title)
-                    .font(.system(size: sectionHeaderSize, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(AuraTypography.shelfHeading)
+                    .foregroundStyle(.primary)
 
                 Text("\(items.count)")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(AuraColorSystem.metadataGray)
+                    .foregroundStyle(AuraColorSystem.supportingLabel)
             }
             .padding(.horizontal, horizontalInset)
 
@@ -470,8 +466,6 @@ private struct SearchResultCardView: View, Equatable {
     let isFocused: Bool
     let onActivate: () -> Void
 
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
-
     static func == (lhs: SearchResultCardView, rhs: SearchResultCardView) -> Bool {
         lhs.result == rhs.result &&
         lhs.cardSize == rhs.cardSize &&
@@ -498,7 +492,7 @@ private struct SearchResultCardView: View, Equatable {
 
     var body: some View {
         Button(action: onActivate) {
-            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkTitleSpacing(cardSize.height)) {
                 let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
                     paths: [result.backdropPath, result.posterPath],
                     role: .catalogCard
@@ -527,10 +521,10 @@ private struct SearchResultCardView: View, Equatable {
                 .frame(width: cardSize.width, height: cardSize.height)
                 .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
                     Text(result.displayTitle)
-                        .font(.system(size: titleFontSize, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .font(AuraTypography.artworkTitle)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
 
                     AuraMediaMetadataLineView(
@@ -539,9 +533,8 @@ private struct SearchResultCardView: View, Equatable {
                         genre: mediaKindLabel,
                         fallbackText: mediaKindLabel,
                         placement: .afterYear,
-                        fontSize: 16,
-                        foregroundColor: AuraColorSystem.metadataGray,
-                        starColor: AuraColorSystem.metadataGray
+                        foregroundColor: AuraColorSystem.supportingLabel,
+                        textFont: AuraTypography.artworkMetadata
                     )
                 }
                 .frame(width: cardSize.width, alignment: .leading)

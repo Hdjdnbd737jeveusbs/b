@@ -80,15 +80,12 @@ private struct AuraCatalogCardVisualBody: View, Equatable {
     let model: AuraCatalogCardModel
     let cardSize: CGSize
 
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
-
     static func == (lhs: AuraCatalogCardVisualBody, rhs: AuraCatalogCardVisualBody) -> Bool {
         lhs.model == rhs.model && lhs.cardSize == rhs.cardSize
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
+        VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkTitleSpacing(cardSize.height)) {
             ZStack(alignment: .topTrailing) {
                 let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
                     paths: model.orderedBackdropCandidatePaths,
@@ -125,10 +122,10 @@ private struct AuraCatalogCardVisualBody: View, Equatable {
             .frame(width: cardSize.width, height: cardSize.height)
             .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
                 Text(model.title)
-                    .font(.system(size: titleFontSize, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .font(AuraTypography.artworkTitle)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
 
                 AuraMediaMetadataLineView(
@@ -137,9 +134,8 @@ private struct AuraCatalogCardVisualBody: View, Equatable {
                     genre: model.genre,
                     fallbackText: model.fallbackSubtitle,
                     placement: .afterYear,
-                    fontSize: subtitleFontSize,
-                    foregroundColor: AuraColorSystem.metadataGray,
-                    starColor: AuraColorSystem.metadataGray
+                    foregroundColor: AuraColorSystem.supportingLabel,
+                    textFont: AuraTypography.artworkMetadata
                 )
             }
             .frame(width: cardSize.width, alignment: .leading)

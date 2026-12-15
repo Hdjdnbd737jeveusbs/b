@@ -52,7 +52,6 @@ struct SpotlightCarouselView: View {
         let voteAverage: Double?
     }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .callout) private var metadataFontSize: CGFloat = 20
 
     private var isHeroFocused: Bool {
         focusedItem.wrappedValue == "home_hero"
@@ -499,11 +498,9 @@ struct SpotlightCarouselView: View {
                 rating: displayVote,
                 genre: preview.mediaType == "series" ? "Series" : "Movie",
                 placement: .trailing,
-                fontSize: metadataFontSize,
-                starSize: 15,
-                foregroundColor: Color.white.opacity(0.76),
-                starColor: AuraColorSystem.metadataGray,
-                ratingColor: Color.white.opacity(0.86)
+                foregroundColor: AuraColorSystem.supportingLabel,
+                ratingColor: .primary,
+                textFont: AuraTypography.cardSubtitle
             )
         case .spotlight(let movie):
             metadataRow(for: movie)
@@ -565,11 +562,9 @@ struct SpotlightCarouselView: View {
             rating: vote,
             genre: genres,
             placement: .trailing,
-            fontSize: metadataFontSize,
-            starSize: 15,
-            foregroundColor: Color.white.opacity(0.76),
-            starColor: AuraColorSystem.metadataGray,
-            ratingColor: Color.white.opacity(0.86)
+            foregroundColor: AuraColorSystem.supportingLabel,
+            ratingColor: .primary,
+            textFont: AuraTypography.cardSubtitle
         )
     }
 

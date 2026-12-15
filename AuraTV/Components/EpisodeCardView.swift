@@ -18,8 +18,6 @@ struct EpisodeCardView: View, Equatable {
     var onChooseSource: (() -> Void)? = nil
 
     @FocusState private var isFocused: Bool
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var descFontSize: CGFloat = 15
 
     private let cardSize = AuraDesignMetrics.detailShelfCardSize
 
@@ -95,7 +93,7 @@ struct EpisodeCardView: View, Equatable {
 
     var body: some View {
         Button(action: { onPlay?() }) {
-            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkTitleSpacing(cardSize.height)) {
                 // Exact 16:9 336x189 episode still fitting 5 cards cleanly across 1920pt
                 ZStack(alignment: .bottomLeading) {
                     Group {
@@ -194,15 +192,15 @@ struct EpisodeCardView: View, Equatable {
                 .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
 
                 // Episode Number · Title & Duration below artwork (matches approved Series layout)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
                     Text("S\(episode.seasonNumber), E\(episode.episodeNumber) · \(episode.name)")
-                        .font(.system(size: titleFontSize, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .font(AuraTypography.artworkTitle)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
 
                     Text(primarySubtitleText)
-                        .font(.system(size: descFontSize, weight: .medium))
-                        .foregroundStyle(AuraColorSystem.metadataGray)
+                        .font(AuraTypography.artworkMetadata)
+                        .foregroundStyle(AuraColorSystem.supportingLabel)
                         .lineLimit(1)
                 }
                 .frame(width: cardSize.width, alignment: .leading)

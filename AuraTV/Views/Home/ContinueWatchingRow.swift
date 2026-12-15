@@ -13,15 +13,14 @@ struct ContinueWatchingRow: View {
     var onPlayItem: ((WatchHistory, Bool) -> Void)? = nil
     var onRemoveItem: ((WatchHistory) -> Void)? = nil
     var onMarkWatched: ((WatchHistory) -> Void)? = nil
-    @ScaledMetric(relativeTo: .title3) private var headerFontSize: CGFloat = 25
 
     var body: some View {
         let cardSize = AuraDesignMetrics.continueWatchingCardSize
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
                 Text("Continue Watching")
-                    .font(.system(size: headerFontSize, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(AuraTypography.shelfHeading)
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -166,9 +165,6 @@ private struct ContinueWatchingCard: View, Equatable {
     var onRemoveItem: (() -> Void)? = nil
     var onMarkWatched: (() -> Void)? = nil
 
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
-
     private var focusId: String { "cw_\(item.mediaType)_\(item.tmdbId)" }
 
     static func == (lhs: ContinueWatchingCard, rhs: ContinueWatchingCard) -> Bool {
@@ -184,7 +180,7 @@ private struct ContinueWatchingCard: View, Equatable {
 
     var body: some View {
         NavigationLink(destination: destinationView) {
-            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkTitleSpacing(cardSize.height)) {
                 // Clean 16:9 Card Artwork + Bottom-Inset Rounded Progress Bar (Titles & Episode Info Below Card)
                 ZStack(alignment: .bottomLeading) {
                     imageContent
@@ -230,15 +226,15 @@ private struct ContinueWatchingCard: View, Equatable {
                 .frame(width: cardSize.width, height: cardSize.height)
                 .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
                     Text(item.title)
-                        .font(.system(size: titleFontSize, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .font(AuraTypography.artworkTitle)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
 
                     Text(subtitleText)
-                        .font(.system(size: subtitleFontSize, weight: .medium))
-                        .foregroundStyle(AuraColorSystem.metadataGray)
+                        .font(AuraTypography.artworkMetadata)
+                        .foregroundStyle(AuraColorSystem.supportingLabel)
                         .lineLimit(1)
                 }
                 .frame(width: cardSize.width, alignment: .leading)

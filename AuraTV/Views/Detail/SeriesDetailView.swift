@@ -29,7 +29,6 @@ struct SeriesDetailView: View {
     @State private var headerBlurProgress: CGFloat = 0
     @State private var detailEntered = false
     @State private var ambientGlowColor: Color? = nil
-    @ScaledMetric(relativeTo: .title3) private var sectionHeaderFontSize: CGFloat = 26
 
     // Streaming & Trailer state
     @State private var showStreamPicker = false
@@ -426,8 +425,8 @@ struct SeriesDetailView: View {
                             .scaleEffect(1.5)
                             .tint(.white)
                         Text("Finding streams...")
-                            .font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(.white)
+                            .font(AuraTypography.artworkMetadata)
+                            .foregroundStyle(.primary)
                     }
                 }
             }
@@ -676,10 +675,10 @@ struct SeriesDetailView: View {
     @ViewBuilder
     private var castSection: some View {
         if !viewModel.cast.isEmpty {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
                 Text("Cast")
-                    .font(.system(size: sectionHeaderFontSize, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(AuraTypography.shelfHeading)
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
                 let castList = Array(viewModel.cast.prefix(20))
@@ -723,10 +722,10 @@ struct SeriesDetailView: View {
     private var similarSeriesSection: some View {
         let similar = viewModel.similarSeries.filter { $0.id != tmdbId }
         if !similar.isEmpty {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
                 Text("More Like This")
-                    .font(.system(size: sectionHeaderFontSize, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(AuraTypography.shelfHeading)
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
                 ScrollView(.horizontal, showsIndicators: false) {

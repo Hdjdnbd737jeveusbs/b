@@ -11,8 +11,6 @@ struct SeriesCardView: View, Equatable {
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
 
     private var cardHeight: CGFloat { (cardWidth * 9.0 / 16.0).rounded() }
     private var focusId: String { "series_\(series.id)" }
@@ -55,7 +53,7 @@ struct SeriesCardView: View, Equatable {
                 initialVoteAverage: series.voteAverage
             )
         ) {
-            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardHeight)) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkTitleSpacing(cardHeight)) {
                 ZStack {
                     let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
                         paths: [overrideBackdropPath, series.backdropPath, series.posterPath],
@@ -83,10 +81,10 @@ struct SeriesCardView: View, Equatable {
                 .frame(width: cardWidth, height: cardHeight)
                 .auraNativeArtworkFocusShape(cornerRadius: 14)
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
                     Text(series.name)
-                        .font(.system(size: titleFontSize, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .font(AuraTypography.artworkTitle)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
 
                     AuraMediaMetadataLineView(
@@ -95,9 +93,8 @@ struct SeriesCardView: View, Equatable {
                         genre: cardGenre,
                         fallbackText: "TV Series",
                         placement: .afterYear,
-                        fontSize: subtitleFontSize,
-                        foregroundColor: AuraColorSystem.metadataGray,
-                        starColor: AuraColorSystem.metadataGray
+                        foregroundColor: AuraColorSystem.supportingLabel,
+                        textFont: AuraTypography.artworkMetadata
                     )
                 }
                 .frame(width: cardWidth, alignment: .leading)

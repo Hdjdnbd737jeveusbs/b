@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Observation
 
 // MARK: - Global Monochrome Color System
@@ -40,6 +41,12 @@ enum AuraColorSystem {
 
     /// Fixed muted secondary text for dark canvas metadata captions.
     static let metadataGray = Color(white: 0.64)
+
+    /// A single label tint for supporting copy on production browsing surfaces.
+    static let supportingLabel = Color(uiColor: UIColor { traits in
+        let label = UIColor.label.resolvedColor(with: traits)
+        return traits.accessibilityContrast == .high ? label : label.withAlphaComponent(0.82)
+    })
 
     /// High-contrast surface fill used only when `accessibilityReduceTransparency` is enabled.
     static let reducedTransparencySurface = Color(white: 0.14)
@@ -88,6 +95,11 @@ enum AuraTypography {
 
     /// Section title (`Continue Watching`, `Trending`, `Cast`).
     static let sectionTitle = Font.title3.weight(.bold)
+
+    /// Compact browsing shelves use the tvOS caption pair at their native text sizes.
+    static let shelfHeading = Font.headline.bold()
+    static let artworkTitle = Font.caption.weight(.semibold)
+    static let artworkMetadata = Font.caption2.weight(.medium)
 
     /// Primary card and row title.
     static let cardTitle = Font.callout.weight(.semibold)
@@ -184,6 +196,13 @@ enum AuraDesignMetrics {
     /// This is a layout allowance only. tvOS owns the actual lift, including Reduce Motion.
     static func artworkClearance(_ extent: CGFloat) -> CGFloat {
         max(10, (extent * 0.05).rounded(.up) + 4)
+    }
+
+    static let artworkMetadataSpacing: CGFloat = 5
+
+    /// Leave room below native artwork lift without changing tile or cast geometry.
+    static func artworkTitleSpacing(_ height: CGFloat) -> CGFloat {
+        artworkClearance(height) + 10
     }
 
     /// Featured 16:9 Continue Watching card geometry aligned with Home shelves.
@@ -671,6 +690,7 @@ struct AuraMediaMetadataLineView: View {
     var foregroundColor: Color = AuraColorSystem.metadataGray
     var starColor: Color = AuraColorSystem.metadataGray
     var ratingColor: Color? = nil
+    var textFont: Font? = nil
 
     @ScaledMetric(relativeTo: .caption) private var scaledTextOffset: CGFloat = 0
 
@@ -735,7 +755,7 @@ struct AuraMediaMetadataLineView: View {
         if !hasPrimaryTokens {
             if let fallbackText, !fallbackText.isEmpty {
                 Text(fallbackText)
-                    .font(.system(size: effectiveFontSize, weight: .medium))
+                    .font(textFont ?? .system(size: effectiveFontSize, weight: .medium))
                     .foregroundStyle(foregroundColor)
                     .lineLimit(1)
             }
@@ -766,7 +786,7 @@ struct AuraMediaMetadataLineView: View {
                     ratingCluster(formattedRating)
                 }
             }
-            .font(.system(size: effectiveFontSize, weight: .medium))
+            .font(textFont ?? .system(size: effectiveFontSize, weight: .medium))
             .foregroundStyle(foregroundColor)
             .lineLimit(1)
         }
@@ -775,10 +795,10 @@ struct AuraMediaMetadataLineView: View {
     private func ratingCluster(_ score: String) -> some View {
         HStack(spacing: 4) {
             Image(systemName: AuraSymbols.rating)
-                .font(.system(size: resolvedStarSize, weight: .semibold))
+                .font(textFont?.weight(.semibold) ?? .system(size: resolvedStarSize, weight: .semibold))
                 .foregroundStyle(starColor)
             Text(score)
-                .font(.system(size: effectiveFontSize, weight: .semibold).monospacedDigit())
+                .font((textFont?.weight(.semibold) ?? .system(size: effectiveFontSize, weight: .semibold)).monospacedDigit())
                 .foregroundStyle(ratingColor ?? foregroundColor)
         }
     }

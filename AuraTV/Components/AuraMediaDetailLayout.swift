@@ -238,7 +238,7 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
                 if let yearText, !yearText.isEmpty {
                     Text(yearText)
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.84))
+                        .foregroundStyle(AuraColorSystem.supportingLabel)
                 }
                 if let rating, rating > 0 {
                     HStack(spacing: 5) {
@@ -247,7 +247,7 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
                             .foregroundStyle(AuraColorSystem.metadataGray)
                         Text(String(format: "%.1f", rating))
                             .font(.system(size: 18, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Color.white.opacity(0.88))
+                            .foregroundStyle(.primary)
                     }
                 }
             }
@@ -277,8 +277,6 @@ struct AuraDetailHeroIdentityBlock: View {
     let addonMetaSourceName: String?
     let preferredRating: Double?
     let overview: String?
-
-    @ScaledMetric(relativeTo: .body) private var overviewFontSize: CGFloat = 22
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -317,11 +315,9 @@ struct AuraDetailHeroIdentityBlock: View {
                         rating: preferredRating,
                         genre: nil,
                         placement: .trailing,
-                        fontSize: 23,
-                        starSize: 16,
-                        foregroundColor: Color.white.opacity(0.84),
-                        starColor: AuraColorSystem.metadataGray,
-                        ratingColor: Color.white.opacity(0.88)
+                        foregroundColor: AuraColorSystem.supportingLabel,
+                        ratingColor: .primary,
+                        textFont: AuraTypography.cardSubtitle
                     )
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("detail-metadata-line")
@@ -337,7 +333,7 @@ struct AuraDetailHeroIdentityBlock: View {
                     if let addonMetaSourceName, !addonMetaSourceName.isEmpty {
                         Text(addonMetaSourceName)
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.84))
+                            .foregroundStyle(AuraColorSystem.supportingLabel)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .background(AppPalette.badgeFill, in: Capsule())
@@ -348,8 +344,8 @@ struct AuraDetailHeroIdentityBlock: View {
 
             if let overview, !overview.isEmpty {
                 Text(overview)
-                    .font(.system(size: overviewFontSize, weight: .regular))
-                    .foregroundStyle(Color.white.opacity(0.84))
+                    .font(.caption)
+                    .foregroundStyle(AuraColorSystem.supportingLabel)
                     .lineLimit(3)
                     .lineSpacing(5)
                     .frame(maxWidth: 700, alignment: .leading)
@@ -589,15 +585,12 @@ private struct AuraSeasonTabButton: View {
     var focusedSeasonNumber: FocusState<Int?>.Binding
     let action: () -> Void
 
-    @ScaledMetric(relativeTo: .callout) private var labelFontSize: CGFloat = 20
-
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: labelFontSize, weight: isSelected ? .bold : .medium))
-                .foregroundStyle(
-                    isSelected ? AuraColorSystem.adaptivePrimaryInk : AuraColorSystem.adaptiveSecondaryInk
-                )
+                .font(.caption2.weight(isSelected ? .bold : .medium))
+                .foregroundStyle(isSelected || focusedSeasonNumber.wrappedValue == seasonNumber
+                    ? AuraColorSystem.adaptivePrimaryInk : AuraColorSystem.supportingLabel)
                 .lineLimit(1)
         }
         .buttonStyle(.plain)
@@ -628,9 +621,6 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
     var isCurrentTitle: Bool = false
     var accessibilityId: String? = nil
     @ViewBuilder var destination: () -> Destination
-
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
 
     private var candidateURLs: [URL] {
         AuraArtworkURLBuilder.candidateURLs(
@@ -668,7 +658,7 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
     }
 
     private var cardContent: some View {
-        VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
+        VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkTitleSpacing(cardSize.height)) {
             ZStack(alignment: .topLeading) {
                 if let url = candidateURLs.first {
                     AuraCachedImage(
@@ -704,10 +694,10 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
             .frame(width: cardSize.width, height: cardSize.height)
             .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
                 Text(title)
-                    .font(.system(size: titleFontSize, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .font(AuraTypography.artworkTitle)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
 
                 AuraMediaMetadataLineView(
@@ -716,9 +706,8 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
                     genre: genre,
                     fallbackText: fallbackSubtitle,
                     placement: .afterYear,
-                    fontSize: subtitleFontSize,
-                    foregroundColor: AuraColorSystem.metadataGray,
-                    starColor: AuraColorSystem.metadataGray
+                    foregroundColor: AuraColorSystem.supportingLabel,
+                    textFont: AuraTypography.artworkMetadata
                 )
             }
             .frame(width: cardSize.width, alignment: .leading)

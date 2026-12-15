@@ -1314,13 +1314,11 @@ private struct HomeLandscapeCardContent: View {
     let isWatched: Bool
     let placeholderIcon: String
 
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
 
     private let cardSize = AuraDesignMetrics.homeShelfCardSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
+        VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkTitleSpacing(cardSize.height)) {
             ZStack(alignment: .topTrailing) {
                 let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
                     paths: [backdropPath, fallbackPath],
@@ -1357,10 +1355,10 @@ private struct HomeLandscapeCardContent: View {
             .frame(width: cardSize.width, height: cardSize.height)
             .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
                 Text(title)
-                    .font(.system(size: titleFontSize, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .font(AuraTypography.artworkTitle)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
 
                 AuraMediaMetadataLineView(
@@ -1369,9 +1367,8 @@ private struct HomeLandscapeCardContent: View {
                     genre: genre,
                     fallbackText: fallbackSubtitle,
                     placement: .afterYear,
-                    fontSize: subtitleFontSize,
-                    foregroundColor: AuraColorSystem.metadataGray,
-                    starColor: AuraColorSystem.metadataGray
+                    foregroundColor: AuraColorSystem.supportingLabel,
+                    textFont: AuraTypography.artworkMetadata
                 )
             }
             .frame(width: cardSize.width, alignment: .leading)
@@ -1435,8 +1432,6 @@ struct AddonCatalogMediaCard: View, Equatable {
     var isFirstInRow: Bool = false
     var cardSize: CGSize = AuraDesignMetrics.homeShelfCardSize
     var focusedItem: FocusState<String?>.Binding? = nil
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
 
     private var focusId: String { "addon_\(catalogKey)_\(item.id)" }
 
@@ -1476,7 +1471,7 @@ struct AddonCatalogMediaCard: View, Equatable {
 
     var body: some View {
         NavigationLink(destination: CatalogItemDestinationView(item: item)) {
-            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkTitleSpacing(cardSize.height)) {
                 ZStack {
                     let addonURLs = AuraArtworkURLBuilder.candidateURLs(
                         paths: [item.background, item.poster],
@@ -1504,10 +1499,10 @@ struct AddonCatalogMediaCard: View, Equatable {
                 .frame(width: cardSize.width, height: cardSize.height)
                 .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
                     Text(item.displayName)
-                        .font(.system(size: titleFontSize, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .font(AuraTypography.artworkTitle)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
 
                     AuraMediaMetadataLineView(
@@ -1516,9 +1511,8 @@ struct AddonCatalogMediaCard: View, Equatable {
                         genre: cardGenre,
                         fallbackText: typeLabel,
                         placement: .afterYear,
-                        fontSize: subtitleFontSize,
-                        foregroundColor: AuraColorSystem.metadataGray,
-                        starColor: AuraColorSystem.metadataGray
+                        foregroundColor: AuraColorSystem.supportingLabel,
+                        textFont: AuraTypography.artworkMetadata
                     )
                 }
                 .frame(width: cardSize.width, alignment: .leading)
@@ -1705,8 +1699,8 @@ struct CatalogItemDestinationView: View {
                     VStack(spacing: 18) {
                         ProgressView().tint(.white)
                         Text("Loading \(item.displayName)...")
-                            .font(.system(size: 24, weight: .medium))
-                            .foregroundStyle(AppPalette.textSecondary)
+                            .font(AuraTypography.cardSubtitle)
+                            .foregroundStyle(AuraColorSystem.supportingLabel)
                     }
                 }
             } else {
@@ -1912,14 +1906,14 @@ struct AddonCustomMetaDetailView: View {
             Spacer()
 
             Text(displayTitle)
-                .font(.system(size: 56, weight: .bold))
+                .font(AuraTypography.heroFallbackTitle)
                 .foregroundStyle(.white)
                 .lineLimit(2)
 
             if !metadataLineText.isEmpty {
                 Text(metadataLineText)
-                    .font(.system(size: 24, weight: .medium))
-                    .foregroundStyle(AppPalette.textSecondary)
+                    .font(AuraTypography.cardSubtitle)
+                    .foregroundStyle(AuraColorSystem.supportingLabel)
             }
 
             if !effectiveOverview.isEmpty {

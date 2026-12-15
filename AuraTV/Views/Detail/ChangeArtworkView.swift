@@ -722,12 +722,11 @@ struct ChangeArtworkView: View {
         HStack(alignment: .center, spacing: 20) {
             Button(action: dismissWithoutCommitting) {
                 HStack(spacing: 10) {
-                    Image(systemName: "chevron.left")
+                    Image(systemName: "chevron.backward")
                         .font(.system(size: 18, weight: .semibold))
                     Text("Change Artwork")
                         .font(.system(size: 24, weight: .medium))
                 }
-                .foregroundStyle(.white.opacity(0.92))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .contentShape(Capsule(style: .continuous))
@@ -791,7 +790,8 @@ struct ChangeArtworkView: View {
         }
         .labelsHidden()
         .pickerStyle(.segmented)
-        .frame(maxWidth: mediaType == "movie" ? 420 : 560)
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(1)
         .accessibilityIdentifier("artwork-category-picker")
     }
 
@@ -813,8 +813,8 @@ struct ChangeArtworkView: View {
                 .id(previewedLogoPath ?? defaultLogoPath ?? title)
 
                 Text(statusCaptionText)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.76))
+                    .font(AuraTypography.artworkMetadata)
+                    .foregroundStyle(AuraColorSystem.supportingLabel)
                     .lineLimit(1)
                     .accessibilityIdentifier("artwork-preview-status")
             }
@@ -858,7 +858,7 @@ struct ChangeArtworkView: View {
                     ProgressView().tint(.white)
                     Text("Loading \(selectedTab.rawValue)...")
                         .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.84))
+                        .foregroundStyle(AuraColorSystem.supportingLabel)
                 }
                 .frame(maxWidth: .infinity, minHeight: 224)
             } else if let errorMessage, currentAssets.isEmpty {
@@ -868,7 +868,7 @@ struct ChangeArtworkView: View {
                         .foregroundStyle(.white)
                     Text(errorMessage)
                         .font(.system(size: 16))
-                        .foregroundStyle(AuraColorSystem.metadataGray)
+                        .foregroundStyle(AuraColorSystem.supportingLabel)
                 }
                 .frame(maxWidth: .infinity, minHeight: 224)
             } else if currentAssets.isEmpty {
@@ -878,7 +878,7 @@ struct ChangeArtworkView: View {
                         .foregroundStyle(.white.opacity(0.45))
                     Text("No \(selectedTab.rawValue) Available")
                         .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(AuraColorSystem.supportingLabel)
                 }
                 .frame(maxWidth: .infinity, minHeight: 224)
             } else {

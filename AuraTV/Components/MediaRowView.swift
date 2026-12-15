@@ -5,13 +5,12 @@ import SwiftUI
 struct MediaRowView<Content: View>: View {
     let title: String
     @ViewBuilder let content: () -> Content
-    @ScaledMetric(relativeTo: .title3) private var headerFontSize: CGFloat = 25
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
             Text(title)
-                .font(.system(size: headerFontSize, weight: .bold))
-                .foregroundStyle(.white)
+                .font(AuraTypography.shelfHeading)
+                .foregroundStyle(.primary)
                 .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
             // Horizontal Scrollable Cards (336x189 exact 16:9, spacing 28 -> ~5 visible cards on 1920pt)

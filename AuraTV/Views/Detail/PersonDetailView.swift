@@ -96,7 +96,7 @@ struct PersonDetailView: View {
                         } else if works.isEmpty {
                             Text("No filmography credits available.")
                                 .font(.system(size: 22))
-                                .foregroundStyle(AuraColorSystem.metadataGray)
+                                .foregroundStyle(AuraColorSystem.supportingLabel)
                                 .padding(.horizontal, horizontalInset)
                         } else {
                             let sections = personSections
@@ -347,15 +347,15 @@ struct PersonDetailView: View {
         HStack(alignment: .center, spacing: 24) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(effectiveName)
-                    .font(.system(size: 54, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(AuraTypography.heroFallbackTitle)
+                    .foregroundStyle(.primary)
                     .lineLimit(2)
                     .accessibilityIdentifier("person-detail-name")
 
                 if let metadataLine {
                     Text(metadataLine)
-                        .font(.system(size: 22, weight: .medium))
-                        .foregroundStyle(AuraColorSystem.metadataGray)
+                        .font(AuraTypography.cardSubtitle)
+                        .foregroundStyle(AuraColorSystem.supportingLabel)
                         .lineLimit(1)
                         .accessibilityIdentifier("person-detail-metadata")
                 } else if isLoading {
@@ -391,10 +391,10 @@ struct PersonDetailView: View {
         cardSize: CGSize,
         gridColumns: [GridItem]
     ) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
             Text(title)
-                .font(.system(size: 26, weight: .bold))
-                .foregroundStyle(.white)
+                .font(AuraTypography.shelfHeading)
+                .foregroundStyle(.primary)
                 .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
             LazyVGrid(
@@ -476,10 +476,10 @@ struct PersonDetailView: View {
     }
 
     private func loadingGridPlaceholder(cardSize: CGSize, gridColumns: [GridItem]) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
             Text("Known For")
-                .font(.system(size: 26, weight: .bold))
-                .foregroundStyle(.white)
+                .font(AuraTypography.shelfHeading)
+                .foregroundStyle(.primary)
                 .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
             LazyVGrid(columns: gridColumns, alignment: .leading, spacing: AuraDesignMetrics.catalogRowVerticalSpacing) {
@@ -496,14 +496,14 @@ struct PersonDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Biography")
                 .font(.system(size: 24, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
 
             Button {
                 bioExpanded.toggle()
             } label: {
                 Text(bio)
-                    .font(.system(size: 20))
-                    .foregroundStyle(.white.opacity(0.82))
+                    .font(.caption2)
+                    .foregroundStyle(AuraColorSystem.supportingLabel)
                     .lineSpacing(5)
                     .lineLimit(bioExpanded ? nil : 4)
                     .multilineTextAlignment(.leading)
@@ -668,12 +668,9 @@ private struct PersonPlayerGridCard: View {
     let accessibilityId: String
     let onTap: () -> Void
 
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
-
     var body: some View {
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkTitleSpacing(cardSize.height)) {
                 let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
                     paths: [credit.backdropPath, credit.posterPath],
                     role: .catalogCard
@@ -702,10 +699,10 @@ private struct PersonPlayerGridCard: View {
                         .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
                     Text(credit.displayTitle)
-                        .font(.system(size: titleFontSize, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .font(AuraTypography.artworkTitle)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
 
                     AuraMediaMetadataLineView(
@@ -714,9 +711,8 @@ private struct PersonPlayerGridCard: View {
                         genre: nil,
                         fallbackText: credit.isTVSeries ? "TV Series" : "Movie",
                         placement: .afterYear,
-                        fontSize: subtitleFontSize,
-                        foregroundColor: AuraColorSystem.metadataGray,
-                        starColor: AuraColorSystem.metadataGray
+                        foregroundColor: AuraColorSystem.supportingLabel,
+                        textFont: AuraTypography.artworkMetadata
                     )
                 }
                 .frame(width: cardSize.width, alignment: .leading)

@@ -240,8 +240,6 @@ private struct MovieListRowView<ExtraMenu: View>: View {
     var focusedItem: FocusState<String?>.Binding
     @ViewBuilder var extraMenuContent: () -> ExtraMenu
 
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
-
     private var focusId: String { "movie_\(movie.id)" }
 
     var body: some View {
@@ -287,8 +285,8 @@ private struct MovieListRowView<ExtraMenu: View>: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 12) {
                         Text(movie.title)
-                            .font(.system(size: titleFontSize, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .font(AuraTypography.artworkTitle)
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
 
                         if isWatched && showWatchedBadge {
@@ -304,27 +302,26 @@ private struct MovieListRowView<ExtraMenu: View>: View {
                         genre: TMDBGenres.movieGenreNames(for: movie.genreIds).first,
                         fallbackText: "Movie",
                         placement: .afterYear,
-                        fontSize: 16,
-                        foregroundColor: AuraColorSystem.metadataGray,
-                        starColor: AuraColorSystem.metadataGray
+                        foregroundColor: AuraColorSystem.supportingLabel,
+                        textFont: AuraTypography.artworkMetadata
                     )
 
                     if let overview = movie.overview, !overview.isEmpty {
                         Text(overview)
-                            .font(.system(size: 16))
-                            .foregroundStyle(.white.opacity(0.74))
+                            .font(.caption2)
+                            .foregroundStyle(AuraColorSystem.supportingLabel)
                             .lineLimit(2)
                     }
                 }
 
                 Spacer()
 
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.forward")
                     .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(.secondary)
             }
             .padding(18)
-            .background(Color.auraSurface.opacity(0.65), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(AuraColorSystem.cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.card)
         .buttonBorderShape(.roundedRectangle(radius: 18))

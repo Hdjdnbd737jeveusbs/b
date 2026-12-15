@@ -53,7 +53,7 @@ struct CastCardView: View {
             // Actor Name
             Text(member.name)
                 .font(.system(size: nameFontSize, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.92))
+                .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.9)
                 .frame(width: max(imageSize + 36, 176))
@@ -62,8 +62,8 @@ struct CastCardView: View {
             // Character Name
             if let character = member.character, !character.isEmpty {
                 Text(character)
-                    .font(.system(size: characterFontSize, weight: .regular))
-                    .foregroundStyle(AuraColorSystem.metadataGray)
+                    .font(.system(size: characterFontSize, weight: .medium))
+                    .foregroundStyle(AuraColorSystem.supportingLabel)
                     .lineLimit(1)
                     .minimumScaleFactor(0.9)
                     .frame(width: max(imageSize + 36, 176))
