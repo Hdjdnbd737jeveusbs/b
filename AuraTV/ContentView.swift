@@ -12,6 +12,7 @@ struct ContentView: View {
         #if DEBUG
         case movieDetail
         case seriesDetail
+        case addonSeriesDetail
         case personDetail
         case streamPicker
         case playerHUD
@@ -50,6 +51,8 @@ struct ContentView: View {
             return .movieDetail
         case "seriesdetail":
             return .seriesDetail
+        case "addonseriesdetail":
+            return .addonSeriesDetail
         case "persondetail":
             return .personDetail
         case "streampicker":
@@ -147,6 +150,8 @@ struct ContentView: View {
                     MovieDetailPreviewHostView()
                 case .seriesDetail:
                     SeriesDetailPreviewHostView()
+                case .addonSeriesDetail:
+                    AddonSeriesDetailPreviewHostView()
                 case .personDetail:
                     PersonDetailPreviewHostView()
                 case .streamPicker:
@@ -251,6 +256,7 @@ struct ContentView: View {
             #if DEBUG
             case .movieDetail: activeMode = "MovieDetail"
             case .seriesDetail: activeMode = "SeriesDetail"
+            case .addonSeriesDetail: activeMode = "AddonSeriesDetail"
             case .personDetail: activeMode = "PersonDetail"
             case .streamPicker: activeMode = "StreamPicker"
             case .playerHUD: activeMode = "PlayerHUD"
@@ -775,6 +781,40 @@ private struct SeriesDetailPreviewHostView: View {
         NavigationStack {
             SeriesDetailView(tmdbId: 1396, initialTitle: "Breaking Bad")
         }
+        .modelContainer(previewContainer)
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct AddonSeriesDetailPreviewHostView: View {
+    @State private var previewContainer: ModelContainer = ScreenshotPreviewStoreFactory.makeSeriesDetailPreviewContainer()
+
+    var body: some View {
+        AddonCustomMetaDetailView(
+            item: StremioMetaPreview(
+                id: "tt99999999", type: "series", name: "Addon Series Fixture", title: nil,
+                poster: nil, posterShape: nil,
+                background: "https://image.tmdb.org/t/p/w1280/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg",
+                logo: nil, description: "A series opened from an installed add-on.",
+                releaseInfo: "2025", imdbRating: nil, genres: nil, year: nil
+            ),
+            metadataLoader: { _, _ in
+                let fixture = """
+                {"id":"tt99999999","type":"series","name":"Addon Series Fixture","videos":[
+                  {"id":"tt99999999:1:1","season":1,"episode":1,"title":"First Season"},
+                  {"id":"tt99999999:2:3","season":2,"episode":3,"title":"Third Episode"}
+                ]}
+                """
+                guard let meta = try? JSONDecoder().decode(StremioMeta.self, from: Data(fixture.utf8)) else { return nil }
+                return ("Test Add-on", meta)
+            },
+            episodeStreamLoader: { type, id in
+                throw NSError(
+                    domain: "AddonSeriesPreview", code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "Requested \(type)/\(id)"]
+                )
+            }
+        )
         .modelContainer(previewContainer)
         .preferredColorScheme(.dark)
     }

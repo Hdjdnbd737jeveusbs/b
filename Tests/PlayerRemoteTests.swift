@@ -1442,6 +1442,30 @@ final class PlayerRemoteTests: XCTestCase {
         let app = XCUIApplication()
         let remote = XCUIRemote.shared
 
+        // The actual add-on detail view must render episode metadata without TMDB.
+        app.launchArguments = ["-screenshotTab", "AddonSeriesDetail"]
+        app.launch()
+        let s1 = app.buttons["series-season-pill-1"]
+        let s2 = app.buttons["series-season-pill-2"]
+        XCTAssertTrue(s1.waitForExistence(timeout: 12))
+        XCTAssertTrue(s2.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["episode-card-S1-E1"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["episode-card-S2-E3"].exists)
+        XCTAssertTrue(waitForFocusResult(s1, in: app, context: "AddonSeries->Season1"))
+        remote.press(.right)
+        XCTAssertTrue(waitForFocusResult(s2, in: app, context: "AddonSeries->Season2"))
+        remote.press(.select)
+        let addonEpisode = app.buttons["episode-card-S2-E3"]
+        XCTAssertTrue(addonEpisode.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["episode-card-S1-E1"].exists)
+        remote.press(.down)
+        XCTAssertTrue(waitForFocusResult(addonEpisode, in: app, context: "AddonSeries->Episode3"))
+        attachScreenshot(named: "AddonSeries_S2_E3", in: app)
+        remote.press(.select)
+        XCTAssertTrue(app.alerts.staticTexts["Requested series/tt99999999:2:3"].waitForExistence(timeout: 8),
+                      "Playing an add-on episode must request its exact provider ID")
+        app.terminate()
+
         // 1. Search Initial State with Native Horizontal Keyboard + Approved Guidance
         app.launchArguments = ["-screenshotTab", "Search", "-searchClearRecent"]
         app.launch()

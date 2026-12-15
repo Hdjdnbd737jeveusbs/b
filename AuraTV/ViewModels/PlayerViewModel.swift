@@ -849,6 +849,8 @@ final class PlayerViewModel {
     @ObservationIgnored private var activeEmbeddedTrackLanguageCode: String?
     var subtitleSearchText: String = ""
     var imdbId: String = ""
+    /// Raw addon episode ID for standalone addon playback, which has no TMDB match.
+    var addonStreamTarget: (type: String, id: String)?
     var preferredSubtitleLanguage: String = "ar"
 
     var isASSTrackActive: Bool {
@@ -1194,6 +1196,7 @@ final class PlayerViewModel {
         self.exitConfirmationState.disarm()
         self.exitConfirmationMessage = nil
         self.imdbId = imdbId
+        self.addonStreamTarget = nil
         self.availableStreams = availableStreams
         self.rankedFallbackStreams = rankedStreams ?? StreamAutoSelector.rankedCandidates(from: availableStreams)
         self.failedStreamIdentifiers.removeAll()
@@ -2007,6 +2010,7 @@ final class PlayerViewModel {
         let targetSeason = seasonNumber ?? 1
         let targetEpisode = episodeNumber ?? 1
         let quality = preferredQuality
+        let addonTarget = addonStreamTarget
 
         streamResolutionTask?.cancel()
         isResolvingStreams = true
@@ -2018,7 +2022,11 @@ final class PlayerViewModel {
                 }
             }
             let fetched: [StremioStream]
-            if type == "series" {
+            if let addonTarget {
+                fetched = (try? await AIOStreamsService.shared.fetchStreamsProgressive(
+                    type: addonTarget.type, stremioId: addonTarget.id
+                )) ?? []
+            } else if type == "series" {
                 fetched = (try? await AIOStreamsService.shared.fetchStreamsForEpisode(
                     tmdbId: targetId,
                     season: targetSeason,

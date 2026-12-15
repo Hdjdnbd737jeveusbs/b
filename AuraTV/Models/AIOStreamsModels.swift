@@ -658,6 +658,47 @@ struct StremioMetaVideo: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// A playable episode resolved from addon metadata, not from a TMDB series lookup.
+struct AuraAddonEpisode: Identifiable, Hashable, Sendable {
+    let id: String
+    let season: Int
+    let number: Int
+    let video: StremioMetaVideo
+
+    static func resolve(_ videos: [StremioMetaVideo], seriesID: String) -> [Self] {
+        let imdbNumber = seriesID.dropFirst(2)
+        let canDeriveIMDbID = seriesID.hasPrefix("tt") && !imdbNumber.isEmpty
+            && imdbNumber.utf8.allSatisfy { (48...57).contains($0) }
+        var seen = Set<String>()
+        return videos.compactMap { video -> Self? in
+            let providedID = video.rawId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let parts = providedID?.split(separator: ":", omittingEmptySubsequences: false) ?? []
+            let canReadIMDbCoordinates = canDeriveIMDbID && parts.count == 3 && parts[0] == seriesID
+            let idSeason = canReadIMDbCoordinates ? Int(parts[1]) : nil
+            let idEpisode = canReadIMDbCoordinates ? Int(parts[2]) : nil
+            guard let season = video.season ?? idSeason, season >= 0,
+                  let number = video.episode ?? idEpisode, number >= 0 else { return nil }
+            if let idSeason, let idEpisode, idSeason != season || idEpisode != number { return nil }
+
+            // Keep provider-specific IDs intact. Only derive the documented IMDb episode ID.
+            let streamID: String
+            if let providedID, !providedID.isEmpty, providedID != seriesID {
+                streamID = providedID
+            } else if canDeriveIMDbID {
+                streamID = "\(seriesID):\(season):\(number)"
+            } else {
+                return nil
+            }
+            guard seen.insert(streamID).inserted else { return nil }
+            return Self(id: streamID, season: season, number: number, video: video)
+        }.sorted {
+            if $0.season != $1.season { return $0.season < $1.season }
+            if $0.number != $1.number { return $0.number < $1.number }
+            return $0.id < $1.id
+        }
+    }
+}
+
 struct StremioMeta: Codable, Hashable, Sendable {
     let id: String?
     let type: String?

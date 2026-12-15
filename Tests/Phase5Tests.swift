@@ -12,6 +12,27 @@ import os
 
 final class Phase5Tests: XCTestCase {
 
+    func testAddonEpisodesUseProviderIDsAndSortBySeasonAndEpisode() throws {
+        let fixture = """
+        [
+          {"id":"opaque-addon-episode","season":2,"episode":5,"title":"Opaque"},
+          {"id":"tt1234567:2:3","title":"Derived coordinates"},
+          {"season":1,"episode":2,"title":"Derived ID"},
+          {"id":"tt1234567:1:2","season":1,"episode":2,"title":"Duplicate"},
+          {"id":"tt1234567:3:5","season":2,"episode":4,"title":"Contradictory"},
+          {"id":"malformed"},
+          {"season":0,"episode":1,"title":"Special"}
+        ]
+        """
+        let videos = try JSONDecoder().decode([StremioMetaVideo].self, from: Data(fixture.utf8))
+        let episodes = AuraAddonEpisode.resolve(videos, seriesID: "tt1234567")
+        XCTAssertEqual(episodes.map(\.id), ["tt1234567:0:1", "tt1234567:1:2", "tt1234567:2:3", "opaque-addon-episode"])
+        XCTAssertEqual(episodes.map(\.season), [0, 1, 2, 2])
+        XCTAssertEqual(episodes.map(\.number), [1, 2, 3, 5])
+        XCTAssertEqual(AuraAddonEpisode.resolve(Array(videos.prefix(1)), seriesID: "custom:series").map(\.id), ["opaque-addon-episode"])
+        XCTAssertTrue(AuraAddonEpisode.resolve([videos[2]], seriesID: "custom:series").isEmpty)
+    }
+
     // MARK: - Helpers
 
     private func makeStream(
