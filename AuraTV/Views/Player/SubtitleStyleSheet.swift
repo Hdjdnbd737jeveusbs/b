@@ -173,9 +173,10 @@ struct SubtitleStyleSheet: View {
                             .padding(6)
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 10)
                 }
-                .frame(maxHeight: 520)
+                .frame(maxHeight: 552)
 
                 HStack {
                     AuraNativeCapsuleButton(title: "Done", action: onDismiss)
@@ -192,7 +193,7 @@ struct SubtitleStyleSheet: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("subtitle-style-popover")
             .padding(.trailing, 80)
-            .padding(.bottom, PlayerPanelLayout.bottomInset)
+            .padding(.bottom, PlayerPanelLayout.subtitlePreviewBottomInset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .focusSection()
@@ -250,9 +251,9 @@ struct SubtitleStyleSheet: View {
                 }
             }
             .padding(.horizontal, 12)
-            .playerPanelLabel(minHeight: 46)
+            .playerFlatPanelLabel(minHeight: 46)
         }
-        .playerPanelRow()
+        .playerFlatPanelRow()
         .focused($focusedRow, equals: target)
         .accessibilityIdentifier(id)
         .accessibilityValue(value)

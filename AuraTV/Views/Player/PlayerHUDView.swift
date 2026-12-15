@@ -4,6 +4,10 @@ import UIKit
 // Shared clearance above the HUD row, timeline and bottom safe margin.
 enum PlayerPanelLayout {
     static let bottomInset: CGFloat = 244
+
+    // Leave a stable lane below the two subtitle preview panels without
+    // changing the cue position or moving the panel for every cue.
+    static let subtitlePreviewBottomInset: CGFloat = 352
 }
 
 extension View {
@@ -15,6 +19,18 @@ extension View {
 
     func playerPanelRow() -> some View {
         buttonStyle(.borderless)
+            .buttonBorderShape(.roundedRectangle(radius: 12))
+            .controlSize(.small)
+    }
+
+    func playerFlatPanelLabel(minHeight: CGFloat) -> some View {
+        frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
+    }
+
+    // Match the native plain treatment already used for the HUD glyphs:
+    // bare at rest, light system focus. Do not layer a hover effect on it.
+    func playerFlatPanelRow() -> some View {
+        buttonStyle(.plain)
             .buttonBorderShape(.roundedRectangle(radius: 12))
             .controlSize(.small)
     }
@@ -489,9 +505,9 @@ private struct SubtitlePickerPopover: View {
                                     Spacer()
                                 }
                                 .padding(.horizontal, 12)
-                                .playerPanelLabel(minHeight: 44)
+                                .playerFlatPanelLabel(minHeight: 44)
                             }
-                            .playerPanelRow()
+                            .playerFlatPanelRow()
                             .focused($focusedRow, equals: .search)
                             .accessibilityIdentifier("search-subtitles")
                         }
@@ -630,6 +646,8 @@ private struct SubtitlePickerPopover: View {
                         }
                     }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
             }
             .frame(maxHeight: 540)
             .padding(12)
@@ -694,9 +712,9 @@ private struct SubtitlePickerPopover: View {
                 }
             }
             .padding(.horizontal, 12)
-            .playerPanelLabel(minHeight: 44)
+            .playerFlatPanelLabel(minHeight: 44)
         }
-        .playerPanelRow()
+        .playerFlatPanelRow()
         .focused($focusedRow, equals: target)
         .accessibilityIdentifier(identifier)
         .accessibilityLabel(title)
@@ -742,9 +760,9 @@ private struct SubtitlePickerPopover: View {
                 }
             }
             .padding(.horizontal, 12)
-            .playerPanelLabel(minHeight: 44)
+            .playerFlatPanelLabel(minHeight: 44)
         }
-        .playerPanelRow()
+        .playerFlatPanelRow()
         .focused($focusedRow, equals: target)
         .accessibilityIdentifier(identifier)
         .accessibilityValue(value ?? "")
@@ -815,7 +833,7 @@ private struct AudioPickerPopover: View {
         #endif
 
         let trackCount = max(1, viewModel.availableAudioTracks.count)
-        let listHeight = min(410, CGFloat(trackCount) * 68 + 82)
+        let listHeight = min(410, CGFloat(trackCount) * 68 + 102)
 
         VStack(alignment: .trailing) {
             Spacer()
@@ -879,9 +897,9 @@ private struct AudioPickerPopover: View {
                                     }
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 6)
-                                    .playerPanelLabel(minHeight: 46)
+                                    .playerFlatPanelLabel(minHeight: 46)
                                 }
-                                .playerPanelRow()
+                                .playerFlatPanelRow()
                                 .focused($focusedRow, equals: .track(track.id))
                                 .accessibilityIdentifier("audio-track-\(track.id)")
                                 .accessibilityLabel(AuraAudioTrackFormatter.accessibleLabel(for: track))
@@ -910,9 +928,9 @@ private struct AudioPickerPopover: View {
                                         Spacer(minLength: 0)
                                     }
                                     .padding(.horizontal, 12)
-                                    .playerPanelLabel(minHeight: 46)
+                                    .playerFlatPanelLabel(minHeight: 46)
                                 }
-                                .playerPanelRow()
+                                .playerFlatPanelRow()
                                 .focused($focusedRow, equals: .emptyDefault)
                                 .accessibilityIdentifier("audio-track-default")
                                 .accessibilityValue("Selected")
@@ -944,13 +962,15 @@ private struct AudioPickerPopover: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 .padding(.horizontal, 12)
-                                .playerPanelLabel(minHeight: 46)
+                                .playerFlatPanelLabel(minHeight: 46)
                             }
-                            .playerPanelRow()
+                            .playerFlatPanelRow()
                             .focused($focusedRow, equals: .dialogueBoost)
                             .accessibilityIdentifier("audio-dialogue-boost")
                             .accessibilityValue(viewModel.dialogueBoostEnabled ? "On" : "Off")
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
                     }
                     .frame(maxHeight: listHeight)
                     .onAppear {
@@ -1357,9 +1377,9 @@ private struct InfoPanelPopover: View {
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, 12)
-                        .playerPanelLabel(minHeight: 44)
+                        .playerFlatPanelLabel(minHeight: 44)
                     }
-                    .playerPanelRow()
+                    .playerFlatPanelRow()
                     .focused($focusedAction, equals: .liveStats)
                     .accessibilityIdentifier("source-info-live-stats")
                     .accessibilityValue(viewModel.showLiveStatsHUD ? "On" : "Off")
@@ -1389,13 +1409,15 @@ private struct InfoPanelPopover: View {
                                     .foregroundStyle(.secondary)
                             }
                             .padding(.horizontal, 12)
-                            .playerPanelLabel(minHeight: 44)
+                            .playerFlatPanelLabel(minHeight: 44)
                         }
-                        .playerPanelRow()
+                        .playerFlatPanelRow()
                         .focused($focusedAction, equals: .switchStream)
                         .accessibilityIdentifier("source-info-switch-stream")
                     }
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
             }
             .padding(18)
             .frame(width: 560)
@@ -1428,7 +1450,7 @@ private struct InfoPanelPopover: View {
                 .frame(width: 172, alignment: .leading)
             Text(value)
                 .modifier(AuraTypography.ScaledFont(19, .medium, relativeTo: .callout)).monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .lineLimit(1)
                 .truncationMode(.tail)

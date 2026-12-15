@@ -186,14 +186,15 @@ struct SubtitleSyncSheet: View {
                             }
                             .padding(.horizontal, 14)
                             .padding(.vertical, 6)
-                            .playerPanelLabel(minHeight: 54)
+                            .playerFlatPanelLabel(minHeight: 54)
                         }
-                        .playerPanelRow()
+                        .playerFlatPanelRow()
                         .focused($focusedControl, equals: .syncNow)
                         .accessibilityIdentifier("subtitle-sync-now")
                         .accessibilityValue(syncAccessibilityState)
                     }
-                    .padding(6)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
                     .focusSection()
 
                     // Muted reference / live status caption
@@ -233,7 +234,8 @@ struct SubtitleSyncSheet: View {
                             onToggleFixReversedPunctuation(!settings.fixReversedPunctuation)
                         }
                     }
-                    .padding(6)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
                     .focusSection()
 
                     // Bottom-left Done control
@@ -254,7 +256,7 @@ struct SubtitleSyncSheet: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("subtitle-sync-popover")
             .padding(.trailing, 80)
-            .padding(.bottom, PlayerPanelLayout.bottomInset)
+            .padding(.bottom, PlayerPanelLayout.subtitlePreviewBottomInset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .focusSection()
@@ -333,9 +335,9 @@ struct SubtitleSyncSheet: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
-            .playerPanelLabel(minHeight: 54)
+            .playerFlatPanelLabel(minHeight: 54)
         }
-        .playerPanelRow()
+        .playerFlatPanelRow()
         .focused($focusedControl, equals: target)
         .accessibilityIdentifier(id)
         .accessibilityValue(isOn ? "On" : "Off")

@@ -1785,6 +1785,8 @@ final class PlayerRemoteTests: XCTestCase {
         if !waitForFocusResult(audioTrack2, in: app, context: "Phase10_2->AudioTrack2Focused") {
             XCTFail("Expected D-Pad down inside Audio popover to focus alternate track (audio-track-2)")
         }
+        XCTAssertEqual(audioTrack1.value as? String, "Selected", "Moving focus must not change the active audio track")
+        XCTAssertFalse(audioTrack2.isSelected, "A focused audio row is not selected until activated")
         settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase10_2_08_PlayerHUD_AudioAltTrackFocused", in: app)
 
