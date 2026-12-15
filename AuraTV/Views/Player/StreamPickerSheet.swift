@@ -733,7 +733,7 @@ private struct StreamPickerCardView: View, Equatable {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
-            .frame(width: 412, height: 176)
+            .frame(width: 412, height: 132)
             .background(cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
