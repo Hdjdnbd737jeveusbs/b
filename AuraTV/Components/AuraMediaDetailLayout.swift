@@ -585,10 +585,12 @@ private struct AuraSeasonTabButton: View {
     var focusedSeasonNumber: FocusState<Int?>.Binding
     let action: () -> Void
 
+    @ScaledMetric(relativeTo: .callout) private var labelFontSize: CGFloat = 20
+
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.caption2.weight(isSelected ? .bold : .medium))
+                .font(.system(size: labelFontSize, weight: isSelected ? .bold : .medium))
                 .foregroundStyle(isSelected || focusedSeasonNumber.wrappedValue == seasonNumber
                     ? AuraColorSystem.adaptivePrimaryInk : AuraColorSystem.supportingLabel)
                 .lineLimit(1)
