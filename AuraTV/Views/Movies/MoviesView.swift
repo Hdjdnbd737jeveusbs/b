@@ -10,6 +10,7 @@ struct MoviesView: View {
 
     let viewModel: MoviesViewModel
     @State private var catalogPrefs = AuraCatalogPreferences.shared
+    @State private var didAttemptCatalogLoad = false
 
     init(viewModel: MoviesViewModel) {
         self.viewModel = viewModel
@@ -164,11 +165,22 @@ struct MoviesView: View {
                 }
             },
             emptyStateBuilder: {
-                EmptyView()
+                if !viewModel.addonMovieCatalogs.contains(where: { !$0.items.isEmpty }) {
+                    if viewModel.isLoading || !didAttemptCatalogLoad {
+                        ProgressView().frame(maxWidth: .infinity)
+                    } else {
+                        AuraCatalogRecoveryView(
+                            missingMetadataKey: TMDBService.shared.apiKey.isEmpty,
+                            didFail: viewModel.error != nil,
+                            onRetry: { Task { await viewModel.loadMovies(force: true) } }
+                        )
+                    }
+                }
             }
         )
         .task {
             await viewModel.loadMovies()
+            if !Task.isCancelled { didAttemptCatalogLoad = true }
         }
         .onChange(of: AIOStreamsService.shared.addonsRevision) { _, _ in
             Task {

@@ -23,16 +23,20 @@ struct HomeView: View {
     @Query private var settingsList: [AppSettings]
     @Query private var artworkOverrides: [CustomArtwork]
     let viewModel: HomeViewModel
+    private let loadOverride: ((Bool) async -> Void)?
 
-    init(viewModel: HomeViewModel) {
+    init(viewModel: HomeViewModel, loadOverride: ((Bool) async -> Void)? = nil) {
         self.viewModel = viewModel
+        self.loadOverride = loadOverride
     }
 
     @MainActor
     init() {
         self.viewModel = HomeViewModel()
+        self.loadOverride = nil
     }
 
+    @State private var didAttemptHomeLoad = false
     @State private var artworkDate = Date()
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var layoutStore = HomeCatalogLayoutStore.shared
@@ -181,12 +185,19 @@ struct HomeView: View {
                 fallbackBackdropURL: homeFallbackBackdropURL
             )
 
-            if viewModel.isLoading && !viewModel.hasAnyHomeContent {
+            if !viewModel.hasAnyHomeContent && (viewModel.isLoading || !didAttemptHomeLoad) {
                 ProgressView()
                     .scaleEffect(1.5)
                     .tint(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .focusable()
+            } else if !viewModel.hasAnyHomeContent {
+                AuraCatalogRecoveryView(
+                    missingMetadataKey: TMDBService.shared.apiKey.isEmpty,
+                    didFail: viewModel.error != nil,
+                    onRetry: { Task { await loadHomeContent(force: true) } }
+                )
+                .frame(maxHeight: .infinity)
+                .focusSection()
             } else {
                 ScrollViewReader { scrollProxy in
                     let resolvedLayoutRows = layoutStore.resolvedRows(loadedCatalogs: viewModel.addonCatalogs)
@@ -390,8 +401,7 @@ struct HomeView: View {
             )
         }
         .task {
-            await viewModel.loadAll(context: modelContext)
-            _ = layoutStore.sync(with: viewModel.addonCatalogs)
+            await loadHomeContent(force: false)
         }
         .onChange(of: layoutStore.revision) { _, _ in
             viewModel.pruneHiddenBuiltInRows(
@@ -401,7 +411,7 @@ struct HomeView: View {
             if (layoutStore.showTVShowsRow && viewModel.trendingSeries.isEmpty)
                 || (layoutStore.showMoviesRow && viewModel.trendingMovies.isEmpty) {
                 Task {
-                    await viewModel.loadAll(context: modelContext, force: false)
+                    await loadHomeContent(force: false)
                 }
             }
         }
@@ -422,7 +432,7 @@ struct HomeView: View {
             }
         }
         .refreshable {
-            await viewModel.refresh(context: modelContext)
+            await loadHomeContent(force: true)
         }
         .onDisappear {
             AppThemeCoordinator.shared.clearHomePreview()
@@ -506,6 +516,19 @@ struct HomeView: View {
         } message: {
             Text(homeStreamError ?? "No streams available.")
         }
+    }
+
+    private func loadHomeContent(force: Bool) async {
+        if let loadOverride {
+            await loadOverride(force)
+        } else if force {
+            await viewModel.refresh(context: modelContext)
+        } else {
+            await viewModel.loadAll(context: modelContext)
+        }
+        guard !Task.isCancelled else { return }
+        didAttemptHomeLoad = true
+        _ = layoutStore.sync(with: viewModel.addonCatalogs)
     }
 
     private func handleHomeFocusChange(from oldId: String?, to newId: String?) {

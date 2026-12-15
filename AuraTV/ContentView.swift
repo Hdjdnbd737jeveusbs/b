@@ -13,6 +13,7 @@ struct ContentView: View {
         case movieDetail
         case seriesDetail
         case addonSeriesDetail
+        case homeRecovery
         case personDetail
         case streamPicker
         case playerHUD
@@ -53,6 +54,8 @@ struct ContentView: View {
             return .seriesDetail
         case "addonseriesdetail":
             return .addonSeriesDetail
+        case "homerecovery":
+            return .homeRecovery
         case "persondetail":
             return .personDetail
         case "streampicker":
@@ -152,6 +155,8 @@ struct ContentView: View {
                     SeriesDetailPreviewHostView()
                 case .addonSeriesDetail:
                     AddonSeriesDetailPreviewHostView()
+                case .homeRecovery:
+                    HomeRecoveryPreviewHostView()
                 case .personDetail:
                     PersonDetailPreviewHostView()
                 case .streamPicker:
@@ -257,6 +262,7 @@ struct ContentView: View {
             case .movieDetail: activeMode = "MovieDetail"
             case .seriesDetail: activeMode = "SeriesDetail"
             case .addonSeriesDetail: activeMode = "AddonSeriesDetail"
+            case .homeRecovery: activeMode = "HomeRecovery"
             case .personDetail: activeMode = "PersonDetail"
             case .streamPicker: activeMode = "StreamPicker"
             case .playerHUD: activeMode = "PlayerHUD"
@@ -781,6 +787,23 @@ private struct SeriesDetailPreviewHostView: View {
         NavigationStack {
             SeriesDetailView(tmdbId: 1396, initialTitle: "Breaking Bad")
         }
+        .modelContainer(previewContainer)
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct HomeRecoveryPreviewHostView: View {
+    @State private var previewContainer: ModelContainer = ScreenshotPreviewStoreFactory.makeSeriesDetailPreviewContainer()
+    @State private var homeViewModel = HomeViewModel(hydrateFromDiskSnapshot: false)
+
+    var body: some View {
+        HomeView(viewModel: homeViewModel, loadOverride: { force in
+            if force {
+                homeViewModel.applyDebugCatalogPreviewIfEmpty(context: previewContainer.mainContext)
+            } else {
+                homeViewModel.error = "Fixture catalog load failed"
+            }
+        })
         .modelContainer(previewContainer)
         .preferredColorScheme(.dark)
     }

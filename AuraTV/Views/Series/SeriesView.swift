@@ -10,6 +10,7 @@ struct SeriesView: View {
 
     let viewModel: SeriesViewModel
     @State private var catalogPrefs = AuraCatalogPreferences.shared
+    @State private var didAttemptCatalogLoad = false
 
     init(viewModel: SeriesViewModel) {
         self.viewModel = viewModel
@@ -123,11 +124,22 @@ struct SeriesView: View {
                 }
             },
             emptyStateBuilder: {
-                EmptyView()
+                if !viewModel.addonSeriesCatalogs.contains(where: { !$0.items.isEmpty }) {
+                    if viewModel.isLoading || !didAttemptCatalogLoad {
+                        ProgressView().frame(maxWidth: .infinity)
+                    } else {
+                        AuraCatalogRecoveryView(
+                            missingMetadataKey: TMDBService.shared.apiKey.isEmpty,
+                            didFail: viewModel.error != nil,
+                            onRetry: { Task { await viewModel.loadSeries(force: true) } }
+                        )
+                    }
+                }
             }
         )
         .task {
             await viewModel.loadSeries()
+            if !Task.isCancelled { didAttemptCatalogLoad = true }
         }
         .onChange(of: AIOStreamsService.shared.addonsRevision) { _, _ in
             Task {

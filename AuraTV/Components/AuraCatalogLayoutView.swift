@@ -257,6 +257,36 @@ enum AuraCatalogHeroFallback {
 
 // MARK: - Unified Catalog Layout View (Image-Only Hero + 4-Column 16:9 Landscape Grid)
 
+/// Keeps an empty catalog navigable and actionable without displaying raw service errors.
+struct AuraCatalogRecoveryView: View {
+    let missingMetadataKey: Bool
+    let didFail: Bool
+    let onRetry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "rectangle.stack")
+                .font(.title)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(didFail ? "Couldn’t Load Content" : "No Content to Show")
+                .font(.title3.weight(.semibold))
+                .accessibilityIdentifier("catalog-recovery-title")
+            Text(missingMetadataKey
+                 ? "Add a TMDB API key in Servers & Accounts, or enable an add-on that supplies a catalog."
+                 : "Check your connection and catalog add-ons, then try again.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 850)
+            AuraNativeCapsuleButton(title: "Try Again", systemImage: AuraSymbols.rewatch, action: onRetry)
+                .accessibilityIdentifier("catalog-recovery-retry")
+        }
+        .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+        .frame(maxWidth: .infinity)
+    }
+}
+
 struct AuraCatalogLayoutView<
     CardContent: View,
     ListContent: View,

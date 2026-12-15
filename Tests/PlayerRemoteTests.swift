@@ -1442,6 +1442,21 @@ final class PlayerRemoteTests: XCTestCase {
         let app = XCUIApplication()
         let remote = XCUIRemote.shared
 
+        // A failed initial catalog load must show an actionable screen, not black.
+        app.launchArguments = ["-screenshotTab", "HomeRecovery"]
+        app.launch()
+        let recovery = app.staticTexts["catalog-recovery-title"]
+        let retryCatalog = app.buttons["catalog-recovery-retry"]
+        XCTAssertTrue(recovery.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitForFocusResult(retryCatalog, in: app, context: "HomeRecovery->Retry"))
+        attachScreenshot(named: "HomeRecovery_NoContent", in: app)
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["home-ambient-hero"].waitForExistence(timeout: 10)
+                      || app.buttons["card-home-movie-37724"].exists,
+                      "Retry must replace the failure state when catalog data arrives")
+        XCTAssertFalse(recovery.exists)
+        app.terminate()
+
         // The actual add-on detail view must render episode metadata without TMDB.
         app.launchArguments = ["-screenshotTab", "AddonSeriesDetail"]
         app.launch()
