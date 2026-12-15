@@ -6,6 +6,9 @@ struct CastCardView: View {
     let member: TMDBCastMember
     var focusedMember: FocusState<Int?>.Binding? = nil
     var onSelect: () -> Void = {}
+    var restoreFocus = false
+    var onFocusRestored: () -> Void = {}
+    @State private var portraitVisible = false
     var imageSize = AuraDesignMetrics.detailCastAvatarSize
 
     @ScaledMetric(relativeTo: .footnote) private var nameFontSize: CGFloat = 16
@@ -23,10 +26,18 @@ struct CastCardView: View {
             let button = Button(action: onSelect) {
                 CastPortrait(profilePath: member.profilePath, imageSize: imageSize)
                     .equatable()
+                    .modifier(CastFocusConfirmation(pending: restoreFocus, confirm: onFocusRestored))
             }
             Group {
                 if let focusedMember {
-                    button.focused(focusedMember, equals: member.id)
+                    button
+                        .focused(focusedMember, equals: member.id)
+                        .onScrollVisibilityChange(threshold: 0.95) { visible in
+                            Task { @MainActor in portraitVisible = visible }
+                        }
+                        .onChange(of: restoreFocus && portraitVisible, initial: true) { _, ready in
+                            if ready { focusedMember.wrappedValue = member.id }
+                        }
                 } else {
                     button
                 }
@@ -60,6 +71,20 @@ struct CastCardView: View {
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 4)
+    }
+}
+
+// The label inherits actual system focus from its button. A FocusState write
+// alone is only a request and must not consume the pending return ID.
+private struct CastFocusConfirmation: ViewModifier {
+    @Environment(\.isFocused) private var isFocused
+    let pending: Bool
+    let confirm: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: pending && isFocused, initial: true) { _, restored in
+            if restored { confirm() }
+        }
     }
 }
 

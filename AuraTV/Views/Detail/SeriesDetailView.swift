@@ -114,6 +114,14 @@ struct SeriesDetailView: View {
     @State private var lastActionButton: AuraDetailFocusButton = .play
     @State private var presentedActor: TMDBCastMember?
     @State private var castReturnID: Int?
+    @State private var castSectionVisible = false
+
+    private var returningActorID: Int? {
+        guard presentedActor == nil, let castReturnID,
+              viewModel.cast.prefix(20).contains(where: { $0.id == castReturnID }) else { return nil }
+        return castReturnID
+    }
+
     @State private var didApplyInitialFocus: Bool = false
     @State private var restoreEpisodeToken: String? = nil
     @State private var restoreEpisodeTick: Int = 0
@@ -167,7 +175,8 @@ struct SeriesDetailView: View {
             ambientGlowColor: ambientGlowColor,
             backgroundStyle: backgroundStyle,
             detailEntered: detailEntered,
-            reduceMotion: reduceMotion
+            reduceMotion: reduceMotion,
+            restoringCast: returningActorID != nil
         ) {
             VStack(alignment: .leading, spacing: 18) {
                 AuraDetailHeroIdentityBlock(
@@ -190,6 +199,10 @@ struct SeriesDetailView: View {
 
             castSection
                 .focusSection()
+                .onScrollVisibilityChange(threshold: 0.9) { visible in
+                    Task { @MainActor in castSectionVisible = visible }
+                }
+                .id(DetailScrollSection.cast)
 
             similarSeriesSection
                 .focusSection()
@@ -197,7 +210,6 @@ struct SeriesDetailView: View {
         .navigationDestination(item: $presentedActor) { actor in
             PersonDetailView(personId: actor.id, initialName: actor.name, initialProfilePath: actor.profilePath)
         }
-        .defaultFocus($focusedCastMemberId, castReturnID)
         .defaultFocus(
             $focusedButton,
             (didApplyInitialFocus || castReturnID != nil) ? nil : (Self.initialDetailFocusFromArguments ?? .play)
@@ -216,17 +228,6 @@ struct SeriesDetailView: View {
                 if focusedButton == nil {
                     focusedButton = initial
                 }
-            }
-        }
-        .onChange(of: presentedActor) { previous, current in
-            guard current == nil, let actor = previous else { return }
-            focusedButton = nil
-            focusedSeasonNumber = nil
-            focusedCastMemberId = actor.id
-        }
-        .onChange(of: focusedCastMemberId) { _, current in
-            if presentedActor == nil, let current, current == castReturnID {
-                castReturnID = nil
             }
         }
         .onDisappear {
@@ -691,7 +692,10 @@ struct SeriesDetailView: View {
                                 didApplyInitialFocus = true
                                 castReturnID = member.id
                                 presentedActor = member
+                            }, restoreFocus: castSectionVisible && returningActorID == member.id, onFocusRestored: {
+                                if castReturnID == member.id { castReturnID = nil }
                             })
+                                .id(member.id)
                                 .onAppear {
                                     AuraImageCache.shared.prefetchWindow(
                                         items: castList,
@@ -708,6 +712,7 @@ struct SeriesDetailView: View {
                     .padding(.vertical, 12)
                 }
                 .scrollClipDisabled()
+                .modifier(CastReturnScroll(target: returningActorID))
             }
         }
     }

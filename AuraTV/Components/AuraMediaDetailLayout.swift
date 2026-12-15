@@ -35,6 +35,25 @@ enum AuraDetailFocusButton: Hashable {
     }
 }
 
+enum DetailScrollSection: Hashable {
+    case cast
+}
+
+/// Each reader owns a single scroll axis. The task also runs when a lazy shelf
+/// remounts with an outstanding request, even if its target ID hasn't changed.
+struct CastReturnScroll<ID: Hashable & Sendable>: ViewModifier {
+    let target: ID?
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content.task(id: target) { @MainActor in
+                guard let target, !Task.isCancelled else { return }
+                proxy.scrollTo(target, anchor: .center)
+            }
+        }
+    }
+}
+
 // MARK: - Unified Movie & Series Detail Shell (Approved Series Master Reference)
 
 struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
@@ -50,6 +69,7 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
     let backgroundStyle: String
     let detailEntered: Bool
     let reduceMotion: Bool
+    var restoringCast = false
     @ViewBuilder var heroContent: () -> HeroContent
     @ViewBuilder var sectionsContent: () -> SectionsContent
 
@@ -106,6 +126,7 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
                     }
                 }
                 .coordinateSpace(name: "detailScroll")
+                .modifier(CastReturnScroll(target: restoringCast ? DetailScrollSection.cast : nil))
 
                 if headerBlurProgress > 0.02 {
                     stickyHeaderBar
