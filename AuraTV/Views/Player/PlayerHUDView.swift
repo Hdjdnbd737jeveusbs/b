@@ -3,7 +3,7 @@ import UIKit
 
 // Shared clearance above the HUD row, timeline and bottom safe margin.
 enum PlayerPanelLayout {
-    static let bottomInset: CGFloat = 232
+    static let bottomInset: CGFloat = 244
 }
 
 extension View {
@@ -25,7 +25,13 @@ extension View {
 struct PlayerHUDView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var viewModel: PlayerViewModel
+    var streamSheetActive = false
     @FocusState private var focusedControl: HUDFocusTarget?
+
+    // The sheet binding clears before tvOS releases its focus environment.
+    private var controlsUnavailable: Bool {
+        streamSheetActive || viewModel.hasActiveModalOverlay
+    }
 
     private var popoverTransition: AnyTransition {
         reduceMotion
@@ -59,7 +65,7 @@ struct PlayerHUDView: View {
                 Spacer()
                 PlayerHUDBottomBar(
                     viewModel: viewModel,
-                    isDisabled: viewModel.hasActiveModalOverlay,
+                    isDisabled: controlsUnavailable,
                     focusedControl: $focusedControl
                 )
             }
@@ -88,7 +94,7 @@ struct PlayerHUDView: View {
         .ignoresSafeArea()
         .defaultFocus($focusedControl, Optional(viewModel.requestedHUDFocusControl ?? .subtitles))
         .onChange(of: focusedControl) { _, control in
-            if let control, !viewModel.hasActiveModalOverlay {
+            if let control, !controlsUnavailable {
                 if viewModel.requestedHUDFocusControl == control {
                     viewModel.requestedHUDFocusControl = nil
                 }
@@ -97,7 +103,7 @@ struct PlayerHUDView: View {
         }
         // Re-enable the HUD before consuming the originating control. Nested
         // panels keep the modal flag set until the last presentation closes.
-        .onChange(of: viewModel.hasActiveModalOverlay, initial: true) { _, presented in
+        .onChange(of: controlsUnavailable, initial: true) { _, presented in
             if presented {
                 viewModel.pauseHUDTimer()
                 focusedControl = nil
@@ -204,7 +210,7 @@ private struct PlayerHUDBottomBar: View {
             )
             .frame(height: 204)
 
-            VStack(spacing: 24) {
+            VStack(spacing: 36) {
                 HStack(alignment: .center) {
                     PlayerHUDIconButton(
                         icon: viewModel.isPlaying ? "pause.fill" : "play.fill",

@@ -568,6 +568,8 @@ private struct PlayerChromeHostView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var viewModel: PlayerViewModel
 
+    @State private var streamSheetActive = false
+
     private var panelTransition: AnyTransition {
         reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing))
     }
@@ -593,7 +595,7 @@ private struct PlayerChromeHostView: View {
                 && viewModel.isHUDVisible
                 && viewModel.playbackError == nil
                 && !viewModel.showSyncToLineSheet {
-                PlayerHUDView(viewModel: viewModel)
+                PlayerHUDView(viewModel: viewModel, streamSheetActive: streamSheetActive)
                     .transition(.opacity)
             } else if !viewModel.hasActiveModalOverlay && viewModel.playbackError == nil {
                 PlayerRemoteCatcherView(
@@ -758,7 +760,9 @@ private struct PlayerChromeHostView: View {
             }
         }
         .animation(.easeInOut(duration: 0.22), value: viewModel.isHUDVisible)
-        .sheet(isPresented: $viewModel.showStreamPicker) {
+        .sheet(isPresented: $viewModel.showStreamPicker, onDismiss: {
+            streamSheetActive = false
+        }) {
             let episodeBadge = (viewModel.mediaType == "series" && viewModel.seasonNumber != nil && viewModel.episodeNumber != nil)
                 ? "S\(viewModel.seasonNumber!) · E\(viewModel.episodeNumber!)"
                 : nil
@@ -807,6 +811,7 @@ private struct PlayerChromeHostView: View {
             )
             .presentationBackground(Color.black)
             .onAppear {
+                streamSheetActive = true
                 if viewModel.availableStreams.isEmpty && !viewModel.isResolvingStreams {
                     viewModel.refreshStreamsForManualPicker()
                 }
