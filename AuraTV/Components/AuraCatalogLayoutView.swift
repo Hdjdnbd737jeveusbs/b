@@ -383,7 +383,7 @@ struct AuraCatalogLayoutView<
                                 } else {
                                     LazyVGrid(
                                         columns: gridColumns,
-                                        spacing: AuraDesignMetrics.catalogRowVerticalSpacing
+                                        spacing: AuraDesignMetrics.catalogShelfRowSpacing
                                     ) {
                                         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                             cardBuilder(item, index, cardSize, $focusedItemId)
@@ -400,7 +400,12 @@ struct AuraCatalogLayoutView<
 
                                 extraSectionsBuilder()
                             }
-                            .padding(.top, AuraDesignMetrics.catalogGridTopOffset)
+                            .padding(
+                                .top,
+                                useListMode || items.isEmpty
+                                    ? AuraDesignMetrics.catalogListTopOffset
+                                    : AuraDesignMetrics.catalogGridTopOffset
+                            )
                         }
                     }
                     .scrollClipDisabled()
