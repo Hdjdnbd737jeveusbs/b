@@ -144,8 +144,6 @@ struct SearchView: View {
     @ViewBuilder
     private func idleGuidanceContent(horizontalInset: CGFloat) -> some View {
         VStack(spacing: 48) {
-            Spacer(minLength: 36)
-
             HStack(alignment: .top, spacing: 20) {
                 Image(systemName: "plus.magnifyingglass")
                     .font(.system(size: 32, weight: .light))
@@ -154,17 +152,19 @@ struct SearchView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Find something to watch")
-                        .modifier(AuraTypography.shelfHeading)
+                        .modifier(AuraTypography.ScaledFont(34, .bold, relativeTo: .title3))
                         .foregroundStyle(.primary)
 
                     Text("Type a title, or a network (HBO, CBS), a studio (Pixar, A24) or a franchise (MCU, LOTR, ASOIAF).\nPick one to view details and available streams.")
-                        .modifier(AuraTypography.compactBody)
+                        .modifier(AuraTypography.detailSynopsis)
                         .foregroundStyle(AuraColorSystem.supportingLabel)
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .frame(maxWidth: 880, alignment: .leading)
+            .frame(maxWidth: 1180, alignment: .leading)
+            .padding(.horizontal, horizontalInset)
+            .padding(.top, 94)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("search-guidance-empty")
 
@@ -174,9 +174,9 @@ struct SearchView: View {
                     .focusSection()
             }
 
-            Spacer()
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     @ViewBuilder

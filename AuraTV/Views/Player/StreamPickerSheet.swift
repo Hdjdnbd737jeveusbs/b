@@ -232,6 +232,7 @@ struct StreamPickerSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var focusedControl: PickerFocus?
+    @State private var availablePickerWidth: CGFloat = 0
     @State private var didApplyInitialFocus = false
     @State private var lastIdentifiedStreams: [AuraIdentifiedStream] = []
 
@@ -293,18 +294,16 @@ struct StreamPickerSheet: View {
         let currentItems = identifiedStreams
         let streamIdentitySignature = currentItems.map(\.stableId)
 
-        GeometryReader { geometry in
-            // The player presents this picker in a narrower system sheet.
-            // Spend the spare width on margins, not on clipping the fourth card.
-            let fourCardRowWidth = 4 * StreamPickerCardView.width + 3 * Self.cardSpacing + 12
-            let horizontalInset = min(86, max(12, (geometry.size.width - fourCardRowWidth) / 2))
-            ZStack(alignment: .bottom) {
-                Color.black.ignoresSafeArea()
+        ZStack(alignment: .bottom) {
+            Color.black.ignoresSafeArea()
 
-                upperBackdropLayer
+            upperBackdropLayer
 
-                bottomDockPanel(items: currentItems, horizontalInset: horizontalInset)
-            }
+            bottomDockPanel(items: currentItems, horizontalInset: dockHorizontalInset)
+        }
+        // Measure the laid-out system sheet without replacing its content's sizing behavior.
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            availablePickerWidth = width
         }
         .ignoresSafeArea()
         .defaultFocus($focusedControl, initialFocusTarget)
@@ -451,6 +450,12 @@ struct StreamPickerSheet: View {
     // MARK: - Full-Width, Bottom-Anchored Source Shelf
 
     private static let cardSpacing: CGFloat = 24
+
+    private var dockHorizontalInset: CGFloat {
+        guard availablePickerWidth > 0 else { return 86 }
+        let fourCardRowWidth = 4 * StreamPickerCardView.width + 3 * Self.cardSpacing + 12
+        return min(86, max(12, (availablePickerWidth - fourCardRowWidth) / 2))
+    }
 
     private func bottomDockPanel(items: [AuraIdentifiedStream], horizontalInset: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -648,6 +653,7 @@ struct StreamPickerSheet: View {
             }
             .scrollClipDisabled()
             .frame(height: 210)
+            .accessibilityIdentifier("stream-picker-source-shelf")
             .focusSection()
         }
     }

@@ -1871,6 +1871,22 @@ final class PlayerRemoteTests: XCTestCase {
         if !waitForFocusResult(playerStreamCard0, in: app, context: "Phase10_2->PlayerStreamPickerCardFocused") {
             XCTFail("Expected Stream Picker launched from Player to focus stream-card-0")
         }
+        let playerSourceShelf = app.descendants(matching: .any)
+            .matching(identifier: "stream-picker-source-shelf").firstMatch
+        let playerStreamCard3 = app.buttons["stream-card-3"]
+        XCTAssertTrue(playerSourceShelf.waitForExistence(timeout: 6), "Expected a visible source shelf inside the player sheet")
+        XCTAssertTrue(playerStreamCard3.waitForExistence(timeout: 6), "Expected a fourth source card in the seeded player sheet")
+        let fourCardsFit = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard playerStreamCard0.exists, playerStreamCard3.exists, playerSourceShelf.exists else { return false }
+            let shelf = playerSourceShelf.frame
+            let last = playerStreamCard3.frame
+            return shelf.width > 0 && shelf.height > 0 && last.width >= 400
+                && last.maxX <= shelf.maxX + 1 && last.minX >= shelf.minX - 1
+                && last.midY >= shelf.minY && last.midY <= shelf.maxY
+                && app.frame.contains(CGPoint(x: last.maxX - 2, y: last.midY))
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [fourCardsFit], timeout: 6), .completed,
+                       "Expected the entire fourth card to fit the visible source shelf")
         settleArtwork(seconds: 0.8)
         attachScreenshot(named: "Phase10_2_15_Player_StreamPicker", in: app)
 
