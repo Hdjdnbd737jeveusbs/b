@@ -1710,7 +1710,8 @@ struct CatalogItemDestinationView: View {
                         initialPosterPath: initPoster,
                         initialBackdropPath: initBackdrop,
                         initialYear: initYear,
-                        initialVoteAverage: initVote
+                        initialVoteAverage: initVote,
+                        addonItem: item
                     )
                 }
             } else if let movieId = resolvedMovieId {
@@ -1721,7 +1722,8 @@ struct CatalogItemDestinationView: View {
                     initialPosterPath: initPoster,
                     initialBackdropPath: initBackdrop,
                     initialYear: initYear,
-                    initialVoteAverage: initVote
+                    initialVoteAverage: initVote,
+                    addonItem: item
                 )
             } else if let seriesId = resolvedSeriesId {
                 SeriesDetailView(
@@ -1758,10 +1760,13 @@ struct CatalogItemDestinationView: View {
                     addonStreamLoader: addonStreamLoader
                 )
             } else {
-                AddonCustomMetaDetailView(item: item)
+                AddonCustomMetaDetailView(item: item, metadataLoader: addonMetadataLoader)
             }
         }
         .task(id: item.id) {
+            resolvedMovieId = nil
+            resolvedSeriesId = nil
+            isResolving = true
             if item.tmdbIdIfAvailable.map({ $0 > 0 }) == true || addonMetadataLoader != nil {
                 isResolving = false
                 return
@@ -1769,6 +1774,7 @@ struct CatalogItemDestinationView: View {
 
             if let imdb = item.imdbIdIfAvailable,
                let found = try? await TMDBService.shared.findByIMDbId(imdb) {
+                guard !Task.isCancelled else { return }
                 if item.normalizedMediaType == "series" {
                     if let tvId = found.tvResults?.first?.id {
                         resolvedSeriesId = tvId
@@ -1781,28 +1787,13 @@ struct CatalogItemDestinationView: View {
                         isResolving = false
                         return
                     }
-                    if let tvId = found.tvResults?.first?.id {
-                        resolvedSeriesId = tvId
-                        isResolving = false
-                        return
-                    }
                 }
             }
 
-            // Don't silently route an unresolved add-on series to a similarly titled work.
-            if item.normalizedMediaType != "series",
-               let searchResp = try? await TMDBService.shared.searchMulti(query: item.displayName, page: 1) {
-                let targetType = item.normalizedMediaType == "series" ? "tv" : "movie"
-                if let match = searchResp.results.first(where: { $0.mediaType == targetType })
-                    ?? searchResp.results.first(where: { $0.mediaType == "movie" || $0.mediaType == "tv" }) {
-                    if match.mediaType == "tv" {
-                        resolvedSeriesId = match.id
-                    } else {
-                        resolvedMovieId = match.id
-                    }
-                }
-            }
+            // An unresolved provider ID is still playable via that provider.
+            // Never use a title-only match to attach a different work's credits or streams.
 
+            guard !Task.isCancelled else { return }
             isResolving = false
         }
     }
@@ -1810,6 +1801,8 @@ struct CatalogItemDestinationView: View {
 
 struct AddonCustomMetaDetailView: View {
     let item: StremioMetaPreview
+    var metadataLoader: ((String, String) async -> (addonName: String, meta: StremioMeta)?)? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query private var settingsList: [AppSettings]
@@ -1845,17 +1838,17 @@ struct AddonCustomMetaDetailView: View {
         meta?.description ?? item.description ?? ""
     }
 
-    private var metadataLineText: String {
+    private var identityMetadata: [String] {
         let yearOrRelease = meta?.releaseInfo ?? item.releaseInfo ?? item.year
-        let runtimeText = meta?.runtime
-        let genresArray = meta?.genres ?? item.genres
-        let genresText = genresArray?.prefix(3).joined(separator: ", ")
-        let rawParts: [String?] = [yearOrRelease, runtimeText, genresText, metaSourceName]
-        let cleanParts: [String] = rawParts.compactMap { part in
+        let genres = (meta?.genres ?? item.genres)?.prefix(3).joined(separator: ", ")
+        return [yearOrRelease, meta?.runtime, genres].compactMap { part in
             guard let part, !part.isEmpty else { return nil }
             return part
         }
-        return cleanParts.joined(separator: " · ")
+    }
+
+    private var metadataLineText: String {
+        (identityMetadata + [metaSourceName].compactMap { $0 }).joined(separator: " · ")
     }
 
     private var isStreamErrorPresented: Binding<Bool> {
@@ -1866,10 +1859,37 @@ struct AddonCustomMetaDetailView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            Color.black.ignoresSafeArea()
-            backdropLayer
-            heroContentLayer
+        AuraMediaDetailShell(
+            title: displayTitle,
+            mediaType: addonMediaType,
+            tmdbId: 0,
+            logoPath: meta?.logo ?? item.logo,
+            yearText: meta?.releaseInfo ?? item.releaseInfo ?? item.year,
+            rating: (meta?.imdbRating ?? item.imdbRating).flatMap(Double.init),
+            backdropPath: effectiveBackdrop,
+            posterPath: meta?.poster ?? item.poster,
+            ambientGlowColor: nil,
+            backgroundStyle: "Cinematic",
+            detailEntered: true,
+            reduceMotion: reduceMotion
+        ) {
+            VStack(alignment: .leading, spacing: 18) {
+                AuraDetailHeroIdentityBlock(
+                    title: displayTitle,
+                    tmdbMediaType: "movie",
+                    tmdbId: 0,
+                    logoPath: meta?.logo ?? item.logo,
+                    metadataItems: identityMetadata,
+                    fallbackYear: item.releaseInfo ?? item.year,
+                    addonMetaSourceName: metaSourceName,
+                    preferredRating: (meta?.imdbRating ?? item.imdbRating).flatMap(Double.init),
+                    overview: effectiveOverview
+                )
+                actionButtonsRow.padding(.top, 4)
+            }
+        } sectionsContent: {
+            AuraAddonCastShelf(names: meta?.displayCastNames ?? [])
+                .focusSection()
         }
         .onExitCommand {
             if !showPlayer && !showStreamPicker {
@@ -1899,7 +1919,12 @@ struct AddonCustomMetaDetailView: View {
     }
 
     private func loadMetadata() async {
-        let fetched = await AIOStreamsService.shared.fetchMetaFromEnabledAddons(type: addonMediaType, stremioId: item.id)
+        let fetched: (addonName: String, meta: StremioMeta)?
+        if let metadataLoader {
+            fetched = await metadataLoader(addonMediaType, item.id)
+        } else {
+            fetched = await AIOStreamsService.shared.fetchMetaFromEnabledAddons(type: addonMediaType, stremioId: item.id)
+        }
         guard !Task.isCancelled, let fetched else { return }
         meta = fetched.meta
         metaSourceName = fetched.addonName
@@ -1936,58 +1961,6 @@ struct AddonCustomMetaDetailView: View {
         .presentationBackground(Color.black)
     }
 
-    @ViewBuilder
-    private var backdropLayer: some View {
-        if let backdropStr = effectiveBackdrop,
-           let backdropURL = AuraArtworkURLBuilder.primaryURL(path: backdropStr, role: .detailBackdrop) {
-            AuraCachedImage(url: backdropURL, role: .detailBackdrop, targetSize: CGSize(width: 1920, height: 1080)) { image in
-                image
-                    .resizable()
-                    .scaledToFill()
-                    .ignoresSafeArea()
-            } placeholder: {
-                AppPalette.charcoalDeep.ignoresSafeArea()
-            }
-            .overlay(
-                LinearGradient(
-                    colors: [Color.black.opacity(0.92), Color.black.opacity(0.55), Color.black.opacity(0.25)],
-                    startPoint: .bottomLeading,
-                    endPoint: .topTrailing
-                )
-                .ignoresSafeArea()
-            )
-        }
-    }
-
-    private var heroContentLayer: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            Spacer()
-
-            Text(displayTitle)
-                .font(AuraTypography.heroFallbackTitle)
-                .foregroundStyle(.white)
-                .lineLimit(2)
-
-            if !metadataLineText.isEmpty {
-                Text(metadataLineText)
-                    .modifier(AuraTypography.summaryMetadata)
-                    .foregroundStyle(AuraColorSystem.supportingLabel)
-            }
-
-            if !effectiveOverview.isEmpty {
-                Text(effectiveOverview)
-                    .font(.system(size: 24))
-                    .foregroundStyle(.white.opacity(0.86))
-                    .lineLimit(4)
-                    .frame(maxWidth: 860, alignment: .leading)
-            }
-
-            actionButtonsRow
-        }
-        .padding(.horizontal, 80)
-        .padding(.bottom, 84)
-    }
-
     private var actionButtonsRow: some View {
         AuraNativeGlassActionGroup(spacing: 18) {
             AuraNativeCapsuleButton(
@@ -1997,6 +1970,7 @@ struct AddonCustomMetaDetailView: View {
                 fetchStreams(forcePicker: false)
             }
             .focused($playFocused)
+            .accessibilityIdentifier("addon-movie-play")
             .accessibilityLabel(isLoadingStreams ? "Loading Streams" : "Play \(displayTitle)")
             .accessibilityHint("Starts playback")
 

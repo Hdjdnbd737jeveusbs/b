@@ -234,17 +234,6 @@ private struct PlayerHUDBottomBar: View {
 
             VStack(spacing: 36) {
                 HStack(alignment: .center) {
-                    PlayerHUDIconButton(
-                        icon: viewModel.isPlaying ? "pause.fill" : "play.fill",
-                        accessibilityLabel: viewModel.isPlaying ? "Pause" : "Play",
-                        accessibilityValue: viewModel.isPlaying ? "Playing" : "Paused",
-                        control: .playPause,
-                        isActive: !viewModel.isPlaying,
-                        focusedControl: focusedControl
-                    ) {
-                        viewModel.togglePlayPause()
-                    }
-
                     Spacer()
 
                     // Approved exact 5-control right cluster order:
@@ -348,6 +337,7 @@ private struct PlayerHUDBottomBar: View {
                 // Isolated leaf scrubber bar + playhead-tracked elapsed & fixed remaining timestamps
                 PlayerTimelineScrubberBar(
                     timeline: viewModel.timeline,
+                    isPlaying: viewModel.isPlaying,
                     isFocused: focusedControl.wrappedValue == .timeline,
                     focusedControl: focusedControl,
                     onTogglePlayPause: {
@@ -1470,6 +1460,7 @@ private struct InfoPanelPopover: View {
 private struct PlayerTimelineScrubberBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var timeline: TimelineState
+    let isPlaying: Bool
     let isFocused: Bool
     var focusedControl: FocusState<HUDFocusTarget?>.Binding
     let onTogglePlayPause: () -> Void
@@ -1558,7 +1549,8 @@ private struct PlayerTimelineScrubberBar: View {
                     .focusEffectDisabled()
                     .accessibilityIdentifier("hud-timeline")
                     .accessibilityLabel("Playback Timeline")
-                    .accessibilityValue("\(elapsedText) of \(timeline.totalTimeFormatted), \(remainingText)")
+                    .accessibilityValue("\(elapsedText) of \(timeline.totalTimeFormatted), \(remainingText), \(isPlaying ? String(localized: "Playing") : String(localized: "Paused"))")
+                    .accessibilityHint("Press to play or pause, or to confirm a seek.")
                     .focused(focusedControl, equals: .timeline)
                     .background(
                         HUDTimelineScrubGestureBridge(

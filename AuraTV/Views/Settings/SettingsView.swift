@@ -320,9 +320,9 @@ struct SettingsView: View {
     // MARK: - Two-Column Approved Reference Layout
 
     private var twoColumnRootLayout: some View {
-        HStack(alignment: .top, spacing: 56) {
+        HStack(alignment: .top, spacing: 52) {
             leftCategoryColumn
-                .frame(width: 470, alignment: .topLeading)
+                .frame(width: 490, alignment: .topLeading)
                 .focusSection()
 
             rightContextPanel
@@ -1655,7 +1655,7 @@ private struct SettingsCategoryRowButton: View, Equatable {
                     .frame(width: 30)
 
                 Text(category.rawValue)
-                    .font(.system(size: 23, weight: visualState == .idle ? .medium : .semibold))
+                    .modifier(AuraTypography.ScaledFont(25, visualState == .idle ? .medium : .semibold, relativeTo: .callout))
                     .lineLimit(1)
 
                 Spacer(minLength: 8)
@@ -1663,11 +1663,11 @@ private struct SettingsCategoryRowButton: View, Equatable {
                 if visualState == .selectedInactive {
                     Circle()
                         .fill(.secondary)
-                        .frame(width: 7, height: 7)
+                        .frame(width: 9, height: 9)
                 }
             }
             .padding(.horizontal, 22)
-            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         }
         // The native plain capsule has no resting slab on inactive rows.
         // Keep the selected dot independent of the platform focus highlight.
@@ -1691,7 +1691,7 @@ private struct SettingsSummaryTileButton: View {
         Button(action: tile.action) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(tile.label)
-                    .font(.system(size: 16, weight: .medium))
+                    .modifier(AuraTypography.ScaledFont(18, .medium, relativeTo: .caption))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
 

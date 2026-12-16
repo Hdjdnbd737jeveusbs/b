@@ -431,6 +431,10 @@ final class Phase2FeaturesTests: XCTestCase {
 
         let filtered = TMDBService.filterRecommendedMovies(candidates, excludingMovieId: 10, limit: 2)
         XCTAssertEqual(filtered.map(\.id), [30, 40])
+        let excludingCollection = TMDBService.filterRecommendedMovies(
+            candidates, excludingMovieId: 10, excludingCollectionIDs: [30], limit: 2
+        )
+        XCTAssertEqual(excludingCollection.map(\.id), [40, 50])
     }
 }
 

@@ -674,7 +674,6 @@ final class PlaybackTelemetryState {
 // MARK: - HUD Focus Identifiers (Shared Between PlayerView & PlayerHUDView)
 
 enum HUDFocusTarget: Hashable {
-    case playPause
     case timeline
     case subtitles
     case subtitleStyle

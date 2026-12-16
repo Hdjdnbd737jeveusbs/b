@@ -119,6 +119,10 @@ final class TMDBService: Sendable {
         )
     }
 
+    func fetchMovieCredits(id: Int) async throws -> TMDBCredits {
+        try await request(endpoint: "movie/\(id)/credits")
+    }
+
     func fetchCollection(id: Int) async throws -> TMDBCollectionDetail {
         try await request(endpoint: "collection/\(id)")
     }
@@ -153,12 +157,31 @@ final class TMDBService: Sendable {
         }
     }
 
+    /// Exclude collection siblings before applying the shelf limit. If the
+    /// primary feed was mostly sequels, fill from real related titles.
+    func supplementMovieRecommendations(
+        id: Int, known: [TMDBMovie], collectionIDs: Set<Int>
+    ) async -> [TMDBMovie] {
+        let visible = Self.filterRecommendedMovies(known, excludingMovieId: id, excludingCollectionIDs: collectionIDs)
+        guard visible.count < 5, visible.count < known.count, !Task.isCancelled else { return visible }
+        let related: TMDBResponse<TMDBMovie>? = try? await request(
+            endpoint: "movie/\(id)/similar",
+            queryItems: [.init(name: "page", value: "1")]
+        )
+        return Self.filterRecommendedMovies(
+            visible + (related?.results ?? []), excludingMovieId: id, excludingCollectionIDs: collectionIDs
+        )
+    }
+
     nonisolated static func filterRecommendedMovies(
         _ candidates: [TMDBMovie],
         excludingMovieId: Int,
+        excludingCollectionIDs: Set<Int> = [],
         limit: Int = 10
     ) -> [TMDBMovie] {
-        var seen = Set<Int>([excludingMovieId])
+        guard limit > 0 else { return [] }
+        var seen = excludingCollectionIDs
+        seen.insert(excludingMovieId)
         var result: [TMDBMovie] = []
         result.reserveCapacity(min(limit, candidates.count))
         for movie in candidates {

@@ -12,6 +12,16 @@ import os
 
 final class Phase5Tests: XCTestCase {
 
+    func testAddonMovieCastNamesPreserveProviderOrderWithoutInventingCredits() throws {
+        let fixture = """
+        {"type":"movie","cast":[" First Performer ","","FIRST PERFORMER","ممثلة","Second Performer"]}
+        """
+        let meta = try JSONDecoder().decode(StremioMeta.self, from: Data(fixture.utf8))
+        XCTAssertEqual(meta.displayCastNames, ["First Performer", "ممثلة", "Second Performer"])
+        let missing = try JSONDecoder().decode(StremioMeta.self, from: Data("{}".utf8))
+        XCTAssertTrue(missing.displayCastNames.isEmpty)
+    }
+
     func testAddonEpisodesUseProviderIDsAndSortBySeasonAndEpisode() throws {
         let fixture = """
         [

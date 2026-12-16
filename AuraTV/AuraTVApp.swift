@@ -14,6 +14,7 @@ struct AuraTVApp: App {
         "moviedetail",
         "seriesdetail",
         "addonseriesdetail",
+        "addonmoviedetail",
         "homerecovery",
         "persondetail",
         "streampicker",

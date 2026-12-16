@@ -88,6 +88,7 @@ final class DetailViewModel {
         let addonMeta: (addonName: String, meta: StremioMeta)?
         let collection: TMDBCollectionDetail?
         let similarMovies: [TMDBMovie]
+        let cast: [TMDBCastMember]
     }
 
     private struct ResolvedSeriesPayload: Sendable {
@@ -119,7 +120,8 @@ final class DetailViewModel {
     private nonisolated static func fetchMoviePayload(
         id: Int,
         service: TMDBService,
-        hasMetaAddons: Bool
+        hasMetaAddons: Bool,
+        addonID: String?
     ) async throws -> ResolvedMoviePayload {
         var resolvedDetail: TMDBMovieDetail?
         var resolvedLogo: String?
@@ -161,10 +163,22 @@ final class DetailViewModel {
         var resolvedAddonMeta: (addonName: String, meta: StremioMeta)? = nil
         if hasMetaAddons {
             try Task.checkCancellation()
-            let stremioId = (extIds?.imdbId?.isEmpty == false) ? extIds!.imdbId! : "tmdb:\(id)"
+            let stremioId = addonID ?? extIds?.imdbId.flatMap { $0.isEmpty ? nil : $0 } ?? "tmdb:\(id)"
             resolvedAddonMeta = await AIOStreamsService.shared.fetchMetaFromEnabledAddons(
                 type: "movie",
                 stremioId: stremioId
+            )
+        }
+
+        var resolvedCast = detail.credits?.cast ?? []
+        if resolvedCast.isEmpty && (resolvedAddonMeta?.meta.displayCastNames.isEmpty ?? true) {
+            try Task.checkCancellation()
+            resolvedCast = (try? await service.fetchMovieCredits(id: id))?.cast ?? []
+        }
+        if let parts = resolvedCollection?.parts, !parts.isEmpty {
+            try Task.checkCancellation()
+            resolvedSimilar = await service.supplementMovieRecommendations(
+                id: id, known: resolvedSimilar, collectionIDs: Set(parts.map(\.id))
             )
         }
 
@@ -176,7 +190,8 @@ final class DetailViewModel {
             imdbId: extIds?.imdbId,
             addonMeta: resolvedAddonMeta,
             collection: resolvedCollection,
-            similarMovies: resolvedSimilar
+            similarMovies: resolvedSimilar,
+            cast: resolvedCast
         )
     }
 
@@ -240,7 +255,7 @@ final class DetailViewModel {
     // MARK: - Movie Detail
 
     @MainActor
-    func loadMovieDetail(id: Int, context: ModelContext? = nil) async {
+    func loadMovieDetail(id: Int, context: ModelContext? = nil, addonItem: StremioMetaPreview? = nil) async {
         loadGeneration &+= 1
         let gen = loadGeneration
         seasonLoadGeneration &+= 1
@@ -285,7 +300,8 @@ final class DetailViewModel {
                 let resolved = try await Self.fetchMoviePayload(
                     id: id,
                     service: svc,
-                    hasMetaAddons: hasMetaAddons
+                    hasMetaAddons: hasMetaAddons,
+                    addonID: addonItem?.id
                 )
                 try Task.checkCancellation()
                 guard self.loadGeneration == gen else { return }
@@ -293,9 +309,9 @@ final class DetailViewModel {
                 self.movieDetail = resolved.detail
                 self.logoPath = resolved.logoPath
                 self.mdblistRatings = resolved.ratings
-                self.cast = resolved.detail.credits?.cast ?? []
+                self.cast = resolved.cast
                 self.certification = resolved.certification
-                self.resolvedImdbId = resolved.imdbId
+                self.resolvedImdbId = resolved.imdbId ?? addonItem?.imdbIdIfAvailable
                 self.addonMeta = resolved.addonMeta?.meta
                 self.addonMetaSourceName = resolved.addonMeta?.addonName
                 self.similarMovies = resolved.similarMovies
@@ -339,6 +355,16 @@ final class DetailViewModel {
                 #endif
                 guard !Self.isCancellationError(error), !Task.isCancelled, self.loadGeneration == gen else { return }
                 self.error = error.localizedDescription
+                if let item = addonItem {
+                    // TMDB failure must not discard credits provided by the exact catalog item.
+                    self.resolvedImdbId = item.imdbIdIfAvailable
+                    let fallback = await AIOStreamsService.shared.fetchMetaFromEnabledAddons(
+                        type: "movie", stremioId: item.id
+                    )
+                    guard !Task.isCancelled, self.loadGeneration == gen else { return }
+                    self.addonMeta = fallback?.meta
+                    self.addonMetaSourceName = fallback?.addonName
+                }
             }
         }
 

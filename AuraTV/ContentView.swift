@@ -13,6 +13,7 @@ struct ContentView: View {
         case movieDetail
         case seriesDetail
         case addonSeriesDetail
+        case addonMovieDetail
         case homeRecovery
         case personDetail
         case streamPicker
@@ -54,6 +55,8 @@ struct ContentView: View {
             return .seriesDetail
         case "addonseriesdetail":
             return .addonSeriesDetail
+        case "addonmoviedetail":
+            return .addonMovieDetail
         case "homerecovery":
             return .homeRecovery
         case "persondetail":
@@ -155,6 +158,8 @@ struct ContentView: View {
                     SeriesDetailPreviewHostView()
                 case .addonSeriesDetail:
                     AddonSeriesDetailPreviewHostView()
+                case .addonMovieDetail:
+                    AddonMovieDetailPreviewHostView()
                 case .homeRecovery:
                     HomeRecoveryPreviewHostView()
                 case .personDetail:
@@ -262,6 +267,7 @@ struct ContentView: View {
             case .movieDetail: activeMode = "MovieDetail"
             case .seriesDetail: activeMode = "SeriesDetail"
             case .addonSeriesDetail: activeMode = "AddonSeriesDetail"
+            case .addonMovieDetail: activeMode = "AddonMovieDetail"
             case .homeRecovery: activeMode = "HomeRecovery"
             case .personDetail: activeMode = "PersonDetail"
             case .streamPicker: activeMode = "StreamPicker"
@@ -804,6 +810,35 @@ private struct HomeRecoveryPreviewHostView: View {
                 homeViewModel.error = "Fixture catalog load failed"
             }
         })
+        .modelContainer(previewContainer)
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct AddonMovieDetailPreviewHostView: View {
+    @State private var previewContainer = ScreenshotPreviewStoreFactory.makeSeriesDetailPreviewContainer()
+
+    var body: some View {
+        CatalogItemDestinationView(
+            item: StremioMetaPreview(
+                id: "custom:movie-cast", type: "movie", name: "Add-on Movie Fixture", title: nil,
+                poster: nil, posterShape: nil, background: nil, logo: nil,
+                description: "This movie is identified by the catalog add-on.",
+                releaseInfo: "2026", imdbRating: "7.8", genres: ["Drama"], year: nil
+            ),
+            addonMetadataLoader: { type, id in
+                guard type == "movie", id == "custom:movie-cast",
+                      !ProcessInfo.processInfo.arguments.contains("-previewAddonEmpty") else { return nil }
+                // Ensure production updates an already visible detail with delayed provider data.
+                try? await Task.sleep(for: .milliseconds(700))
+                guard !Task.isCancelled else { return nil }
+                let fixture = """
+                {"id":"custom:movie-cast","type":"movie","name":"Add-on Movie Fixture","cast":[" Sample Performer ","Sample Performer","Second Performer"]}
+                """
+                guard let meta = try? JSONDecoder().decode(StremioMeta.self, from: Data(fixture.utf8)) else { return nil }
+                return ("Test Add-on", meta)
+            }
+        )
         .modelContainer(previewContainer)
         .preferredColorScheme(.dark)
     }

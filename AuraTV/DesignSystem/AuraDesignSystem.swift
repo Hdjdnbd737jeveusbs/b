@@ -174,7 +174,7 @@ enum AuraDesignMetrics {
     static let detailActionFocusClearancePadding: CGFloat = 10
 
     /// Gap between adjacent buttons inside a `GlassEffectContainer` detail action bar.
-    static let detailActionSpacing: CGFloat = 16
+    static let detailActionSpacing: CGFloat = 24
 
     /// Inline progress indicator dimensions inside the primary resume capsule (`1h 43m`).
     static let detailProgressTrackWidth: CGFloat = 44
@@ -431,7 +431,8 @@ struct AuraNativePlayCapsuleButton: View {
         } else if iconOnly {
             Image(systemName: AuraSymbols.play)
                 .font(AuraTypography.actionLabel)
-                .frame(minWidth: AuraDesignMetrics.detailPlayIconCapsuleMinWidth, minHeight: 32)
+                .imageScale(.large)
+                .frame(minWidth: AuraDesignMetrics.detailPlayIconCapsuleMinWidth, minHeight: 36)
         } else {
             HStack(spacing: 10) {
                 Image(systemName: AuraSymbols.play)

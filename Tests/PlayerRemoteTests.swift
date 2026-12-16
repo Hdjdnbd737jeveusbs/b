@@ -1544,6 +1544,23 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertFalse(play.isEnabled, "Missing episode metadata must not send a series-level playback request")
         app.terminate()
 
+        app.launchArguments = ["-screenshotTab", "AddonMovieDetail"]
+        app.launch()
+        let addonPlay = app.buttons["addon-movie-play"]
+        XCTAssertTrue(addonPlay.waitForExistence(timeout: 12), "A catalog movie must show Play while credits load")
+        let creditedName = app.staticTexts["Sample Performer"].firstMatch
+        XCTAssertTrue(creditedName.waitForExistence(timeout: 8), "Show credits from the original add-on without a TMDB identity")
+        XCTAssertFalse(app.staticTexts["More Like This"].exists, "Do not invent recommendations for an unknown movie ID")
+        attachScreenshot(named: "AddonMovie_Cast", in: app)
+        app.terminate()
+
+        app.launchArguments = ["-screenshotTab", "AddonMovieDetail", "-previewAddonEmpty"]
+        app.launch()
+        XCTAssertTrue(addonPlay.waitForExistence(timeout: 12), "Absent credits must not disable Play")
+        XCTAssertFalse(app.staticTexts["Cast"].exists, "Do not display an empty cast shelf")
+        XCTAssertFalse(app.staticTexts["More Like This"].exists)
+        app.terminate()
+
         // 1. Search Initial State with Native Horizontal Keyboard + Approved Guidance
         app.launchArguments = ["-screenshotTab", "Search", "-searchClearRecent"]
         app.launch()
@@ -1781,7 +1798,7 @@ final class PlayerRemoteTests: XCTestCase {
         let timeline = app.buttons["hud-timeline"]
 
         XCTAssertTrue(hudTitle.waitForExistence(timeout: 12), "Expected compact upper-left Player HUD title")
-        for control in [playPause, subtitles, style, audio, chapters, info, timeline] {
+        for control in [subtitles, style, audio, chapters, info, timeline] {
             XCTAssertTrue(control.waitForExistence(timeout: 10), "Expected HUD control \(control.identifier)")
         }
 
@@ -1790,7 +1807,7 @@ final class PlayerRemoteTests: XCTestCase {
         }
 
         // Verify exact bottom-right 5-control order: Subtitles -> Aa -> Audio -> Chapters -> Source Info
-        XCTAssertLessThan(playPause.frame.minX, subtitles.frame.minX, "Play/Pause control must sit to the left of bottom-right cluster")
+        XCTAssertFalse(playPause.exists, "The standalone left Play/Pause button must not exist")
         XCTAssertLessThan(subtitles.frame.minX, style.frame.minX, "Subtitles must precede Subtitle Style (Aa)")
         XCTAssertLessThan(style.frame.minX, audio.frame.minX, "Subtitle Style (Aa) must precede Audio")
         XCTAssertLessThan(audio.frame.minX, chapters.frame.minX, "Audio must precede Chapters/Options")
@@ -1800,26 +1817,24 @@ final class PlayerRemoteTests: XCTestCase {
         settleArtwork(seconds: 1.5)
         attachScreenshot(named: "Phase10_2_01_PlayerHUD_Initial", in: app)
 
-        // 2. Navigate left to Play/Pause control, capture screenshot & verify live Play/Pause state toggle
-        remote.press(.left)
-        if !waitForFocusResult(playPause, in: app, context: "Phase10_2->PlayPauseFocused") {
-            XCTFail("Expected D-Pad left from Subtitles to focus Play/Pause control")
+        // 2. Use the hardware transport key with focus still on a HUD control.
+        func waitForPlaybackState(_ state: String) -> Bool {
+            let predicate = NSPredicate { _, _ in
+                (timeline.value as? String)?.hasSuffix(", " + state) == true
+            }
+            return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: 5) == .completed
         }
-        XCTAssertEqual(playPause.value as? String, "Playing")
-        settleArtwork(seconds: 0.4)
-        attachScreenshot(named: "Phase10_2_02_PlayerHUD_PlayPauseFocused", in: app)
+        XCTAssertTrue(waitForPlaybackState("Playing"))
+        remote.press(.playPause)
+        XCTAssertTrue(waitForPlaybackState("Paused"), "Remote Play/Pause must pause without a visible transport button")
+        attachScreenshot(named: "Phase10_2_02_PlayerHUD_RemotePaused", in: app)
+        remote.press(.playPause)
+        XCTAssertTrue(waitForPlaybackState("Playing"), "Remote Play/Pause must resume playback")
 
-        remote.press(.select)
-        let pausedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (playPause.value as? String) == "Paused" }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [pausedExp], timeout: 5), .completed, "Activating Play/Pause must pause playback")
-        remote.press(.select)
-        let resumedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (playPause.value as? String) == "Playing" }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [resumedExp], timeout: 5), .completed, "Activating Play/Pause again must resume playback")
-
-        // 3. Navigate down to Timeline scrubber, capture screenshot & verify forward/backward seeking
+        // 3. Navigate down from the right control row to the timeline and verify seeking.
         remote.press(.down)
         if !waitForFocusResult(timeline, in: app, context: "Phase10_2->TimelineFocused") {
-            XCTFail("Expected D-Pad down from Play/Pause to focus Playback Timeline")
+            XCTFail("Expected D-Pad down from Subtitles to focus Playback Timeline")
         }
         let timelineBefore = (timeline.value as? String) ?? ""
         settleArtwork(seconds: 0.4)
@@ -1843,11 +1858,7 @@ final class PlayerRemoteTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         for _ in 0..<5 {
             if elementOrDescendantHasFocus(subtitles) { break }
-            if elementOrDescendantHasFocus(playPause) {
-                remote.press(.right)
-            } else {
-                remote.press(.left)
-            }
+            remote.press(.left)
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
         if !waitForFocusResult(subtitles, in: app, context: "Phase10_2->SubtitlesFocused") {

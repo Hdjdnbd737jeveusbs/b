@@ -265,6 +265,38 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
     }
 }
 
+/// Provider credits without verified person IDs must not navigate to a guessed person.
+struct AuraAddonCastShelf: View {
+    let names: [String]
+
+    var body: some View {
+        if !names.isEmpty {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
+                Text("Cast")
+                    .modifier(AuraTypography.shelfHeading)
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 24) {
+                        ForEach(names, id: \.self) { name in
+                            Text(name)
+                                .font(.headline)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 16)
+                                .frame(width: 210)
+                                .frame(minHeight: 92)
+                                .accessibilityLabel(name)
+                                .focusable()
+                        }
+                    }
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+                    .padding(.vertical, 12)
+                }
+                .accessibilityIdentifier("addon-cast-shelf")
+            }
+        }
+    }
+}
+
 // MARK: - Unified Hero Identity Column (ClearLogo, Compact Metadata, Technical Badges & Synopsis)
 
 struct AuraDetailHeroIdentityBlock: View {

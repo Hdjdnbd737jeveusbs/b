@@ -736,6 +736,19 @@ struct StremioMeta: Codable, Hashable, Sendable {
     let director: [String]?
     let videos: [StremioMetaVideo]?
 
+    /// An add-on may report names without person IDs. Keep those names display-only.
+    var displayCastNames: [String] {
+        var seen = Set<String>()
+        var names: [String] = []
+        for rawName in cast ?? [] {
+            let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, seen.insert(name.lowercased()).inserted else { continue }
+            names.append(name)
+            if names.count == 20 { break }
+        }
+        return names
+    }
+
     private enum CodingKeys: String, CodingKey {
         case id, type, name, poster, background, logo, description, releaseInfo, runtime, imdbRating, genres, cast, director, videos
     }

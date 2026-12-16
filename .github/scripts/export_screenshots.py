@@ -93,7 +93,7 @@ PROD_MAPPING_PLAYER_LAB = {
     "Phase09_10_ChangeArtwork_ApplyFocused": ["12c_ChangeArtwork_ApplyFocused.png"],
     "Phase09_11_DismissFocusRestored": ["21_DismissFocusRestored.png"],
     "Phase10_2_01_PlayerHUD_Initial": ["08_PlayerHUD.png", "08a_PlayerHUD_Initial.png"],
-    "Phase10_2_02_PlayerHUD_PlayPauseFocused": ["08b_PlayerHUD_PlayPauseFocused.png"],
+    "Phase10_2_02_PlayerHUD_RemotePaused": ["08b_PlayerHUD_RemotePaused.png"],
     "Phase10_2_03_PlayerHUD_TimelineFocused": ["08c_PlayerHUD_TimelineFocused.png"],
     "Phase10_2_04_PlayerHUD_SubtitlesFocused": ["08d_PlayerHUD_SubtitlesFocused.png"],
     "Phase10_2_05_PlayerHUD_SubtitleStyleFocused": ["08e_PlayerHUD_SubtitleStyleFocused.png"],

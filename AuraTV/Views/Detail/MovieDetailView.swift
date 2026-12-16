@@ -15,6 +15,7 @@ struct MovieDetailView: View {
     var initialLogoPath: String? = nil
     var initialYear: String? = nil
     var initialVoteAverage: Double? = nil
+    var addonItem: StremioMetaPreview? = nil
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -260,7 +261,7 @@ struct MovieDetailView: View {
                     }
                 }
 
-                await viewModel.loadMovieDetail(id: tmdbId, context: modelContext)
+                await viewModel.loadMovieDetail(id: tmdbId, context: modelContext, addonItem: addonItem)
                 if movieImdbId == nil, let imdb = viewModel.resolvedImdbId {
                     movieImdbId = imdb
                 }
@@ -546,6 +547,8 @@ struct MovieDetailView: View {
                 .scrollClipDisabled()
                 .modifier(CastReturnScroll(target: returningActorID))
             }
+        } else {
+            AuraAddonCastShelf(names: viewModel.addonMeta?.displayCastNames ?? [])
         }
     }
 
