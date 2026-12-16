@@ -1988,6 +1988,8 @@ final class Phase5Tests: XCTestCase {
         // 4. Unified 16:9 detail shelf geometry & 4-column person filmography grid geometry.
         XCTAssertEqual(AuraDesignMetrics.detailShelfCardSize, CGSize(width: 336, height: 189))
         XCTAssertEqual(AuraDesignMetrics.detailShelfCardSize.width / AuraDesignMetrics.detailShelfCardSize.height, 16.0 / 9.0, accuracy: 0.001)
+        let fiveCardRow = 5 * AuraDesignMetrics.detailShelfCardSize.width + 4 * AuraDesignMetrics.detailShelfCardSpacing
+        XCTAssertLessThanOrEqual(fiveCardRow, 1920 - 2 * AuraDesignMetrics.screenHorizontalInset)
         let personGridCard = AuraDesignMetrics.catalogGridCardSize(forAvailableWidth: 1920 - (AuraDesignMetrics.screenHorizontalInset * 2))
         XCTAssertEqual(personGridCard, CGSize(width: 416, height: 234))
 

@@ -671,7 +671,7 @@ final class PlayerRemoteTests: XCTestCase {
         let app = XCUIApplication()
 
         // 1. Movie Detail Default (Icon-only Play Pill) -> Inline Metadata -> Circular Action -> More Like This FIRST -> Cast + Person Round-Trip
-        app.launchArguments = ["-screenshotTab", "MovieDetail", "-noResumeProgress"]
+        app.launchArguments = ["-screenshotTab", "MovieDetail", "-noResumeProgress", "-verifyFiveDetailCards"]
         app.launch()
 
         let moviePlay = app.buttons["detail-play-button"]
@@ -709,8 +709,14 @@ final class PlayerRemoteTests: XCTestCase {
         settleArtwork(seconds: 0.8)
         attachScreenshot(named: "Phase08_03_MovieDetail_CircularActionFocused", in: app)
 
-        // Phase 08.1: More Like This MUST be the FIRST shelf immediately below the action bar
-        XCTAssertTrue(app.buttons["detail-first-similar-card"].waitForExistence(timeout: 12), "Expected More Like This shelf to load below Movie action bar")
+        // The five-card data is preview-only; exercise the real shelf layout.
+        let firstRecommendation = app.buttons["detail-first-similar-card"]
+        let fifthRecommendation = app.buttons["card-similar-movie-438631"]
+        XCTAssertTrue(firstRecommendation.waitForExistence(timeout: 12), "Expected More Like This shelf to load below Movie action bar")
+        XCTAssertTrue(fifthRecommendation.waitForExistence(timeout: 10), "A fifth recommendation must fit without horizontal scrolling")
+        XCTAssertGreaterThanOrEqual(firstRecommendation.frame.minX, app.frame.minX + 60)
+        XCTAssertLessThanOrEqual(fifthRecommendation.frame.maxX, app.frame.maxX - 60)
+        XCTAssertEqual(fifthRecommendation.frame.width, firstRecommendation.frame.width, accuracy: 2)
         remote.press(.down)
         let similarFocusedPredicate = NSPredicate(format: "(identifier == 'detail-first-similar-card' OR identifier BEGINSWITH 'card-similar-movie-') AND hasFocus == true")
         let focusedSimilarMovie = app.buttons.matching(similarFocusedPredicate).firstMatch
@@ -770,6 +776,9 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Play"].exists, "Standard Series Play capsule must be icon-only with no visible 'Play' text")
         XCTAssertTrue(app.buttons["series-season-pill-1"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["episode-card-S1-E1"].waitForExistence(timeout: 10))
+        let fifthEpisode = app.buttons["episode-card-S1-E5"]
+        XCTAssertTrue(fifthEpisode.waitForExistence(timeout: 10), "Five episodes must fit in the initial shelf")
+        XCTAssertLessThanOrEqual(fifthEpisode.frame.maxX, app.frame.maxX - 60)
         settleArtwork(seconds: 2.2)
         attachScreenshot(named: "Phase08_06_SeriesDetail_Default", in: app)
         app.terminate()

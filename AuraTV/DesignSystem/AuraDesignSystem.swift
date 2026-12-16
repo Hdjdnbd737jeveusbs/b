@@ -198,11 +198,14 @@ enum AuraDesignMetrics {
 
     /// Shared Detail screen episode & recommendation 16:9 card geometry (5 cards visible across 1920pt).
     static let detailShelfCardSize = homeShelfCardSize
-    static let detailShelfCardSpacing = homeShelfCardSpacing
+    /// At the standard 1920pt viewport, five 336pt images plus four gaps
+    /// fit between the two 80pt margins; native focus can lift past that margin.
+    static let detailShelfCardSpacing: CGFloat = 20
 
     /// Shared Detail screen vertical top content offset & section rhythm aligning Movie and Series heroes.
     static let detailHeroTopInset: CGFloat = 148
-    static let detailHeroMinHeightFraction: CGFloat = 0.52
+    // A minimum only: long localized metadata or synopses can expand the hero.
+    static let detailHeroMinHeightFraction: CGFloat = 0.49
     static let detailSectionSpacing: CGFloat = 28
     /// Approved A4-2-52 icon-only Play label minimum width (renders compact ~112×52pt unfocused capsule).
     static let detailPlayIconCapsuleMinWidth: CGFloat = 52
