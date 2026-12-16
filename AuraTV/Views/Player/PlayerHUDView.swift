@@ -443,9 +443,7 @@ private struct SubtitlePickerPopover: View {
 
     private enum FocusTarget: Hashable {
         case search
-        case off
-        case external(String)
-        case embedded(Int)
+        case trackPicker
         case subtitleSync
         case autoSync
         case fixRTL
@@ -460,8 +458,90 @@ private struct SubtitlePickerPopover: View {
         reduceMotion ? nil : AuraFocusStyle.overlaySpring
     }
 
-    private var isOffSelected: Bool {
-        viewModel.selectedExternalSubtitle == nil && viewModel.selectedSubtitleTrackId < 0
+    private enum TrackChoice: Hashable {
+        case off
+        case external(String)
+        case embedded(Int)
+    }
+
+    private var visibleExternalTracks: [SubtitleTrackItem] {
+        let matches = viewModel.filteredSubtitleTracks
+        guard let selected = viewModel.selectedExternalSubtitle,
+              !matches.contains(where: { $0.id == selected.id }) else {
+            return matches
+        }
+        // Keep a legitimate menu selection when searching or fetching filters it out.
+        return [selected] + matches
+    }
+
+    private var activeTrackChoice: TrackChoice {
+        if let selected = viewModel.selectedExternalSubtitle {
+            return .external(selected.id)
+        }
+        if viewModel.selectedSubtitleTrackId >= 0 {
+            return .embedded(viewModel.selectedSubtitleTrackId)
+        }
+        return .off
+    }
+
+    private var activeTrackTitle: String {
+        switch activeTrackChoice {
+        case .off:
+            return String(localized: "Off")
+        case .external(let id):
+            return visibleExternalTracks.first { $0.id == id }.map(Self.subtitleRowLabel(for:)) ?? String(localized: "External Subtitle")
+        case .embedded(let id):
+            return viewModel.availableSubtitleTracks.first { $0.id == id }.map(Self.embeddedTrackLabel(for:)) ?? String(localized: "Embedded Subtitle")
+        }
+    }
+
+    private var trackSelection: Binding<TrackChoice> {
+        Binding(
+            get: { activeTrackChoice },
+            set: { choice in
+                guard choice != activeTrackChoice else { return }
+                switch choice {
+                case .off:
+                    viewModel.turnSubtitlesOff(userInitiated: true)
+                case .external(let id):
+                    if let track = visibleExternalTracks.first(where: { $0.id == id }) {
+                        viewModel.requestExternalSubtitleTrack(track, userInitiated: true)
+                    }
+                case .embedded(let id):
+                    viewModel.selectSubtitleTrack(id, userInitiated: true)
+                }
+            }
+        )
+    }
+
+    private var nativeTrackPicker: some View {
+        Picker("Subtitle Track", selection: trackSelection) {
+            Text("Off")
+                .accessibilityIdentifier("subtitle-track-off")
+                .tag(TrackChoice.off)
+
+            ForEach(visibleExternalTracks) { track in
+                let source = track.hearingImpaired ? "\(track.source.badgeName) · HI" : track.source.badgeName
+                Text("\(Self.subtitleRowLabel(for: track)) · \(source)")
+                    .accessibilityIdentifier("subtitle-ext-\(track.id)")
+                    .tag(TrackChoice.external(track.id))
+            }
+
+            ForEach(viewModel.availableSubtitleTracks) { track in
+                Text("\(Self.embeddedTrackLabel(for: track)) · Embedded")
+                    .accessibilityIdentifier("subtitle-emb-\(track.id)")
+                    .tag(TrackChoice.embedded(track.id))
+            }
+
+            if case .embedded(let id) = activeTrackChoice,
+               !viewModel.availableSubtitleTracks.contains(where: { $0.id == id }) {
+                Text("Embedded Subtitle").tag(TrackChoice.embedded(id))
+            }
+        }
+        .pickerStyle(.menu)
+        .focused($focusedRow, equals: .trackPicker)
+        .accessibilityIdentifier("subtitle-native-track-picker")
+        .accessibilityValue(activeTrackTitle)
     }
 
     var body: some View {
@@ -472,8 +552,7 @@ private struct SubtitlePickerPopover: View {
         VStack(alignment: .trailing) {
             Spacer()
 
-            // A Menu would dismiss on selection and cannot host the search field.
-            // Keep the shortcuts after the inventory in the same scroll region.
+            // System track picker, search and timing actions are separate controls.
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 6) {
                     LazyVStack(alignment: .leading, spacing: 5) {
@@ -521,19 +600,10 @@ private struct SubtitlePickerPopover: View {
                             .accessibilityIdentifier("search-subtitles")
                         }
 
-                        subtitleTrackButton(
-                            title: "Off",
-                            badge: nil,
-                            isSelected: isOffSelected,
-                            target: .off,
-                            identifier: "Off"
-                        ) {
-                            viewModel.turnSubtitlesOff(userInitiated: true)
-                        }
+                        nativeTrackPicker
 
                         if viewModel.isFetchingSubtitles {
                             HStack(spacing: 12) {
-                                Spacer().frame(width: 24)
                                 ProgressView().tint(.white)
                                 Text("Searching subtitles...")
                                     .modifier(AuraTypography.ScaledFont(21, .medium, relativeTo: .body))
@@ -541,35 +611,6 @@ private struct SubtitlePickerPopover: View {
                             }
                             .padding(.horizontal, 14)
                             .frame(minHeight: 46)
-                        } else {
-                            ForEach(viewModel.filteredSubtitleTracks) { track in
-                                let isSelected = viewModel.selectedExternalSubtitle?.id == track.id
-                                let badge = track.hearingImpaired ? "\(track.source.badgeName) · HI" : track.source.badgeName
-                                subtitleTrackButton(
-                                    title: Self.subtitleRowLabel(for: track),
-                                    badge: badge,
-                                    isSelected: isSelected,
-                                    target: .external(track.id),
-                                    identifier: "subtitle-ext-\(track.id)"
-                                ) {
-                                    viewModel.requestExternalSubtitleTrack(track, userInitiated: true)
-                                }
-                            }
-                        }
-
-                        if !viewModel.availableSubtitleTracks.isEmpty {
-                            ForEach(viewModel.availableSubtitleTracks) { embeddedTrack in
-                                let isSelected = viewModel.selectedSubtitleTrackId == embeddedTrack.id && viewModel.selectedExternalSubtitle == nil
-                                subtitleTrackButton(
-                                    title: Self.embeddedTrackLabel(for: embeddedTrack),
-                                    badge: "Embedded",
-                                    isSelected: isSelected,
-                                    target: .embedded(embeddedTrack.id),
-                                    identifier: "subtitle-emb-\(embeddedTrack.id)"
-                                ) {
-                                    viewModel.selectSubtitleTrack(embeddedTrack.id, userInitiated: true)
-                                }
-                            }
                         }
                     }
                     Divider()
@@ -661,7 +702,7 @@ private struct SubtitlePickerPopover: View {
             .frame(maxHeight: 540)
             .padding(12)
             .frame(width: 560)
-            .auraNativeMaterialContainerSurface(cornerRadius: 22)
+            .playerDarkSubtitlePanelSurface()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("subtitle-popover")
             .reportPlayerCaptionObstruction()
@@ -685,51 +726,6 @@ private struct SubtitlePickerPopover: View {
                 }
             }
         }
-    }
-
-    private func subtitleTrackButton(
-        title: String,
-        badge: String?,
-        isSelected: Bool,
-        target: FocusTarget,
-        identifier: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .modifier(AuraTypography.ScaledFont(19, .bold, relativeTo: .callout))
-                        .foregroundStyle(.primary)
-                        .frame(width: 24)
-                } else {
-                    Spacer().frame(width: 24)
-                }
-
-                Text(title)
-                    .modifier(AuraTypography.ScaledFont(22, .medium, relativeTo: .body))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 8)
-
-                if let badge, !badge.isEmpty {
-                    Text(badge)
-                        .modifier(AuraTypography.ScaledFont(16, .medium, relativeTo: .caption))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 4)
-            .playerFlatPanelLabel(minHeight: 42)
-        }
-        .playerFlatPanelRow()
-        .focused($focusedRow, equals: target)
-        .accessibilityIdentifier(identifier)
-        .accessibilityLabel(title)
-        .accessibilityValue(isSelected ? "Selected" : "")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func subtitleSettingRow(
