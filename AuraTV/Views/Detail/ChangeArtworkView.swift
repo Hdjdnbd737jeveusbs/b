@@ -424,8 +424,10 @@ struct ChangeArtworkView: View {
     @State private var customLinkInput: String = ""
 
     @FocusState private var focusTarget: ArtworkFocus?
-    @State private var didFinishPresentation = false
-    @State private var didRequestInitialArtworkFocus = false
+    @Environment(\.resetFocus) private var resetFocus
+    @Namespace private var artworkFocusScope
+    @State private var initialArtworkFocusResolved = false
+    @State private var visibleArtworkPaths: Set<String> = []
 
     init(
         tmdbId: Int,
@@ -565,12 +567,10 @@ struct ChangeArtworkView: View {
                 Spacer()
             }
         }
-        .background {
-            ArtworkPresentationObserver {
-                didFinishPresentation = true
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        .focusScope(artworkFocusScope)
+        .onChange(of: visibleInitialArtworkPath, initial: true) { _, visiblePath in
+            guard visiblePath != nil else { return }
+            resetFocus(in: artworkFocusScope)
         }
         .ignoresSafeArea()
         .task {
@@ -590,6 +590,7 @@ struct ChangeArtworkView: View {
         }
         .onChange(of: focusTarget) { _, newTarget in
             guard case .asset(let newPath) = newTarget else { return }
+            initialArtworkFocusResolved = true
             draft.preview(newPath, category: selectedTab)
         }
         .onExitCommand {
@@ -933,11 +934,17 @@ struct ChangeArtworkView: View {
                                 )
                                 .equatable()
                                 .focused($focusTarget, equals: .asset(asset.filePath))
+                                .prefersDefaultFocus(
+                                    pendingInitialArtworkPath == asset.filePath,
+                                    in: artworkFocusScope
+                                )
                                 .id(asset.filePath)
-                                .task(id: pendingInitialArtworkPath == asset.filePath) { @MainActor in
-                                    guard pendingInitialArtworkPath == asset.filePath else { return }
-                                    didRequestInitialArtworkFocus = true
-                                    focusTarget = .asset(asset.filePath)
+                                .onScrollVisibilityChange(threshold: 0.5) { visible in
+                                    if visible {
+                                        visibleArtworkPaths.insert(asset.filePath)
+                                    } else {
+                                        visibleArtworkPaths.remove(asset.filePath)
+                                    }
                                 }
                             }
                         }
@@ -1048,8 +1055,13 @@ struct ChangeArtworkView: View {
     }
 
     private var pendingInitialArtworkPath: String? {
-        guard didFinishPresentation, !isLoading, !didRequestInitialArtworkFocus else { return nil }
+        guard !isLoading, !initialArtworkFocusResolved else { return nil }
         return preferredArtworkFocusPath
+    }
+
+    private var visibleInitialArtworkPath: String? {
+        guard let path = pendingInitialArtworkPath, visibleArtworkPaths.contains(path) else { return nil }
+        return path
     }
 
     private var preferredArtworkFocusPath: String? {
@@ -1158,37 +1170,6 @@ struct ChangeArtworkView: View {
             Self.logger.error("Failed to restore default artwork: \(error.localizedDescription, privacy: .public)")
             saveErrorMessage = error.localizedDescription
             showSaveErrorAlert = true
-        }
-    }
-}
-
-/// The native More menu may still be dismissing when the cover starts loading.
-private struct ArtworkPresentationObserver: UIViewControllerRepresentable {
-    var onPresented: @MainActor () -> Void
-
-    func makeUIViewController(context: Context) -> Controller {
-        let controller = Controller()
-        controller.onPresented = onPresented
-        return controller
-    }
-
-    func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.onPresented = onPresented
-    }
-
-    final class Controller: UIViewController {
-        var onPresented: (@MainActor () -> Void)?
-
-        override func loadView() {
-            let observer = UIView(frame: .zero)
-            observer.backgroundColor = .clear
-            observer.isUserInteractionEnabled = false
-            view = observer
-        }
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            onPresented?()
         }
     }
 }
