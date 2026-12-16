@@ -1363,12 +1363,31 @@ final class PlayerRemoteTests: XCTestCase {
             if elementOrDescendantHasFocus(posterCategory) { break }
             remote.press(.down)
         }
-        XCTAssertTrue(elementOrDescendantHasFocus(posterCategory))
+        guard elementOrDescendantHasFocus(posterCategory) else {
+            logAccessibilitySnapshot(in: app, context: "Phase09->PostersMenuItem")
+            XCTFail("Expected real focus on the Posters menu item")
+            return
+        }
         remote.press(.select)
-        let poster = app.buttons.matching(NSPredicate(
-            format: "identifier BEGINSWITH 'artwork-option-' AND label BEGINSWITH 'Posters option' AND hasFocus == true"
-        )).firstMatch
-        XCTAssertTrue(poster.waitForExistence(timeout: 8))
+        let posterOptions = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'artwork-option-' AND label BEGINSWITH 'Posters option'"
+        ))
+        guard posterOptions.firstMatch.waitForExistence(timeout: 8) else {
+            logAccessibilitySnapshot(in: app, context: "Phase09->PostersInventoryAfterMenu")
+            XCTFail("Selecting Posters must replace the visible backdrop inventory")
+            return
+        }
+        guard waitForFocusResult(artworkMoreMenu, in: app, context: "Phase09->CategoryMenuDismissRestoresFocus") else {
+            XCTFail("The native menu must restore focus to Artwork Options on dismissal")
+            return
+        }
+        remote.press(.down)
+        let poster = posterOptions.matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        guard poster.waitForExistence(timeout: 8) else {
+            logAccessibilitySnapshot(in: app, context: "Phase09->DownFromCategoryMenuToPoster")
+            XCTFail("Expected down from Artwork Options to reach a poster")
+            return
+        }
         settleArtwork(seconds: 0.6)
         XCTAssertEqual(poster.frame.width / max(poster.frame.height, 1), 135.0 / 202.0, accuracy: 0.06)
         attachScreenshot(named: "Phase12_C2_PortraitFocused", in: app)

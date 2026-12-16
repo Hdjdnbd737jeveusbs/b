@@ -582,9 +582,6 @@ struct ChangeArtworkView: View {
             guard case .asset(let newPath) = newTarget else { return }
             draft.preview(newPath, category: selectedTab)
         }
-        .onChange(of: selectedTab) { _, _ in
-            focusInitialAssetForCurrentTab()
-        }
         .onExitCommand {
             dismissWithoutCommitting()
         }
@@ -750,6 +747,8 @@ struct ChangeArtworkView: View {
                     Section("Artwork Category") {
                         ForEach(availableArtworkTabs) { tab in
                             Button {
+                                // Let tvOS return focus to this Menu as it dismisses.
+                                // The next movement into the dock uses its native focus section.
                                 selectedTab = tab
                             } label: {
                                 if selectedTab == tab {
