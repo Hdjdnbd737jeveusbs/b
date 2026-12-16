@@ -305,7 +305,7 @@ struct MovieDetailView: View {
             }
             .onChange(of: showChangeArtwork) { _, isPresented in
                 if !isPresented {
-                    restoreFocusAfterPresentationDismiss(target: .artwork)
+                    restoreFocusAfterPresentationDismiss(target: .more)
                 }
             }
     }
@@ -356,7 +356,7 @@ struct MovieDetailView: View {
                 .presentationBackground(Color.black)
             }
             .fullScreenCover(isPresented: $showChangeArtwork, onDismiss: {
-                restoreFocusAfterPresentationDismiss(target: .artwork)
+                restoreFocusAfterPresentationDismiss(target: .more)
             }) {
                 ChangeArtworkView(
                     tmdbId: tmdbId,

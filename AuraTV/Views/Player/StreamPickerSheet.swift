@@ -480,7 +480,7 @@ struct StreamPickerSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 12) {
                     Text("Select Stream")
-                        .modifier(AuraTypography.ScaledFont(34, .bold, relativeTo: .title3))
+                        .modifier(AuraTypography.ScaledFont(40, .bold, relativeTo: .title3))
                         .foregroundStyle(.white)
 
                     if isLoadingMore && !streams.isEmpty {
@@ -705,14 +705,14 @@ private struct StreamPickerCardView: View, Equatable {
                         }
 
                         Text(presentation.headline)
-                            .modifier(AuraTypography.ScaledFont(24, .bold, relativeTo: .body))
+                            .modifier(AuraTypography.ScaledFont(29, .bold, relativeTo: .body))
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
 
                     if let detailLine = presentation.detailLine {
                         Text(detailLine)
-                            .modifier(AuraTypography.ScaledFont(20, .medium, relativeTo: .callout))
+                            .modifier(AuraTypography.ScaledFont(23, .medium, relativeTo: .callout))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -720,7 +720,7 @@ private struct StreamPickerCardView: View, Equatable {
 
                     if let sourceLine = presentation.sourceLine {
                         Text(sourceLine)
-                            .modifier(AuraTypography.ScaledFont(18, .regular, relativeTo: .caption))
+                            .modifier(AuraTypography.ScaledFont(20, .regular, relativeTo: .caption))
                             .foregroundStyle(AuraColorSystem.adaptivePrimaryInk.opacity(0.86))
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -736,7 +736,7 @@ private struct StreamPickerCardView: View, Equatable {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
-            .frame(width: Self.width, height: 132)
+            .frame(width: Self.width, height: 172)
         }
         .buttonStyle(.card)
         .buttonBorderShape(.roundedRectangle(radius: 18))

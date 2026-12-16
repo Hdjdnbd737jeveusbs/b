@@ -579,7 +579,9 @@ struct HomeView: View {
         let scrollId = newId == "home_hero" ? "home_top_anchor" : newId
         AuraNavigationMemory.shared.recordFocus(tab: "Home", itemId: newId, scrollId: scrollId)
 
-        if newId == "home_hero" {
+        let keepOpeningArtwork = heroStyle == .ambient
+            && !viewModel.spotlightItems.isEmpty && newId.hasPrefix("cw_")
+        if newId == "home_hero" || keepOpeningArtwork {
             if let currentHero = viewModel.spotlightItems.first {
                 AppThemeCoordinator.shared.updateFocusedArtwork(
                     posterPath: currentHero.posterPath,

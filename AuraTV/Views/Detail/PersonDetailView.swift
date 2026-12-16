@@ -89,7 +89,7 @@ struct PersonDetailView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 36) {
                         headerSection(geometry: geometry)
-                            .padding(.top, isPresentedOverPlayer ? 48 : 168)
+                            .padding(.top, isPresentedOverPlayer ? 48 : 198)
 
                         if isLoading && works.isEmpty {
                             loadingGridPlaceholder(cardSize: cardSize, gridColumns: gridColumns)
@@ -140,6 +140,19 @@ struct PersonDetailView: View {
                     }
                 }
                 .scrollClipDisabled()
+            }
+            .overlay(alignment: .topLeading) {
+                if !isPresentedOverPlayer {
+                    AuraNativeCircleButton(
+                        systemImage: "chevron.backward",
+                        accessibilityTitle: "Back",
+                        action: { dismiss() }
+                    )
+                    .controlSize(.small)
+                    .accessibilityIdentifier("person-detail-back")
+                    .padding(.leading, AuraDesignMetrics.screenHorizontalInset)
+                    .padding(.top, max(30, geometry.safeAreaInsets.top))
+                }
             }
         }
         .ignoresSafeArea(.container, edges: [.top, .horizontal])

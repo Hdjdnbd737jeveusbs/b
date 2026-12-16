@@ -51,7 +51,7 @@ struct SearchView: View {
             )
 
             ZStack {
-                Color.black.ignoresSafeArea()
+                Color(red: 0.040, green: 0.052, blue: 0.078).ignoresSafeArea()
 
                 Group {
                     if trimmedQuery.isEmpty {
@@ -152,7 +152,7 @@ struct SearchView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Find something to watch")
-                        .modifier(AuraTypography.ScaledFont(34, .bold, relativeTo: .title3))
+                        .modifier(AuraTypography.ScaledFont(36, .bold, relativeTo: .title3))
                         .foregroundStyle(.primary)
 
                     Text("Type a title, or a network (HBO, CBS), a studio (Pixar, A24) or a franchise (MCU, LOTR, ASOIAF).\nPick one to view details and available streams.")
@@ -164,7 +164,7 @@ struct SearchView: View {
             }
             .frame(maxWidth: 1180, alignment: .leading)
             .padding(.horizontal, horizontalInset)
-            .padding(.top, 94)
+            .padding(.top, 110)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("search-guidance-empty")
 

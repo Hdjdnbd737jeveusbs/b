@@ -394,6 +394,7 @@ struct AuraNativePlayCapsuleButton: View {
     let title: String
     var progress: Double? = nil
     var iconOnly: Bool = false
+    var useWideDetailIcon: Bool = false
     var onLongPress: (() -> Void)? = nil
     let action: () -> Void
 
@@ -435,7 +436,10 @@ struct AuraNativePlayCapsuleButton: View {
             Image(systemName: AuraSymbols.play)
                 .font(AuraTypography.actionLabel)
                 .imageScale(.large)
-                .frame(minWidth: AuraDesignMetrics.detailPlayIconCapsuleMinWidth, minHeight: 36)
+                .frame(
+                    minWidth: useWideDetailIcon ? 130 : AuraDesignMetrics.detailPlayIconCapsuleMinWidth,
+                    minHeight: useWideDetailIcon ? 42 : 36
+                )
         } else {
             HStack(spacing: 10) {
                 Image(systemName: AuraSymbols.play)

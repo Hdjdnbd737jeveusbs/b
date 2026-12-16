@@ -396,7 +396,7 @@ struct SeriesDetailView: View {
         }
         .onChange(of: showChangeArtwork) { _, isPresented in
             if !isPresented {
-                restoreFocusToButton(.artwork)
+                restoreFocusToButton(.more)
             }
         }
         .sheet(isPresented: $showStreamPicker, onDismiss: {
@@ -469,7 +469,7 @@ struct SeriesDetailView: View {
             .presentationBackground(Color.black)
         }
         .fullScreenCover(isPresented: $showChangeArtwork, onDismiss: {
-            restoreFocusToButton(.artwork)
+            restoreFocusToButton(.more)
         }) {
             ChangeArtworkView(
                 tmdbId: tmdbId,

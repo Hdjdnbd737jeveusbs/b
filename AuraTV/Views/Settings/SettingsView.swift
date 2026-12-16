@@ -194,7 +194,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack(path: $navigationPath) {
             ZStack {
-                Color.black.ignoresSafeArea()
+                Color(red: 0.040, green: 0.052, blue: 0.078).ignoresSafeArea()
 
                 twoColumnRootLayout
             }
@@ -330,7 +330,7 @@ struct SettingsView: View {
                 .focusSection()
         }
         .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
-        .padding(.top, 92)
+        .padding(.top, 65)
         .padding(.bottom, 54)
         .defaultFocus($focusTarget, .category(selectedCategory))
     }
@@ -375,7 +375,7 @@ struct SettingsView: View {
         let tiles = summaryTiles(for: selectedCategory)
         let cardSurface = reduceTransparency
             ? AuraColorSystem.reducedTransparencySurface
-            : AuraColorSystem.elevatedSurface
+            : Color(red: 0.052, green: 0.067, blue: 0.100)
         let gridColumns = [
             GridItem(.flexible(), spacing: 18),
             GridItem(.flexible(), spacing: 18)
@@ -404,7 +404,7 @@ struct SettingsView: View {
                 .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: 24) {
-                Spacer(minLength: 148)
+                Spacer(minLength: 122)
 
                 // Category icon badge + title + description
                 VStack(alignment: .leading, spacing: 14) {
@@ -520,9 +520,9 @@ struct SettingsView: View {
     private var atmosphericFallbackBackdrop: some View {
         LinearGradient(
             colors: [
-                Color(white: 0.16),
-                Color(white: 0.08),
-                AuraColorSystem.elevatedSurface
+                Color(red: 0.085, green: 0.105, blue: 0.151),
+                Color(red: 0.062, green: 0.079, blue: 0.118),
+                Color(red: 0.052, green: 0.067, blue: 0.100)
             ],
             startPoint: .top,
             endPoint: .bottom

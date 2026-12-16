@@ -57,8 +57,13 @@ struct SpotlightCarouselView: View {
         focusedItem.wrappedValue == "home_hero"
     }
 
+    private var holdsOpeningArtwork: Bool {
+        style == .ambient && !items.isEmpty
+            && focusedItem.wrappedValue?.hasPrefix("cw_") == true
+    }
+
     private var trailerPreview: HomeFocusedTrailerPreview? {
-        autoPlayTrailersOnFocus ? previewStore.heroTrailerPreview : nil
+        autoPlayTrailersOnFocus && !holdsOpeningArtwork ? previewStore.heroTrailerPreview : nil
     }
 
     private let timer = Timer.publish(every: 8, on: .main, in: .common).autoconnect()
@@ -106,7 +111,7 @@ struct SpotlightCarouselView: View {
                 }
             }
             .onReceive(timer) { _ in
-                guard !isHeroFocused, trailerPreview == nil, items.count > 1 else { return }
+                guard !isHeroFocused, !holdsOpeningArtwork, trailerPreview == nil, items.count > 1 else { return }
                 let nextIdx = (currentIndex + 1) % items.count
                 withAnimation(.easeInOut(duration: 0.65)) {
                     currentIndex = nextIdx
@@ -178,7 +183,7 @@ struct SpotlightCarouselView: View {
     }
 
     private var currentItem: TMDBMovie {
-        items[currentIndex % items.count]
+        items[holdsOpeningArtwork ? 0 : currentIndex % items.count]
     }
 
     private var nextItem: TMDBMovie {

@@ -80,39 +80,23 @@ final class PlayerRemoteTests: XCTestCase {
         app.launch()
 
         let playButton = app.buttons["detail-play-button"]
-        let rewatchButton = app.buttons["detail-rewatch-button"]
         let watchedButton = app.buttons["detail-watched-button"]
-        let artworkButton = app.buttons["detail-artwork-button"]
         let moreMenu = focusableControl(identifier: "detail-more-menu", fallbackLabel: "More Options", in: app)
 
         waitForFocus(playButton)
         let playFocusedFrame = playButton.frame
-        let rewatchUnfocusedFrame = rewatchButton.frame
         let watchedUnfocusedFrame = watchedButton.frame
+        XCTAssertFalse(app.buttons["detail-rewatch-button"].exists)
+        XCTAssertFalse(app.buttons["detail-artwork-button"].exists)
 
         let remote = XCUIRemote.shared
         remote.press(.right)
-        waitForFocus(rewatchButton)
-        let rewatchFocusedFrame = rewatchButton.frame
-
-        remote.press(.right)
         waitForFocus(watchedButton)
         let watchedFocusedFrame = watchedButton.frame
-
         remote.press(.right)
-        waitForFocus(artworkButton)
-
-        remote.press(.right)
-        if !waitForFocusResult(moreMenu, in: app, context: "MovieDetail->MoreMenu") {
-            XCTFail("Expected More Options menu to receive focus after moving right from Artwork")
-        }
-
-        let summary = "Production MovieDetail Frames — Play(focused): \(playFocusedFrame), Rewatch(unfocused/focused): \(rewatchUnfocusedFrame)/\(rewatchFocusedFrame), Watched(unfocused/focused): \(watchedUnfocusedFrame)/\(watchedFocusedFrame), MoreMenu: \(moreMenu.frame)"
-        print(summary)
-        XCTContext.runActivity(named: summary) { _ in }
+        waitForFocus(moreMenu)
 
         XCTAssertGreaterThan(playFocusedFrame.width, 100)
-        XCTAssertEqual(playFocusedFrame.height, rewatchFocusedFrame.height, accuracy: 8)
         XCTAssertEqual(watchedUnfocusedFrame.width, watchedUnfocusedFrame.height, accuracy: 6)
         XCTAssertEqual(watchedFocusedFrame.width, watchedFocusedFrame.height, accuracy: 6)
 
@@ -124,6 +108,8 @@ final class PlayerRemoteTests: XCTestCase {
             return
         }
         XCTAssertTrue(streamMenuOption.exists)
+        XCTAssertNotNil(waitForMenuOption(titled: "Rewatch", exactMatch: true, in: app, timeout: 6))
+        XCTAssertNotNil(waitForMenuOption(titled: "Change Artwork", exactMatch: false, in: app, timeout: 6))
 
         let menuAttachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         menuAttachment.name = "MovieDetail_MoreOptionsMenu"
@@ -225,34 +211,19 @@ final class PlayerRemoteTests: XCTestCase {
         app.launch()
 
         let playButton = app.buttons["detail-play-button"]
-        let rewatchButton = app.buttons["detail-rewatch-button"]
         let watchedButton = app.buttons["detail-watched-button"]
-        let artworkButton = app.buttons["detail-artwork-button"]
         let moreMenu = focusableControl(identifier: "detail-more-menu", fallbackLabel: "More Options", in: app)
-
         waitForFocus(playButton)
         let remote = XCUIRemote.shared
         remote.press(.right)
-        waitForFocus(rewatchButton)
-        remote.press(.right)
         waitForFocus(watchedButton)
         remote.press(.right)
-        waitForFocus(artworkButton)
-
-        // Open fullScreenCover (Change Artwork) and verify dismissal restores focus to Artwork button without fixed delays.
-        remote.press(.select)
+        guard openDetailArtworkFromMore(moreMenu, in: app) else { return }
         let artworkPicker = focusableControl(identifier: "artwork-more-menu", fallbackLabel: "Artwork Options", in: app)
         XCTAssertTrue(artworkPicker.waitForExistence(timeout: 10))
         remote.press(.menu)
-        if !waitForFocusResult(artworkButton, in: app, context: "MovieDetail->AfterChangeArtworkDismiss") {
-            XCTFail("Expected focus to restore to detail-artwork-button after dismissing Change Artwork")
-        }
+        waitForFocus(moreMenu)
 
-        // Open sheet (Stream Picker from More menu) and verify dismissal restores focus to More Options.
-        remote.press(.right)
-        if !waitForFocusResult(moreMenu, in: app, context: "MovieDetail->MoveToMoreAfterArtwork") {
-            XCTFail("Expected focus to move from Artwork to More Options")
-        }
         remote.press(.select)
         guard waitForMenuOption(titled: "Choose Stream Source", exactMatch: false, in: app, timeout: 8) != nil else {
             logAccessibilitySnapshot(in: app, context: "MovieDetail_StreamSourceMenuItem")
@@ -611,26 +582,27 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertFalse(elementOrDescendantHasFocus(heroElement), "Home hero must be unfocused after moving down to Continue Watching")
         XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when Continue Watching is focused")
         XCTAssertGreaterThan(heroElement.frame.maxY, 450, "Hero must stay visible above Continue Watching without jumping off-screen")
-        let cwBackdropById: [String: String] = [
-            "card-cw-movie-37724": "wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
-            "card-cw-series-1396": "tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg",
-            "card-cw-movie-335984": "gNdLJU9TxrpGx4dkZidjys3fyy0.jpg",
-            "card-cw-series-95396": "ixgFmf1X59PUZam2qbAfskx2gQr.jpg",
-            "card-cw-movie-157336": "8sNiAPPYU14PUepFNeSNGUTiHW.jpg"
-        ]
-        let focusedCWId = focusedCWCard.identifier
-        let expectedCWAsset = cwBackdropById[focusedCWId]
-        let forbiddenCWAssets = (focusedCWId == "card-cw-movie-37724") ? [] : ["wkA622CCN2X0uwpgqYEOnUYEDf5.jpg"]
+        let openingAsset = "wkA622CCN2X0uwpgqYEOnUYEDf5.jpg"
+        let originID = focusedCWCard.identifier
         waitForHeroArtworkProbe(
             identifier: "hero-artwork-probe-home",
-            expectedAssetSubstring: expectedCWAsset,
-            forbiddenAssetSubstrings: forbiddenCWAssets,
-            in: app,
-            timeout: 16,
-            context: "Phase72_01b_Home_ContinueWatchingFocused(\(focusedCWId))"
+            expectedAssetSubstring: openingAsset,
+            in: app, context: "Phase72_Home_OpeningArtworkOnFirstHistoryFocus"
         )
-        settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase72_01b_Home_ContinueWatchingFocused", in: app)
+
+        remote.press(originID == fifthCWCard.identifier ? .left : .right)
+        let nextHistoryCard = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'card-cw-' AND identifier != %@ AND hasFocus == true", originID
+        )).firstMatch
+        XCTAssertTrue(nextHistoryCard.waitForExistence(timeout: 8), "Remote must still move between distinct history cards")
+        waitForHeroArtworkProbe(
+            identifier: "hero-artwork-probe-home",
+            expectedAssetSubstring: openingAsset,
+            forbiddenAssetSubstrings: ["tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg", "gNdLJU9TxrpGx4dkZidjys3fyy0.jpg", "ixgFmf1X59PUZam2qbAfskx2gQr.jpg", "8sNiAPPYU14PUepFNeSNGUTiHW.jpg"],
+            in: app, context: "Phase72_Home_OpeningArtworkOnNextHistoryFocus"
+        )
+        attachScreenshot(named: "Home_OpeningArtworkOnNextHistoryFocus", in: app)
 
         remote.press(.down)
         let lowerShelfCard = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'card-home-' AND hasFocus == true")).firstMatch
@@ -680,9 +652,9 @@ final class PlayerRemoteTests: XCTestCase {
         let movieWatched = app.buttons["detail-watched-button"]
         waitForFocus(moviePlay)
         XCTAssertFalse(app.staticTexts["Play"].exists, "Standard Movie Play capsule must be icon-only with no visible 'Play' text")
-        XCTAssertGreaterThanOrEqual(moviePlay.frame.width, 100)
-        // Phase 12.1-C1 (A4-2-52): compact icon-only Play capsule (~112pt unfocused / ~120pt focused, replacing ~172-180pt baseline).
-        XCTAssertLessThanOrEqual(moviePlay.frame.width, 145)
+        XCTAssertGreaterThan(moviePlay.frame.width, 150)
+        XCTAssertGreaterThan(moviePlay.frame.height, 52)
+        XCTAssertEqual(moviePlay.frame.width / max(moviePlay.frame.height, 1), 3, accuracy: 0.6)
         XCTAssertEqual(movieWatched.frame.width, movieWatched.frame.height, accuracy: 6)
 
         // Phase 08.1: Verify inline gray rating metadata with ZERO 4K / Dolby Vision / Recently Added / Season claims
@@ -776,6 +748,11 @@ final class PlayerRemoteTests: XCTestCase {
         let seriesPlay = app.buttons["detail-play-button"]
         waitForFocus(seriesPlay)
         XCTAssertFalse(app.staticTexts["Play"].exists, "Standard Series Play capsule must be icon-only with no visible 'Play' text")
+        XCTAssertGreaterThan(seriesPlay.frame.width, 150)
+        XCTAssertGreaterThan(seriesPlay.frame.height, 52)
+        XCTAssertEqual(seriesPlay.frame.width / max(seriesPlay.frame.height, 1), 3, accuracy: 0.6)
+        XCTAssertFalse(app.buttons["detail-rewatch-button"].exists)
+        XCTAssertFalse(app.buttons["detail-artwork-button"].exists)
         XCTAssertTrue(app.buttons["series-season-pill-1"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["episode-card-S1-E1"].waitForExistence(timeout: 10))
         let fifthEpisode = app.buttons["episode-card-S1-E5"]
@@ -812,6 +789,9 @@ final class PlayerRemoteTests: XCTestCase {
         let kf0 = app.buttons["card-person-knownfor-0"]
         let kf3 = app.buttons["card-person-knownfor-3"]
         XCTAssertTrue(personName.waitForExistence(timeout: 12))
+        let personBack = app.buttons["person-detail-back"]
+        XCTAssertTrue(personBack.waitForExistence(timeout: 8))
+        XCTAssertLessThan(personBack.frame.maxY, personName.frame.minY, "Back must sit above person identity")
         XCTAssertTrue(app.staticTexts["person-detail-metadata"].waitForExistence(timeout: 10))
         XCTAssertTrue(kf0.waitForExistence(timeout: 12))
         XCTAssertTrue(kf3.waitForExistence(timeout: 12))
@@ -1057,6 +1037,30 @@ final class PlayerRemoteTests: XCTestCase {
         focusableControl(identifier: "subtitle-native-track-picker", fallbackLabel: "Subtitle Track", in: app)
     }
 
+    private func openDetailArtworkFromMore(_ more: XCUIElement, in app: XCUIApplication) -> Bool {
+        guard waitForFocusResult(more, in: app, context: "DetailArtwork->FocusMore") else {
+            XCTFail("Expected focus on native More Options")
+            return false
+        }
+        let remote = XCUIRemote.shared
+        remote.press(.select)
+        guard let item = waitForMenuOption(titled: "Change Artwork", exactMatch: false, in: app, timeout: 8) else {
+            XCTFail("Expected Change Artwork in native More Options")
+            return false
+        }
+        for _ in 0..<8 {
+            if elementOrDescendantHasFocus(item) { break }
+            remote.press(.down)
+        }
+        guard elementOrDescendantHasFocus(item) else {
+            logAccessibilitySnapshot(in: app, context: "DetailArtwork->FocusMenuItem")
+            XCTFail("Expected actual focus on Change Artwork")
+            return false
+        }
+        remote.press(.select)
+        return true
+    }
+
     private func openSubtitleTrackMenu(_ picker: XCUIElement, in app: XCUIApplication) -> Bool {
         guard waitForFocusResult(picker, in: app, context: "NativeSubtitleTrackPicker") else {
             XCTFail("Expected focus on the native Subtitle Track Picker")
@@ -1239,12 +1243,12 @@ final class PlayerRemoteTests: XCTestCase {
         waitForFocus(card0)
         XCTAssertEqual(card0.value as? String, "Current", "The seeded source must identify itself as current")
         // tvOS reports the lifted native .card frame when focused. The
-        // 412×132 contract still applies to the resting card, not its lift.
+        // 412×172 contract still applies to the resting card, not its lift.
         let card0Frame = card0.frame
         let restingFrames = [card1.frame, card2.frame, card3.frame]
         for frame in restingFrames {
             XCTAssertEqual(frame.width, 412, accuracy: 16, "Resting cards must retain their four-across width")
-            XCTAssertEqual(frame.height, 132, accuracy: 12, "Resting cards must retain their compact height")
+            XCTAssertEqual(frame.height, 172, accuracy: 12, "Resting cards must retain the approved taller height")
             XCTAssertEqual(frame.midY, card0Frame.midY, accuracy: 8, "All four cards must remain on one row")
         }
         XCTAssertGreaterThan(card0Frame.width, restingFrames[0].width, "The native focused card should lift")
@@ -1266,7 +1270,7 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertEqual(card0.value as? String, "Current", "Moving focus must not change the current source")
         XCTAssertNotEqual(card1.value as? String, "Current", "The focused alternate is not current until activated")
         XCTAssertEqual(card0.frame.width, 412, accuracy: 16, "Card 1 must return to its resting width after focus leaves")
-        XCTAssertEqual(card0.frame.height, 132, accuracy: 12, "Card 1 must return to its resting height after focus leaves")
+        XCTAssertEqual(card0.frame.height, 172, accuracy: 12, "Card 1 must return to its resting height after focus leaves")
         settleArtwork(seconds: 0.6)
         attachScreenshot(named: "Phase09_03_StreamPicker_AnotherFocused", in: app)
 
@@ -1320,9 +1324,7 @@ final class PlayerRemoteTests: XCTestCase {
         app.launchArguments = ["-screenshotTab", "MovieDetail"]
         app.launch()
         let playButton = app.buttons["detail-play-button"]
-        let rewatchButton = app.buttons["detail-rewatch-button"]
         let watchedButton = app.buttons["detail-watched-button"]
-        let artworkButton = app.buttons["detail-artwork-button"]
         let moreMenu = focusableControl(identifier: "detail-more-menu", fallbackLabel: "More Options", in: app)
 
         waitForFocus(playButton)
@@ -1334,11 +1336,7 @@ final class PlayerRemoteTests: XCTestCase {
         let initialDetailAsset = extractProbeField("asset", from: initialDetailSummary) ?? ""
         XCTAssertFalse(initialDetailAsset.isEmpty, "Detail hero probe must report resolved initial backdrop asset")
         remote.press(.right)
-        waitForFocus(rewatchButton)
-        remote.press(.right)
         waitForFocus(watchedButton)
-        remote.press(.right)
-        waitForFocus(artworkButton)
         remote.press(.right)
         if !waitForFocusResult(moreMenu, in: app, context: "Phase09->MoreMenu") {
             XCTFail("Expected More Options menu focus on MovieDetailView")
@@ -1359,11 +1357,7 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected contextual menu dismiss to restore focus to More Options")
         }
 
-        remote.press(.left)
-        if !waitForFocusResult(artworkButton, in: app, context: "Phase09->FocusArtworkButton") {
-            XCTFail("Expected left navigation to detail-artwork-button")
-        }
-        remote.press(.select)
+        guard openDetailArtworkFromMore(moreMenu, in: app) else { return }
 
         let option0 = app.buttons["artwork-option-0"]
         let option1 = app.buttons["artwork-option-1"]
@@ -1469,10 +1463,10 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertEqual(poster.frame.width / max(poster.frame.height, 1), 135.0 / 202.0, accuracy: 0.06)
         attachScreenshot(named: "Phase12_C2_PortraitFocused", in: app)
 
-        // Menu/Back dismisses WITHOUT saving and restores focus to detail-artwork-button
+        // Menu/Back dismisses WITHOUT saving and restores focus to detail-more-menu
         remote.press(.menu)
-        if !waitForFocusResult(artworkButton, in: app, context: "Phase09->DismissArtworkDiscardsToButton") {
-            XCTFail("Expected Menu dismiss from Change Artwork to restore focus to detail-artwork-button")
+        if !waitForFocusResult(moreMenu, in: app, context: "Phase09->DismissArtworkDiscardsToButton") {
+            XCTFail("Expected Menu dismiss from Change Artwork to restore focus to detail-more-menu")
         }
         waitForHeroArtworkProbe(
             identifier: "hero-artwork-probe-detail",
@@ -1483,7 +1477,7 @@ final class PlayerRemoteTests: XCTestCase {
         )
 
         // Reopen to prove Menu discarded uncommitted preview
-        remote.press(.select)
+        guard openDetailArtworkFromMore(moreMenu, in: app) else { return }
         XCTAssertTrue(option0.waitForExistence(timeout: 12))
         XCTAssertTrue(option1.waitForExistence(timeout: 12))
         if !waitForFocusResult(option0, in: app, context: "Phase09->ReopenAfterDiscardShowsOption0") {
@@ -1504,10 +1498,10 @@ final class PlayerRemoteTests: XCTestCase {
         settleArtwork(seconds: 0.6)
         attachScreenshot(named: "Phase09_10_ChangeArtwork_ApplyFocused", in: app)
 
-        // Commit via Apply -> dismisses & restores focus to originating artworkButton AND updates Detail hero asset!
+        // Commit via Apply -> dismisses & restores focus to originating More trigger AND updates Detail hero asset!
         remote.press(.select)
-        if !waitForFocusResult(artworkButton, in: app, context: "Phase09->ApplyDismissRestoresFocus") {
-            XCTFail("Expected Apply dismissal to restore focus to detail-artwork-button")
+        if !waitForFocusResult(moreMenu, in: app, context: "Phase09->ApplyDismissRestoresFocus") {
+            XCTFail("Expected Apply dismissal to restore focus to detail-more-menu")
         }
         waitForHeroArtworkProbe(
             identifier: "hero-artwork-probe-detail",
@@ -1520,7 +1514,7 @@ final class PlayerRemoteTests: XCTestCase {
         attachScreenshot(named: "Phase09_11_DismissFocusRestored", in: app)
 
         // Reopen check proves Apply persisted to SwiftData AND preview matches committed option1
-        remote.press(.select)
+        guard openDetailArtworkFromMore(moreMenu, in: app) else { return }
         XCTAssertTrue(option1.waitForExistence(timeout: 12))
         if !waitForFocusResult(option1, in: app, context: "Phase09->ReopenAfterApplyFocusesOption1") {
             XCTFail("Expected committed option1 to remain selected upon reopening")
@@ -1565,8 +1559,8 @@ final class PlayerRemoteTests: XCTestCase {
         }
 
         remote.press(.menu)
-        if !waitForFocusResult(artworkButton, in: app, context: "Phase09->FinalDismissFocus") {
-            XCTFail("Expected final Menu dismiss to restore focus to detail-artwork-button")
+        if !waitForFocusResult(moreMenu, in: app, context: "Phase09->FinalDismissFocus") {
+            XCTFail("Expected final Menu dismiss to restore focus to detail-more-menu")
         }
         waitForHeroArtworkProbe(
             identifier: "hero-artwork-probe-detail",

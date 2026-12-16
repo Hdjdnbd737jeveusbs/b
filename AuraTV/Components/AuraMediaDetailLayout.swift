@@ -23,9 +23,9 @@ enum AuraDetailFocusButton: Hashable {
     static var initialButtonFromLaunchArguments: AuraDetailFocusButton? {
         #if DEBUG
         switch launchFocusArgument {
-        case "rewatch": return .rewatch
+        case "rewatch": return .more
         case "watched": return .watched
-        case "artwork": return .artwork
+        case "artwork": return .more
         case "more": return .more
         case "season", "episode", "cast": return nil
         default: break
@@ -420,6 +420,7 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
                 title: buttonTitle,
                 progress: isResuming ? resumeProgress : nil,
                 iconOnly: !isResuming,
+                useWideDetailIcon: true,
                 onLongPress: {
                     onFocusRecorded(.play)
                     onPlay(true)
@@ -432,15 +433,6 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
             .accessibilityIdentifier("detail-play-button")
             .disabled(!playAvailable)
 
-            if showRewatch {
-                AuraNativeCapsuleButton(title: "Rewatch", systemImage: AuraSymbols.rewatch) {
-                    onFocusRecorded(.rewatch)
-                    onRewatch()
-                }
-                .focused(focusedButton, equals: .rewatch)
-                .accessibilityIdentifier("detail-rewatch-button")
-            }
-
             AuraNativeCircleButton(
                 systemImage: isWatched ? AuraSymbols.watchedFill : AuraSymbols.checkmark,
                 accessibilityTitle: isWatched ? "Marked as Watched" : "Mark as Watched",
@@ -452,19 +444,6 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
             .focused(focusedButton, equals: .watched)
             .accessibilityIdentifier("detail-watched-button")
 
-            if artworkAvailable {
-                AuraNativeCircleButton(
-                    systemImage: AuraSymbols.artwork,
-                    accessibilityTitle: "Change Artwork",
-                    isSelected: hasCustomArtwork
-                ) {
-                    onFocusRecorded(.artwork)
-                    onOpenArtwork()
-                }
-                .focused(focusedButton, equals: .artwork)
-                .accessibilityIdentifier("detail-artwork-button")
-            }
-
             AuraNativeMoreMenu {
                 if playAvailable {
                     Button {
@@ -472,6 +451,15 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
                         onPlay(true)
                     } label: {
                         Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
+                    }
+                }
+
+                if showRewatch {
+                    Button {
+                        onFocusRecorded(.more)
+                        onRewatch()
+                    } label: {
+                        Label("Rewatch", systemImage: AuraSymbols.rewatch)
                     }
                 }
 
@@ -499,7 +487,7 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
                         onFocusRecorded(.more)
                         onOpenArtwork()
                     } label: {
-                        Label("Change Artwork...", systemImage: AuraSymbols.artwork)
+                        Label("Change Artwork...", systemImage: hasCustomArtwork ? "photo.fill" : AuraSymbols.artwork)
                     }
                 }
 
