@@ -4869,6 +4869,11 @@ final class StageBArtworkPipelineTests: XCTestCase {
 
         // C. Real disk persistence across reopened DataCache + bounded post-sweep disk behavior:
         let reopenDir = makeTempDiskDir(name: "DiskReopenAndSweep")
+        // Nuke 12 wrote raw encoded image data to a file named by the SHA-1
+        // of the source URL. Seed that layout without calling Nuke 14's writer.
+        let legacyURL = URL(string: "https://fixture.local/nuke12_cached.jpg")!
+        let legacyEntry = reopenDir.appendingPathComponent("593bddb1f86e0c6feb379c06b41e8f01a89d2188")
+        try sampleData.write(to: legacyEntry)
         let cacheWriter = AuraImageCache(
             memoryCostLimit: 16 * 1024 * 1024,
             memoryCountLimit: 16,
@@ -4898,6 +4903,11 @@ final class StageBArtworkPipelineTests: XCTestCase {
         let reopenedFetches = await reopenCounter.count(for: persistURL)
         XCTAssertEqual(reopenedFetches, 0)
         XCTAssertGreaterThanOrEqual(cacheReader.metricsSnapshot().diskHits, 1)
+        let legacyImage = await cacheReader.loadUIImage(for: cacheReader.makeRequest(url: legacyURL, role: .shelfCard))
+        XCTAssertNotNil(legacyImage, "Nuke 14 must reopen artwork encoded in the original Nuke 12 cache format")
+        let legacyFetches = await reopenCounter.count(for: legacyURL)
+        XCTAssertEqual(legacyFetches, 0, "Upgrading the cache must not require re-downloading valid artwork")
+        XCTAssertEqual(try Data(contentsOf: legacyEntry), sampleData, "The reader must not rewrite the encoded legacy entry")
 
         // Tight disk limit sweep verification: draw high-frequency pattern so encoded JPEG is substantial (> 60 KB),
         // then write 10 distinct entries (> 4x diskSizeLimit) and verify explicit sweep reduces disk footprint!

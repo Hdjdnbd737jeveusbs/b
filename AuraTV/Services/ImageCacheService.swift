@@ -2425,23 +2425,19 @@ final class AuraImageCache {
         lastDiskSweepInstant = now
 
         diskSweepTask = Task(priority: .utility) { @MainActor [weak self] in
-            await AuraBackgroundWork.runNonThrowing(priority: .utility) {
-                diskCache.flush()
-                diskCache.sweep()
-            }
+            await diskCache.flush()
+            await diskCache.sweep()
             guard let self else { return }
             self.metrics.diskSweepCount += 1
             self.diskSweepTask = nil
         }
     }
 
-    /// Synchronously flushes and sweeps Nuke's `DataCache` off the MainActor (used by maintenance & reopen tests).
+    /// Waits for Nuke's disk queue to finish flushing and sweeping (used by maintenance & reopen tests).
     func flushAndSweepDiskCache() async {
         guard let diskCache = nukeDataCache else { return }
-        await AuraBackgroundWork.runNonThrowing(priority: .utility) {
-            diskCache.flush()
-            diskCache.sweep()
-        }
+        await diskCache.flush()
+        await diskCache.sweep()
         diskWritesSinceSweep = 0
         diskBytesWrittenSinceSweep = 0
         lastDiskSweepInstant = nowClock()
@@ -2451,9 +2447,7 @@ final class AuraImageCache {
     /// Flushes pending Nuke `DataCache` writes to disk off the MainActor without sweeping.
     func flushDiskCache() async {
         guard let diskCache = nukeDataCache else { return }
-        await AuraBackgroundWork.runNonThrowing(priority: .utility) {
-            diskCache.flush()
-        }
+        await diskCache.flush()
     }
 
     // MARK: - Canonical Request API
