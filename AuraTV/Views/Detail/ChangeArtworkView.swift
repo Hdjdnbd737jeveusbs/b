@@ -570,6 +570,9 @@ struct ChangeArtworkView: View {
         .focusScope(artworkFocusScope)
         .onChange(of: visibleInitialArtworkPath, initial: true) { _, visiblePath in
             guard visiblePath != nil else { return }
+            #if DEBUG
+            print("[ArtworkFocus] reset requested; prior=\(String(describing: focusTarget.map { Self.focusKind($0) }))")
+            #endif
             resetFocus(in: artworkFocusScope)
         }
         .ignoresSafeArea()
@@ -589,6 +592,9 @@ struct ChangeArtworkView: View {
             await loadArtwork()
         }
         .onChange(of: focusTarget) { _, newTarget in
+            #if DEBUG
+            print("[ArtworkFocus] native binding=\(String(describing: newTarget.map { Self.focusKind($0) })); loading=\(isLoading)")
+            #endif
             guard case .asset(let newPath) = newTarget else { return }
             initialArtworkFocusResolved = true
             draft.preview(newPath, category: selectedTab)
@@ -940,6 +946,11 @@ struct ChangeArtworkView: View {
                                 )
                                 .id(asset.filePath)
                                 .onScrollVisibilityChange(threshold: 0.5) { visible in
+                                    #if DEBUG
+                                    if pendingInitialArtworkPath == asset.filePath {
+                                        print("[ArtworkFocus] preferred tile index=\(idx); visible=\(visible)")
+                                    }
+                                    #endif
                                     if visible {
                                         visibleArtworkPaths.insert(asset.filePath)
                                     } else {
@@ -1025,7 +1036,21 @@ struct ChangeArtworkView: View {
             }
         }
         isLoading = false
+        #if DEBUG
+        print("[ArtworkFocus] artwork loaded; count=\(currentAssets.count); preferred index=\(String(describing: preferredArtworkFocusPath.flatMap { path in currentAssets.firstIndex { $0.filePath == path } }))")
+        #endif
     }
+
+    #if DEBUG
+    private static func focusKind(_ focus: ArtworkFocus) -> String {
+        switch focus {
+        case .back: return "back"
+        case .more: return "more"
+        case .apply: return "apply"
+        case .asset: return "asset"
+        }
+    }
+    #endif
 
     private func ensureFallbackArtworkIfNeeded() {
         #if DEBUG
