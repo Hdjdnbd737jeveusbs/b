@@ -239,7 +239,7 @@ final class PlayerRemoteTests: XCTestCase {
 
         // Open fullScreenCover (Change Artwork) and verify dismissal restores focus to Artwork button without fixed delays.
         remote.press(.select)
-        let artworkPicker = app.descendants(matching: .any).matching(identifier: "artwork-category-picker").firstMatch
+        let artworkPicker = focusableControl(identifier: "artwork-more-menu", fallbackLabel: "Artwork Options", in: app)
         XCTAssertTrue(artworkPicker.waitForExistence(timeout: 10))
         remote.press(.menu)
         if !waitForFocusResult(artworkButton, in: app, context: "MovieDetail->AfterChangeArtworkDismiss") {
@@ -1292,20 +1292,25 @@ final class PlayerRemoteTests: XCTestCase {
         let option1 = app.buttons["artwork-option-1"]
         let applyButton = app.buttons["artwork-apply-button"]
         let statusCaption = app.staticTexts["artwork-preview-status"]
+        let artworkMoreMenu = focusableControl(identifier: "artwork-more-menu", fallbackLabel: "Artwork Options", in: app)
 
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "artwork-category-picker").firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(artworkMoreMenu.waitForExistence(timeout: 12))
         XCTAssertTrue(applyButton.waitForExistence(timeout: 12))
         XCTAssertTrue(option0.waitForExistence(timeout: 15))
         XCTAssertTrue(option1.waitForExistence(timeout: 15))
-        XCTAssertTrue(statusCaption.waitForExistence(timeout: 8))
-        let statusCaptionText = statusCaption.label
-        XCTAssertFalse(statusCaptionText.contains("4K"), "Change Artwork must not show hardcoded '4K' metadata")
-        XCTAssertFalse(statusCaptionText.contains("Dolby Vision"), "Change Artwork must not show hardcoded 'Dolby Vision' metadata")
 
         if !waitForFocusResult(option0, in: app, context: "Phase09->ChangeArtworkInitialOption0") {
             XCTFail("Expected Change Artwork to initially focus committed artwork-option-0")
         }
         XCTAssertEqual(option0.value as? String, "Committed")
+        let fourthThumbnail = app.buttons["artwork-option-3"]
+        XCTAssertTrue(fourthThumbnail.waitForExistence(timeout: 8))
+        let viewport = app.frame
+        XCTAssertGreaterThanOrEqual(option0.frame.minX, viewport.minX + 60)
+        XCTAssertLessThanOrEqual(fourthThumbnail.frame.maxX, viewport.maxX - 60)
+        XCTAssertGreaterThanOrEqual(option0.frame.width / max(option0.frame.height, 1), 2.0)
+        XCTAssertGreaterThanOrEqual(fourthThumbnail.frame.minY, viewport.minY + viewport.height * 0.73)
+        XCTAssertLessThan(applyButton.frame.maxY, viewport.minY + viewport.height * 0.20)
         let option0Summary = waitForHeroArtworkProbe(
             identifier: "hero-artwork-probe-changeartwork",
             in: app,
@@ -1321,6 +1326,10 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected right move to focus artwork-option-1")
         }
         XCTAssertEqual(applyButton.value as? String, "Uncommitted Preview", "Focusing alt artwork must stage uncommitted preview before Apply")
+        XCTAssertTrue(statusCaption.waitForExistence(timeout: 8))
+        let statusCaptionText = statusCaption.label
+        XCTAssertFalse(statusCaptionText.contains("4K"), "Change Artwork must not show hardcoded '4K' metadata")
+        XCTAssertFalse(statusCaptionText.contains("Dolby Vision"), "Change Artwork must not show hardcoded 'Dolby Vision' metadata")
         let option1Summary = waitForHeroArtworkProbe(
             identifier: "hero-artwork-probe-changeartwork",
             forbiddenAssetSubstrings: option0Asset.isEmpty ? [] : [option0Asset],
@@ -1334,21 +1343,31 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertGreaterThan(option1.frame.minX, option0.frame.maxX)
         attachScreenshot(named: "Phase09_09_ChangeArtwork_AltPreview", in: app)
 
-        // Enter the segmented picker from the second backdrop and select Posters.
-        remote.press(.up)
-        let picker = app.descendants(matching: .any).matching(identifier: "artwork-category-picker").firstMatch
+        // The new header keeps the categories inside the native Artwork Options menu.
+        remote.press(.select)
+        guard waitForFocusResult(applyButton, in: app, context: "Phase09->FocusApplyBeforeCategoryMenu") else {
+            XCTFail("Expected Apply to be reachable from the artwork dock")
+            return
+        }
+        remote.press(.left)
+        guard waitForFocusResult(artworkMoreMenu, in: app, context: "Phase09->ArtworkCategoryMenu") else {
+            XCTFail("Expected Artwork Options to be reachable next to Apply")
+            return
+        }
+        remote.press(.select)
+        guard let posterCategory = waitForMenuOption(titled: "Posters", exactMatch: true, in: app, timeout: 8) else {
+            XCTFail("Expected Posters inside the native Artwork Options menu")
+            return
+        }
+        for _ in 0..<4 {
+            if elementOrDescendantHasFocus(posterCategory) { break }
+            remote.press(.down)
+        }
+        XCTAssertTrue(elementOrDescendantHasFocus(posterCategory))
+        remote.press(.select)
         let poster = app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH 'artwork-option-' AND label BEGINSWITH 'Posters option' AND hasFocus == true"
         )).firstMatch
-        if !poster.waitForExistence(timeout: 1) {
-            waitForFocus(picker)
-            if !elementOrDescendantHasFocus(app.buttons["Posters"]) {
-                remote.press(.right)
-            }
-            if !poster.waitForExistence(timeout: 1), elementOrDescendantHasFocus(picker) {
-                remote.press(.select)
-            }
-        }
         XCTAssertTrue(poster.waitForExistence(timeout: 8))
         settleArtwork(seconds: 0.6)
         XCTAssertEqual(poster.frame.width / max(poster.frame.height, 1), 135.0 / 202.0, accuracy: 0.06)
@@ -1422,11 +1441,10 @@ final class PlayerRemoteTests: XCTestCase {
         remote.press(.select)
         if waitForFocusResult(applyButton, in: app, context: "Phase09->FocusApplyBeforeRestoreMenu") {
             remote.press(.left)
-            let artworkMoreMenu = focusableControl(identifier: "artwork-more-menu", fallbackLabel: "Artwork Options", in: app)
             if waitForFocusResult(artworkMoreMenu, in: app, context: "Phase09->FocusArtworkMoreMenu") {
                 remote.press(.select)
                 if let restoreOption = waitForMenuOption(titled: "Restore Default Artwork", exactMatch: false, in: app, timeout: 8) {
-                    for _ in 0..<4 {
+                    for _ in 0..<8 {
                         if elementOrDescendantHasFocus(restoreOption) { break }
                         remote.press(.down)
                     }

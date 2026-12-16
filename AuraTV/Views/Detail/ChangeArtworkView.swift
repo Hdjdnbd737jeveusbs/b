@@ -404,7 +404,6 @@ struct ChangeArtworkView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Query private var matchingCustomArtwork: [CustomArtwork]
 
     @State private var selectedTab: ArtworkTab = .backdrops
@@ -455,7 +454,7 @@ struct ChangeArtworkView: View {
             case .posters, .seasonPosters:
                 return CGSize(width: 135, height: 202)
             case .backdrops:
-                return AuraDesignMetrics.landscapeCardSize
+                return CGSize(width: 376, height: 174)
             case .logos:
                 return CGSize(width: 300, height: 170)
             }
@@ -538,18 +537,18 @@ struct ChangeArtworkView: View {
 
             VStack(spacing: 0) {
                 topBarHeader
-                    .padding(.top, 52)
-                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+                    .padding(.top, 49)
+                    .padding(.horizontal, 58)
 
                 Spacer()
 
                 lowerLeftLogoAndStatus
-                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
-                    .padding(.bottom, 22)
+                    .padding(.horizontal, 72)
+                    .padding(.bottom, 46)
 
                 bottomFloatingDock
-                    .padding(.horizontal, 48)
-                    .padding(.bottom, 40)
+                    .padding(.horizontal, 94)
+                    .padding(.bottom, 28)
             }
 
             VStack {
@@ -696,19 +695,26 @@ struct ChangeArtworkView: View {
                 // Top & bottom scrims preserving header legibility and dock contrast
                 LinearGradient(
                     stops: [
-                        .init(color: Color.black.opacity(0.58), location: 0.0),
-                        .init(color: .clear, location: 0.24),
-                        .init(color: .clear, location: 0.50),
-                        .init(color: Color.black.opacity(0.76), location: 0.80),
-                        .init(color: Color.black.opacity(0.94), location: 1.0)
+                        .init(color: Color.black.opacity(0.42), location: 0.0),
+                        .init(color: .clear, location: 0.22),
+                        .init(color: .clear, location: 0.52),
+                        .init(color: Color.black.opacity(0.28), location: 0.78),
+                        .init(color: Color.black.opacity(0.64), location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
                 .allowsHitTesting(false)
 
-                AuraCinematicScrim.detailLeftScrim
-                    .allowsHitTesting(false)
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0.27), location: 0),
+                        .init(color: .clear, location: 0.62)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .allowsHitTesting(false)
             }
             .frame(width: width, height: height)
         }
@@ -737,12 +743,24 @@ struct ChangeArtworkView: View {
             .accessibilityIdentifier("artwork-back-button")
             .accessibilityLabel("Back without saving")
 
-            artworkCategoryPicker
-
             Spacer()
 
             AuraNativeGlassActionGroup(spacing: 12) {
                 AuraNativeMoreMenu(accessibilityTitle: "Artwork Options") {
+                    Section("Artwork Category") {
+                        ForEach(availableArtworkTabs) { tab in
+                            Button {
+                                selectedTab = tab
+                            } label: {
+                                if selectedTab == tab {
+                                    Label(tab.rawValue, systemImage: "checkmark")
+                                } else {
+                                    Text(tab.rawValue)
+                                }
+                            }
+                            .accessibilityIdentifier("artwork-category-\(tab.id)")
+                        }
+                    }
                     Button {
                         showFromLinkAlert = true
                     } label: {
@@ -766,12 +784,15 @@ struct ChangeArtworkView: View {
                 }
                 .focused($focusTarget, equals: .more)
                 .accessibilityIdentifier("artwork-more-menu")
+                .accessibilityValue(selectedTab.rawValue)
 
                 AuraNativeCapsuleButton(
                     title: "Apply",
                     prominent: true,
                     action: commitPendingAndDismiss
                 )
+                .tint(.white)
+                .controlSize(.large)
                 .focused($focusTarget, equals: .apply)
                 .accessibilityIdentifier("artwork-apply-button")
                 .accessibilityLabel("Apply Artwork")
@@ -781,18 +802,8 @@ struct ChangeArtworkView: View {
         .focusSection()
     }
 
-    private var artworkCategoryPicker: some View {
-        let tabs = ArtworkTab.allCases.filter { mediaType != "movie" || $0 != .seasonPosters }
-        return Picker("Artwork Category", selection: $selectedTab) {
-            ForEach(tabs) { tab in
-                Text(tab.rawValue).tag(tab)
-            }
-        }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .fixedSize(horizontal: true, vertical: false)
-        .layoutPriority(1)
-        .accessibilityIdentifier("artwork-category-picker")
+    private var availableArtworkTabs: [ArtworkTab] {
+        ArtworkTab.allCases.filter { mediaType != "movie" || $0 != .seasonPosters }
     }
 
     // MARK: - Lower-Left Live Logo & Preview/Committed Status
@@ -805,18 +816,20 @@ struct ChangeArtworkView: View {
                     mediaType: mediaType == "series" ? "tv" : "movie",
                     tmdbId: tmdbId,
                     preloadedLogoPath: previewedLogoPath,
-                    maxWidth: 500,
-                    maxHeight: 112,
-                    fallbackFontSize: 50,
+                    maxWidth: 730,
+                    maxHeight: 116,
+                    fallbackFontSize: 58,
                     alignment: .leading
                 )
                 .id(previewedLogoPath ?? defaultLogoPath ?? title)
 
-                Text(statusCaptionText)
-                    .modifier(AuraTypography.artworkMetadata)
-                    .foregroundStyle(AuraColorSystem.supportingLabel)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("artwork-preview-status")
+                if hasAnyUncommittedChange || saveErrorMessage != nil || selectedTab != .backdrops {
+                    Text(statusCaptionText)
+                        .modifier(AuraTypography.artworkMetadata)
+                        .foregroundStyle(AuraColorSystem.supportingLabel)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("artwork-preview-status")
+                }
             }
             Spacer()
         }
@@ -883,7 +896,7 @@ struct ChangeArtworkView: View {
                 .frame(maxWidth: .infinity, minHeight: 224)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: max(20, AuraDesignMetrics.artworkClearance(selectedTab.cardSize.width))) {
+                    LazyHStack(spacing: max(26, AuraDesignMetrics.artworkClearance(selectedTab.cardSize.width))) {
                         ForEach(Array(currentAssets.enumerated()), id: \.element.filePath) { idx, asset in
                             ArtworkThumbnailCardView(
                                 index: idx,
@@ -908,15 +921,22 @@ struct ChangeArtworkView: View {
                             .id(asset.filePath)
                         }
                     }
-                    .padding(.horizontal, 26)
-                    .padding(.vertical, 18)
+                    .padding(.horizontal, 50)
+                    .padding(.vertical, 32)
                 }
                 .scrollClipDisabled()
-                .frame(height: max(238, selectedTab.cardSize.height + 36))
+                .frame(height: max(242, selectedTab.cardSize.height + 64))
                 .focusSection()
             }
         }
-        .auraNativeMaterialContainerSurface(cornerRadius: 28)
+        .auraNativeMaterialContainerSurface(cornerRadius: 42)
+        .overlay {
+            RoundedRectangle(cornerRadius: 42, style: .continuous)
+                .strokeBorder(.white.opacity(0.16), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .environment(\.colorScheme, .dark)
+        .accessibilityIdentifier("artwork-thumbnail-dock")
     }
 
     // MARK: - Persistence & Data Loading
@@ -1146,7 +1166,7 @@ private struct ArtworkThumbnailCardView: View, Equatable {
 
     private var stateBadgeText: String? {
         if isCommitted {
-            return "Current"
+            return tab == .backdrops && !isMultiEnabled ? nil : "Current"
         }
         if isPreviewed && !isFocused {
             return "Preview"
@@ -1226,7 +1246,7 @@ private struct ArtworkThumbnailCardView: View, Equatable {
                 }
             }
             .frame(width: cardSize.width, height: cardSize.height)
-            .auraNativeArtworkFocusShape(cornerRadius: 12)
+            .auraNativeArtworkFocusShape(cornerRadius: tab == .backdrops ? 20 : 12)
         }
         .buttonStyle(.borderless)
         .accessibilityIdentifier("artwork-option-\(index)")
