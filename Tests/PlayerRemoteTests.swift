@@ -1143,17 +1143,32 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertTrue(playBest.waitForExistence(timeout: 8))
         XCTAssertTrue(closeBtn.waitForExistence(timeout: 8))
 
-        XCTAssertEqual(card0.frame.width, 412, accuracy: 16, "Stream card must match compact 412pt 4-card width")
-        XCTAssertEqual(card0.frame.height, 132, accuracy: 12, "Stream card must match compact 132pt height")
-        XCTAssertEqual(card0.frame.minY, card3.frame.minY, accuracy: 8, "4 stream cards must sit horizontally on row 1")
-        XCTAssertLessThan(card0.frame.maxX, card3.frame.minX)
+        let card2 = app.buttons["stream-card-2"]
+        XCTAssertTrue(card2.waitForExistence(timeout: 8))
         XCTAssertEqual(playBest.label, "Play Best")
         XCTAssertFalse(app.buttons["Play First Stream"].exists)
         XCTAssertGreaterThan(playBest.frame.minX, 1000, "Play Best pill must remain right-aligned inside dock header")
-        let card0Frame = card0.frame
         let playBestFrame = playBest.frame
 
         waitForFocus(card0)
+        // tvOS reports the lifted native .card frame when focused. The
+        // 412×132 contract still applies to the resting card, not its lift.
+        let card0Frame = card0.frame
+        let restingFrames = [card1.frame, card2.frame, card3.frame]
+        for frame in restingFrames {
+            XCTAssertEqual(frame.width, 412, accuracy: 16, "Resting cards must retain their four-across width")
+            XCTAssertEqual(frame.height, 132, accuracy: 12, "Resting cards must retain their compact height")
+            XCTAssertEqual(frame.midY, card0Frame.midY, accuracy: 8, "All four cards must remain on one row")
+        }
+        XCTAssertGreaterThan(card0Frame.width, restingFrames[0].width, "The native focused card should lift")
+        XCTAssertEqual(card0Frame.width / restingFrames[0].width, 1.10, accuracy: 0.03)
+        XCTAssertEqual(card0Frame.height / restingFrames[0].height, 1.10, accuracy: 0.03)
+        let rowFrames = [card0Frame] + restingFrames
+        for (left, right) in zip(rowFrames, rowFrames.dropFirst()) {
+            XCTAssertLessThan(left.maxX, right.minX, "The native lift must not overlap the next card")
+        }
+        XCTAssertGreaterThanOrEqual(card0Frame.minX, app.frame.minX)
+        XCTAssertLessThanOrEqual(restingFrames[2].maxX, app.frame.maxX, "All four cards must fit on-screen")
         settleArtwork(seconds: 2.0)
         attachScreenshot(named: "Phase09_01_StreamPicker_Initial", in: app)
 
@@ -1161,6 +1176,8 @@ final class PlayerRemoteTests: XCTestCase {
         if !waitForFocusResult(card1, in: app, context: "Phase09->StreamCard1") {
             XCTFail("Expected focus to move right to stream-card-1")
         }
+        XCTAssertEqual(card0.frame.width, 412, accuracy: 16, "Card 1 must return to its resting width after focus leaves")
+        XCTAssertEqual(card0.frame.height, 132, accuracy: 12, "Card 1 must return to its resting height after focus leaves")
         settleArtwork(seconds: 0.6)
         attachScreenshot(named: "Phase09_03_StreamPicker_AnotherFocused", in: app)
 
