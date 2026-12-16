@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import UIKit
 import os
 
 // MARK: - Testable Preview / Staged / Committed State Helper
@@ -423,6 +424,8 @@ struct ChangeArtworkView: View {
     @State private var customLinkInput: String = ""
 
     @FocusState private var focusTarget: ArtworkFocus?
+    @State private var didFinishPresentation = false
+    @State private var didRequestInitialArtworkFocus = false
 
     init(
         tmdbId: Int,
@@ -561,6 +564,13 @@ struct ChangeArtworkView: View {
                 }
                 Spacer()
             }
+        }
+        .background {
+            ArtworkPresentationObserver {
+                didFinishPresentation = true
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .ignoresSafeArea()
         .task {
@@ -899,38 +909,50 @@ struct ChangeArtworkView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 224)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: max(26, AuraDesignMetrics.artworkClearance(selectedTab.cardSize.width))) {
-                        ForEach(Array(currentAssets.enumerated()), id: \.element.filePath) { idx, asset in
-                            ArtworkThumbnailCardView(
-                                index: idx,
-                                asset: asset,
-                                tab: selectedTab,
-                                isFocused: focusedAssetPath == asset.filePath,
-                                isPreviewed: draft.activePreviewPath(for: selectedTab) == asset.filePath,
-                                isCommitted: draft.committedPath(for: selectedTab) == asset.filePath,
-                                isMultiEnabled: draft.pendingRotationEnabled,
-                                isMultiSelected: isAssetMultiSelected(asset.filePath),
-                                onActivate: {
-                                    if draft.pendingRotationEnabled && selectedTab != .logos {
-                                        toggleMultiArtwork(asset.filePath)
-                                    } else {
-                                        draft.preview(asset.filePath, category: selectedTab)
-                                        focusTarget = .apply
+                ScrollViewReader { reader in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: max(26, AuraDesignMetrics.artworkClearance(selectedTab.cardSize.width))) {
+                            ForEach(Array(currentAssets.enumerated()), id: \.element.filePath) { idx, asset in
+                                ArtworkThumbnailCardView(
+                                    index: idx,
+                                    asset: asset,
+                                    tab: selectedTab,
+                                    isFocused: focusedAssetPath == asset.filePath,
+                                    isPreviewed: draft.activePreviewPath(for: selectedTab) == asset.filePath,
+                                    isCommitted: draft.committedPath(for: selectedTab) == asset.filePath,
+                                    isMultiEnabled: draft.pendingRotationEnabled,
+                                    isMultiSelected: isAssetMultiSelected(asset.filePath),
+                                    onActivate: {
+                                        if draft.pendingRotationEnabled && selectedTab != .logos {
+                                            toggleMultiArtwork(asset.filePath)
+                                        } else {
+                                            draft.preview(asset.filePath, category: selectedTab)
+                                            focusTarget = .apply
+                                        }
                                     }
+                                )
+                                .equatable()
+                                .focused($focusTarget, equals: .asset(asset.filePath))
+                                .id(asset.filePath)
+                                .task(id: pendingInitialArtworkPath == asset.filePath) { @MainActor in
+                                    guard pendingInitialArtworkPath == asset.filePath else { return }
+                                    didRequestInitialArtworkFocus = true
+                                    focusTarget = .asset(asset.filePath)
                                 }
-                            )
-                            .equatable()
-                            .focused($focusTarget, equals: .asset(asset.filePath))
-                            .id(asset.filePath)
+                            }
+                        }
+                        .padding(.horizontal, 50)
+                        .padding(.vertical, 32)
+                    }
+                    .scrollClipDisabled()
+                    .frame(height: max(242, selectedTab.cardSize.height + 64))
+                    .focusSection()
+                    .task(id: pendingInitialArtworkPath) { @MainActor in
+                        if let path = pendingInitialArtworkPath {
+                            reader.scrollTo(path, anchor: .center)
                         }
                     }
-                    .padding(.horizontal, 50)
-                    .padding(.vertical, 32)
                 }
-                .scrollClipDisabled()
-                .frame(height: max(242, selectedTab.cardSize.height + 64))
-                .focusSection()
             }
         }
         .auraNativeMaterialContainerSurface(cornerRadius: 42)
@@ -996,8 +1018,6 @@ struct ChangeArtworkView: View {
             }
         }
         isLoading = false
-        await Task.yield()
-        focusInitialAssetForCurrentTab()
     }
 
     private func ensureFallbackArtworkIfNeeded() {
@@ -1027,16 +1047,24 @@ struct ChangeArtworkView: View {
         #endif
     }
 
-    private func focusInitialAssetForCurrentTab() {
+    private var pendingInitialArtworkPath: String? {
+        guard didFinishPresentation, !isLoading, !didRequestInitialArtworkFocus else { return nil }
+        return preferredArtworkFocusPath
+    }
+
+    private var preferredArtworkFocusPath: String? {
         let candidates = [
             draft.activePreviewPath(for: selectedTab),
             draft.committedPath(for: selectedTab)
         ].compactMap { $0 }
-        let targetPath = candidates.first(where: { candidate in
+        return candidates.first(where: { candidate in
             currentAssets.contains(where: { $0.filePath == candidate })
         }) ?? currentAssets.first?.filePath
-        guard let targetPath else { return }
-        focusTarget = .asset(targetPath)
+    }
+
+    private func focusInitialAssetForCurrentTab() {
+        guard let path = preferredArtworkFocusPath else { return }
+        focusTarget = .asset(path)
     }
 
     @MainActor
@@ -1130,6 +1158,37 @@ struct ChangeArtworkView: View {
             Self.logger.error("Failed to restore default artwork: \(error.localizedDescription, privacy: .public)")
             saveErrorMessage = error.localizedDescription
             showSaveErrorAlert = true
+        }
+    }
+}
+
+/// The native More menu may still be dismissing when the cover starts loading.
+private struct ArtworkPresentationObserver: UIViewControllerRepresentable {
+    var onPresented: @MainActor () -> Void
+
+    func makeUIViewController(context: Context) -> Controller {
+        let controller = Controller()
+        controller.onPresented = onPresented
+        return controller
+    }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.onPresented = onPresented
+    }
+
+    final class Controller: UIViewController {
+        var onPresented: (@MainActor () -> Void)?
+
+        override func loadView() {
+            let observer = UIView(frame: .zero)
+            observer.backgroundColor = .clear
+            observer.isUserInteractionEnabled = false
+            view = observer
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            onPresented?()
         }
     }
 }

@@ -221,6 +221,9 @@ final class PlayerRemoteTests: XCTestCase {
         guard openDetailArtworkFromMore(moreMenu, in: app) else { return }
         let artworkPicker = focusableControl(identifier: "artwork-more-menu", fallbackLabel: "Artwork Options", in: app)
         XCTAssertTrue(artworkPicker.waitForExistence(timeout: 10))
+        let committedArtwork = app.buttons["artwork-option-0"]
+        XCTAssertTrue(committedArtwork.waitForExistence(timeout: 8))
+        waitForFocus(committedArtwork)
         remote.press(.menu)
         waitForFocus(moreMenu)
 
