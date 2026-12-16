@@ -1374,7 +1374,8 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertTrue(option1.waitForExistence(timeout: 15))
 
         if !waitForFocusResult(option0, in: app, context: "Phase09->ChangeArtworkInitialOption0") {
-            XCTFail("Expected Change Artwork to initially focus committed artwork-option-0")
+            let trace = app.buttons["artwork-back-button"].value as? String ?? "unavailable"
+            XCTFail("Expected Change Artwork to initially focus committed artwork-option-0. [ArtworkFocus] \(trace)")
         }
         XCTAssertEqual(option0.value as? String, "Committed")
         let fourthThumbnail = app.buttons["artwork-option-3"]

@@ -428,6 +428,9 @@ struct ChangeArtworkView: View {
     @Namespace private var artworkFocusScope
     @State private var initialArtworkFocusResolved = false
     @State private var visibleArtworkPaths: Set<String> = []
+    #if DEBUG
+    @State private var initialFocusResetCount = 0
+    #endif
 
     init(
         tmdbId: Int,
@@ -571,7 +574,7 @@ struct ChangeArtworkView: View {
         .onChange(of: visibleInitialArtworkPath, initial: true) { _, visiblePath in
             guard visiblePath != nil else { return }
             #if DEBUG
-            print("[ArtworkFocus] reset requested; prior=\(String(describing: focusTarget.map { Self.focusKind($0) }))")
+            initialFocusResetCount += 1
             #endif
             resetFocus(in: artworkFocusScope)
         }
@@ -592,9 +595,6 @@ struct ChangeArtworkView: View {
             await loadArtwork()
         }
         .onChange(of: focusTarget) { _, newTarget in
-            #if DEBUG
-            print("[ArtworkFocus] native binding=\(String(describing: newTarget.map { Self.focusKind($0) })); loading=\(isLoading)")
-            #endif
             guard case .asset(let newPath) = newTarget else { return }
             initialArtworkFocusResolved = true
             draft.preview(newPath, category: selectedTab)
@@ -756,6 +756,9 @@ struct ChangeArtworkView: View {
             .focused($focusTarget, equals: .back)
             .accessibilityIdentifier("artwork-back-button")
             .accessibilityLabel("Back without saving")
+            #if DEBUG
+            .accessibilityValue(initialArtworkFocusDiagnostics)
+            #endif
 
             Spacer()
 
@@ -946,11 +949,6 @@ struct ChangeArtworkView: View {
                                 )
                                 .id(asset.filePath)
                                 .onScrollVisibilityChange(threshold: 0.5) { visible in
-                                    #if DEBUG
-                                    if pendingInitialArtworkPath == asset.filePath {
-                                        print("[ArtworkFocus] preferred tile index=\(idx); visible=\(visible)")
-                                    }
-                                    #endif
                                     if visible {
                                         visibleArtworkPaths.insert(asset.filePath)
                                     } else {
@@ -1036,12 +1034,16 @@ struct ChangeArtworkView: View {
             }
         }
         isLoading = false
-        #if DEBUG
-        print("[ArtworkFocus] artwork loaded; count=\(currentAssets.count); preferred index=\(String(describing: preferredArtworkFocusPath.flatMap { path in currentAssets.firstIndex { $0.filePath == path } }))")
-        #endif
     }
 
     #if DEBUG
+    private var initialArtworkFocusDiagnostics: String {
+        let index = preferredArtworkFocusPath.flatMap { path in
+            currentAssets.firstIndex { $0.filePath == path }
+        } ?? -1
+        return "count=\(currentAssets.count); preferred=\(index); visible=\(visibleArtworkPaths.count); preferredVisible=\(visibleInitialArtworkPath != nil); resolved=\(initialArtworkFocusResolved); resets=\(initialFocusResetCount); binding=\(focusTarget.map { Self.focusKind($0) } ?? "none")"
+    }
+
     private static func focusKind(_ focus: ArtworkFocus) -> String {
         switch focus {
         case .back: return "back"
