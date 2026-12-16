@@ -424,13 +424,8 @@ struct ChangeArtworkView: View {
     @State private var customLinkInput: String = ""
 
     @FocusState private var focusTarget: ArtworkFocus?
-    @Environment(\.resetFocus) private var resetFocus
-    @Namespace private var artworkFocusScope
     @State private var initialArtworkFocusResolved = false
     @State private var visibleArtworkPaths: Set<String> = []
-    #if DEBUG
-    @State private var initialFocusResetCount = 0
-    #endif
 
     init(
         tmdbId: Int,
@@ -570,13 +565,13 @@ struct ChangeArtworkView: View {
                 Spacer()
             }
         }
-        .focusScope(artworkFocusScope)
-        .onChange(of: visibleInitialArtworkPath, initial: true) { _, visiblePath in
-            guard visiblePath != nil else { return }
-            #if DEBUG
-            initialFocusResetCount += 1
-            #endif
-            resetFocus(in: artworkFocusScope)
+        .defaultFocus($focusTarget, visibleInitialArtworkPath.map { ArtworkFocus.asset($0) })
+        .onChange(of: initialArtworkFocusHandoff, initial: true) { _, path in
+            // A cover opened from a native Menu can already have focus on Back.
+            // Once the preferred tile is visible, move focus explicitly instead
+            // of asking the existing focus scope to reselect its default.
+            guard let path, focusTarget == .back else { return }
+            focusTarget = .asset(path)
         }
         .ignoresSafeArea()
         .task {
@@ -756,9 +751,6 @@ struct ChangeArtworkView: View {
             .focused($focusTarget, equals: .back)
             .accessibilityIdentifier("artwork-back-button")
             .accessibilityLabel("Back without saving")
-            #if DEBUG
-            .accessibilityValue(initialArtworkFocusDiagnostics)
-            #endif
 
             Spacer()
 
@@ -943,10 +935,6 @@ struct ChangeArtworkView: View {
                                 )
                                 .equatable()
                                 .focused($focusTarget, equals: .asset(asset.filePath))
-                                .prefersDefaultFocus(
-                                    pendingInitialArtworkPath == asset.filePath,
-                                    in: artworkFocusScope
-                                )
                                 .id(asset.filePath)
                                 .onScrollVisibilityChange(threshold: 0.5) { visible in
                                     if visible {
@@ -1036,24 +1024,6 @@ struct ChangeArtworkView: View {
         isLoading = false
     }
 
-    #if DEBUG
-    private var initialArtworkFocusDiagnostics: String {
-        let index = preferredArtworkFocusPath.flatMap { path in
-            currentAssets.firstIndex { $0.filePath == path }
-        } ?? -1
-        return "count=\(currentAssets.count); preferred=\(index); visible=\(visibleArtworkPaths.count); preferredVisible=\(visibleInitialArtworkPath != nil); resolved=\(initialArtworkFocusResolved); resets=\(initialFocusResetCount); binding=\(focusTarget.map { Self.focusKind($0) } ?? "none")"
-    }
-
-    private static func focusKind(_ focus: ArtworkFocus) -> String {
-        switch focus {
-        case .back: return "back"
-        case .more: return "more"
-        case .apply: return "apply"
-        case .asset: return "asset"
-        }
-    }
-    #endif
-
     private func ensureFallbackArtworkIfNeeded() {
         #if DEBUG
         if backdrops.isEmpty {
@@ -1089,6 +1059,11 @@ struct ChangeArtworkView: View {
     private var visibleInitialArtworkPath: String? {
         guard let path = pendingInitialArtworkPath, visibleArtworkPaths.contains(path) else { return nil }
         return path
+    }
+
+    private var initialArtworkFocusHandoff: String? {
+        guard focusTarget == .back else { return nil }
+        return visibleInitialArtworkPath
     }
 
     private var preferredArtworkFocusPath: String? {
