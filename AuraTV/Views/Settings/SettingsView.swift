@@ -422,14 +422,14 @@ struct SettingsView: View {
                     .frame(width: 66, height: 66)
 
                     Text(selectedCategory.rawValue)
-                        .font(.system(size: 42, weight: .bold))
+                        .modifier(AuraTypography.ScaledFont(42, .bold, relativeTo: .title2))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .accessibilityIdentifier("settings-detail-title")
 
                     Text(selectedCategory.summarySubtitle)
-                        .font(.system(size: 20, weight: .regular))
-                        .foregroundStyle(AuraColorSystem.metadataGray)
+                        .modifier(AuraTypography.ScaledFont(20, .regular, relativeTo: .body))
+                        .foregroundStyle(AuraColorSystem.supportingLabel)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("settings-detail-subtitle")
@@ -531,6 +531,15 @@ struct SettingsView: View {
 
     // MARK: - Category Summary Tiles (Compact Interactive Controls + Sub-Navigation)
 
+    private var subtitleFontSummary: String {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-previewLongSettingsValue") {
+            return "Helvetica Neue Condensed Extra Bold (Custom Subtitle Font) · 58 pt"
+        }
+        #endif
+        return "\(viewModel.subtitleFontName) · \(Int(viewModel.subtitleFontSize)) pt"
+    }
+
     private func summaryTiles(for category: SettingsCategory) -> [SettingsSummaryTileItem] {
         switch category {
         case .playback:
@@ -617,7 +626,7 @@ struct SettingsView: View {
                     id: "subtitles-font",
                     accessibilityId: "settings-tile-subtitles-font",
                     label: "Font & size",
-                    value: "\(viewModel.subtitleFontName) · \(Int(viewModel.subtitleFontSize)) pt",
+                    value: subtitleFontSummary,
                     isInteractive: true
                 ) {
                     pushRoute(.customFonts)
@@ -1691,14 +1700,16 @@ private struct SettingsSummaryTileButton: View {
         Button(action: tile.action) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(tile.label)
-                    .modifier(AuraTypography.ScaledFont(18, .medium, relativeTo: .caption))
+                    .modifier(AuraTypography.ScaledFont(19, .semibold, relativeTo: .caption))
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
 
+                // Display long localized choices at a legible size before truncating.
                 Text(tile.value)
-                    .font(.system(size: 24, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .modifier(AuraTypography.ScaledFont(24, .semibold, relativeTo: .callout))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, minHeight: 110, alignment: .leading)
             .padding(.horizontal, 24)

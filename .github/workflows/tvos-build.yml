@@ -695,7 +695,7 @@ jobs:
             --xcresult-dir "$PWD/build/exported_core_attachments" \
             --out-dir "$PWD/screenshots_shard1"
 
-      - name: Export add-on series and movie design evidence
+      - name: Export add-on detail and settings design evidence
         run: |
           python3 - <<'PYTHON'
           import importlib.util
@@ -706,7 +706,7 @@ jobs:
           spec = importlib.util.spec_from_file_location("screenshots", module_path)
           exporter = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(exporter)
-          keys = ["AddonSeries_Initial", "AddonSeries_S2_E3", "AddonSeries_Resume", "AddonMovie_Cast"]
+          keys = ["AddonSeries_Initial", "AddonSeries_S2_E3", "AddonSeries_Resume", "AddonMovie_Cast", "Settings_LongSubtitleFont"]
           files = exporter.load_xcresult_attachments("build/exported_core_attachments", keys)
           missing = sorted(set(keys) - files.keys())
           if missing:

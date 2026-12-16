@@ -1784,6 +1784,23 @@ final class PlayerRemoteTests: XCTestCase {
         settleArtwork(seconds: 0.8)
         attachScreenshot(named: "Phase10_13_Settings_NestedFocusRestored", in: app)
 
+        app.terminate()
+        app.launchArguments = ["-screenshotTab", "Settings", "-previewCatalogSeed", "-settingsCategory", "subtitles", "-previewLongSettingsValue"]
+        app.launch()
+        ensureSidebarCollapsed(via: remote, in: app)
+        let longFont = app.buttons["settings-tile-subtitles-font"]
+        let adjacentStyle = app.buttons["settings-tile-subtitles-style"]
+        let openAllSubtitles = app.buttons["settings-open-all-subtitles"]
+        XCTAssertTrue(longFont.waitForExistence(timeout: 10))
+        XCTAssertTrue(adjacentStyle.exists && openAllSubtitles.exists)
+        XCTAssertTrue(longFont.label.contains("Custom Subtitle Font") && longFont.label.contains("58 pt"))
+        XCTAssertEqual(longFont.frame.minY, adjacentStyle.frame.minY, accuracy: 2)
+        XCTAssertLessThan(longFont.frame.maxX, adjacentStyle.frame.minX)
+        XCTAssertLessThan(longFont.frame.maxY, openAllSubtitles.frame.minY)
+        XCTAssertTrue(app.frame.contains(longFont.frame), "Long text must keep the native settings card inside the viewport")
+        settleArtwork(seconds: 0.6)
+        attachScreenshot(named: "Settings_LongSubtitleFont", in: app)
+
         let summary = "Phase10_1 Checks — SearchCard0=\(searchCard0Frame), HeroToggled=\(initialHeroTileLabel)->\(toggledHeroTileLabel)"
         print(summary)
         XCTContext.runActivity(named: summary) { _ in }
