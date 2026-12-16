@@ -626,7 +626,6 @@ struct StreamPickerSheet: View {
                                 index: item.index,
                                 stream: item.stream,
                                 isActive: AuraStreamPickerIdentity.matchesSelected(item.stream, selected: selectedStream),
-                                isFocused: focusedControl == .stream(item.stableId),
                                 presentation: AuraStreamPresentationHelper.cardPresentation(for: item.stream, index: item.index),
                                 onSelect: { onSelect(item.stream) }
                             )
@@ -667,44 +666,14 @@ private struct StreamPickerCardView: View, Equatable {
     let index: Int
     let stream: StremioStream
     let isActive: Bool
-    let isFocused: Bool
     let presentation: AuraStreamCardPresentation
     let onSelect: () -> Void
-
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     static func == (lhs: StreamPickerCardView, rhs: StreamPickerCardView) -> Bool {
         lhs.index == rhs.index &&
         lhs.stream == rhs.stream &&
         lhs.isActive == rhs.isActive &&
-        lhs.isFocused == rhs.isFocused &&
         lhs.presentation == rhs.presentation
-    }
-
-    private var primaryColor: Color {
-        isFocused ? .black : .white
-    }
-
-    private var secondaryColor: Color {
-        isFocused ? Color.black.opacity(0.76) : Color.white.opacity(0.84)
-    }
-
-    private var tertiaryColor: Color {
-        isFocused ? Color.black.opacity(0.58) : AuraColorSystem.metadataGray
-    }
-
-    private var cardBackground: Color {
-        if isFocused {
-            return .white
-        }
-        return reduceTransparency ? AuraColorSystem.reducedTransparencySurface : Color.white.opacity(0.08)
-    }
-
-    private var borderStrokeColor: Color {
-        if isFocused {
-            return .clear
-        }
-        return Color.white.opacity(isActive ? 0.45 : 0.14)
     }
 
     private var cardAccessibilityLabel: String {
@@ -720,12 +689,11 @@ private struct StreamPickerCardView: View, Equatable {
                     if isActive {
                         Image(systemName: AuraSymbols.watchedFill)
                             .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(isFocused ? Color.black : Color.white)
                     }
 
                     Text(presentation.headline)
                         .modifier(AuraTypography.ScaledFont(24, .bold, relativeTo: .body))
-                        .foregroundStyle(primaryColor)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -733,7 +701,7 @@ private struct StreamPickerCardView: View, Equatable {
                 if let detailLine = presentation.detailLine {
                     Text(detailLine)
                         .modifier(AuraTypography.ScaledFont(20, .medium, relativeTo: .callout))
-                        .foregroundStyle(secondaryColor)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -741,7 +709,7 @@ private struct StreamPickerCardView: View, Equatable {
                 if let sourceLine = presentation.sourceLine {
                     Text(sourceLine)
                         .modifier(AuraTypography.ScaledFont(17, .regular, relativeTo: .caption))
-                        .foregroundStyle(tertiaryColor)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -750,14 +718,9 @@ private struct StreamPickerCardView: View, Equatable {
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
             .frame(width: Self.width, height: 132)
-            .background(cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(borderStrokeColor, lineWidth: isActive ? 1.5 : 1.0)
-            )
-            .auraNativeArtworkFocusShape(cornerRadius: 16)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.card)
+        .buttonBorderShape(.roundedRectangle(radius: 18))
         .accessibilityIdentifier("stream-card-\(index)")
         .accessibilityLabel(cardAccessibilityLabel)
         .accessibilityValue(isActive ? "Current" : "")

@@ -1442,6 +1442,18 @@ final class PlayerRemoteTests: XCTestCase {
         let app = XCUIApplication()
         let remote = XCUIRemote.shared
 
+        // Startup storage failure stays on a real native retry screen.
+        app.launchArguments = ["-previewStorageRecovery", "-previewCatalogSeed"]
+        app.launch()
+        let retryStorage = app.buttons["startup-storage-retry"]
+        XCTAssertTrue(retryStorage.waitForExistence(timeout: 12))
+        XCTAssertTrue(waitForFocusResult(retryStorage, in: app, context: "StartupStorage->Retry"))
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["home-ambient-hero"].waitForExistence(timeout: 12)
+                      || app.buttons["card-home-movie-37724"].exists)
+        XCTAssertFalse(retryStorage.exists)
+        app.terminate()
+
         // A failed initial catalog load must show an actionable screen, not black.
         app.launchArguments = ["-screenshotTab", "HomeRecovery"]
         app.launch()

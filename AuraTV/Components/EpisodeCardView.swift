@@ -88,7 +88,7 @@ struct EpisodeCardView: View, Equatable {
         if let airDate = episode.airDate, airDate.count >= 4 {
             return String(airDate.prefix(4))
         }
-        return "Episode \(episode.episodeNumber)"
+        return ""
     }
 
     var body: some View {
@@ -192,10 +192,12 @@ struct EpisodeCardView: View, Equatable {
 
                 // Episode Number · Title & Duration below artwork (matches approved Series layout)
                 AuraArtworkLabels(title: "S\(episode.seasonNumber), E\(episode.episodeNumber) · \(episode.name)", width: cardSize.width) {
-                    Text(primarySubtitleText)
-                        .modifier(AuraTypography.artworkMetadata)
-                        .foregroundStyle(AuraColorSystem.supportingLabel)
-                        .lineLimit(1)
+                    if !primarySubtitleText.isEmpty {
+                        Text(primarySubtitleText)
+                            .modifier(AuraTypography.artworkMetadata)
+                            .foregroundStyle(AuraColorSystem.supportingLabel)
+                            .lineLimit(1)
+                    }
                 }
             }
         }

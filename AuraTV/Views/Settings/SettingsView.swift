@@ -354,8 +354,7 @@ struct SettingsView: View {
                         SettingsCategoryRowButton(
                             category: category,
                             visualState: rowState,
-                            isSelected: selectedCategory == category,
-                            reduceTransparency: reduceTransparency
+                            isSelected: selectedCategory == category
                         ) {
                             // Explicit activation switches category cleanly (focus movement alone never switches it)
                             if selectedCategory != category {
@@ -1629,45 +1628,12 @@ private struct SettingsCategoryRowButton: View, Equatable {
     let category: SettingsCategory
     let visualState: AuraSettingsRowVisualState
     let isSelected: Bool
-    let reduceTransparency: Bool
     let action: () -> Void
 
     static func == (lhs: SettingsCategoryRowButton, rhs: SettingsCategoryRowButton) -> Bool {
         lhs.category == rhs.category &&
         lhs.visualState == rhs.visualState &&
-        lhs.isSelected == rhs.isSelected &&
-        lhs.reduceTransparency == rhs.reduceTransparency
-    }
-
-    private var foregroundColor: Color {
-        switch visualState {
-        case .focused:
-            return .black
-        case .selectedInactive:
-            return .white
-        case .idle:
-            return Color.white.opacity(0.76)
-        }
-    }
-
-    private var surfaceFill: Color {
-        switch visualState {
-        case .focused:
-            return .white
-        case .selectedInactive:
-            return reduceTransparency ? AuraColorSystem.reducedTransparencySurface : Color.white.opacity(0.11)
-        case .idle:
-            return .clear
-        }
-    }
-
-    private var strokeColor: Color {
-        switch visualState {
-        case .selectedInactive:
-            return Color.white.opacity(0.18)
-        case .focused, .idle:
-            return .clear
-        }
+        lhs.isSelected == rhs.isSelected
     }
 
     private var accessibilityStateValue: String {
@@ -1682,40 +1648,34 @@ private struct SettingsCategoryRowButton: View, Equatable {
     }
 
     var body: some View {
-        let shape = Capsule(style: .continuous)
-
         Button(action: action) {
             HStack(spacing: 16) {
                 Image(systemName: category.iconName)
                     .font(.system(size: 22, weight: visualState == .focused ? .semibold : .medium))
-                    .foregroundStyle(foregroundColor)
                     .frame(width: 30)
 
                 Text(category.rawValue)
                     .font(.system(size: 23, weight: visualState == .idle ? .medium : .semibold))
-                    .foregroundStyle(foregroundColor)
                     .lineLimit(1)
 
                 Spacer(minLength: 8)
 
                 if visualState == .selectedInactive {
                     Circle()
-                        .fill(Color.white.opacity(0.72))
+                        .fill(.secondary)
                         .frame(width: 7, height: 7)
                 }
             }
             .padding(.horizontal, 22)
             .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
-            .background(surfaceFill, in: shape)
-            .overlay(shape.strokeBorder(strokeColor, lineWidth: 1))
-            .clipShape(shape)
-            .contentShape(.hoverEffect, shape)
-            .hoverEffect(.highlight)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
         .accessibilityIdentifier("settings-cat-\(category.accessibilitySlug)")
         .accessibilityLabel(category.rawValue)
         .accessibilityValue(accessibilityStateValue)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityHint("Selects \(category.rawValue) settings")
     }
 }

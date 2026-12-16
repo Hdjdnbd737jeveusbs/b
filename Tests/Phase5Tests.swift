@@ -702,9 +702,15 @@ final class Phase5Tests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let storeURL = tempDir.appendingPathComponent("test.store")
-        try Data("CORRUPT_SQLITE_HEADER_BYTES".utf8).write(to: storeURL)
+        let original = Data("CORRUPT_SQLITE_HEADER_BYTES".utf8)
+        try original.write(to: storeURL)
 
+        // A failed production open must leave the original available for recovery.
+        XCTAssertThrowsError(try AuraTVApp.makeModelContainer(storeURL: storeURL))
+        XCTAssertEqual(try Data(contentsOf: storeURL), original)
         let container = AuraTVApp.makeResilientModelContainer(storeURL: storeURL)
+        XCTAssertEqual(try Data(contentsOf: storeURL), original)
+        XCTAssertEqual(try ModelContext(container).fetch(FetchDescriptor<WatchHistory>()).count, 0)
         let context = ModelContext(container)
         let settings = AppSettings()
         context.insert(settings)

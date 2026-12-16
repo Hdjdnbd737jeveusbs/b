@@ -526,7 +526,7 @@ struct AuraHorizontalSeasonSelector: View {
     private var seasonScrollBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             ScrollViewReader { proxy in
-                HStack(spacing: AuraDesignMetrics.detailSeasonTextSpacing) {
+                HStack(spacing: AuraDesignMetrics.detailSeasonSpacing) {
                     ForEach(seasons) { season in
                         AuraSeasonTabButton(
                             title: AuraSeasonDisplayOrdering.label(for: season),
@@ -607,10 +607,11 @@ private struct AuraSeasonTabButton: View {
                 .foregroundStyle(isSelected || focusedSeasonNumber.wrappedValue == seasonNumber
                     ? AuraColorSystem.adaptivePrimaryInk : AuraColorSystem.supportingLabel)
                 .lineLimit(1)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
         }
         .buttonStyle(.plain)
         .buttonBorderShape(.capsule)
-        .controlSize(.small)
         .focused(focusedSeasonNumber, equals: seasonNumber)
         .accessibilityIdentifier("series-season-pill-\(seasonNumber)")
         .accessibilityLabel(title)

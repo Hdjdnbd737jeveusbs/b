@@ -53,26 +53,17 @@ struct AuraTVApp: App {
     nonisolated static var isIsolatedPreviewFixtureLaunch: Bool {
         isPreviewFixtureArgument(rawScreenshotTabArgument())
             || ProcessInfo.processInfo.arguments.contains("-previewCatalogSeed")
+            || ProcessInfo.processInfo.arguments.contains("-previewStorageRecovery")
     }
     #endif
 
-    var sharedModelContainer: ModelContainer = {
-        #if AURATV_CONTROL_LAB
-        return AuraTVApp.makeResilientModelContainer(inMemory: true)
-        #elseif DEBUG
-        if AuraTVApp.isIsolatedPreviewFixtureLaunch {
-            return AuraTVApp.makeResilientModelContainer(inMemory: true)
-        }
-        return AuraTVApp.makeResilientModelContainer()
-        #else
-        return AuraTVApp.makeResilientModelContainer()
-        #endif
-    }()
+    private let initialModelContainer: ModelContainer?
+    @State private var recoveredModelContainer: ModelContainer?
 
-    nonisolated static func makeResilientModelContainer(
+    nonisolated static func makeModelContainer(
         storeURL: URL? = nil,
         inMemory: Bool = false
-    ) -> ModelContainer {
+    ) throws -> ModelContainer {
         let schema = Schema([
             WatchHistory.self,
             WatchlistItem.self,
@@ -80,110 +71,132 @@ struct AuraTVApp: App {
             CustomArtwork.self
         ])
 
-        let persistentConfig: ModelConfiguration
+        let configuration: ModelConfiguration
         if inMemory {
-            persistentConfig = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+            configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
         } else if let storeURL {
-            persistentConfig = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true)
+            configuration = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true)
         } else {
-            persistentConfig = ModelConfiguration(isStoredInMemoryOnly: false)
+            configuration = ModelConfiguration(isStoredInMemoryOnly: false)
         }
 
+        // An open error does not prove corruption. The app must never remove
+        // the existing database or its journal to make a fresh store open.
+        return try ModelContainer(for: schema, configurations: [configuration])
+    }
+
+    nonisolated static func openModelContainer(inMemory: Bool = false) -> ModelContainer? {
         do {
-            return try ModelContainer(for: schema, configurations: [persistentConfig])
+            return try makeModelContainer(inMemory: inMemory)
         } catch {
-            logger.error("Initial ModelContainer open failed: \(error.localizedDescription, privacy: .public). Attempting store recovery...")
-            if !inMemory {
-                removeCorruptStoreArtifacts(at: persistentConfig.url)
-            }
-
-            do {
-                let recoveredConfig: ModelConfiguration
-                if inMemory {
-                    recoveredConfig = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-                } else if let storeURL {
-                    recoveredConfig = ModelConfiguration(schema: schema, url: storeURL, allowsSave: true)
-                } else {
-                    recoveredConfig = ModelConfiguration(isStoredInMemoryOnly: false)
-                }
-                return try ModelContainer(for: schema, configurations: [recoveredConfig])
-            } catch {
-                logger.error("Recovered ModelContainer open failed: \(error.localizedDescription, privacy: .public). Falling back to in-memory store.")
-                let memoryConfig = ModelConfiguration(isStoredInMemoryOnly: true)
-                if let memoryContainer = try? ModelContainer(for: schema, configurations: [memoryConfig]) {
-                    return memoryContainer
-                }
-                // Guaranteed minimal in-memory schema fallback without crashing
-                let fallbackSchema = Schema([AppSettings.self])
-                let minimalMemory = ModelConfiguration(isStoredInMemoryOnly: true)
-                return try! ModelContainer(for: fallbackSchema, configurations: [minimalMemory])
-            }
+            logger.error("Could not open the app store. No automatic reset attempted: \(error.localizedDescription, privacy: .private)")
+            return nil
         }
     }
 
-    private nonisolated static func removeCorruptStoreArtifacts(at storeURL: URL) {
-        let fm = FileManager.default
-        let basePath = storeURL.path
-        let candidates = [
-            storeURL,
-            URL(fileURLWithPath: basePath + "-shm"),
-            URL(fileURLWithPath: basePath + "-wal"),
-            URL(fileURLWithPath: basePath + "-journal")
-        ]
-        for candidate in candidates {
-            if fm.fileExists(atPath: candidate.path) {
-                try? fm.removeItem(at: candidate)
-            }
+    #if DEBUG
+    // Test/fixture helper only. Production instead shows recovery and preserves the disk store.
+    nonisolated static func makeResilientModelContainer(
+        storeURL: URL? = nil, inMemory: Bool = false
+    ) -> ModelContainer {
+        if let requested = try? makeModelContainer(storeURL: storeURL, inMemory: inMemory) {
+            return requested
         }
+        guard let fixture = try? makeModelContainer(inMemory: true) else {
+            preconditionFailure("Unable to create isolated test store")
+        }
+        return fixture
     }
+    #endif
 
     init() {
-        #if !AURATV_CONTROL_LAB
-        #if DEBUG
+        #if AURATV_CONTROL_LAB
+        let isIsolatedPreview = true
+        #elseif DEBUG
         let isIsolatedPreview = Self.isIsolatedPreviewFixtureLaunch
         #else
         let isIsolatedPreview = false
         #endif
-        if !isIsolatedPreview {
-            // Clean up any orphaned temporary streaming cache from interrupted sessions on startup.
+        #if DEBUG && !AURATV_CONTROL_LAB
+        let simulateUnavailableStore = ProcessInfo.processInfo.arguments.contains("-previewStorageRecovery")
+        let opened = simulateUnavailableStore ? nil : Self.openModelContainer(inMemory: isIsolatedPreview)
+        #else
+        let opened = Self.openModelContainer(inMemory: isIsolatedPreview)
+        #endif
+        initialModelContainer = opened
+
+        #if !AURATV_CONTROL_LAB
+        if !isIsolatedPreview, let opened {
+            // Normal startup side effects run only with a valid store.
             #if canImport(AetherEngine)
             AetherEngine.discardRetainedSessionCache()
             #endif
             CacheMaintenanceService.scheduleOrphanCacheCleanup()
-            // Load API key from persisted settings into the shared service.
-            loadAPIKeyFromSettings()
+            loadAPIKeyFromSettings(container: opened)
         }
         #endif
     }
 
     var body: some Scene {
         WindowGroup {
-            #if AURATV_CONTROL_LAB
-            NativeControlLaboratoryRootView()
-                .preferredColorScheme(.dark)
-            #elseif DEBUG
-            if Self.rawScreenshotTabArgument()?.lowercased() == "nativecontrollab" {
-                NativeControlLaboratoryRootView()
-                    .preferredColorScheme(.dark)
-            } else {
-                ContentView()
-                    .preferredColorScheme(.dark)
-                    .dynamicTypeSize(.small ... .large)
+            Group {
+                if let container = recoveredModelContainer ?? initialModelContainer {
+                    appContent.modelContainer(container)
+                } else {
+                    storageRecoveryView
+                }
             }
-            #else
-            ContentView()
-                .preferredColorScheme(.dark)
-                .dynamicTypeSize(.small ... .large)
-            #endif
+            .preferredColorScheme(.dark)
         }
-        .modelContainer(sharedModelContainer)
+    }
+
+    @ViewBuilder
+    private var appContent: some View {
+        #if AURATV_CONTROL_LAB
+        NativeControlLaboratoryRootView()
+        #elseif DEBUG
+        if Self.rawScreenshotTabArgument()?.lowercased() == "nativecontrollab" {
+            NativeControlLaboratoryRootView()
+        } else {
+            ContentView().dynamicTypeSize(.small ... .large)
+        }
+        #else
+        ContentView().dynamicTypeSize(.small ... .large)
+        #endif
+    }
+
+    private var storageRecoveryView: some View {
+        ContentUnavailableView {
+            Label("Couldn’t Open Library", systemImage: "externaldrive.badge.exclamationmark")
+        } description: {
+            Text("AuraTV did not reset your saved data. Try opening it again.")
+        } actions: {
+            Button("Try Again") {
+                #if AURATV_CONTROL_LAB
+                recoveredModelContainer = Self.openModelContainer(inMemory: true)
+                #elseif DEBUG
+                let inMemory = Self.isIsolatedPreviewFixtureLaunch
+                if let opened = Self.openModelContainer(inMemory: inMemory) {
+                    if !inMemory { loadAPIKeyFromSettings(container: opened) }
+                    recoveredModelContainer = opened
+                }
+                #else
+                if let opened = Self.openModelContainer() {
+                    loadAPIKeyFromSettings(container: opened)
+                    recoveredModelContainer = opened
+                }
+                #endif
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("startup-storage-retry")
+        }
     }
 
     // MARK: - Helpers
 
     #if !AURATV_CONTROL_LAB
-    private func loadAPIKeyFromSettings() {
-        let context = sharedModelContainer.mainContext
+    private func loadAPIKeyFromSettings(container: ModelContainer) {
+        let context = container.mainContext
         let descriptor = FetchDescriptor<AppSettings>()
 
         do {
