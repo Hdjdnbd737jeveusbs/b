@@ -1667,9 +1667,11 @@ private struct SettingsCategoryRowButton: View, Equatable {
                 }
             }
             .padding(.horizontal, 22)
-            .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
         }
-        .buttonStyle(.bordered)
+        // The native plain capsule has no resting slab on inactive rows.
+        // Keep the selected dot independent of the platform focus highlight.
+        .buttonStyle(.plain)
         .buttonBorderShape(.capsule)
         .controlSize(.small)
         .accessibilityIdentifier("settings-cat-\(category.accessibilitySlug)")

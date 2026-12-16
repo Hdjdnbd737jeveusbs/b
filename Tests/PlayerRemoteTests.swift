@@ -1151,6 +1151,7 @@ final class PlayerRemoteTests: XCTestCase {
         let playBestFrame = playBest.frame
 
         waitForFocus(card0)
+        XCTAssertEqual(card0.value as? String, "Current", "The seeded source must identify itself as current")
         // tvOS reports the lifted native .card frame when focused. The
         // 412×132 contract still applies to the resting card, not its lift.
         let card0Frame = card0.frame
@@ -1176,6 +1177,8 @@ final class PlayerRemoteTests: XCTestCase {
         if !waitForFocusResult(card1, in: app, context: "Phase09->StreamCard1") {
             XCTFail("Expected focus to move right to stream-card-1")
         }
+        XCTAssertEqual(card0.value as? String, "Current", "Moving focus must not change the current source")
+        XCTAssertNotEqual(card1.value as? String, "Current", "The focused alternate is not current until activated")
         XCTAssertEqual(card0.frame.width, 412, accuracy: 16, "Card 1 must return to its resting width after focus leaves")
         XCTAssertEqual(card0.frame.height, 132, accuracy: 12, "Card 1 must return to its resting height after focus leaves")
         settleArtwork(seconds: 0.6)

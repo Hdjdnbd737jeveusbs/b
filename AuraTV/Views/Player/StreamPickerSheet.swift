@@ -626,6 +626,7 @@ struct StreamPickerSheet: View {
                                 index: item.index,
                                 stream: item.stream,
                                 isActive: AuraStreamPickerIdentity.matchesSelected(item.stream, selected: selectedStream),
+                                isFocused: focusedControl == .stream(item.stableId),
                                 presentation: AuraStreamPresentationHelper.cardPresentation(for: item.stream, index: item.index),
                                 onSelect: { onSelect(item.stream) }
                             )
@@ -666,6 +667,7 @@ private struct StreamPickerCardView: View, Equatable {
     let index: Int
     let stream: StremioStream
     let isActive: Bool
+    let isFocused: Bool
     let presentation: AuraStreamCardPresentation
     let onSelect: () -> Void
 
@@ -673,6 +675,7 @@ private struct StreamPickerCardView: View, Equatable {
         lhs.index == rhs.index &&
         lhs.stream == rhs.stream &&
         lhs.isActive == rhs.isActive &&
+        lhs.isFocused == rhs.isFocused &&
         lhs.presentation == rhs.presentation
     }
 
@@ -684,35 +687,51 @@ private struct StreamPickerCardView: View, Equatable {
 
     var body: some View {
         Button(action: onSelect) {
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    if isActive {
-                        Image(systemName: AuraSymbols.watchedFill)
-                            .font(.system(size: 14, weight: .bold))
+            HStack(spacing: 10) {
+                // The system owns the card’s focus surface and lift. This glyph
+                // identifies the pending Play action without replacing either,
+                // and is separate from the checkmark for the current stream.
+                Image(systemName: AuraSymbols.play)
+                    .font(.system(size: 22, weight: .semibold))
+                    .frame(width: 26)
+                    .opacity(isFocused ? 1 : 0)
+                    .accessibilityHidden(true)
+
+                VStack(spacing: 6) {
+                    HStack(spacing: 6) {
+                        if isActive {
+                            Image(systemName: AuraSymbols.watchedFill)
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+
+                        Text(presentation.headline)
+                            .modifier(AuraTypography.ScaledFont(24, .bold, relativeTo: .body))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
 
-                    Text(presentation.headline)
-                        .modifier(AuraTypography.ScaledFont(24, .bold, relativeTo: .body))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
+                    if let detailLine = presentation.detailLine {
+                        Text(detailLine)
+                            .modifier(AuraTypography.ScaledFont(20, .medium, relativeTo: .callout))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
 
-                if let detailLine = presentation.detailLine {
-                    Text(detailLine)
-                        .modifier(AuraTypography.ScaledFont(20, .medium, relativeTo: .callout))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    if let sourceLine = presentation.sourceLine {
+                        Text(sourceLine)
+                            .modifier(AuraTypography.ScaledFont(18, .regular, relativeTo: .caption))
+                            .foregroundStyle(AuraColorSystem.adaptivePrimaryInk.opacity(0.86))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
+                .frame(maxWidth: .infinity)
 
-                if let sourceLine = presentation.sourceLine {
-                    Text(sourceLine)
-                        .modifier(AuraTypography.ScaledFont(17, .regular, relativeTo: .caption))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
+                // Keep the labels centered and avoid a jump when focus moves.
+                Color.clear
+                    .frame(width: 26, height: 1)
+                    .accessibilityHidden(true)
             }
             .multilineTextAlignment(.center)
             .padding(.horizontal, 18)
@@ -724,6 +743,7 @@ private struct StreamPickerCardView: View, Equatable {
         .accessibilityIdentifier("stream-card-\(index)")
         .accessibilityLabel(cardAccessibilityLabel)
         .accessibilityValue(isActive ? "Current" : "")
+        .accessibilityAddTraits(isActive ? .isSelected : [])
         .accessibilityHint("Starts playback using this stream")
     }
 }
