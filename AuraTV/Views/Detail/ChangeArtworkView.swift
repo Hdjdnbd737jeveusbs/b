@@ -785,11 +785,16 @@ struct ChangeArtworkView: View {
                 .accessibilityIdentifier("artwork-more-menu")
                 .accessibilityValue(selectedTab.rawValue)
 
-                AuraNativeCapsuleButton(
-                    title: "Apply",
-                    prominent: true,
-                    action: commitPendingAndDismiss
-                )
+                Button(action: commitPendingAndDismiss) {
+                    Text("Apply")
+                        .font(AuraTypography.actionLabel)
+                        .foregroundStyle(.black)
+                        .lineLimit(1)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 32)
+                }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
                 .tint(.white)
                 .controlSize(.large)
                 .focused($focusTarget, equals: .apply)

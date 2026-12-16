@@ -1900,6 +1900,13 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected D-Pad down from Subtitles to focus Playback Timeline")
         }
         let timelineBefore = (timeline.value as? String) ?? ""
+        let elapsedTime = app.staticTexts["hud-elapsed-time"]
+        let remainingTime = app.staticTexts["hud-remaining-time"]
+        XCTAssertTrue(elapsedTime.exists)
+        XCTAssertTrue(remainingTime.exists)
+        XCTAssertGreaterThanOrEqual(elapsedTime.frame.minY, timeline.frame.maxY)
+        XCTAssertGreaterThanOrEqual(remainingTime.frame.minY, timeline.frame.maxY)
+        XCTAssertLessThan(elapsedTime.frame.maxX, remainingTime.frame.minX)
         settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase10_2_03_PlayerHUD_TimelineFocused", in: app)
 

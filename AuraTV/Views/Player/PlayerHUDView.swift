@@ -32,6 +32,17 @@ extension View {
         frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
     }
 
+    // A quiet resting surface; tvOS still owns the focus platter.
+    func playerAudioTrackSurface() -> some View {
+        background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    func playerDarkSubtitlePanelSurface() -> some View {
+        background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .auraNativeMaterialContainerSurface(cornerRadius: 22)
+            .environment(\.colorScheme, .dark)
+    }
+
     // Match the native plain treatment already used for the HUD glyphs:
     // bare at rest, light system focus. Do not layer a hover effect on it.
     func playerFlatPanelRow() -> some View {
@@ -241,7 +252,7 @@ private struct PlayerHUDBottomBar: View {
 
                     // Approved exact 5-control right cluster order:
                     // 1. Subtitles  2. Subtitle Style (Aa)  3. Audio  4. Chapters/Options  5. Source Information (i)
-                    HStack(spacing: 22) {
+                    HStack(spacing: 34) {
                         PlayerHUDIconButton(
                             icon: "captions.bubble",
                             accessibilityLabel: "Subtitles",
@@ -867,15 +878,6 @@ private struct AudioPickerPopover: View {
                                     viewModel.selectAudioTrack(track.id)
                                 } label: {
                                     HStack(spacing: 12) {
-                                        if isSelected {
-                                            Image(systemName: "checkmark")
-                                                .modifier(AuraTypography.ScaledFont(20, .bold, relativeTo: .callout))
-                                                .foregroundStyle(.primary)
-                                                .frame(width: 24)
-                                        } else {
-                                            Spacer().frame(width: 24)
-                                        }
-
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(primaryTitle)
                                                 .modifier(AuraTypography.ScaledFont(23, .medium, relativeTo: .body))
@@ -892,11 +894,18 @@ private struct AudioPickerPopover: View {
                                             }
                                         }
 
-                                        Spacer(minLength: 0)
+                                        Spacer(minLength: 8)
+                                        Image(systemName: "checkmark")
+                                            .modifier(AuraTypography.ScaledFont(20, .bold, relativeTo: .callout))
+                                            .foregroundStyle(.primary)
+                                            .frame(width: 24)
+                                            .opacity(isSelected ? 1 : 0)
+                                            .accessibilityHidden(true)
                                     }
-                                    .padding(.horizontal, 4)
+                                    .padding(.horizontal, 14)
                                     .padding(.vertical, 6)
                                     .playerFlatPanelLabel(minHeight: 46)
+                                    .playerAudioTrackSurface()
                                 }
                                 .playerFlatPanelRow()
                                 .focused($focusedRow, equals: .track(track.id))
@@ -914,20 +923,21 @@ private struct AudioPickerPopover: View {
                                     }
                                 } label: {
                                     HStack(spacing: 12) {
-                                        Image(systemName: "checkmark")
-                                            .modifier(AuraTypography.ScaledFont(20, .bold, relativeTo: .callout))
-                                            .foregroundStyle(.primary)
-                                            .frame(width: 24)
-
                                         Text("Default Audio")
                                             .modifier(AuraTypography.ScaledFont(23, .medium, relativeTo: .body))
                                             .foregroundStyle(.primary)
                                             .lineLimit(1)
 
-                                        Spacer(minLength: 0)
+                                        Spacer(minLength: 8)
+                                        Image(systemName: "checkmark")
+                                            .modifier(AuraTypography.ScaledFont(20, .bold, relativeTo: .callout))
+                                            .foregroundStyle(.primary)
+                                            .frame(width: 24)
+                                            .accessibilityHidden(true)
                                     }
-                                    .padding(.horizontal, 4)
+                                    .padding(.horizontal, 14)
                                     .playerFlatPanelLabel(minHeight: 46)
+                                    .playerAudioTrackSurface()
                                 }
                                 .playerFlatPanelRow()
                                 .focused($focusedRow, equals: .emptyDefault)
@@ -1462,6 +1472,15 @@ private struct InfoPanelPopover: View {
     }
 }
 
+// A regular Button retains tvOS activation, focus and assistive controls.
+// Opt out of the system PlainButtonStyle platter for this full-width timeline only;
+// its track and playhead already grow locally when the native focus state changes.
+private struct AuraTimelineTrackButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+
 // MARK: - Isolated 4Hz / 60fps-Scrub Timeline Scrubber Subview (Observed ONLY by This Leaf View)
 
 private struct PlayerTimelineScrubberBar: View {
@@ -1553,7 +1572,7 @@ private struct PlayerTimelineScrubberBar: View {
                         .contentShape(Rectangle())
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isFocused)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(AuraTimelineTrackButtonStyle())
                     .focusEffectDisabled()
                     .accessibilityIdentifier("hud-timeline")
                     .accessibilityLabel("Playback Timeline")

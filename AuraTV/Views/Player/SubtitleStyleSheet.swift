@@ -189,7 +189,7 @@ struct SubtitleStyleSheet: View {
             }
             .padding(20)
             .frame(width: 530)
-            .auraNativeMaterialContainerSurface(cornerRadius: 22)
+            .playerDarkSubtitlePanelSurface()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("subtitle-style-popover")
             .reportPlayerCaptionObstruction()

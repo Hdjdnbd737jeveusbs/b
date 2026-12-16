@@ -112,7 +112,7 @@ struct SubtitleSyncSheet: View {
                     }
 
                     // Keep the five increments together for horizontal remote navigation.
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         syncPillButton(title: "− Earlier 0.1 s", target: .earlierPointOne, id: "subtitle-sync-earlier-01") {
                             onAdjustOffset(-0.1)
                         }
@@ -251,8 +251,8 @@ struct SubtitleSyncSheet: View {
                 .padding(20)
             }
             .frame(maxHeight: 640)
-            .frame(width: 748)
-            .auraNativeMaterialContainerSurface(cornerRadius: 22)
+            .frame(width: 700)
+            .playerDarkSubtitlePanelSurface()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("subtitle-sync-popover")
             .reportPlayerCaptionObstruction()
