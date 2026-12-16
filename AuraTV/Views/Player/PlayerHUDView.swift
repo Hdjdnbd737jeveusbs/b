@@ -66,20 +66,23 @@ struct PlayerHUDView: View {
         #endif
 
         ZStack {
-            // Static top scrim + compact upper-left title (plain value props -> never re-evaluates on focus or time ticks)
-            VStack {
-                PlayerHUDTopBar(
-                    title: viewModel.title,
-                    mediaType: viewModel.mediaType,
-                    tmdbId: viewModel.tmdbId,
-                    logoPath: viewModel.logoPath,
-                    seasonNumber: viewModel.seasonNumber,
-                    episodeNumber: viewModel.episodeNumber,
-                    episodeTitle: viewModel.episodeTitle
-                )
-                Spacer()
+            // The system sheet supplies its own title and does not cover every
+            // screen edge. Hide only the underlying title through dismissal.
+            if !streamSheetActive && !viewModel.showStreamPicker {
+                VStack {
+                    PlayerHUDTopBar(
+                        title: viewModel.title,
+                        mediaType: viewModel.mediaType,
+                        tmdbId: viewModel.tmdbId,
+                        logoPath: viewModel.logoPath,
+                        seasonNumber: viewModel.seasonNumber,
+                        episodeNumber: viewModel.episodeNumber,
+                        episodeTitle: viewModel.episodeTitle
+                    )
+                    Spacer()
+                }
+                .allowsHitTesting(false)
             }
-            .allowsHitTesting(false)
 
             // Bottom Control Bar + Isolated Timeline Scrubber
             VStack {

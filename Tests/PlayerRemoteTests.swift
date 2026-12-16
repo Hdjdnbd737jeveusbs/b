@@ -2000,6 +2000,7 @@ final class PlayerRemoteTests: XCTestCase {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [fourCardsFit], timeout: 6), .completed,
                        "Expected the entire fourth card to fit the visible source shelf")
+        XCTAssertFalse(hudTitle.exists, "The underlying HUD must not expose a second title behind the stream picker")
         settleArtwork(seconds: 0.8)
         attachScreenshot(named: "Phase10_2_15_Player_StreamPicker", in: app)
 
@@ -2009,6 +2010,7 @@ final class PlayerRemoteTests: XCTestCase {
         if !waitForFocusResult(chapters, in: app, context: "Phase10_2->StreamPickerDismissFocusRestored") {
             XCTFail("Dismissing Stream Picker from Player must restore focus to hud-chapters")
         }
+        XCTAssertTrue(hudTitle.waitForExistence(timeout: 5), "Restore the player title after the sheet dismisses")
 
         // 10. Dismiss Player HUD cleanly via Menu press (no popovers open)
         remote.press(.menu)
