@@ -1074,22 +1074,41 @@ final class PlayerRemoteTests: XCTestCase {
     private func focusSubtitleTrackOption(index: Int, in app: XCUIApplication) -> Bool {
         let labels = subtitleTrackMenuLabels
         let remote = XCUIRemote.shared
-        let match = index == 0 ? NSPredicate(format: "label == %@", labels[index])
-                               : NSPredicate(format: "label CONTAINS[c] %@", labels[index])
-        let all = app.descendants(matching: .any)
-        let focusedTarget = all.matching(NSCompoundPredicate(andPredicateWithSubpredicates: [
-            match, NSPredicate(format: "hasFocus == true")
-        ])).firstMatch
-        for _ in 0..<labels.count {
-            if focusedTarget.exists { return true }
-            let focused = all.matching(NSPredicate(format: "hasFocus == true")).allElementsBoundByIndex
-            let currentIndex = labels.indices.first { i in
-                focused.contains { i == 0 ? $0.label == labels[i] : $0.label.localizedCaseInsensitiveContains(labels[i]) }
-            }
-            // At most one inventory traversal with real D-Pad movement.
-            remote.press((currentIndex ?? 0) > index ? .up : .down)
+        func optionPredicate(_ option: Int) -> NSPredicate {
+            NSPredicate(format: option == 0 ? "label == %@ OR title == %@"
+                                            : "label CONTAINS[c] %@ OR title CONTAINS[c] %@",
+                        labels[option], labels[option])
         }
-        if focusedTarget.exists { return true }
+
+        // UIKit's menu may focus an unlabeled cell while its static text owns
+        // the accessibility label. Test the row itself, not just the label.
+        func focusedOption() -> Int? {
+            let focusedRows = app.cells.matching(NSPredicate(format: "hasFocus == true"))
+            for cell in focusedRows.allElementsBoundByIndex {
+                if let option = labels.indices.first(where: { option in
+                    cell.descendants(matching: .any).matching(optionPredicate(option)).firstMatch.exists
+                }) {
+                    return option
+                }
+            }
+            return labels.indices.first { option in
+                let predicate = optionPredicate(option)
+                let row = app.cells.containing(predicate).firstMatch
+                if elementOrDescendantHasFocus(row) { return true }
+                let matching = app.descendants(matching: .any).matching(predicate)
+                return matching.allElementsBoundByIndex.contains { $0.hasFocus }
+            }
+        }
+
+        // If tvOS hasn't exposed its current row yet, walk toward the start;
+        // never treat its selected checkmark as proof of remote focus.
+        for _ in 0..<labels.count {
+            let current = focusedOption()
+            if current == index { return true }
+            remote.press((current ?? labels.count) > index ? .up : .down)
+        }
+        if focusedOption() == index { return true }
+        print("[UI-DEBUG] Native subtitle menu: \(app.debugDescription)")
         logAccessibilitySnapshot(in: app, context: "NativeSubtitleTrack_\(index)")
         XCTFail("Could not move native menu focus to \(labels[index])")
         return false
