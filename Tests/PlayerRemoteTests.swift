@@ -2073,6 +2073,23 @@ final class PlayerRemoteTests: XCTestCase {
     }
 
     func testPhase10_3SubtitlesStyleSyncAndArabicRendering() {
+        func assertCaptionClear(_ caption: XCUIElement, of panel: XCUIElement,
+                                timeline: XCUIElement, context: String,
+                                file: StaticString = #filePath, line: UInt = #line) {
+            let clear = NSPredicate { _, _ in
+                guard caption.exists, panel.exists, timeline.exists else { return false }
+                let cue = caption.frame
+                guard !cue.isEmpty, !panel.frame.isEmpty, !timeline.frame.isEmpty else { return false }
+                return !cue.intersects(panel.frame.insetBy(dx: -3, dy: -3))
+                    && cue.maxY <= timeline.frame.minY - 3
+            }
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 6), .completed,
+                "Subtitle must clear the panel and timeline in \(context); cue: \(caption.frame), panel: \(panel.frame), timeline: \(timeline.frame)",
+                file: file, line: line
+            )
+        }
+
         let app = XCUIApplication()
         let remote = XCUIRemote.shared
 
@@ -2179,6 +2196,7 @@ final class PlayerRemoteTests: XCTestCase {
             overlayText.exists && overlayText.label.contains("MI6") && overlayText.label.contains("(007)")
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [mixedCueExp], timeout: 5), .completed, "Selecting mixed Arabic/English track must render balanced (007) and MI6")
+        assertCaptionClear(overlayText, of: subtitlePopover, timeline: app.buttons["hud-timeline"], context: "long subtitle selection list")
 
         remote.press(.menu)
         let subPopoverClosedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !subtitlePopover.exists }, object: nil)
@@ -2206,6 +2224,7 @@ final class PlayerRemoteTests: XCTestCase {
         if !waitForFocusResult(sizeRow, in: app, context: "Phase10_3->StyleSizeInitialFocus") {
             XCTFail("Expected initial Subtitle Style focus on Size row")
         }
+        assertCaptionClear(overlayText, of: stylePopover, timeline: app.buttons["hud-timeline"], context: "subtitle style")
         settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase10_3_05_SubtitleStyle_Opened", in: app)
 
@@ -2295,6 +2314,7 @@ final class PlayerRemoteTests: XCTestCase {
         if !waitForFocusResult(earlier01, in: app, context: "Phase10_3->SyncInitialFocus") {
             XCTFail("Expected initial focus on Earlier 0.1 s inside Subtitle Sync")
         }
+        assertCaptionClear(syncOverlayText, of: syncPopover, timeline: app.buttons["hud-timeline"], context: "subtitle sync")
         settleArtwork(seconds: 0.6)
         attachScreenshot(named: "Phase10_3_09_SubtitleSync_Initial", in: app)
 

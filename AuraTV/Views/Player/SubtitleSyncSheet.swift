@@ -255,6 +255,7 @@ struct SubtitleSyncSheet: View {
             .auraNativeMaterialContainerSurface(cornerRadius: 22)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("subtitle-sync-popover")
+            .reportPlayerCaptionObstruction()
             .padding(.trailing, 80)
             .padding(.bottom, PlayerPanelLayout.subtitlePreviewBottomInset)
         }

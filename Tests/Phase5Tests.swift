@@ -625,6 +625,23 @@ final class Phase5Tests: XCTestCase {
         XCTAssertEqual(SubtitleOverlayView.resolvedBottomPadding(baseOffset: 180, isHUDVisible: true), 180, accuracy: 0.01)
     }
 
+    func testMeasuredSubtitleClearanceKeepsCenterAndAvoidsObstructions() {
+        let viewport = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let panel = CGRect(x: 1250, y: 250, width: 590, height: 640)
+        let timeline = CGRect(x: 80, y: 942, width: 1760, height: 64)
+        let clear = CGRect(x: 640, y: 780, width: 640, height: 110)
+        let short = CGRect(x: 760, y: 780, width: 400, height: 110)
+        let below = CGRect(x: 640, y: 918, width: 640, height: 35)
+        let moved = PlayerCaptionPlacement.horizontalLane(viewport: viewport, panel: panel, caption: clear)
+        XCTAssertEqual(moved.upperBound, panel.minX - 18)
+        XCTAssertEqual(PlayerCaptionPlacement.centerX(viewport: viewport, lane: moved, contentWidth: 640) + 320, moved.upperBound)
+        let centered = PlayerCaptionPlacement.horizontalLane(viewport: viewport, panel: panel, caption: short)
+        XCTAssertEqual(PlayerCaptionPlacement.centerX(viewport: viewport, lane: centered, contentWidth: 400), viewport.midX)
+        XCTAssertEqual(PlayerCaptionPlacement.horizontalLane(viewport: viewport, panel: panel, caption: below), centered)
+        XCTAssertEqual(PlayerCaptionPlacement.bottomPadding(preserving: 140, viewport: viewport, timeline: timeline), 156)
+        XCTAssertEqual(PlayerCaptionPlacement.bottomPadding(preserving: 180, viewport: viewport, timeline: timeline), 180)
+    }
+
     // MARK: - 5. Backup Compatibility for Phase 5 Settings
 
     @MainActor

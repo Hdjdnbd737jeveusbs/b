@@ -34,6 +34,7 @@ struct PlayerView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State var viewModel: PlayerViewModel
     @State private var session = PlayerSessionCoordinators()
+    @State private var captionGeometry = PlayerCaptionGeometry()
     @State private var didPerformTeardown: Bool = false
     @State private var entryCurtainOpacity: Double = 1.0
     @State private var pausedByBackground: Bool = false
@@ -104,6 +105,7 @@ struct PlayerView: View {
                 SubtitleLayerHostView(
                     viewModel: viewModel,
                     subtitleState: viewModel.subtitleState,
+                    captionGeometry: captionGeometry,
                     assCoordinator: session.assCoordinator,
                     onRefreshEmbeddedSubtitles: {
                         #if canImport(AetherEngine)
@@ -115,6 +117,7 @@ struct PlayerView: View {
                 SubtitleLayerHostView(
                     viewModel: viewModel,
                     subtitleState: viewModel.subtitleState,
+                    captionGeometry: captionGeometry,
                     onRefreshEmbeddedSubtitles: {
                         #if canImport(AetherEngine)
                         session.aetherCoordinator.refreshEmbeddedSubtitleCue()
@@ -139,6 +142,12 @@ struct PlayerView: View {
                 .allowsHitTesting(false)
                 .animation(.easeInOut(duration: 0.24), value: entryCurtainOpacity)
                 .animation(.easeInOut(duration: 0.22), value: viewModel.isFadingToBlackForExit)
+        }
+        .coordinateSpace(name: PlayerCaptionPlacement.coordinateSpace)
+        .onPreferenceChange(PlayerCaptionObstructionsKey.self) { frames in
+            if captionGeometry.obstructions != frames {
+                captionGeometry.obstructions = frames
+            }
         }
         .ignoresSafeArea()
         .persistentSystemOverlays(.hidden)
@@ -491,6 +500,7 @@ private struct PlayerVideoCommandBridgeView: View {
 private struct SubtitleLayerHostView: View {
     let viewModel: PlayerViewModel
     @Bindable var subtitleState: SubtitleRenderState
+    let captionGeometry: PlayerCaptionGeometry
     #if canImport(SwiftAssRenderer)
     let assCoordinator: ASSRenderCoordinator
     #endif
@@ -521,7 +531,8 @@ private struct SubtitleLayerHostView: View {
                 fixRTL: viewModel.subtitleSyncSettings.fixRTL,
                 fixReversedPunctuation: viewModel.subtitleSyncSettings.fixReversedPunctuation,
                 isHUDVisible: subtitleState.isHUDShifted,
-                suppressPlainText: isASSOverlayActive
+                suppressPlainText: isASSOverlayActive,
+                obstructions: subtitleState.isHUDShifted ? captionGeometry.obstructions : PlayerCaptionObstructions()
             )
             .equatable()
         }

@@ -653,6 +653,7 @@ private struct SubtitlePickerPopover: View {
             .auraNativeMaterialContainerSurface(cornerRadius: 22)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("subtitle-popover")
+            .reportPlayerCaptionObstruction()
             .padding(.trailing, 80)
             .padding(.bottom, PlayerPanelLayout.bottomInset)
         }
@@ -984,6 +985,7 @@ private struct AudioPickerPopover: View {
             .auraNativeMaterialContainerSurface(cornerRadius: 22)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("audio-popover")
+            .reportPlayerCaptionObstruction()
             .padding(.trailing, 80)
             .padding(.bottom, PlayerPanelLayout.bottomInset)
         }
@@ -1164,6 +1166,7 @@ private struct OptionsMenuPopover: View {
             .auraNativeMaterialContainerSurface(cornerRadius: 22)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("options-popover")
+            .reportPlayerCaptionObstruction()
             .padding(.trailing, 80)
             .padding(.bottom, PlayerPanelLayout.bottomInset)
         }
@@ -1422,6 +1425,7 @@ private struct InfoPanelPopover: View {
             .auraNativeMaterialContainerSurface(cornerRadius: 22)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("source-info-popover")
+            .reportPlayerCaptionObstruction()
             .padding(.trailing, 80)
             .padding(.bottom, PlayerPanelLayout.bottomInset)
         }
@@ -1515,6 +1519,7 @@ private struct PlayerTimelineScrubberBar: View {
                 if timeline.isScrubbing && timeline.hasKnownDuration {
                     ScrubTimestampPillView(timestampText: elapsedText)
                         .frame(width: pillWidth)
+                        .reportPlayerCaptionObstruction(isTimeline: true)
                         .offset(x: previewClampedX, y: -62)
                         .allowsHitTesting(false)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
@@ -1615,6 +1620,7 @@ private struct PlayerTimelineScrubberBar: View {
             }
         }
         .frame(height: 64)
+        .reportPlayerCaptionObstruction(isTimeline: true)
         .onDisappear {
             idleCommitTask?.cancel()
             idleCommitTask = nil
