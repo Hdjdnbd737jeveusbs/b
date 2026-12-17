@@ -37,8 +37,8 @@ extension View {
         background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    func playerDarkSubtitlePanelSurface() -> some View {
-        background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    func playerDarkSubtitlePanelSurface(tint: Color = .black.opacity(0.28)) -> some View {
+        background(tint, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .auraNativeMaterialContainerSurface(cornerRadius: 22)
             .environment(\.colorScheme, .dark)
     }

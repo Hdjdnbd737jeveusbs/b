@@ -320,7 +320,7 @@ struct SettingsView: View {
     // MARK: - Two-Column Approved Reference Layout
 
     private var twoColumnRootLayout: some View {
-        HStack(alignment: .top, spacing: 52) {
+        HStack(alignment: .top, spacing: 96) {
             leftCategoryColumn
                 .frame(width: 490, alignment: .topLeading)
                 .focusSection()
@@ -329,9 +329,9 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .focusSection()
         }
-        .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
-        .padding(.top, 65)
-        .padding(.bottom, 54)
+        .padding(.horizontal, max(24, AuraDesignMetrics.screenHorizontalInset - 48))
+        .padding(.top, 32)
+        .padding(.bottom, 34)
         .defaultFocus($focusTarget, .category(selectedCategory))
     }
 

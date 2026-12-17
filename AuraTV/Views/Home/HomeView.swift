@@ -260,7 +260,7 @@ struct HomeView: View {
                                     .id("home_top_anchor")
                             }
 
-                            // Continue Watching Row (16:9 415x233 cards with ClearLogo overlay & edge progress)
+                            // Continue Watching: wide cards with ClearLogo and edge progress.
                             ContinueWatchingRow(
                                 items: viewModel.continueWatching,
                                 backdropOverrides: customContinueBackdrops,
@@ -299,6 +299,7 @@ struct HomeView: View {
                                     viewModel.markContinueWatchingAsWatched(historyItem, context: modelContext)
                                 }
                             )
+                            .padding(.top, isAmbientHeroAtTop ? 38 : 0)
                             .id("home_row_cw")
 
                             // Ordered, Renameable, Hideable Built-In & JSON Addon Shelves

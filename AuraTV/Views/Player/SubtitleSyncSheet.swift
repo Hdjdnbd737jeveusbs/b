@@ -4,6 +4,8 @@ import SwiftUI
 
 struct SubtitleSyncSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     let settings: SubtitleSyncSettings
     var isSyncing: Bool = false
@@ -195,6 +197,7 @@ struct SubtitleSyncSheet: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 6)
+                    .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 14))
                     .focusSection()
 
                     // Muted reference / live status caption
@@ -236,6 +239,7 @@ struct SubtitleSyncSheet: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 6)
+                    .background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 14))
                     .focusSection()
 
                     // Bottom-left Done control
@@ -252,7 +256,11 @@ struct SubtitleSyncSheet: View {
             }
             .frame(maxHeight: 640)
             .frame(width: 700)
-            .playerDarkSubtitlePanelSurface()
+            .playerDarkSubtitlePanelSurface(
+                tint: reduceTransparency || colorSchemeContrast == .increased
+                    ? .black.opacity(0.28)
+                    : Color(white: 0.10).opacity(0.75)
+            )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("subtitle-sync-popover")
             .reportPlayerCaptionObstruction()

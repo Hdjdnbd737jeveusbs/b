@@ -170,7 +170,7 @@ struct MovieDetailView: View {
                 )
 
                 actionButtons
-                    .padding(.top, 4)
+                    .padding(.top, AuraDesignMetrics.detailHeroActionTopPadding)
             }
         } sectionsContent: {
             similarMoviesSection

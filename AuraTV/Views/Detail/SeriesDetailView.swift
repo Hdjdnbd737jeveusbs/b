@@ -258,7 +258,7 @@ struct SeriesDetailView: View {
                 )
 
                 actionButtons
-                    .padding(.top, 4)
+                    .padding(.top, AuraDesignMetrics.detailHeroActionTopPadding)
             }
         } sectionsContent: {
             episodesSection

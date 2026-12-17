@@ -146,17 +146,17 @@ struct SearchView: View {
         VStack(spacing: 48) {
             HStack(alignment: .top, spacing: 20) {
                 Image(systemName: "plus.magnifyingglass")
-                    .font(.system(size: 32, weight: .light))
+                    .modifier(AuraTypography.ScaledFont(38, .light, relativeTo: .title3))
                     .foregroundStyle(AuraColorSystem.supportingLabel)
                     .padding(.top, 3)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Find something to watch")
-                        .modifier(AuraTypography.ScaledFont(36, .bold, relativeTo: .title3))
+                        .modifier(AuraTypography.ScaledFont(42, .bold, relativeTo: .title3))
                         .foregroundStyle(.primary)
 
                     Text("Type a title, or a network (HBO, CBS), a studio (Pixar, A24) or a franchise (MCU, LOTR, ASOIAF).\nPick one to view details and available streams.")
-                        .modifier(AuraTypography.detailSynopsis)
+                        .modifier(AuraTypography.ScaledFont(26, .regular, relativeTo: .body))
                         .foregroundStyle(AuraColorSystem.supportingLabel)
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
@@ -164,7 +164,7 @@ struct SearchView: View {
             }
             .frame(maxWidth: 1180, alignment: .leading)
             .padding(.horizontal, horizontalInset)
-            .padding(.top, 110)
+            .padding(.top, 130)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("search-guidance-empty")
 

@@ -688,9 +688,7 @@ private struct StreamPickerCardView: View, Equatable {
     var body: some View {
         Button(action: onSelect) {
             HStack(spacing: 10) {
-                // The system owns the card’s focus surface and lift. This glyph
-                // identifies the pending Play action without replacing either,
-                // and is separate from the checkmark for the current stream.
+                // The focused action and the currently playing stream are distinct.
                 Image(systemName: AuraSymbols.play)
                     .font(.system(size: 22, weight: .semibold))
                     .frame(width: 26)
@@ -713,7 +711,7 @@ private struct StreamPickerCardView: View, Equatable {
                     if let detailLine = presentation.detailLine {
                         Text(detailLine)
                             .modifier(AuraTypography.ScaledFont(23, .medium, relativeTo: .callout))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(isFocused ? Color.black : .primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -721,7 +719,7 @@ private struct StreamPickerCardView: View, Equatable {
                     if let sourceLine = presentation.sourceLine {
                         Text(sourceLine)
                             .modifier(AuraTypography.ScaledFont(20, .regular, relativeTo: .caption))
-                            .foregroundStyle(AuraColorSystem.adaptivePrimaryInk.opacity(0.86))
+                            .foregroundStyle(isFocused ? Color.black.opacity(0.78) : AuraColorSystem.adaptivePrimaryInk.opacity(0.86))
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -733,12 +731,14 @@ private struct StreamPickerCardView: View, Equatable {
                     .frame(width: 26, height: 1)
                     .accessibilityHidden(true)
             }
+            .foregroundStyle(isFocused ? Color.black : Color.primary)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
             .frame(width: Self.width, height: 172)
         }
-        .buttonStyle(.card)
+        .buttonStyle(.borderedProminent)
+        .tint(isFocused ? Color.white : AuraColorSystem.adaptivePrimaryInk.opacity(0.12))
         .buttonBorderShape(.roundedRectangle(radius: 18))
         .accessibilityIdentifier("stream-card-\(index)")
         .accessibilityLabel(cardAccessibilityLabel)

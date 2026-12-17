@@ -34,6 +34,7 @@ struct SpotlightCarouselView: View {
     @State private var currentIndex: Int = 0
     @State private var kenBurnsExpanded: Bool = false
     @State private var metadataVisible: Bool = true
+    @State private var hasSeenHomeContentFocus = false
     @State private var metadataRevealTask: Task<Void, Never>? = nil
     @State private var heroNavigationTarget: HeroNavDestination? = nil
     @State private var previewStore = HeroTrailerPreviewStore.shared
@@ -253,6 +254,9 @@ struct SpotlightCarouselView: View {
                 }
                 .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
                 .padding(.bottom, 44)
+                // The ambient label belongs to Home content, not the system sidebar.
+                // Preserve the layout and art when focus leaves the Home content scope.
+                .opacity(hasSeenHomeContentFocus && focusedItem.wrappedValue == nil ? 0 : 1)
             }
             .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
             .contentShape(Rectangle())
@@ -263,6 +267,9 @@ struct SpotlightCarouselView: View {
         .focusEffectDisabled()
         .focused(focusedItem, equals: "home_hero")
         .accessibilityIdentifier("home-ambient-hero")
+        .onChange(of: focusedItem.wrappedValue, initial: true) { _, target in
+            if target != nil { hasSeenHomeContentFocus = true }
+        }
         .onPlayPauseCommand {
             handlePlayAction(forcePicker: false)
         }

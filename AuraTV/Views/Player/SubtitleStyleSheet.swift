@@ -188,7 +188,7 @@ struct SubtitleStyleSheet: View {
                 .padding(.top, 2)
             }
             .padding(20)
-            .frame(width: 530)
+            .frame(width: 640)
             .playerDarkSubtitlePanelSurface()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("subtitle-style-popover")

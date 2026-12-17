@@ -80,6 +80,14 @@ struct PersonDetailView: View {
                 repeating: GridItem(.fixed(cardSize.width), spacing: spacing),
                 count: AuraDesignMetrics.catalogGridColumns
             )
+            let movieColumnCount = isPresentedOverPlayer ? AuraDesignMetrics.catalogGridColumns : 5
+            let movieCardSize = AuraDesignMetrics.catalogGridCardSize(
+                forAvailableWidth: availableWidth, spacing: spacing, columns: movieColumnCount
+            )
+            let movieColumns = Array(
+                repeating: GridItem(.fixed(movieCardSize.width), spacing: spacing),
+                count: movieColumnCount
+            )
 
             ZStack(alignment: .top) {
                 Color.black.ignoresSafeArea()
@@ -90,6 +98,7 @@ struct PersonDetailView: View {
                     LazyVStack(alignment: .leading, spacing: 36) {
                         headerSection(geometry: geometry)
                             .padding(.top, isPresentedOverPlayer ? 48 : 198)
+                            .padding(.bottom, isPresentedOverPlayer ? 0 : 92)
 
                         if isLoading && works.isEmpty {
                             loadingGridPlaceholder(cardSize: cardSize, gridColumns: gridColumns)
@@ -115,8 +124,8 @@ struct PersonDetailView: View {
                                     title: "Movies",
                                     credits: sections.movies,
                                     sectionIdPrefix: "movies",
-                                    cardSize: cardSize,
-                                    gridColumns: gridColumns
+                                    cardSize: movieCardSize,
+                                    gridColumns: movieColumns
                                 )
                             }
 

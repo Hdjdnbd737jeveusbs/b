@@ -205,7 +205,8 @@ enum AuraDesignMetrics {
     /// Shared Detail screen vertical top content offset & section rhythm aligning Movie and Series heroes.
     static let detailHeroTopInset: CGFloat = 148
     // A minimum only: long localized metadata or synopses can expand the hero.
-    static let detailHeroMinHeightFraction: CGFloat = 0.49
+    static let detailHeroMinHeightFraction: CGFloat = 0.57
+    static let detailHeroActionTopPadding: CGFloat = 92
     static let detailSectionSpacing: CGFloat = 28
     /// Approved A4-2-52 icon-only Play label minimum width (renders compact ~112×52pt unfocused capsule).
     static let detailPlayIconCapsuleMinWidth: CGFloat = 52
@@ -232,7 +233,7 @@ enum AuraDesignMetrics {
     }
 
     /// Featured 16:9 Continue Watching card geometry aligned with Home shelves.
-    static let continueWatchingCardSize = CGSize(width: 336, height: 189)
+    static let continueWatchingCardSize = CGSize(width: 336, height: 162)
 
     /// Shared 4-column catalog grid layout constants (Movies, Series, Collections).
     static let catalogGridColumns: Int = 4
@@ -242,7 +243,7 @@ enum AuraDesignMetrics {
     static let catalogHeroHeaderHeight: CGFloat = 740
     // Keep part of the hero outside the focus-driven scrolling viewport.
     static let catalogGridViewportTopInset: CGFloat = 144
-    static let catalogGridTopOffset: CGFloat = 500
+    static let catalogGridTopOffset: CGFloat = 556
     static let catalogListTopOffset: CGFloat = 442
 
     /// Computes exact 16:9 pixel-aligned card size for a fixed column count inside available content width.
@@ -437,8 +438,8 @@ struct AuraNativePlayCapsuleButton: View {
                 .font(AuraTypography.actionLabel)
                 .imageScale(.large)
                 .frame(
-                    minWidth: useWideDetailIcon ? 130 : AuraDesignMetrics.detailPlayIconCapsuleMinWidth,
-                    minHeight: useWideDetailIcon ? 42 : 36
+                    minWidth: useWideDetailIcon ? 160 : AuraDesignMetrics.detailPlayIconCapsuleMinWidth,
+                    minHeight: useWideDetailIcon ? 46 : 36
                 )
         } else {
             HStack(spacing: 10) {
