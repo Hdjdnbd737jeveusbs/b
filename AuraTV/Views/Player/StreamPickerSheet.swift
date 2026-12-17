@@ -679,6 +679,10 @@ private struct StreamPickerCardView: View, Equatable {
         lhs.presentation == rhs.presentation
     }
 
+    private var cardPrimaryInk: Color {
+        isFocused ? .black : AuraColorSystem.adaptivePrimaryInk
+    }
+
     private var cardAccessibilityLabel: String {
         [presentation.headline, presentation.detailLine, presentation.sourceLine]
             .compactMap { $0 }
@@ -713,7 +717,6 @@ private struct StreamPickerCardView: View, Equatable {
                     if let detailLine = presentation.detailLine {
                         Text(detailLine)
                             .modifier(AuraTypography.ScaledFont(23, .medium, relativeTo: .callout))
-                            .foregroundStyle(.primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -721,7 +724,7 @@ private struct StreamPickerCardView: View, Equatable {
                     if let sourceLine = presentation.sourceLine {
                         Text(sourceLine)
                             .modifier(AuraTypography.ScaledFont(20, .regular, relativeTo: .caption))
-                            .foregroundStyle(AuraColorSystem.adaptivePrimaryInk.opacity(0.86))
+                            .foregroundStyle(cardPrimaryInk.opacity(0.80))
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
@@ -733,10 +736,20 @@ private struct StreamPickerCardView: View, Equatable {
                     .frame(width: 26, height: 1)
                     .accessibilityHidden(true)
             }
+            .foregroundStyle(cardPrimaryInk)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 18)
             .padding(.vertical, 16)
             .frame(width: Self.width, height: 172)
+            // Only the color inside the card changes; the system still owns
+            // focus, shape, lift, activation, and the card's layout bounds.
+            .background {
+                RoundedRectangle(cornerRadius: 18)
+                    .fill(.white)
+                    .opacity(isFocused ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .buttonStyle(.card)
         .buttonBorderShape(.roundedRectangle(radius: 18))

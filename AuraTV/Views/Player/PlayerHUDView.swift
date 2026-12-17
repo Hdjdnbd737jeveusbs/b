@@ -577,7 +577,96 @@ private struct SubtitlePickerPopover: View {
                 full: name.title + " · " + name.qualifier + suffix
             )
         }
+        // The native menu owns line wrapping. Give long provider releases a
+        // measured one-line display variant; the full name remains the AX label.
+        var externalTitles: [(TrackChoice, SubtitleTrackItem, String)] = []
+        var emittedExternal = Set<TrackChoice>()
+        for track in external {
+            let choice = TrackChoice.external(track.id)
+            guard emittedExternal.insert(choice).inserted, let label = labels[choice] else { continue }
+            externalTitles.append((choice, track, Self.compactExternalMenuTitle(label.visible, track: track)))
+        }
+        let reservedCompact = Set(externalTitles.map { identity($0.2) })
+        var usedCompact: Set<String> = [offKey]
+        for (choice, label) in labels {
+            if case .embedded = choice {
+                usedCompact.insert(identity(label.visible))
+            }
+        }
+        for (choice, track, initial) in externalTitles {
+            guard let label = labels[choice] else { continue }
+            var visible = initial
+            var accessibilitySuffix = ""
+            if usedCompact.contains(identity(visible)) {
+                var number = 2
+                repeat {
+                    accessibilitySuffix = " (\(number))"
+                    visible = Self.compactExternalMenuTitle(label.visible, track: track, suffix: accessibilitySuffix)
+                    number += 1
+                } while usedCompact.contains(identity(visible)) || reservedCompact.contains(identity(visible))
+            }
+            usedCompact.insert(identity(visible))
+            labels[choice] = TrackMenuLabel(visible: visible, full: label.full + accessibilitySuffix)
+        }
         return labels
+    }
+
+    private static func compactExternalMenuTitle(
+        _ title: String,
+        track: SubtitleTrackItem,
+        suffix: String = ""
+    ) -> String {
+        // #266's menu is about 450 pt wide in 1080p units. Reserve the
+        // platform checkmark, separator and edge insets rather than sizing
+        // the system menu or testing a fixed number of Unicode characters.
+        let budget: CGFloat = 318
+        let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 25))
+        func fits(_ value: String) -> Bool {
+            (value as NSString).size(withAttributes: [.font: font]).width <= budget
+        }
+        func fitWithSuffix(_ value: String) -> Bool { fits(value + suffix) }
+        guard !fitWithSuffix(title) else { return title + suffix }
+
+        let separator = " · "
+        let release = (track.releaseInfo ?? track.name).trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawLead = release.components(separatedBy: separator).first ?? release
+        let lead = rawLead.trimmingCharacters(in: .whitespacesAndNewlines)
+        let quality = release.range(of: #"\b(?:[0-9]{3,4}p|[248]k)\b"#, options: [.regularExpression, .caseInsensitive])
+            .map { String(release[$0]) } ?? ""
+        let hearing = track.hearingImpaired ? separator + "HI" : ""
+        let languageCode = track.languageCode.uppercased()
+
+        func joined(_ language: String, includeQuality: Bool) -> String {
+            var parts = [language, lead]
+            if includeQuality && !quality.isEmpty
+                && lead.range(of: quality, options: .caseInsensitive) == nil {
+                parts.append(quality)
+            }
+            return parts.filter { !$0.isEmpty }.joined(separator: separator) + hearing
+        }
+
+        let enriched = joined(track.language, includeQuality: true)
+        let shortLanguage = joined(languageCode, includeQuality: true)
+        let plain = joined(track.language, includeQuality: false)
+        for candidate in [enriched, shortLanguage, plain] where !candidate.isEmpty && fitWithSuffix(candidate) {
+            return candidate + suffix
+        }
+
+        // For raw filenames (often no release separators), keep a grapheme-safe
+        // prefix and preserve a discovered resolution plus HI where possible.
+        let tail = (quality.isEmpty ? "" : separator + quality) + hearing
+        let prefix = (track.language.isEmpty ? "" : track.language + separator)
+        var truncated = prefix
+        for character in lead.isEmpty ? title : lead {
+            let candidate = truncated + String(character)
+            guard fitWithSuffix(candidate + "…" + tail) else { break }
+            truncated = candidate
+        }
+        let candidate = truncated.trimmingCharacters(in: .whitespacesAndNewlines) + "…" + tail
+        if fitWithSuffix(candidate) { return candidate + suffix }
+        // At large accessibility sizes, prioritize identification and keep the
+        // full unsqueezed name available to VoiceOver.
+        return languageCode + (quality.isEmpty ? "" : separator + quality) + hearing + suffix
     }
 
     private var nativeTrackPicker: some View {
