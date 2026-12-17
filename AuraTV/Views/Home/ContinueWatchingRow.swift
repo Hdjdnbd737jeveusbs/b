@@ -19,7 +19,7 @@ struct ContinueWatchingRow: View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
                 Text("Continue Watching")
-                    .modifier(AuraTypography.shelfHeading)
+                    .modifier(AuraTypography.ScaledFont(32, .semibold, relativeTo: .title3))
                     .foregroundStyle(.primary)
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
@@ -225,9 +225,13 @@ private struct ContinueWatchingCard: View, Equatable {
                 }
                 .auraShelfArtwork(size: cardSize)
 
-                AuraArtworkLabels(title: item.title, width: cardSize.width) {
+                AuraArtworkLabels(
+                    title: item.title,
+                    width: cardSize.width,
+                    titleFont: AuraTypography.ScaledFont(24, .semibold, relativeTo: .callout)
+                ) {
                     Text(subtitleText)
-                        .modifier(AuraTypography.artworkMetadata)
+                        .modifier(AuraTypography.ScaledFont(20, .regular, relativeTo: .caption))
                         .foregroundStyle(AuraColorSystem.supportingLabel)
                         .lineLimit(1)
                 }

@@ -714,12 +714,13 @@ extension View {
 struct AuraArtworkLabels<Metadata: View>: View {
     let title: String
     let width: CGFloat
+    var titleFont: AuraTypography.ScaledFont = AuraTypography.artworkTitle
     @ViewBuilder let metadata: () -> Metadata
 
     var body: some View {
         VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkMetadataSpacing) {
             Text(title)
-                .modifier(AuraTypography.artworkTitle)
+                .modifier(titleFont)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
 
