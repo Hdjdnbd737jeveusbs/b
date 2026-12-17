@@ -107,6 +107,7 @@ struct ContentView: View {
     @State private var tabFocusRestoreTask: Task<Void, Never>?
     @State private var launchMode: ScreenshotLaunchMode = ContentView.screenshotLaunchModeFromArguments()
     @State private var deepLinkDestination: DeepLinkDestination?
+    @State private var searchResultDetailPresented = false
     @State private var didRestoreSceneTab: Bool = false
     @State private var didApplyDebugCatalogSeed: Bool = false
 
@@ -185,10 +186,15 @@ struct ContentView: View {
                     TabView(selection: $selectedTab) {
                         Tab(AppTab.search.rawValue, systemImage: AppTab.search.iconName, value: AppTab.search, role: .search) {
                             NavigationStack {
-                                SearchView(viewModel: searchViewModel)
-                                    .auraSidebarChrome(tab: .search)
-                                    .auraTabRootNavigationDestinations(tabKey: AppTab.search.rawValue, navMemory: navMemory)
+                                SearchView(
+                                    viewModel: searchViewModel,
+                                    onDetailPresentationChange: { searchResultDetailPresented = $0 }
+                                )
+                                .auraTabRootNavigationDestinations(tabKey: AppTab.search.rawValue, navMemory: navMemory)
                             }
+                            // The native search keyboard is managed by the stack,
+                            // not a focus descendant of the Search results leaf.
+                            .auraSidebarChrome(tab: .search, rootIsVisible: searchChromeAtRoot)
                             .toolbarVisibility(.hidden, for: .tabBar)
                             .background(Color.black.ignoresSafeArea())
                         }
@@ -387,6 +393,16 @@ struct ContentView: View {
         }
     }
 
+    private var searchChromeAtRoot: Bool {
+        let tab = AppTab.search.rawValue
+        let contextBelongsToSearch = (navMemory.pendingContextTabKey ?? navMemory.activeTabKey) == tab
+        let addonBelongsToSearch = (navMemory.pendingAddonTabKey ?? navMemory.activeTabKey) == tab
+        return !searchResultDetailPresented
+            && (!contextBelongsToSearch || navMemory.pendingContextNavigation == nil)
+            && (!addonBelongsToSearch || navMemory.pendingAddonNavigation == nil)
+            && deepLinkDestination == nil
+    }
+
     private func triggerLibraryRefresh() {
         let coordinator = refreshCoordinator
         guard !coordinator.isRefreshing else { return }
@@ -528,8 +544,8 @@ extension EnvironmentValues {
 }
 
 extension View {
-    func auraSidebarChrome(tab: ContentView.AppTab) -> some View {
-        modifier(AuraSidebarChrome(tab: tab))
+    func auraSidebarChrome(tab: ContentView.AppTab, rootIsVisible: Bool = true) -> some View {
+        modifier(AuraSidebarChrome(tab: tab, rootIsVisible: rootIsVisible))
     }
 }
 
@@ -542,6 +558,7 @@ private struct AuraSidebarChrome: ViewModifier {
     }
 
     let tab: Tab
+    let rootIsVisible: Bool
     @Environment(\.auraSidebarSelection) private var selection
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var sidebarFocus: SidebarFocus?
@@ -555,7 +572,7 @@ private struct AuraSidebarChrome: ViewModifier {
         let scrollID: String?
     }
 
-    private var isCurrentRoot: Bool { selection?.wrappedValue == tab }
+    private var isCurrentRoot: Bool { rootIsVisible && selection?.wrappedValue == tab }
     // Native plain focus adds an outer focus/hit region. The slimmer label
     // leaves room for it without lowering the 60-point row height.
     private static let panelWidth: CGFloat = 280
@@ -578,8 +595,10 @@ private struct AuraSidebarChrome: ViewModifier {
                     .ignoresSafeArea(.container)
                 }
             }
-            // Attached to the individual root view INSIDE its navigation stack.
-            // Pushed destinations and full-screen playback keep their own Back.
+            // Most tabs attach this inside the root navigation destination.
+            // Search attaches to its stack so the native keyboard has this
+            // responder as an ancestor, but disables it for pushed details.
+            // Native child commands retain their normal precedence.
             .onExitCommand(perform: isCurrentRoot ? handleRootBack : nil)
             .onChange(of: sidebarFocus) { old, new in
                 guard isCurrentRoot else { return }
@@ -595,13 +614,18 @@ private struct AuraSidebarChrome: ViewModifier {
                     }
                 }
             }
-            .onDisappear {
-                focusTask?.cancel()
-                expanded = false
-                sidebarFocus = nil
-                ignoreOpenerFocus = false
-                returnAnchor = nil
+            .onChange(of: rootIsVisible) { _, visible in
+                if !visible { resetChrome() }
             }
+            .onDisappear(perform: resetChrome)
+    }
+
+    private func resetChrome() {
+        focusTask?.cancel()
+        expanded = false
+        sidebarFocus = nil
+        ignoreOpenerFocus = false
+        returnAnchor = nil
     }
 
     private var collapsedEntry: some View {

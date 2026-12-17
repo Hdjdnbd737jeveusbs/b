@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SearchView: View {
     let viewModel: SearchViewModel
+    private let onDetailPresentationChange: (Bool) -> Void
 
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var selectedDetailResult: TMDBSearchResult?
@@ -17,13 +18,17 @@ struct SearchView: View {
         case result(String)
     }
 
-    init(viewModel: SearchViewModel) {
+    init(
+        viewModel: SearchViewModel,
+        onDetailPresentationChange: @escaping (Bool) -> Void = { _ in }
+    ) {
         self.viewModel = viewModel
+        self.onDetailPresentationChange = onDetailPresentationChange
     }
 
     @MainActor
     init() {
-        self.viewModel = SearchViewModel()
+        self.init(viewModel: SearchViewModel())
     }
 
     private var trimmedQuery: String {
@@ -89,6 +94,7 @@ struct SearchView: View {
             detailDestination(for: result)
         }
         .onChange(of: selectedDetailResult) { oldValue, newValue in
+            onDetailPresentationChange(newValue != nil)
             if oldValue != nil && newValue == nil, let restoreKey = lastSelectedResultKey {
                 Task { @MainActor in
                     await Task.yield()

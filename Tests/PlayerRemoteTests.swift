@@ -940,14 +940,22 @@ final class PlayerRemoteTests: XCTestCase {
         guard let targetIdx = ordered.firstIndex(of: target) else { return }
 
         ensureSidebarExpanded(via: remote, in: app)
-        let currentIdx = ordered.firstIndex(where: { sidebarRowHasFocus(titled: $0, in: app) }) ?? 1
+        guard isSidebarExpanded(in: app),
+              let currentIdx = ordered.firstIndex(where: { sidebarRowHasFocus(titled: $0, in: app) }) else {
+            logAccessibilitySnapshot(in: app, context: "Phase7->SidebarUnavailable_\(target)")
+            XCTFail("Expected the open Aura sidebar to receive focus before selecting \(target)")
+            return
+        }
         let delta = targetIdx - currentIdx
         if delta > 0 {
             for _ in 0..<delta { remote.press(.down) }
         } else if delta < 0 {
             for _ in 0..<(-delta) { remote.press(.up) }
         }
-        _ = waitForSidebarRowFocus(titled: target, in: app, context: "Phase7->FocusSidebar_\(target)")
+        guard waitForSidebarRowFocus(titled: target, in: app, context: "Phase7->FocusSidebar_\(target)") else {
+            XCTFail("Expected actual focus on the \(target) sidebar row before selecting it")
+            return
+        }
         remote.press(.select)
         RunLoop.current.run(until: Date().addingTimeInterval(0.35))
     }
