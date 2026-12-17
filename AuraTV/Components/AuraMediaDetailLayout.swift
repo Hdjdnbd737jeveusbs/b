@@ -636,20 +636,19 @@ private struct AuraSeasonTabButton: View {
                 .font(.system(size: labelFontSize, weight: isSelected ? .bold : .medium))
                 .foregroundStyle(titleInk)
                 .lineLimit(1)
-                .background {
-                    if displaysCommittedSelection {
-                        Capsule()
-                            .fill(.white)
-                            .padding(.horizontal, -14)
-                            .padding(.vertical, -5)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
         }
         .buttonStyle(.plain)
         .buttonBorderShape(.capsule)
         .controlSize(.small)
+        .background {
+            // Draw the selection inside the native button bounds. Extending
+            // the label background changed the directional focus geometry.
+            Capsule()
+                .fill(.white)
+                .opacity(displaysCommittedSelection ? 1 : 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .focused(focusedSeasonNumber, equals: seasonNumber)
         .accessibilityIdentifier("series-season-pill-\(seasonNumber)")
         .accessibilityLabel(title)
