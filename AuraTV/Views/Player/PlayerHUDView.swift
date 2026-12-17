@@ -515,14 +515,26 @@ private struct SubtitlePickerPopover: View {
     }
 
     private var nativeTrackPicker: some View {
-        Picker("Subtitle Track", selection: trackSelection) {
+        let externalTracks = visibleExternalTracks
+        let titleCounts = Dictionary(grouping: externalTracks, by: Self.subtitleRowLabel(for:))
+            .mapValues { $0.count }
+
+        return Picker("Subtitle Track", selection: trackSelection) {
             Text("Off")
                 .accessibilityIdentifier("subtitle-track-off")
                 .tag(TrackChoice.off)
 
-            ForEach(visibleExternalTracks) { track in
-                let source = track.hearingImpaired ? "\(track.source.badgeName) · HI" : track.source.badgeName
-                Text("\(Self.subtitleRowLabel(for: track)) · \(source)")
+            ForEach(externalTracks) { track in
+                let title = Self.subtitleRowLabel(for: track)
+                let ambiguousTitle = (titleCounts[title] ?? 0) > 1
+                let provider = track.source.badgeName
+                let fullTitle = title + " · " + provider + (track.hearingImpaired ? " · HI" : "")
+                // Leave room for the release name in the system menu. Keep the provider
+                // visible when it distinguishes rows, and always expose it to VoiceOver.
+                let visibleTitle = title + (ambiguousTitle ? " · " + provider : "")
+                    + (track.hearingImpaired ? " · HI" : "")
+                Text(visibleTitle)
+                    .accessibilityLabel(Text(fullTitle))
                     .accessibilityIdentifier("subtitle-ext-\(track.id)")
                     .tag(TrackChoice.external(track.id))
             }
