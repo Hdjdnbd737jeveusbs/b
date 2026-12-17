@@ -17,7 +17,7 @@ struct ContinueWatchingRow: View {
     var body: some View {
         let cardSize = AuraDesignMetrics.continueWatchingCardSize
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: AuraDesignMetrics.shelfHeaderSpacing) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("Continue Watching")
                     .modifier(AuraTypography.ScaledFont(32, .semibold, relativeTo: .title3))
                     .foregroundStyle(.primary)
@@ -180,7 +180,7 @@ private struct ContinueWatchingCard: View, Equatable {
 
     var body: some View {
         NavigationLink(destination: destinationView) {
-            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkTitleSpacing(cardSize.height)) {
+            VStack(alignment: .leading, spacing: AuraDesignMetrics.artworkClearance(cardSize.height)) {
                 // Clean 16:9 Card Artwork + Bottom-Inset Rounded Progress Bar (Titles & Episode Info Below Card)
                 ZStack(alignment: .bottomLeading) {
                     imageContent
