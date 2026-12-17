@@ -233,7 +233,7 @@ enum AuraDesignMetrics {
     }
 
     /// Featured 16:9 Continue Watching card geometry aligned with Home shelves.
-    static let continueWatchingCardSize = CGSize(width: 336, height: 162)
+    static let continueWatchingCardSize = CGSize(width: 336, height: 189)
 
     /// Shared 4-column catalog grid layout constants (Movies, Series, Collections).
     static let catalogGridColumns: Int = 4
@@ -242,7 +242,7 @@ enum AuraDesignMetrics {
     static let catalogShelfRowSpacing: CGFloat = 20
     static let catalogHeroHeaderHeight: CGFloat = 740
     // Keep part of the hero outside the focus-driven scrolling viewport.
-    static let catalogGridViewportTopInset: CGFloat = 144
+    static let catalogGridViewportTopInset: CGFloat = 206
     static let catalogGridTopOffset: CGFloat = 556
     static let catalogListTopOffset: CGFloat = 442
 
