@@ -870,7 +870,9 @@ private struct SubtitlePickerPopover: View {
             .accessibilityIdentifier("subtitle-popover")
             .reportPlayerCaptionObstruction()
             .padding(.trailing, 80)
-            .padding(.bottom, PlayerPanelLayout.bottomInset)
+            // Put the native Picker trigger on the same clearance lane as the
+            // subtitle preview panels. Its system menu grows below the trigger.
+            .padding(.bottom, PlayerPanelLayout.subtitlePreviewBottomInset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
         .focusSection()
