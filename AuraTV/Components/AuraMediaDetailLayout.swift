@@ -608,9 +608,9 @@ struct AuraHorizontalSeasonSelector: View {
     }
 }
 
-/// Approved A5-3 compact intrinsic native `.plain` capsule season tab:
-/// bare unfocused typography with stronger semantic emphasis on the selected season, and native tvOS 27.2
-/// `.plain` white capsule focus without hardcoded width bloat or manual focus fills.
+/// Keep A5-3 native focus while moving along the season rail. When the remote
+/// moves to episodes or other controls, the selected season remains visible as
+/// a content selection, not a second focus indicator.
 private struct AuraSeasonTabButton: View {
     let title: String
     let seasonNumber: Int
@@ -620,13 +620,32 @@ private struct AuraSeasonTabButton: View {
 
     @ScaledMetric(relativeTo: .callout) private var labelFontSize: CGFloat = 20
 
+    private var displaysCommittedSelection: Bool {
+        isSelected && focusedSeasonNumber.wrappedValue == nil
+    }
+
+    private var titleInk: Color {
+        if displaysCommittedSelection { return .black }
+        return isSelected || focusedSeasonNumber.wrappedValue == seasonNumber
+            ? AuraColorSystem.adaptivePrimaryInk : AuraColorSystem.supportingLabel
+    }
+
     var body: some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: labelFontSize, weight: isSelected ? .bold : .medium))
-                .foregroundStyle(isSelected || focusedSeasonNumber.wrappedValue == seasonNumber
-                    ? AuraColorSystem.adaptivePrimaryInk : AuraColorSystem.supportingLabel)
+                .foregroundStyle(titleInk)
                 .lineLimit(1)
+                .background {
+                    if displaysCommittedSelection {
+                        Capsule()
+                            .fill(.white)
+                            .padding(.horizontal, -14)
+                            .padding(.vertical, -5)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
         }
         .buttonStyle(.plain)
         .buttonBorderShape(.capsule)
