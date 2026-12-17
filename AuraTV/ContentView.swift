@@ -548,14 +548,21 @@ private struct AuraSidebarChrome: ViewModifier {
     @State private var expanded = false
     @State private var ignoreOpenerFocus = false
     @State private var focusTask: Task<Void, Never>?
+    @State private var returnAnchor: RootFocusAnchor?
+
+    private struct RootFocusAnchor {
+        let itemID: String
+        let scrollID: String?
+    }
 
     private var isCurrentRoot: Bool { selection?.wrappedValue == tab }
-    private static let panelWidth: CGFloat = 320
+    // Native plain focus adds an outer focus/hit region. The slimmer label
+    // leaves room for it without lowering the 60-point row height.
+    private static let panelWidth: CGFloat = 280
     private static let rowHeight: CGFloat = 60
 
     func body(content: Content) -> some View {
         content
-            .focusSection()
             .overlay(alignment: .topLeading) {
                 if isCurrentRoot {
                     Group {
@@ -593,6 +600,7 @@ private struct AuraSidebarChrome: ViewModifier {
                 expanded = false
                 sidebarFocus = nil
                 ignoreOpenerFocus = false
+                returnAnchor = nil
             }
     }
 
@@ -683,7 +691,13 @@ private struct AuraSidebarChrome: ViewModifier {
         .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.12), lineWidth: 1) }
         .focusSection()
         .defaultFocus($sidebarFocus, .row(tab), priority: .userInitiated)
-        .onMoveCommand(perform: moveInSidebar)
+        .onMoveCommand { direction in
+            // Up and Down are owned by the tvOS focus engine. A second
+            // programmatic move here makes a single press skip a row.
+            if direction == .right {
+                close(restoreFocus: true)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("aura-sidebar-panel")
     }
@@ -692,31 +706,13 @@ private struct AuraSidebarChrome: ViewModifier {
         expanded ? close(restoreFocus: true) : open()
     }
 
-    private func moveInSidebar(_ direction: MoveCommandDirection) {
-        guard expanded else { return }
-        switch direction {
-        case .right:
-            close(restoreFocus: true)
-        case .up, .down:
-            guard case .row(let current) = sidebarFocus,
-                  let index = Tab.allCases.firstIndex(of: current) else {
-                sidebarFocus = .row(tab)
-                return
-            }
-            let next = index + (direction == .up ? -1 : 1)
-            if Tab.allCases.indices.contains(next) {
-                sidebarFocus = .row(Tab.allCases[next])
-            }
-        case .left:
-            break
-        @unknown default:
-            break
-        }
-    }
-
     private func open() {
         guard isCurrentRoot, !expanded else { return }
         focusTask?.cancel()
+        let memory = AuraNavigationMemory.shared
+        returnAnchor = memory.lastFocusedId(for: tab.rawValue).map {
+            RootFocusAnchor(itemID: $0, scrollID: memory.lastScrollId(for: tab.rawValue))
+        }
         ignoreOpenerFocus = false
         expanded = true
         sidebarFocus = .row(tab)
@@ -729,12 +725,20 @@ private struct AuraSidebarChrome: ViewModifier {
         } else {
             // Let TabView retain its own stack and the shared tab-restore pipeline
             // handle the new selection. Focus movement alone doesn't change tabs.
-            close(restoreFocus: false)
+            if let returnAnchor {
+                AuraNavigationMemory.shared.recordFocus(
+                    tab: tab.rawValue, itemId: returnAnchor.itemID,
+                    scrollId: returnAnchor.scrollID, force: true
+                )
+            }
             selection.wrappedValue = destination
+            close(restoreFocus: false)
         }
     }
 
     private func close(restoreFocus: Bool) {
+        let savedAnchor = returnAnchor
+        returnAnchor = nil
         ignoreOpenerFocus = true
         expanded = false
         sidebarFocus = nil
@@ -743,7 +747,16 @@ private struct AuraSidebarChrome: ViewModifier {
         focusTask = Task { @MainActor in
             await Task.yield()
             guard !Task.isCancelled, isCurrentRoot, !expanded else { return }
-            AuraNavigationMemory.shared.requestRestoreFocus(for: tab.rawValue)
+            let memory = AuraNavigationMemory.shared
+            if let savedAnchor {
+                // A native move can momentarily land on the full-bleed hero.
+                // Restore the original card, not that transient focus update.
+                memory.requestProgrammaticFocus(
+                    tab: tab.rawValue, itemId: savedAnchor.itemID, scrollId: savedAnchor.scrollID
+                )
+            } else {
+                memory.requestRestoreFocus(for: tab.rawValue)
+            }
             await Task.yield()
             guard !Task.isCancelled, !expanded else { return }
             if sidebarFocus != .opener { ignoreOpenerFocus = false }

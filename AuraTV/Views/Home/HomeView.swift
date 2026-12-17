@@ -374,6 +374,12 @@ struct HomeView: View {
                         }
                         if let focusTarget = AuraNavigationMemory.shared.lastFocusedId(for: "Home") {
                             focusedHomeItem = focusTarget
+                        } else if shouldRenderHeroCarousel {
+                            // Closing the sidebar can request restoration before any
+                            // Home button has actually held focus. Restore the real
+                            // opening hero instead of waiting for another remote move.
+                            scrollProxy.scrollTo("home_top_anchor", anchor: .top)
+                            focusedHomeItem = "home_hero"
                         }
                     }
                     .onChange(of: focusedHomeItem) { oldId, newId in

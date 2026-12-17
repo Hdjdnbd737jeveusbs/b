@@ -1065,14 +1065,19 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Unknown inline subtitle control \(identifier)")
             return false
         }
+        // The scroll view can unmount offscreen controls mid-navigation. Query
+        // the focused, mounted button instead of reading hasFocus on those IDs.
+        let focusedButtons = app.buttons.matching(NSPredicate(format: "hasFocus == true AND identifier IN %@", argumentArray: [order]))
+        let focusedTarget = focusedButtons.matching(identifier: identifier).firstMatch
         for _ in 0...order.count {
-            if app.buttons[identifier].hasFocus { return true }
-            guard let currentIndex = order.firstIndex(where: { app.buttons[$0].hasFocus }) else {
-                break
-            }
+            if focusedTarget.exists { return true }
+            let focused = focusedButtons.firstMatch
+            guard focused.waitForExistence(timeout: 1.5),
+                  let currentIndex = order.firstIndex(of: focused.identifier) else { break }
+            if currentIndex == targetIndex { return true }
             XCUIRemote.shared.press(currentIndex > targetIndex ? .up : .down)
         }
-        if app.buttons[identifier].hasFocus { return true }
+        if focusedTarget.exists { return true }
         logAccessibilitySnapshot(in: app, context: "InlineSubtitleTracks_\(identifier)")
         XCTFail("Could not move native focus to inline subtitle control \(identifier)")
         return false
