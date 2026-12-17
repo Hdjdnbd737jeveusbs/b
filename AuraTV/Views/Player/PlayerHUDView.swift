@@ -443,7 +443,7 @@ private struct SubtitlePickerPopover: View {
 
     private enum FocusTarget: Hashable {
         case search
-        case trackPicker
+        case track(TrackChoice)
         case subtitleSync
         case autoSync
         case fixRTL
@@ -484,34 +484,18 @@ private struct SubtitlePickerPopover: View {
         return .off
     }
 
-    private var activeTrackTitle: String {
-        switch activeTrackChoice {
+    private func selectTrack(_ choice: TrackChoice) {
+        guard choice != activeTrackChoice else { return }
+        switch choice {
         case .off:
-            return String(localized: "Off")
+            viewModel.turnSubtitlesOff(userInitiated: true)
         case .external(let id):
-            return visibleExternalTracks.first { $0.id == id }.map(Self.subtitleRowLabel(for:)) ?? String(localized: "External Subtitle")
-        case .embedded(let id):
-            return viewModel.availableSubtitleTracks.first { $0.id == id }.map(Self.embeddedTrackLabel(for:)) ?? String(localized: "Embedded Subtitle")
-        }
-    }
-
-    private var trackSelection: Binding<TrackChoice> {
-        Binding(
-            get: { activeTrackChoice },
-            set: { choice in
-                guard choice != activeTrackChoice else { return }
-                switch choice {
-                case .off:
-                    viewModel.turnSubtitlesOff(userInitiated: true)
-                case .external(let id):
-                    if let track = visibleExternalTracks.first(where: { $0.id == id }) {
-                        viewModel.requestExternalSubtitleTrack(track, userInitiated: true)
-                    }
-                case .embedded(let id):
-                    viewModel.selectSubtitleTrack(id, userInitiated: true)
-                }
+            if let track = visibleExternalTracks.first(where: { $0.id == id }) {
+                viewModel.requestExternalSubtitleTrack(track, userInitiated: true)
             }
-        )
+        case .embedded(let id):
+            viewModel.selectSubtitleTrack(id, userInitiated: true)
+        }
     }
 
     private struct TrackMenuName {
@@ -669,42 +653,76 @@ private struct SubtitlePickerPopover: View {
         return languageCode + (quality.isEmpty ? "" : separator + quality) + hearing + suffix
     }
 
-    private var nativeTrackPicker: some View {
+    private var inlineTrackRows: some View {
         let externalTracks = visibleExternalTracks
+        let embeddedTracks = viewModel.availableSubtitleTracks
         let labels = trackMenuLabels()
-
-        return Picker("Subtitle Track", selection: trackSelection) {
-            Text("Off")
-                .accessibilityIdentifier("subtitle-track-off")
-                .tag(TrackChoice.off)
-
+        let hasTracks = !externalTracks.isEmpty || !embeddedTracks.isEmpty || activeTrackChoice != .off
+        return VStack(spacing: 4) {
             ForEach(externalTracks) { track in
                 let choice = TrackChoice.external(track.id)
                 let label = labels[choice]
-                Text(label?.visible ?? Self.subtitleRowLabel(for: track))
-                    .accessibilityLabel(Text(label?.full ?? track.displayName))
-                    .accessibilityIdentifier("subtitle-ext-\(track.id)")
-                    .tag(choice)
+                trackRow(choice, title: label?.visible ?? Self.subtitleRowLabel(for: track),
+                         accessibilityTitle: label?.full ?? track.displayName,
+                         identifier: "subtitle-ext-\(track.id)")
             }
-
-            ForEach(viewModel.availableSubtitleTracks) { track in
+            ForEach(embeddedTracks) { track in
                 let choice = TrackChoice.embedded(track.id)
                 let label = labels[choice]
-                Text(label?.visible ?? Self.embeddedTrackLabel(for: track))
-                    .accessibilityLabel(Text(label?.full ?? Self.embeddedTrackLabel(for: track)))
-                    .accessibilityIdentifier("subtitle-emb-\(track.id)")
-                    .tag(choice)
+                trackRow(choice, title: label?.visible ?? Self.embeddedTrackLabel(for: track),
+                         accessibilityTitle: label?.full ?? Self.embeddedTrackLabel(for: track),
+                         identifier: "subtitle-emb-\(track.id)")
+            }
+            if case .embedded(let id) = activeTrackChoice,
+               !embeddedTracks.contains(where: { $0.id == id }) {
+                trackRow(.embedded(id), title: String(localized: "Embedded Subtitle"),
+                         accessibilityTitle: String(localized: "Embedded Subtitle"),
+                         identifier: "subtitle-emb-\(id)")
             }
 
-            if case .embedded(let id) = activeTrackChoice,
-               !viewModel.availableSubtitleTracks.contains(where: { $0.id == id }) {
-                Text("Embedded Subtitle").tag(TrackChoice.embedded(id))
+            if !hasTracks && !viewModel.isFetchingSubtitles {
+                Text("No subtitle tracks available")
+                    .modifier(AuraTypography.ScaledFont(19, .medium, relativeTo: .callout))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .playerFlatPanelLabel(minHeight: 44)
+                    .accessibilityIdentifier("subtitle-tracks-empty")
             }
         }
-        .pickerStyle(.menu)
-        .focused($focusedRow, equals: .trackPicker)
-        .accessibilityIdentifier("subtitle-native-track-picker")
-        .accessibilityValue(activeTrackTitle)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("subtitle-inline-tracks")
+    }
+
+    private func trackRow(
+        _ choice: TrackChoice,
+        title: String,
+        accessibilityTitle: String,
+        identifier: String
+    ) -> some View {
+        let isSelected = choice == activeTrackChoice
+        return Button { selectTrack(choice) } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 18, weight: .semibold))
+                    .opacity(isSelected ? 1 : 0)
+                    .frame(width: 22)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .modifier(AuraTypography.ScaledFont(22, .medium, relativeTo: .body))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .playerFlatPanelLabel(minHeight: 42)
+            .background(.white.opacity(isSelected ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 12))
+        }
+        .playerFlatPanelRow()
+        .focused($focusedRow, equals: .track(choice))
+        .accessibilityIdentifier(identifier)
+        .accessibilityLabel(Text(accessibilityTitle))
+        .accessibilityValue(isSelected ? Text("Selected") : Text(""))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     var body: some View {
@@ -715,7 +733,7 @@ private struct SubtitlePickerPopover: View {
         VStack(alignment: .trailing) {
             Spacer()
 
-            // System track picker, search and timing actions are separate controls.
+            // Up-front native track rows, with search and timing kept independent.
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 6) {
                     LazyVStack(alignment: .leading, spacing: 5) {
@@ -763,7 +781,7 @@ private struct SubtitlePickerPopover: View {
                             .accessibilityIdentifier("search-subtitles")
                         }
 
-                        nativeTrackPicker
+                        inlineTrackRows
 
                         if viewModel.isFetchingSubtitles {
                             HStack(spacing: 12) {
@@ -857,6 +875,21 @@ private struct SubtitlePickerPopover: View {
                                 viewModel.refreshSubtitleHUDShift()
                             }
                         }
+                        // Behind the settings actions, separate from the visible track list.
+                        // Leave mounted across toggles so focus does not jump when turned off.
+                        if !visibleExternalTracks.isEmpty || !viewModel.availableSubtitleTracks.isEmpty || activeTrackChoice != .off {
+                            Button { selectTrack(.off) } label: {
+                                Text("Turn Subtitles Off")
+                                    .modifier(AuraTypography.ScaledFont(18, .medium, relativeTo: .callout))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 10)
+                                    .playerFlatPanelLabel(minHeight: 40)
+                            }
+                            .playerFlatPanelRow()
+                            .focused($focusedRow, equals: .track(.off))
+                            .accessibilityIdentifier("subtitle-track-off")
+                            .accessibilityValue(activeTrackChoice == .off ? Text("Off") : Text("On"))
+                        }
                     }
                 }
                 .padding(.horizontal, PlayerPanelLayout.focusRowHorizontalGutter)
@@ -870,8 +903,7 @@ private struct SubtitlePickerPopover: View {
             .accessibilityIdentifier("subtitle-popover")
             .reportPlayerCaptionObstruction()
             .padding(.trailing, 80)
-            // Put the native Picker trigger on the same clearance lane as the
-            // subtitle preview panels. Its system menu grows below the trigger.
+            // Keep the longer inline track list above the timeline and caption lane.
             .padding(.bottom, PlayerPanelLayout.subtitlePreviewBottomInset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)

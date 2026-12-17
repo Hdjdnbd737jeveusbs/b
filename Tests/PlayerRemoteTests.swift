@@ -16,12 +16,13 @@ final class PlayerRemoteTests: XCTestCase {
         remote.press(.select)
         waitForFocus(app.buttons["search-subtitles"])
         remote.press(.down)
-        let picker = subtitleTrackPicker(in: app)
-        guard openSubtitleTrackMenu(picker, in: app) else { return }
-        guard focusSubtitleTrackOption(index: 0, in: app) else { return }
+        waitForFocus(app.buttons["subtitle-ext-preview_ar_1"])
+        XCTAssertFalse(app.buttons["subtitle-native-track-picker"].exists,
+                       "Track buttons must be visible immediately, without a second menu")
+        guard focusInlineSubtitleControl("subtitle-track-off", in: app) else { return }
         remote.press(.select)
-        XCTAssertTrue(waitForActiveSubtitleTrack("Off", in: picker))
-        waitForFocus(picker)
+        XCTAssertTrue(waitForInlineSubtitleValue("Off", id: "subtitle-track-off", in: app))
+        waitForFocus(app.buttons["subtitle-track-off"])
         remote.press(.menu)
         waitForFocus(subtitles)
     }
@@ -567,7 +568,7 @@ final class PlayerRemoteTests: XCTestCase {
         let heroAtTop = NSPredicate { _, _ in heroElement.frame.minY <= 8 }
         _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: heroAtTop, object: nil)], timeout: 4.5)
         XCTAssertLessThanOrEqual(heroElement.frame.minY, 8)
-        XCTAssertEqual(heroElement.frame.height, 690, accuracy: 20)
+        XCTAssertEqual(heroElement.frame.height, 800, accuracy: 20)
         XCTAssertGreaterThan(firstCWCard.frame.minY, heroElement.frame.maxY, "Continue Watching row must sit cleanly below hero")
         waitForHeroArtworkProbe(
             identifier: "hero-artwork-probe-home",
@@ -1029,17 +1030,6 @@ final class PlayerRemoteTests: XCTestCase {
         return nil
     }
 
-    // The menu owns the actual selection highlight and its scrolling. Locate the
-    // label or the menu row because tvOS can expose it as a button, item or cell.
-    private var subtitleTrackMenuLabels: [String] {
-        ["Off", "RaYY00aN", "Bander Alhlbaney", "PGS · ENG", "PGS · SDH",
-         "PGS · ARA", "SRT · Forced", "English · PGS"]
-    }
-
-    private func subtitleTrackPicker(in app: XCUIApplication) -> XCUIElement {
-        focusableControl(identifier: "subtitle-native-track-picker", fallbackLabel: "Subtitle Track", in: app)
-    }
-
     private func openDetailArtworkFromMore(_ more: XCUIElement, in app: XCUIApplication) -> Bool {
         guard waitForFocusResult(more, in: app, context: "DetailArtwork->FocusMore") else {
             XCTFail("Expected focus on native More Options")
@@ -1064,66 +1054,33 @@ final class PlayerRemoteTests: XCTestCase {
         return true
     }
 
-    private func openSubtitleTrackMenu(_ picker: XCUIElement, in app: XCUIApplication) -> Bool {
-        guard waitForFocusResult(picker, in: app, context: "NativeSubtitleTrackPicker") else {
-            XCTFail("Expected focus on the native Subtitle Track Picker")
+    private func focusInlineSubtitleControl(_ identifier: String, in app: XCUIApplication) -> Bool {
+        let order = ["search-subtitles", "subtitle-ext-preview_ar_1", "subtitle-ext-preview_ar_2",
+                     "subtitle-emb-101", "subtitle-emb-102", "subtitle-emb-103", "subtitle-emb-104",
+                     "subtitle-emb-105", "subtitle-open-sync", "subtitle-toggle-auto-sync",
+                     "subtitle-toggle-fix-rtl", "subtitle-toggle-fix-punctuation", "subtitle-open-style",
+                     "subtitle-open-sync-to-line", "subtitle-track-off"]
+        guard let targetIndex = order.firstIndex(of: identifier) else {
+            XCTFail("Unknown inline subtitle control \(identifier)")
             return false
         }
-        XCUIRemote.shared.press(.select)
-        guard waitForMenuOption(titled: "Off", exactMatch: true, in: app, timeout: 8) != nil else {
-            logAccessibilitySnapshot(in: app, context: "NativeSubtitleTrackPickerOpened")
-            XCTFail("Expected Off inside the actual native track menu")
-            return false
-        }
-        return true
-    }
-
-    private func focusSubtitleTrackOption(index: Int, in app: XCUIApplication) -> Bool {
-        let labels = subtitleTrackMenuLabels
-        let remote = XCUIRemote.shared
-        func optionPredicate(_ option: Int) -> NSPredicate {
-            NSPredicate(format: option == 0 ? "label == %@ OR title == %@"
-                                            : "label CONTAINS[c] %@ OR title CONTAINS[c] %@",
-                        labels[option], labels[option])
-        }
-
-        // UIKit's menu may focus an unlabeled cell while its static text owns
-        // the accessibility label. Test the row itself, not just the label.
-        func focusedOption() -> Int? {
-            let focusedRows = app.cells.matching(NSPredicate(format: "hasFocus == true"))
-            for cell in focusedRows.allElementsBoundByIndex {
-                if let option = labels.indices.first(where: { option in
-                    cell.descendants(matching: .any).matching(optionPredicate(option)).firstMatch.exists
-                }) {
-                    return option
-                }
+        for _ in 0...order.count {
+            if app.buttons[identifier].hasFocus { return true }
+            guard let currentIndex = order.firstIndex(where: { app.buttons[$0].hasFocus }) else {
+                break
             }
-            return labels.indices.first { option in
-                let predicate = optionPredicate(option)
-                let row = app.cells.containing(predicate).firstMatch
-                if elementOrDescendantHasFocus(row) { return true }
-                let matching = app.descendants(matching: .any).matching(predicate)
-                return matching.allElementsBoundByIndex.contains { $0.hasFocus }
-            }
+            XCUIRemote.shared.press(currentIndex > targetIndex ? .up : .down)
         }
-
-        // If tvOS hasn't exposed its current row yet, walk toward the start;
-        // never treat its selected checkmark as proof of remote focus.
-        for _ in 0..<labels.count {
-            let current = focusedOption()
-            if current == index { return true }
-            remote.press((current ?? labels.count) > index ? .up : .down)
-        }
-        if focusedOption() == index { return true }
-        print("[UI-DEBUG] Native subtitle menu: \(app.debugDescription)")
-        logAccessibilitySnapshot(in: app, context: "NativeSubtitleTrack_\(index)")
-        XCTFail("Could not move native menu focus to \(labels[index])")
+        if app.buttons[identifier].hasFocus { return true }
+        logAccessibilitySnapshot(in: app, context: "InlineSubtitleTracks_\(identifier)")
+        XCTFail("Could not move native focus to inline subtitle control \(identifier)")
         return false
     }
 
-    private func waitForActiveSubtitleTrack(_ title: String, in picker: XCUIElement) -> Bool {
+    private func waitForInlineSubtitleValue(_ value: String, id: String, in app: XCUIApplication) -> Bool {
+        let control = app.buttons[id]
         let predicate = NSPredicate { _, _ in
-            picker.exists && ((picker.value as? String)?.localizedCaseInsensitiveContains(title) == true)
+            control.exists && ((control.value as? String)?.localizedCaseInsensitiveCompare(value) == .orderedSame)
         }
         return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: 8) == .completed
     }
@@ -2255,58 +2212,68 @@ final class PlayerRemoteTests: XCTestCase {
         settleArtwork(seconds: 1.2)
         attachScreenshot(named: "Phase10_3_18_Playback_ArabicSubtitleVisible", in: app)
 
-        // 1. Search and timing remain reachable independently of the native Picker.
+        // 1. Opening the panel once exposes the real track buttons and Search/Sync.
         remote.press(.select)
         let subtitlePopover = app.descendants(matching: .any).matching(identifier: "subtitle-popover").firstMatch
         let searchRow = app.buttons["search-subtitles"]
-        let picker = subtitleTrackPicker(in: app)
+        let selectedArabicID = "subtitle-ext-preview_ar_2"
+        let alternateEmbeddedID = "subtitle-emb-101"
+        let alternateArabicID = "subtitle-ext-preview_ar_1"
+        let offID = "subtitle-track-off"
 
         XCTAssertTrue(subtitlePopover.waitForExistence(timeout: 8), "Expected compact Subtitle Selection popover")
         waitForFocus(searchRow)
-        XCTAssertTrue(waitForActiveSubtitleTrack("Bander Alhlbaney", in: picker))
+        XCTAssertFalse(app.buttons["subtitle-native-track-picker"].exists, "No second picker button should appear")
+        XCTAssertTrue(app.buttons[alternateArabicID].exists)
+        let primaryTracks = app.descendants(matching: .any).matching(identifier: "subtitle-inline-tracks").firstMatch
+        XCTAssertTrue(primaryTracks.exists)
+        XCTAssertFalse(primaryTracks.buttons[offID].exists, "Off must not be part of the primary track group")
+        XCTAssertTrue(waitForInlineSubtitleValue("Selected", id: selectedArabicID, in: app))
         XCTAssertTrue(app.buttons["subtitle-open-sync"].exists)
         XCTAssertTrue(app.buttons["subtitle-toggle-auto-sync"].exists)
         XCTAssertTrue(app.buttons["subtitle-toggle-fix-rtl"].exists)
         XCTAssertTrue(app.buttons["subtitle-toggle-fix-punctuation"].exists)
-
-        remote.press(.down)
-        guard openSubtitleTrackMenu(picker, in: app) else { return }
+        let timeline = app.buttons["hud-timeline"]
+        XCTAssertTrue(timeline.exists)
+        XCTAssertFalse(subtitlePopover.frame.intersects(timeline.frame), "Inline tracks must not cover the timeline")
         attachScreenshot(named: "Phase10_3_01_Subtitles_SelectionOpened", in: app)
 
-        // 2. Off clears both the active value and the actual cue.
-        guard focusSubtitleTrackOption(index: 0, in: app) else { return }
+        // 2. The secondary Off action clears the active track and the actual cue.
+        guard focusInlineSubtitleControl(offID, in: app) else { return }
         remote.press(.select)
-        XCTAssertTrue(waitForActiveSubtitleTrack("Off", in: picker))
+        XCTAssertTrue(waitForInlineSubtitleValue("Off", id: offID, in: app))
+        XCTAssertNotEqual(app.buttons[selectedArabicID].value as? String, "Selected")
         let offSelectedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !overlayText.exists }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [offSelectedExp], timeout: 5), .completed)
         attachScreenshot(named: "Phase10_3_04_Subtitles_OffSelected", in: app)
 
-        // 3. Re-select an external Arabic track and verify its real cue.
-        guard openSubtitleTrackMenu(picker, in: app),
-              focusSubtitleTrackOption(index: 2, in: app) else { return }
+        // 3. Re-select an external Arabic track directly and verify its real cue.
+        guard focusInlineSubtitleControl(selectedArabicID, in: app) else { return }
         remote.press(.select)
-        XCTAssertTrue(waitForActiveSubtitleTrack("Bander Alhlbaney", in: picker))
+        XCTAssertTrue(waitForInlineSubtitleValue("Selected", id: selectedArabicID, in: app))
         XCTAssertTrue(overlayText.waitForExistence(timeout: 5))
         attachScreenshot(named: "Phase10_3_02_Subtitles_ArabicSelected", in: app)
 
-        // 4. Reach the tail of the embedded inventory by remote, then cancel without selecting.
-        guard openSubtitleTrackMenu(picker, in: app),
-              focusSubtitleTrackOption(index: 3, in: app) else { return }
+        // 4. Navigate through the inventory; moving focus must not change selection.
+        guard focusInlineSubtitleControl(alternateEmbeddedID, in: app) else { return }
+        XCTAssertTrue(waitForInlineSubtitleValue("Selected", id: selectedArabicID, in: app))
+        XCTAssertNotEqual(app.buttons[alternateEmbeddedID].value as? String, "Selected")
         attachScreenshot(named: "Phase10_3_03_Subtitles_AltTrackFocused", in: app)
-        guard focusSubtitleTrackOption(index: 7, in: app) else { return }
+        guard focusInlineSubtitleControl("subtitle-emb-105", in: app) else { return }
         attachScreenshot(named: "StageD_SubtitleInventoryEnd", in: app)
         remote.press(.menu)
-        waitForFocus(picker)
-        XCTAssertTrue(waitForActiveSubtitleTrack("Bander Alhlbaney", in: picker), "Moving focus and cancelling must not select a different track")
-
-        // 5. An embedded selection updates the real binding, then restore the mixed Arabic/English external track.
-        guard openSubtitleTrackMenu(picker, in: app),
-              focusSubtitleTrackOption(index: 3, in: app) else { return }
+        waitForFocus(subtitlesBtn)
         remote.press(.select)
-        XCTAssertTrue(waitForActiveSubtitleTrack("PGS · ENG", in: picker))
+        waitForFocus(searchRow)
+        XCTAssertTrue(waitForInlineSubtitleValue("Selected", id: selectedArabicID, in: app),
+                      "Dismissing and reopening must not select a different track")
 
-        guard openSubtitleTrackMenu(picker, in: app),
-              focusSubtitleTrackOption(index: 1, in: app) else { return }
+        // 5. An embedded selection updates the real track, then restore the mixed external track.
+        guard focusInlineSubtitleControl(alternateEmbeddedID, in: app) else { return }
+        remote.press(.select)
+        XCTAssertTrue(waitForInlineSubtitleValue("Selected", id: alternateEmbeddedID, in: app))
+
+        guard focusInlineSubtitleControl(alternateArabicID, in: app) else { return }
         remote.press(.select)
         let mixedCueExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             overlayText.exists && overlayText.label.contains("MI6") && overlayText.label.contains("(007)")

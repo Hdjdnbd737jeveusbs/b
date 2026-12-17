@@ -191,7 +191,9 @@ struct SpotlightCarouselView: View {
         items[(currentIndex + 1) % items.count]
     }
 
-    // MARK: - Style A: Full-Bleed Ambient Hero (Approved Clean Hero: ClearLogo + Compact Metadata)
+    // MARK: - Style A: Full-Bleed Ambient Hero
+
+    private var ambientHeroHeight: CGFloat { 800 }
 
     private var ambientHero: some View {
         Button {
@@ -201,8 +203,8 @@ struct SpotlightCarouselView: View {
                 Color.black
 
                 // Full-bleed edge-to-edge hero backdrop dissolving smoothly into pure black canvas
-                heroBackdropLayer(width: nil, height: 690)
-                    .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
+                heroBackdropLayer(width: nil, height: ambientHeroHeight)
+                    .frame(maxWidth: .infinity, minHeight: ambientHeroHeight, maxHeight: ambientHeroHeight)
                     .clipped()
                     .overlay(
                         LinearGradient(
@@ -220,9 +222,9 @@ struct SpotlightCarouselView: View {
                             stops: [
                                 .init(color: Color.black.opacity(0.24), location: 0.0),
                                 .init(color: .clear, location: 0.24),
-                                .init(color: Color.black.opacity(0.28), location: 0.54),
-                                .init(color: Color.black.opacity(0.68), location: 0.78),
-                                .init(color: Color.black.opacity(0.94), location: 0.92),
+                                .init(color: Color.black.opacity(0.18), location: 0.60),
+                                .init(color: Color.black.opacity(0.56), location: 0.82),
+                                .init(color: Color.black.opacity(0.90), location: 0.95),
                                 .init(color: .black, location: 1.0)
                             ],
                             startPoint: .top,
@@ -230,35 +232,17 @@ struct SpotlightCarouselView: View {
                         )
                     )
 
-                // Lower-Left Hero Identity Block (ClearLogo + Compact Metadata with Gray Star)
-                VStack(alignment: .leading, spacing: 12) {
-                    if let preview = trailerPreview {
-                        HStack(spacing: 8) {
-                            Image(systemName: preview.trailerStreamURL != nil ? "speaker.slash.fill" : "play.tv.fill")
-                                .font(.system(size: 12, weight: .bold))
-                            Text(preview.trailerName.map { "TRAILER PREVIEW · \($0.uppercased())" } ?? "TRAILER PREVIEW")
-                                .font(.system(size: 13, weight: .bold))
-                                .tracking(2.4)
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(AuraColorSystem.metadataGray)
-                    }
-
-                    activeTitleView(maxWidth: 540, maxHeight: 112, fallbackSize: 54)
-                        .opacity(metadataVisible ? 1.0 : 0.0)
-                        .offset(y: metadataVisible ? 0 : 8)
-
-                    activeMetadataRow
-                        .opacity(metadataVisible ? 1.0 : 0.0)
-                        .offset(y: metadataVisible ? 0 : 10)
-                }
-                .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
-                .padding(.bottom, 44)
-                // The ambient label belongs to Home content, not the system sidebar.
-                // Preserve the layout and art when focus leaves the Home content scope.
-                .opacity(hasSeenHomeContentFocus && focusedItem.wrappedValue == nil ? 0 : 1)
+                // The opening artwork carries only the name; details and
+                // playback remain available through the existing remote actions.
+                activeTitleView(maxWidth: 520, maxHeight: 108, fallbackSize: 54)
+                    .opacity(metadataVisible ? 1.0 : 0.0)
+                    .offset(y: metadataVisible ? 0 : 8)
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+                    .padding(.bottom, 132)
+                    // Avoid a clipped title sitting underneath the native sidebar.
+                    .opacity(hasSeenHomeContentFocus && focusedItem.wrappedValue == nil ? 0 : 1)
             }
-            .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
+            .frame(maxWidth: .infinity, minHeight: ambientHeroHeight, maxHeight: ambientHeroHeight)
             .contentShape(Rectangle())
             .clipped()
         }
@@ -266,6 +250,7 @@ struct SpotlightCarouselView: View {
         .buttonStyle(AuraHeroClearButtonStyle())
         .focusEffectDisabled()
         .focused(focusedItem, equals: "home_hero")
+        .accessibilityLabel(trailerPreview?.title ?? currentItem.title)
         .accessibilityIdentifier("home-ambient-hero")
         .onChange(of: focusedItem.wrappedValue, initial: true) { _, target in
             if target != nil { hasSeenHomeContentFocus = true }
@@ -675,7 +660,7 @@ struct SpotlightCarouselView: View {
         Rectangle()
             .fill(Color.black)
             .frame(maxWidth: .infinity)
-            .frame(height: style == .ambient ? 690 : 500)
+            .frame(height: style == .ambient ? ambientHeroHeight : 500)
             .overlay {
                 ProgressView()
                     .tint(.white.opacity(0.5))
