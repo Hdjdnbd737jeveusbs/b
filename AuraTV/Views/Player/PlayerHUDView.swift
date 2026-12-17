@@ -514,10 +514,75 @@ private struct SubtitlePickerPopover: View {
         )
     }
 
+    private struct TrackMenuName {
+        let choice: TrackChoice
+        let title: String
+        let qualifier: String
+    }
+
+    private struct TrackMenuLabel {
+        let visible: String
+        let full: String
+    }
+
+    private func trackMenuLabels() -> [TrackChoice: TrackMenuLabel] {
+        // Number collisions against the whole inventory, not just current search results.
+        // A selected item can temporarily be outside the fetched inventory.
+        var external = viewModel.externalSubtitleTracks
+        if let selected = viewModel.selectedExternalSubtitle,
+           !external.contains(where: { $0.id == selected.id }) {
+            external.append(selected)
+        }
+
+        var names = external.map { track in
+            TrackMenuName(choice: .external(track.id),
+                          title: Self.subtitleRowLabel(for: track) + (track.hearingImpaired ? " · HI" : ""),
+                          qualifier: track.source.badgeName)
+        }
+        names += viewModel.availableSubtitleTracks.map { track in
+            TrackMenuName(choice: .embedded(track.id),
+                          title: Self.embeddedTrackLabel(for: track),
+                          qualifier: String(localized: "Embedded"))
+        }
+
+        func identity(_ title: String) -> String {
+            title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        }
+        let offKey = identity(String(localized: "Off"))
+        let titleGroups = Dictionary(grouping: names) { identity($0.title) }
+        let candidates = names.map { name in
+            let key = identity(name.title)
+            let needsQualifier = key == offKey || (titleGroups[key]?.count ?? 0) > 1
+            return needsQualifier ? name.title + " · " + name.qualifier : name.title
+        }
+        let candidateGroups = Dictionary(grouping: candidates, by: identity)
+        let reserved = Set(candidateGroups.keys).union([offKey])
+        var allocated = Set<String>()
+        var labels: [TrackChoice: TrackMenuLabel] = [:]
+        for (name, candidate) in zip(names, candidates) {
+            let key = identity(candidate)
+            var visible = candidate
+            var suffix = ""
+            if key == offKey || (candidateGroups[key]?.count ?? 0) > 1 {
+                var number = 1
+                repeat {
+                    suffix = " (\(number))"
+                    visible = candidate + suffix
+                    number += 1
+                } while reserved.contains(identity(visible)) || allocated.contains(identity(visible))
+            }
+            allocated.insert(identity(visible))
+            labels[name.choice] = TrackMenuLabel(
+                visible: visible,
+                full: name.title + " · " + name.qualifier + suffix
+            )
+        }
+        return labels
+    }
+
     private var nativeTrackPicker: some View {
         let externalTracks = visibleExternalTracks
-        let titleCounts = Dictionary(grouping: externalTracks, by: Self.subtitleRowLabel(for:))
-            .mapValues { $0.count }
+        let labels = trackMenuLabels()
 
         return Picker("Subtitle Track", selection: trackSelection) {
             Text("Off")
@@ -525,24 +590,21 @@ private struct SubtitlePickerPopover: View {
                 .tag(TrackChoice.off)
 
             ForEach(externalTracks) { track in
-                let title = Self.subtitleRowLabel(for: track)
-                let ambiguousTitle = (titleCounts[title] ?? 0) > 1
-                let provider = track.source.badgeName
-                let fullTitle = title + " · " + provider + (track.hearingImpaired ? " · HI" : "")
-                // Leave room for the release name in the system menu. Keep the provider
-                // visible when it distinguishes rows, and always expose it to VoiceOver.
-                let visibleTitle = title + (ambiguousTitle ? " · " + provider : "")
-                    + (track.hearingImpaired ? " · HI" : "")
-                Text(visibleTitle)
-                    .accessibilityLabel(Text(fullTitle))
+                let choice = TrackChoice.external(track.id)
+                let label = labels[choice]
+                Text(label?.visible ?? Self.subtitleRowLabel(for: track))
+                    .accessibilityLabel(Text(label?.full ?? track.displayName))
                     .accessibilityIdentifier("subtitle-ext-\(track.id)")
-                    .tag(TrackChoice.external(track.id))
+                    .tag(choice)
             }
 
             ForEach(viewModel.availableSubtitleTracks) { track in
-                Text("\(Self.embeddedTrackLabel(for: track)) · Embedded")
+                let choice = TrackChoice.embedded(track.id)
+                let label = labels[choice]
+                Text(label?.visible ?? Self.embeddedTrackLabel(for: track))
+                    .accessibilityLabel(Text(label?.full ?? Self.embeddedTrackLabel(for: track)))
                     .accessibilityIdentifier("subtitle-emb-\(track.id)")
-                    .tag(TrackChoice.embedded(track.id))
+                    .tag(choice)
             }
 
             if case .embedded(let id) = activeTrackChoice,

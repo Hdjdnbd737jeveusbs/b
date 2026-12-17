@@ -1033,7 +1033,7 @@ final class PlayerRemoteTests: XCTestCase {
     // label or the menu row because tvOS can expose it as a button, item or cell.
     private var subtitleTrackMenuLabels: [String] {
         ["Off", "RaYY00aN", "Bander Alhlbaney", "PGS · ENG", "PGS · SDH",
-         "PGS · ARA", "SRT · Forced", "English · PGS · Embedded"]
+         "PGS · ARA", "SRT · Forced", "English · PGS"]
     }
 
     private func subtitleTrackPicker(in app: XCUIApplication) -> XCUIElement {
