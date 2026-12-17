@@ -530,6 +530,14 @@ enum AuraSeasonDisplayOrdering {
     }
 }
 
+private struct AuraSelectedSeasonBoundsKey: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct AuraHorizontalSeasonSelector: View {
     let seasons: [TMDBSeason]
     let selectedSeasonNumber: Int
@@ -556,12 +564,29 @@ struct AuraHorizontalSeasonSelector: View {
                         ) {
                             onSelectSeason(season.seasonNumber)
                         }
+                        .anchorPreference(key: AuraSelectedSeasonBoundsKey.self, value: .bounds) { bounds in
+                            season.seasonNumber == selectedSeasonNumber ? bounds : nil
+                        }
                         .id(season.seasonNumber)
                         .prefersDefaultFocus(season.seasonNumber == selectedSeasonNumber, in: seasonFocusNamespace)
                     }
                 }
                 .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
                 .padding(.vertical, AuraDesignMetrics.detailActionFocusClearancePadding)
+                .backgroundPreferenceValue(AuraSelectedSeasonBoundsKey.self) { bounds in
+                    GeometryReader { geometry in
+                        if let bounds, focusedSeasonNumber.wrappedValue == nil {
+                            let rect = geometry[bounds]
+                            // A presentation-only indicator behind the rail, not part of any button's focus bounds.
+                            Capsule()
+                                .fill(.white)
+                                .frame(width: max(150, rect.width + 22), height: max(48, rect.height + 10))
+                                .position(x: rect.midX, y: rect.midY)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
                 .onChange(of: focusedSeasonNumber.wrappedValue) { oldValue, newValue in
                     // When entering the compact season bar from above/below (e.g. a wide Resume pill),
                     // route initial focus to the currently selected season rather than an adjacent tab.
@@ -640,15 +665,6 @@ private struct AuraSeasonTabButton: View {
         .buttonStyle(.plain)
         .buttonBorderShape(.capsule)
         .controlSize(.small)
-        .background {
-            // Draw the selection inside the native button bounds. Extending
-            // the label background changed the directional focus geometry.
-            Capsule()
-                .fill(.white)
-                .opacity(displaysCommittedSelection ? 1 : 0)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
         .focused(focusedSeasonNumber, equals: seasonNumber)
         .accessibilityIdentifier("series-season-pill-\(seasonNumber)")
         .accessibilityLabel(title)
