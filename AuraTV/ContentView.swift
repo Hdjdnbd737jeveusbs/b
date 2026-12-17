@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import os
 
-// MARK: - Content View (Native tvOS sidebarAdaptable TabView + Lifecycle State Preservation)
+// MARK: - Content View (Native tab navigation + Aura sidebar)
 
 struct ContentView: View {
     private static let logger = Logger(subsystem: "com.auratv.AuraTV", category: "Navigation")
@@ -186,32 +186,40 @@ struct ContentView: View {
                         Tab(AppTab.search.rawValue, systemImage: AppTab.search.iconName, value: AppTab.search, role: .search) {
                             NavigationStack {
                                 SearchView(viewModel: searchViewModel)
+                                    .auraSidebarChrome(tab: .search)
                                     .auraTabRootNavigationDestinations(tabKey: AppTab.search.rawValue, navMemory: navMemory)
                             }
+                            .toolbarVisibility(.hidden, for: .tabBar)
                             .background(Color.black.ignoresSafeArea())
                         }
 
                         Tab(AppTab.home.rawValue, systemImage: AppTab.home.iconName, value: AppTab.home) {
                             NavigationStack {
                                 HomeView(viewModel: homeViewModel)
+                                    .auraSidebarChrome(tab: .home)
                                     .auraTabRootNavigationDestinations(tabKey: AppTab.home.rawValue, navMemory: navMemory)
                             }
+                            .toolbarVisibility(.hidden, for: .tabBar)
                             .background(Color.black.ignoresSafeArea())
                         }
 
                         Tab(AppTab.series.rawValue, systemImage: AppTab.series.iconName, value: AppTab.series) {
                             NavigationStack {
                                 SeriesView(viewModel: seriesViewModel)
+                                    .auraSidebarChrome(tab: .series)
                                     .auraTabRootNavigationDestinations(tabKey: AppTab.series.rawValue, navMemory: navMemory)
                             }
+                            .toolbarVisibility(.hidden, for: .tabBar)
                             .background(Color.black.ignoresSafeArea())
                         }
 
                         Tab(AppTab.movies.rawValue, systemImage: AppTab.movies.iconName, value: AppTab.movies) {
                             NavigationStack {
                                 MoviesView(viewModel: moviesViewModel)
+                                    .auraSidebarChrome(tab: .movies)
                                     .auraTabRootNavigationDestinations(tabKey: AppTab.movies.rawValue, navMemory: navMemory)
                             }
+                            .toolbarVisibility(.hidden, for: .tabBar)
                             .background(Color.black.ignoresSafeArea())
                         }
 
@@ -221,17 +229,21 @@ struct ContentView: View {
                                     referenceMovies: moviesViewModel.popularMovies + homeViewModel.trendingMovies,
                                     referenceSeries: seriesViewModel.popularSeries + homeViewModel.trendingSeries
                                 )
+                                    .auraSidebarChrome(tab: .collections)
                                     .auraTabRootNavigationDestinations(tabKey: AppTab.collections.rawValue, navMemory: navMemory)
                             }
+                            .toolbarVisibility(.hidden, for: .tabBar)
                             .background(Color.black.ignoresSafeArea())
                         }
 
                         Tab(AppTab.settings.rawValue, systemImage: AppTab.settings.iconName, value: AppTab.settings) {
                             SettingsView()
-                                .background(Color.black.ignoresSafeArea())
+                                .toolbarVisibility(.hidden, for: .tabBar)
+                            .background(Color.black.ignoresSafeArea())
                         }
                     }
-                    .tabViewStyle(.sidebarAdaptable)
+                    .tabViewStyle(.tabBarOnly)
+                    .environment(\.auraSidebarSelection, $selectedTab)
                     .background(Color.black.ignoresSafeArea())
                 }
             }
@@ -500,6 +512,243 @@ struct ContentView: View {
         }
     }
     #endif
+}
+
+// MARK: - Aura Sidebar (native tvOS controls, app-owned geometry)
+
+private struct AuraSidebarSelectionKey: EnvironmentKey {
+    static var defaultValue: Binding<ContentView.AppTab>? { nil }
+}
+
+extension EnvironmentValues {
+    fileprivate var auraSidebarSelection: Binding<ContentView.AppTab>? {
+        get { self[AuraSidebarSelectionKey.self] }
+        set { self[AuraSidebarSelectionKey.self] = newValue }
+    }
+}
+
+extension View {
+    func auraSidebarChrome(tab: ContentView.AppTab) -> some View {
+        modifier(AuraSidebarChrome(tab: tab))
+    }
+}
+
+private struct AuraSidebarChrome: ViewModifier {
+    typealias Tab = ContentView.AppTab
+
+    private enum SidebarFocus: Hashable {
+        case opener
+        case row(Tab)
+    }
+
+    let tab: Tab
+    @Environment(\.auraSidebarSelection) private var selection
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @FocusState private var sidebarFocus: SidebarFocus?
+    @State private var expanded = false
+    @State private var ignoreOpenerFocus = false
+    @State private var focusTask: Task<Void, Never>?
+
+    private var isCurrentRoot: Bool { selection?.wrappedValue == tab }
+    private static let panelWidth: CGFloat = 320
+    private static let rowHeight: CGFloat = 60
+
+    func body(content: Content) -> some View {
+        content
+            .focusSection()
+            .overlay(alignment: .topLeading) {
+                if isCurrentRoot {
+                    Group {
+                        if expanded {
+                            expandedRows
+                        } else {
+                            collapsedEntry
+                        }
+                    }
+                    .padding(.leading, 32)
+                    .padding(.top, 34)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .ignoresSafeArea(.container)
+                }
+            }
+            // Attached to the individual root view INSIDE its navigation stack.
+            // Pushed destinations and full-screen playback keep their own Back.
+            .onExitCommand(perform: isCurrentRoot ? handleRootBack : nil)
+            .onChange(of: sidebarFocus) { old, new in
+                guard isCurrentRoot else { return }
+                if new == .opener && !expanded && !ignoreOpenerFocus {
+                    open()
+                } else if case .row = old, new == nil, expanded {
+                    // Geometric focus can also move out without a directional command.
+                    focusTask?.cancel()
+                    focusTask = Task { @MainActor in
+                        await Task.yield()
+                        guard !Task.isCancelled, sidebarFocus == nil, expanded else { return }
+                        close(restoreFocus: true)
+                    }
+                }
+            }
+            .onDisappear {
+                focusTask?.cancel()
+                expanded = false
+                sidebarFocus = nil
+                ignoreOpenerFocus = false
+            }
+    }
+
+    private var collapsedEntry: some View {
+        // A narrow leading focus section lets Left from the first card reach
+        // its real top button without consuming Left inside a row of cards.
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: open) {
+                HStack(spacing: 9) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 14, weight: .semibold))
+                    Label(tab.rawValue, systemImage: tab.iconName)
+                        .font(.system(size: 21, weight: .semibold))
+                        .labelStyle(.titleAndIcon)
+                }
+                .padding(.horizontal, 13)
+                .frame(minHeight: 46)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .fixedSize(horizontal: true, vertical: false)
+            .focused($sidebarFocus, equals: .opener)
+            .accessibilityLabel("Open sidebar")
+            .accessibilityValue(tab.rawValue)
+            .accessibilityIdentifier("aura-sidebar-open")
+            .onMoveCommand { direction in
+                switch direction {
+                case .left, .up:
+                    open()
+                case .right, .down:
+                    close(restoreFocus: true)
+                @unknown default:
+                    break
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .frame(width: 42, alignment: .leading)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .focusSection()
+    }
+
+    private var expandedRows: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Tab.allCases, id: \.self) { destination in
+                Button {
+                    activate(destination)
+                } label: {
+                    HStack(spacing: 16) {
+                        Image(systemName: destination.iconName)
+                            .font(.system(size: 24, weight: .medium))
+                            .frame(width: 32)
+                            .accessibilityHidden(true)
+                        Text(destination.rawValue)
+                            .font(.system(size: 27, weight: .medium))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 15)
+                    .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+                    .contentShape(RoundedRectangle(cornerRadius: 14))
+                    .background {
+                        if destination == tab && sidebarFocus != .row(destination) {
+                            RoundedRectangle(cornerRadius: 14)
+                                .fill(.white.opacity(0.10))
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .buttonBorderShape(.roundedRectangle(radius: 14))
+                .focused($sidebarFocus, equals: .row(destination))
+                .accessibilityLabel(destination.rawValue)
+                .accessibilityAddTraits(destination == tab ? .isSelected : [])
+                .accessibilityIdentifier("aura-sidebar-row-\(destination.rawValue.lowercased())")
+            }
+        }
+        .padding(12)
+        .frame(width: Self.panelWidth)
+        .background {
+            let silhouette = RoundedRectangle(cornerRadius: 22)
+            if reduceTransparency {
+                silhouette.fill(.black)
+            } else {
+                silhouette.fill(.regularMaterial)
+                    .overlay { silhouette.fill(.black.opacity(0.36)) }
+            }
+        }
+        .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.12), lineWidth: 1) }
+        .focusSection()
+        .defaultFocus($sidebarFocus, .row(tab), priority: .userInitiated)
+        .onMoveCommand(perform: moveInSidebar)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("aura-sidebar-panel")
+    }
+
+    private func handleRootBack() {
+        expanded ? close(restoreFocus: true) : open()
+    }
+
+    private func moveInSidebar(_ direction: MoveCommandDirection) {
+        guard expanded else { return }
+        switch direction {
+        case .right:
+            close(restoreFocus: true)
+        case .up, .down:
+            guard case .row(let current) = sidebarFocus,
+                  let index = Tab.allCases.firstIndex(of: current) else {
+                sidebarFocus = .row(tab)
+                return
+            }
+            let next = index + (direction == .up ? -1 : 1)
+            if Tab.allCases.indices.contains(next) {
+                sidebarFocus = .row(Tab.allCases[next])
+            }
+        case .left:
+            break
+        @unknown default:
+            break
+        }
+    }
+
+    private func open() {
+        guard isCurrentRoot, !expanded else { return }
+        focusTask?.cancel()
+        ignoreOpenerFocus = false
+        expanded = true
+        sidebarFocus = .row(tab)
+    }
+
+    private func activate(_ destination: Tab) {
+        guard let selection else { return }
+        if destination == tab {
+            close(restoreFocus: true)
+        } else {
+            // Let TabView retain its own stack and the shared tab-restore pipeline
+            // handle the new selection. Focus movement alone doesn't change tabs.
+            close(restoreFocus: false)
+            selection.wrappedValue = destination
+        }
+    }
+
+    private func close(restoreFocus: Bool) {
+        ignoreOpenerFocus = true
+        expanded = false
+        sidebarFocus = nil
+        focusTask?.cancel()
+        guard restoreFocus else { return }
+        focusTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, isCurrentRoot, !expanded else { return }
+            AuraNavigationMemory.shared.requestRestoreFocus(for: tab.rawValue)
+            await Task.yield()
+            guard !Task.isCancelled, !expanded else { return }
+            if sidebarFocus != .opener { ignoreOpenerFocus = false }
+        }
+    }
 }
 
 // MARK: - Root Context Navigation Destinations (Scoped per Tab NavigationStack)
@@ -877,7 +1126,7 @@ private struct AddonSeriesDetailPreviewHostView: View {
                 ]}
                 """
                 guard let meta = try? JSONDecoder().decode(StremioMeta.self, from: Data(fixture.utf8)) else { return nil }
-                return ("Test Add-on", meta)
+                return ("Cinemeta", meta)
             },
             addonStreamLoader: { type, id in
                 throw NSError(

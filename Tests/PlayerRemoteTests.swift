@@ -322,6 +322,15 @@ final class PlayerRemoteTests: XCTestCase {
         if !waitForSidebarRowFocus(titled: "Home", in: app, context: "Phase7->SidebarHomeFocused") {
             XCTFail("Expected Home sidebar row to receive focus when opening sidebar")
         }
+        let expectedSidebarLabels = ["Search", "Home", "Series", "Movies", "Collections", "Settings"]
+        let actualSidebarRows = app.buttons
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "aura-sidebar-row-"))
+            .allElementsBoundByIndex.sorted { $0.frame.midY < $1.frame.midY }
+        XCTAssertEqual(actualSidebarRows.map(\.label), expectedSidebarLabels, "Six accessible sidebar rows must remain in the approved order")
+        if let focusedHomeRow = actualSidebarRows.first(where: { $0.label == "Home" }) {
+            XCTAssertGreaterThanOrEqual(focusedHomeRow.frame.height, 56, "Keep a comfortable TV focus target")
+            XCTAssertLessThanOrEqual(focusedHomeRow.frame.width, 330, "Expanded navigation should stay visually slim")
+        }
         attachScreenshot(named: "Phase72_01d_Home_SidebarExpanded", in: app)
 
         // Focus Search row while Home destination remains selected underneath.
@@ -853,8 +862,7 @@ final class PlayerRemoteTests: XCTestCase {
     }
 
     private func isSidebarExpanded(in app: XCUIApplication) -> Bool {
-        let homeButton = app.buttons["Home"]
-        return homeButton.exists && homeButton.frame.width > 200
+        app.buttons["aura-sidebar-row-home"].exists
     }
 
     private func hasAnyFocusedSidebarRow(in app: XCUIApplication) -> Bool {
@@ -912,15 +920,8 @@ final class PlayerRemoteTests: XCTestCase {
     }
 
     private func sidebarRowHasFocus(titled title: String, in app: XCUIApplication) -> Bool {
-        let row = app.buttons[title]
-        guard row.exists, row.frame.width > 200 else { return false }
-        if row.hasFocus { return true }
-        let focusedElements = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "hasFocus == true"))
-            .allElementsBoundByIndex
-        return focusedElements.contains { focused in
-            focused.frame.width > 200 && abs(focused.frame.midY - row.frame.midY) <= 14
-        }
+        let row = app.buttons["aura-sidebar-row-\(title.lowercased())"]
+        return row.exists && elementOrDescendantHasFocus(row)
     }
 
     private func waitForSidebarRowFocus(titled title: String, in app: XCUIApplication, context: String) -> Bool {
@@ -1596,6 +1597,42 @@ final class PlayerRemoteTests: XCTestCase {
         attachScreenshot(named: "AddonSeries_S2_E3", in: app)
         remote.press(.right)
         XCTAssertTrue(waitForFocusResult(opaqueEpisode, in: app, context: "AddonSeries->Episode4"))
+        XCTAssertFalse(app.staticTexts["Cinemeta"].exists, "Hide the metadata badge without altering the add-on")
+        remote.press(.select, forDuration: 1)
+        guard let sourceOption = waitForMenuOption(titled: "Choose Stream Source", exactMatch: false, in: app, timeout: 8) else {
+            XCTFail("Expected Choose Stream Source in the episode's native menu")
+            return
+        }
+        for _ in 0..<8 {
+            if elementOrDescendantHasFocus(sourceOption) { break }
+            remote.press(.down)
+        }
+        guard elementOrDescendantHasFocus(sourceOption) else {
+            XCTFail("Siri Remote could not reach Choose Stream Source")
+            return
+        }
+        remote.press(.select)
+
+        let sourceClose = app.buttons["stream-picker-close"]
+        XCTAssertTrue(sourceClose.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["Requested series/custom-episode-four"].waitForExistence(timeout: 8),
+                      "The source picker must request the selected episode's exact opaque ID")
+        let viewport = app.descendants(matching: .any).matching(identifier: "series-stream-picker-viewport").firstMatch
+        XCTAssertTrue(viewport.waitForExistence(timeout: 8))
+        let width = extractProbeField("w", from: viewport.label).flatMap(Double.init) ?? 0
+        let height = extractProbeField("h", from: viewport.label).flatMap(Double.init) ?? 0
+        XCTAssertEqual(width, Double(app.frame.width), accuracy: 4, "Series picker must cover the full app width")
+        XCTAssertEqual(height, Double(app.frame.height), accuracy: 4, "Series picker must cover the full app height")
+        XCTAssertTrue(app.staticTexts["Addon Series Fixture"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["S2 · E4"].exists, "No episode chip in the source identity")
+        XCTAssertFalse(app.staticTexts["Addon Series Fixture · S2:E4"].exists, "No episode number in the dock subtitle")
+        XCTAssertFalse(app.staticTexts["Cinemeta"].exists, "Metadata provider badge must not be visible")
+        settleArtwork(seconds: 0.6)
+        attachScreenshot(named: "Series_Public_FullScreen_StreamPicker", in: app)
+
+        remote.press(.menu)
+        XCTAssertTrue(waitForFocusResult(opaqueEpisode, in: app, context: "AddonSeries->FullScreenSourceBackToEpisode4"))
+        XCTAssertFalse(sourceClose.exists)
         remote.press(.select)
         XCTAssertTrue(app.alerts.staticTexts["Requested series/custom-episode-four"].waitForExistence(timeout: 8),
                       "Playing an add-on episode must request its exact opaque provider ID")

@@ -198,6 +198,7 @@ struct SettingsView: View {
 
                 twoColumnRootLayout
             }
+            .auraSidebarChrome(tab: .settings)
             .navigationDestination(for: SettingsRoute.self) { route in
                 destinationView(for: route)
             }

@@ -115,7 +115,7 @@ enum AuraTypography {
     static var artworkTitle: ScaledFont { .init(20, .semibold, relativeTo: .callout) }
     static let artworkMetadataSize: CGFloat = 16
     static var artworkMetadata: ScaledFont { .init(artworkMetadataSize, .medium, relativeTo: .caption) }
-    static var detailSynopsis: ScaledFont { .init(22, .regular, relativeTo: .body) }
+    static var detailSynopsis: ScaledFont { .init(24, .medium, relativeTo: .body) }
     static var compactBody: ScaledFont { .init(19, .regular, relativeTo: .body) }
     static var listSynopsis: ScaledFont { .init(artworkMetadataSize, .regular, relativeTo: .caption) }
     static var statusLabel: ScaledFont { .init(20, .medium, relativeTo: .callout) }
@@ -396,6 +396,7 @@ struct AuraNativePlayCapsuleButton: View {
     var progress: Double? = nil
     var iconOnly: Bool = false
     var useWideDetailIcon: Bool = false
+    var glassTint: Color? = nil
     var onLongPress: (() -> Void)? = nil
     let action: () -> Void
 
@@ -417,7 +418,7 @@ struct AuraNativePlayCapsuleButton: View {
                     }
                 }
         }
-        .buttonStyle(.glass)
+        .buttonStyle(glassStyle)
         .buttonBorderShape(.capsule)
         .controlSize(.small)
         .accessibilityLabel(title)
@@ -425,6 +426,11 @@ struct AuraNativePlayCapsuleButton: View {
         .onPlayPauseCommand {
             action()
         }
+    }
+
+    private var glassStyle: GlassButtonStyle {
+        if let glassTint { return .glass(.regular.tint(glassTint)) }
+        return .glass
     }
 
     @ViewBuilder
@@ -462,6 +468,7 @@ struct AuraNativeCircleButton: View {
     var accessibilityHintText: String? = nil
     var isSelected: Bool = false
     var prominent: Bool = false
+    var glassTint: Color? = nil
     let action: () -> Void
 
     var body: some View {
@@ -475,13 +482,18 @@ struct AuraNativeCircleButton: View {
                 Button(action: action) {
                     iconLabel
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(glassStyle)
             }
         }
         .buttonBorderShape(.circle)
         .accessibilityLabel(accessibilityTitle)
         .accessibilityHint(accessibilityHintText ?? "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var glassStyle: GlassButtonStyle {
+        if let glassTint { return .glass(.regular.tint(glassTint)) }
+        return .glass
     }
 
     private var iconLabel: some View {

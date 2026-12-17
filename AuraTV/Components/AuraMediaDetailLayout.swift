@@ -378,9 +378,10 @@ struct AuraDetailHeroIdentityBlock: View {
             if let overview, !overview.isEmpty {
                 Text(overview)
                     .modifier(AuraTypography.detailSynopsis)
-                    .foregroundStyle(AuraColorSystem.supportingLabel)
-                    .lineLimit(3)
+                    .foregroundStyle(.primary)
+                    .lineLimit(4)
                     .lineSpacing(5)
+                    .accessibilityLabel(Text(overview))
                     .frame(maxWidth: 700, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -421,6 +422,7 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
                 progress: isResuming ? resumeProgress : nil,
                 iconOnly: !isResuming,
                 useWideDetailIcon: true,
+                glassTint: Color(white: 0.96),
                 onLongPress: {
                     onFocusRecorded(.play)
                     onPlay(true)
@@ -429,6 +431,7 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
                 onFocusRecorded(.play)
                 onPlay(false)
             }
+            .tint(.white)
             .focused(focusedButton, equals: .play)
             .accessibilityIdentifier("detail-play-button")
             .disabled(!playAvailable)
@@ -436,11 +439,13 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
             AuraNativeCircleButton(
                 systemImage: isWatched ? AuraSymbols.watchedFill : AuraSymbols.checkmark,
                 accessibilityTitle: isWatched ? "Marked as Watched" : "Mark as Watched",
-                isSelected: isWatched
+                isSelected: isWatched,
+                glassTint: Color(white: 0.20)
             ) {
                 onFocusRecorded(.watched)
                 onToggleWatched()
             }
+            .tint(.white)
             .focused(focusedButton, equals: .watched)
             .accessibilityIdentifier("detail-watched-button")
 

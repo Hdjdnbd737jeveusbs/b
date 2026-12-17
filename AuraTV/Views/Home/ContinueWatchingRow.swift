@@ -228,11 +228,11 @@ private struct ContinueWatchingCard: View, Equatable {
                 AuraArtworkLabels(
                     title: item.title,
                     width: cardSize.width,
-                    titleFont: AuraTypography.ScaledFont(24, .semibold, relativeTo: .callout)
+                    titleFont: AuraTypography.ScaledFont(27, .semibold, relativeTo: .callout)
                 ) {
                     Text(subtitleText)
-                        .modifier(AuraTypography.ScaledFont(20, .regular, relativeTo: .caption))
-                        .foregroundStyle(AuraColorSystem.supportingLabel)
+                        .modifier(AuraTypography.ScaledFont(22, .medium, relativeTo: .caption))
+                        .foregroundStyle(.primary.opacity(0.88))
                         .lineLimit(1)
                 }
             }

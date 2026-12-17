@@ -218,6 +218,13 @@ struct SeriesDetailView: View {
         return [year, cert, seasonsText, genres].compactMap { $0 }
     }
 
+    private var detailMetadataBadgeName: String? {
+        guard let name = viewModel.addonMetaSourceName,
+              name.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("Cinemeta") != .orderedSame
+        else { return nil }
+        return name
+    }
+
     private var resolvedOverview: String? {
         if let overview = viewModel.seriesDetail?.overview, !overview.isEmpty {
             return overview
@@ -252,7 +259,7 @@ struct SeriesDetailView: View {
                     logoPath: effectiveLogoPath,
                     metadataItems: resolvedMetadataItems,
                     fallbackYear: initialYear,
-                    addonMetaSourceName: viewModel.addonMetaSourceName,
+                    addonMetaSourceName: detailMetadataBadgeName,
                     preferredRating: preferredSeriesRating,
                     overview: resolvedOverview
                 )
@@ -389,17 +396,12 @@ struct SeriesDetailView: View {
                 restoreSeriesDetailFocus()
             }
         }
-        .onChange(of: showStreamPicker) { _, isPresented in
-            if !isPresented && !showPlayer && !pendingPlayerPresentation {
-                restoreSeriesDetailFocus()
-            }
-        }
         .onChange(of: showChangeArtwork) { _, isPresented in
             if !isPresented {
                 restoreFocusToButton(.more)
             }
         }
-        .sheet(isPresented: $showStreamPicker, onDismiss: {
+        .fullScreenCover(isPresented: $showStreamPicker, onDismiss: {
             if pendingPlayerPresentation {
                 pendingPlayerPresentation = false
                 showPlayer = true
@@ -412,16 +414,12 @@ struct SeriesDetailView: View {
                 streams: StreamAutoSelector.rankedCandidates(from: availableStreams, includeIncompatibleDVFallback: true),
                 selectedStream: selectedStream,
                 isLoadingMore: isLoadingMoreStreams || isLoadingStreams,
-                subtitle: streamPickerTitle,
                 mediaType: "series",
                 tmdbId: usesAddonIdentity ? nil : tmdbId,
                 backdropPath: effectiveBackdropPath ?? pendingEpisodeStillPath,
                 posterPath: effectivePosterPath,
                 logoPath: effectiveLogoPath,
                 metadataText: resolvedMetadataItems.isEmpty ? nil : resolvedMetadataItems.joined(separator: " · "),
-                contextBadgeText: (pendingEpisodeSeason != nil && pendingEpisodeNumber != nil)
-                    ? "S\(pendingEpisodeSeason!) · E\(pendingEpisodeNumber!)"
-                    : nil,
                 errorMessage: streamPickerError,
                 onRetry: {
                     fetchAndPlayEpisode(
@@ -466,6 +464,27 @@ struct SeriesDetailView: View {
                     showStreamPicker = false
                 }
             )
+            #if DEBUG
+            .overlay(alignment: .topLeading) {
+                if AuraTVApp.rawScreenshotTabArgument() != nil {
+                    GeometryReader { geometry in
+                        let size = geometry.size
+                        let summary = "w=\(Int(size.width.rounded()))|h=\(Int(size.height.rounded()))"
+                        Text(summary)
+                            .font(.system(size: 1))
+                            .lineLimit(1)
+                            .frame(width: 2, height: 2)
+                            .opacity(0.01)
+                            .clipped()
+                            .allowsHitTesting(false)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityIdentifier("series-stream-picker-viewport")
+                            .accessibilityLabel(summary)
+                    }
+                }
+            }
+            #endif
+            .ignoresSafeArea()
             .presentationBackground(Color.black)
         }
         .fullScreenCover(isPresented: $showChangeArtwork, onDismiss: {
@@ -915,14 +934,6 @@ struct SeriesDetailView: View {
                 availableStreams = streams
             }
         }
-    }
-
-    private var streamPickerTitle: String {
-        let name = resolvedTitle ?? "Series"
-        if let s = pendingEpisodeSeason, let e = pendingEpisodeNumber {
-            return "\(name) · S\(s):E\(e)"
-        }
-        return name
     }
 
     private func playSeries(forcePicker: Bool = false) {
