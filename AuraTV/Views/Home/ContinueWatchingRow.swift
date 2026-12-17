@@ -236,6 +236,7 @@ private struct ContinueWatchingCard: View, Equatable {
                         .lineLimit(1)
                 }
             }
+            .auraHomeOpeningShelfItemBounds(id: focusId)
         }
         .buttonStyle(.borderless)
         .focused(focusedItem, equals: focusId)
@@ -342,5 +343,75 @@ private struct ContinueWatchingCard: View, Equatable {
     private var placeholder: some View {
         AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "play.rectangle")
             .frame(width: cardSize.width, height: cardSize.height)
+    }
+}
+
+
+// MARK: - Exact artwork + caption layout probe (UI test fixtures only)
+
+#if DEBUG
+private struct AuraHomeOpeningShelfBoundsKey: PreferenceKey {
+    static var defaultValue: [String: Anchor<CGRect>] { [:] }
+
+    static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, next in next })
+    }
+}
+
+private enum AuraHomeOpeningShelfProbeConfiguration {
+    static var enabled: Bool {
+        ProcessInfo.processInfo.arguments.contains("-validateHomeOpeningShelfBounds")
+    }
+}
+#endif
+
+private extension View {
+    @ViewBuilder
+    func auraHomeOpeningShelfItemBounds(id: String) -> some View {
+        #if DEBUG
+        if AuraHomeOpeningShelfProbeConfiguration.enabled {
+            anchorPreference(key: AuraHomeOpeningShelfBoundsKey.self, value: .bounds) { [id: $0] }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
+
+struct AuraHomeOpeningShelfProbe: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if AuraHomeOpeningShelfProbeConfiguration.enabled {
+            content.overlayPreferenceValue(AuraHomeOpeningShelfBoundsKey.self) { items in
+                GeometryReader { proxy in
+                    let origin = proxy.frame(in: .global).origin
+                    let summary = items.keys.sorted().compactMap { id -> String? in
+                        guard let anchor = items[id] else { return nil }
+                        let bounds = proxy[anchor].offsetBy(dx: origin.x, dy: origin.y)
+                        return "\(id):\(bounds.minX):\(bounds.minY):\(bounds.width):\(bounds.height)"
+                    }.joined(separator: "|")
+                    Text(summary.isEmpty ? "loading" : summary)
+                        .font(.system(size: 1))
+                        .lineLimit(1)
+                        .frame(width: 2, height: 2)
+                        .opacity(0.01)
+                        .clipped()
+                        .allowsHitTesting(false)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityIdentifier("home-opening-shelf-bounds")
+                        .accessibilityLabel(summary)
+                        .accessibilityValue(summary)
+                }
+                .allowsHitTesting(false)
+            }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 }

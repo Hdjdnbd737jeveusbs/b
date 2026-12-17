@@ -554,9 +554,52 @@ final class PlayerRemoteTests: XCTestCase {
         XCTContext.runActivity(named: summary) { _ in }
     }
 
+    private func assertOpeningShelfFitsUnscrolledWindow(in app: XCUIApplication, hero: XCUIElement) {
+        let expected = [
+            "cw_movie_37724", "cw_series_1396", "cw_movie_335984",
+            "cw_series_95396", "cw_movie_157336"
+        ]
+        let probe = app.descendants(matching: .any).matching(identifier: "home-opening-shelf-bounds").firstMatch
+        func readLayout() -> [String: CGRect] {
+            guard probe.exists else { return [:] }
+            let raw = (probe.value as? String) ?? probe.label
+            var frames: [String: CGRect] = [:]
+            for entry in raw.split(separator: "|") {
+                let parts = entry.split(separator: ":")
+                guard parts.count == 5,
+                      let x = Double(parts[1]), let y = Double(parts[2]),
+                      let width = Double(parts[3]), let height = Double(parts[4]) else { continue }
+                frames[String(parts[0])] = CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
+            }
+            return frames
+        }
+        let ready = NSPredicate { _, _ in
+            let frames = readLayout()
+            return hero.frame.minY <= 8 && expected.allSatisfy { frames[$0] != nil }
+        }
+        let result = XCTWaiter.wait(
+            for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 8
+        )
+        XCTAssertEqual(result, .completed, "Expected five complete shelf bounds with the hero still at the opening scroll position")
+        let rectangles = readLayout()
+        let windowFrame = app.windows.firstMatch.frame
+        let viewport = windowFrame.insetBy(dx: -1, dy: -1)
+        for id in expected {
+            guard let frame = rectangles[id] else {
+                XCTFail("Missing initial artwork-and-label frame for \(id)")
+                continue
+            }
+            XCTAssertEqual(frame.width, 336, accuracy: 1, "Keep the approved wide card dimensions")
+            XCTAssertGreaterThan(frame.height, 210, "The measured frame must include the caption, not only the artwork")
+            XCTAssertGreaterThan(frame.minY, hero.frame.maxY, "Only the static shelf heading can overlap the hero fade")
+            XCTAssertTrue(viewport.contains(frame), "\(id) artwork and both caption lines must fit the untouched opening viewport; frame=\(frame), viewport=\(viewport)")
+            XCTAssertLessThanOrEqual(frame.maxY, windowFrame.maxY - 4, "Leave visible breathing room under the caption")
+        }
+    }
+
     func testHomeHeroFocusContinueWatchingAndCatalogArtworkFallback() {
         let app = XCUIApplication()
-        app.launchArguments = ["-screenshotTab", "Home", "-previewCatalogSeed"]
+        app.launchArguments = ["-screenshotTab", "Home", "-previewCatalogSeed", "-validateHomeOpeningShelfBounds"]
         app.launch()
 
         let heroElement = app.buttons["home-ambient-hero"]
@@ -565,6 +608,7 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertTrue(heroElement.waitForExistence(timeout: 12), "Expected Home ambient hero")
         XCTAssertTrue(firstCWCard.waitForExistence(timeout: 12), "Expected Continue Watching row immediately beneath Home hero")
         XCTAssertTrue(fifthCWCard.waitForExistence(timeout: 12), "Expected 5 Continue Watching cards visible across Home shelf")
+        assertOpeningShelfFitsUnscrolledWindow(in: app, hero: heroElement)
 
         let remote = XCUIRemote.shared
         ensureSidebarCollapsed(via: remote, in: app)

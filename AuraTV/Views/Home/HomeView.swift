@@ -324,7 +324,10 @@ struct HomeView: View {
                                     viewModel.markContinueWatchingAsWatched(historyItem, context: modelContext)
                                 }
                             )
-                            .padding(.top, isAmbientHeroAtTop ? 38 : 0)
+                            // The ambient artwork's fade can sit behind the static shelf
+                            // heading. Reclaim that space without moving the hero's
+                            // interactive frame or shrinking the 16:9 card artwork.
+                            .padding(.top, isAmbientHeroAtTop ? -79 : 0)
                             .id("home_row_cw")
 
                             // Ordered, Renameable, Hideable Built-In & JSON Addon Shelves
@@ -418,6 +421,7 @@ struct HomeView: View {
                 }
             }
         }
+        .modifier(AuraHomeOpeningShelfProbe())
         .onAppear {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-previewCatalogSeed") {
