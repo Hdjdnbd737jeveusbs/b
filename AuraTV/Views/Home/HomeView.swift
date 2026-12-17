@@ -40,9 +40,11 @@ struct HomeView: View {
     @State private var artworkDate = Date()
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var layoutStore = HomeCatalogLayoutStore.shared
+    @Environment(\.auraSidebarOwnsFocus) private var sidebarOwnsFocus
     @FocusState private var focusedHomeItem: String?
     @Namespace private var homeFocusNamespace
     @State private var didApplyInitialDebugFocus = false
+    @State private var didRequestInitialAmbientHeroFocus = false
 
     private static var debugHomeFocusArgument: String? {
         #if DEBUG
@@ -69,6 +71,20 @@ struct HomeView: View {
         }
         #endif
         return "home_hero"
+    }
+
+    private var canRequestInitialAmbientHeroFocus: Bool {
+        !didRequestInitialAmbientHeroFocus
+            && navMemory.activeTabKey == "Home"
+            && !sidebarOwnsFocus
+            && heroStyle == .ambient
+            && !viewModel.spotlightItems.isEmpty
+            && focusedHomeItem == nil
+            && navMemory.lastFocusedId(for: "Home") == nil
+            && resolvedDefaultFocusTarget == "home_hero"
+            && !showHomePlayer
+            && !showHomeStreamPicker
+            && addonResume == nil
     }
 
     @State private var homePlayerViewModel: PlayerViewModel?
@@ -254,6 +270,15 @@ struct HomeView: View {
                                 )
                                 .id("home_top_anchor")
                                 .focusSection()
+                                .task(id: canRequestInitialAmbientHeroFocus) { @MainActor in
+                                    guard canRequestInitialAmbientHeroFocus else { return }
+                                    // The native default can be evaluated while Home is
+                                    // still loading. Request focus once the real hero mounts.
+                                    await Task.yield()
+                                    guard !Task.isCancelled, canRequestInitialAmbientHeroFocus else { return }
+                                    didRequestInitialAmbientHeroFocus = true
+                                    focusedHomeItem = "home_hero"
+                                }
                             } else {
                                 Color.clear
                                     .frame(height: 1)

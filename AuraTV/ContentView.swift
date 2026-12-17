@@ -536,7 +536,16 @@ private struct AuraSidebarSelectionKey: EnvironmentKey {
     static var defaultValue: Binding<ContentView.AppTab>? { nil }
 }
 
+private struct AuraSidebarOwnsFocusKey: EnvironmentKey {
+    static var defaultValue: Bool { false }
+}
+
 extension EnvironmentValues {
+    var auraSidebarOwnsFocus: Bool {
+        get { self[AuraSidebarOwnsFocusKey.self] }
+        set { self[AuraSidebarOwnsFocusKey.self] = newValue }
+    }
+
     fileprivate var auraSidebarSelection: Binding<ContentView.AppTab>? {
         get { self[AuraSidebarSelectionKey.self] }
         set { self[AuraSidebarSelectionKey.self] = newValue }
@@ -580,6 +589,7 @@ private struct AuraSidebarChrome: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .environment(\.auraSidebarOwnsFocus, isCurrentRoot && (expanded || sidebarFocus != nil))
             .overlay(alignment: .topLeading) {
                 if isCurrentRoot {
                     Group {
