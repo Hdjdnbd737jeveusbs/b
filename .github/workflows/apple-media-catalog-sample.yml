@@ -1,0 +1,43 @@
+name: Apple tvOS Media Catalog sample
+on:
+  push:
+    branches: [apple-media-catalog-build]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - name: Build Apple's official sample as a separate unsigned device IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
+          xcodebuild -version
+          xcrun --sdk appletvos --show-sdk-version
+          WORK="$RUNNER_TEMP/apple-catalog"
+          mkdir -p "$WORK/source" "$WORK/staging/Payload" "$WORK/output"
+          curl -fLsS --proto '=https' --max-time 120 'https://docs-assets.developer.apple.com/published/4151095c6511/CreatingATvOSMediaCatalogAppInSwiftUI.zip' -o "$WORK/sample.zip"
+          printf '%s  %s\n' 'b234e9bb4a15a29a6b0cd254243750e5872ff753ae3a88acaa76c9ec85b134e9' "$WORK/sample.zip" | shasum -a 256 -c
+          ditto -x -k "$WORK/sample.zip" "$WORK/source"
+          xcodebuild build -project "$WORK/source/TVCatalog.xcodeproj" -scheme TVCatalog -configuration Release -destination 'generic/platform=tvOS' -derivedDataPath "$WORK/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO PRODUCT_BUNDLE_IDENTIFIER=com.bandrx.AppleMediaCatalogSample
+          APP=$(find "$WORK/build/Build/Products/Release-appletvos" -maxdepth 1 -type d -name '*.app' -print -quit)
+          test -n "$APP"
+          PLIST="$APP/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")" = com.bandrx.AppleMediaCatalogSample
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$PLIST")" = AppleTVOS
+          EXE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$PLIST")
+          xcrun lipo -verify_arch arm64 "$APP/$EXE"
+          xcrun vtool -show-build "$APP/$EXE" | grep -E 'platform +TVOS$'
+          ditto "$APP" "$WORK/staging/Payload/TVCatalog.app"
+          cp "$WORK/source/LICENSE.txt" "$WORK/staging/LICENSE.txt"
+          (cd "$WORK/staging" && zip -q -r -y "$WORK/output/Apple-tvOS-Media-Catalog-unsigned.ipa" Payload LICENSE.txt)
+          (cd "$WORK/output" && unzip -tq Apple-tvOS-Media-Catalog-unsigned.ipa && shasum -a 256 Apple-tvOS-Media-Catalog-unsigned.ipa > SHA256.txt)
+      - name: Upload standalone device sample
+        uses: actions/upload-artifact@v7
+        with:
+          name: Apple-tvOS-Media-Catalog-unsigned
+          path: ${{ runner.temp }}/apple-catalog/output/*
+          if-no-files-found: error
+          retention-days: 7
