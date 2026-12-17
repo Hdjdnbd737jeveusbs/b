@@ -152,6 +152,8 @@ struct ContinueWatchingCardSnapshot: Equatable, Sendable {
 }
 
 private struct ContinueWatchingCard: View, Equatable {
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
     let item: ContinueWatchingCardSnapshot
     var overrideBackdropPath: String? = nil
     var overrideLogoPath: String? = nil
@@ -228,11 +230,11 @@ private struct ContinueWatchingCard: View, Equatable {
                 AuraArtworkLabels(
                     title: item.title,
                     width: cardSize.width,
-                    titleFont: AuraTypography.ScaledFont(27, .semibold, relativeTo: .callout)
+                    titleFont: AuraTypography.ScaledFont(28, .semibold, relativeTo: .callout)
                 ) {
                     Text(subtitleText)
-                        .modifier(AuraTypography.ScaledFont(22, .medium, relativeTo: .caption))
-                        .foregroundStyle(.primary.opacity(0.88))
+                        .modifier(AuraTypography.ScaledFont(21, .medium, relativeTo: .caption))
+                        .foregroundStyle(Color.primary.opacity(colorSchemeContrast == .increased ? 0.94 : 0.69))
                         .lineLimit(1)
                 }
             }

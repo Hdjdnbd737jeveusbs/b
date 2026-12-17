@@ -572,11 +572,12 @@ enum TMDBPersonCreditMapper {
 
     static func sortedUniqueWorks(
         from response: TMDBPersonCombinedCreditsResponse?,
-        limit: Int = 36
+        limit: Int = 36,
+        includeAllRoutableWorks: Bool = false
     ) -> [TMDBPersonCredit] {
         guard let response else { return [] }
         let combined = (response.cast ?? []) + (response.crew ?? [])
-        return sortedUniqueWorks(from: combined, limit: limit)
+        return sortedUniqueWorks(from: combined, limit: limit, includeAllRoutableWorks: includeAllRoutableWorks)
     }
 
     private static func isSelfOrUnscriptedCredit(_ credit: TMDBPersonCredit) -> Bool {
@@ -608,7 +609,8 @@ enum TMDBPersonCreditMapper {
 
     static func sortedUniqueWorks(
         from credits: [TMDBPersonCredit],
-        limit: Int = 36
+        limit: Int = 36,
+        includeAllRoutableWorks: Bool = false
     ) -> [TMDBPersonCredit] {
         var bestByKey: [String: TMDBPersonCredit] = [:]
 
@@ -618,12 +620,13 @@ enum TMDBPersonCreditMapper {
                mediaType != "movie" && mediaType != "tv" {
                 continue
             }
-            if let genreIds = credit.genreIds,
-               genreIds.contains(where: { excludedGenreIds.contains($0) }) {
-                continue
+            if !includeAllRoutableWorks {
+                if let genreIds = credit.genreIds,
+                   genreIds.contains(where: { excludedGenreIds.contains($0) }) {
+                    continue
+                }
+                guard credit.posterPath != nil || credit.backdropPath != nil else { continue }
             }
-            let hasArtwork = (credit.posterPath != nil || credit.backdropPath != nil)
-            guard hasArtwork else { continue }
 
             let key = credit.uniqueCreditKey
             if let existing = bestByKey[key] {

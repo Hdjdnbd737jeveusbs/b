@@ -151,7 +151,7 @@ struct SpotlightCarouselView: View {
 
     private func triggerKenBurnsCycle() {
         kenBurnsExpanded = false
-        guard !reduceMotion else { return }
+        guard style == .spotlight, !reduceMotion else { return }
         withAnimation(.linear(duration: 14.0)) {
             kenBurnsExpanded = true
         }
@@ -195,42 +195,53 @@ struct SpotlightCarouselView: View {
 
     private var ambientHeroHeight: CGFloat { 800 }
 
+    private var ambientBackdrop: some View {
+        GeometryReader { geometry in
+            // Compose the artwork in the full screen aspect instead of using
+            // the focusable hero's shorter height as its crop. The fade can
+            // continue behind the first shelf without extending the hit area.
+            let width = geometry.size.width
+            let height = max(ambientHeroHeight, width * 9 / 16)
+            heroBackdropLayer(width: width, height: height)
+                .frame(width: width, height: height)
+                .background(.black)
+                .clipped()
+                .overlay {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black.opacity(0.62), location: 0.0),
+                            .init(color: .black.opacity(0.26), location: 0.44),
+                            .init(color: .clear, location: 0.78)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                }
+                .overlay {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black.opacity(0.20), location: 0.0),
+                            .init(color: .clear, location: 0.24),
+                            .init(color: .black.opacity(0.10), location: 0.54),
+                            .init(color: .black.opacity(0.35), location: 0.70),
+                            .init(color: .black.opacity(0.79), location: 0.86),
+                            .init(color: .black, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     private var ambientHero: some View {
         Button {
             heroNavigationTarget = makeHeroNavDestination()
         } label: {
             ZStack(alignment: .bottomLeading) {
-                Color.black
-
-                // Full-bleed edge-to-edge hero backdrop dissolving smoothly into pure black canvas
-                heroBackdropLayer(width: nil, height: ambientHeroHeight)
-                    .frame(maxWidth: .infinity, minHeight: ambientHeroHeight, maxHeight: ambientHeroHeight)
-                    .clipped()
-                    .overlay(
-                        LinearGradient(
-                            stops: [
-                                .init(color: Color.black.opacity(0.62), location: 0.0),
-                                .init(color: Color.black.opacity(0.26), location: 0.44),
-                                .init(color: Color.black.opacity(0.0), location: 0.78)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .overlay(
-                        LinearGradient(
-                            stops: [
-                                .init(color: Color.black.opacity(0.24), location: 0.0),
-                                .init(color: .clear, location: 0.24),
-                                .init(color: Color.black.opacity(0.18), location: 0.60),
-                                .init(color: Color.black.opacity(0.56), location: 0.82),
-                                .init(color: Color.black.opacity(0.90), location: 0.95),
-                                .init(color: .black, location: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
+                Color.clear
 
                 // The opening artwork carries only the name; details and
                 // playback remain available through the existing remote actions.
@@ -243,8 +254,10 @@ struct SpotlightCarouselView: View {
                     .opacity(hasSeenHomeContentFocus && focusedItem.wrappedValue == nil ? 0 : 1)
             }
             .frame(maxWidth: .infinity, minHeight: ambientHeroHeight, maxHeight: ambientHeroHeight)
+            .background(alignment: .top) {
+                ambientBackdrop
+            }
             .contentShape(Rectangle())
-            .clipped()
         }
         // Platter-free custom ButtonStyle prevents tvOS .plain white focus highlight behind the ambient hero.
         .buttonStyle(AuraHeroClearButtonStyle())
@@ -588,7 +601,7 @@ struct SpotlightCarouselView: View {
         width: CGFloat?,
         height: CGFloat
     ) -> some View {
-        let shouldKenBurns = trailerPreview?.trailerStreamURL == nil
+        let shouldKenBurns = style == .spotlight && trailerPreview?.trailerStreamURL == nil
         let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
             paths: paths.map { Optional($0) },
             role: .homeBackdrop
