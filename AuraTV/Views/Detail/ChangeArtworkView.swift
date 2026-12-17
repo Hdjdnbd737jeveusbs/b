@@ -1293,6 +1293,16 @@ private struct ArtworkThumbnailCardView: View, Equatable {
             }
             .frame(width: cardSize.width, height: cardSize.height)
             .auraNativeArtworkFocusShape(cornerRadius: tab == .backdrops ? 20 : 12)
+            .overlay {
+                // Marks the backdrop shown in the fullscreen preview, including when
+                // the remote moves to Apply. tvOS still owns the actual focus effect.
+                if tab == .backdrops && isPreviewed && !isMultiEnabled {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(.white, lineWidth: 4)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
         }
         .buttonStyle(.borderless)
         .accessibilityIdentifier("artwork-option-\(index)")
