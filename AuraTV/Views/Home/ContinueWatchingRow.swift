@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Continue Watching Row (Exact 16:9 336x189 Cards, Inset Progress Bar, Titles & Metadata Below)
+// MARK: - Continue Watching Row (Exact 16:9 336x189 Cards with Inset Title & Progress Bar)
 
 struct ContinueWatchingRow: View {
     let items: [WatchHistory]
@@ -21,7 +21,7 @@ struct ContinueWatchingRow: View {
         let cardSize = AuraDesignMetrics.continueWatchingCardSize
         let resolvedZoomNamespace = zoomNamespace ?? envZoomNamespace
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("Continue Watching")
                     .font(.system(size: headerFontSize, weight: .bold))
                     .foregroundStyle(.white)
@@ -171,8 +171,7 @@ private struct ContinueWatchingCard: View, Equatable {
     var onRemoveItem: (() -> Void)? = nil
     var onMarkWatched: (() -> Void)? = nil
 
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 18
 
     private var focusId: String { "cw_\(item.mediaType)_\(item.tmdbId)" }
 
@@ -190,65 +189,61 @@ private struct ContinueWatchingCard: View, Equatable {
 
     var body: some View {
         NavigationLink(destination: destinationView) {
-            VStack(alignment: .leading, spacing: 10) {
-                // Clean 16:9 Card Artwork + Bottom-Inset Rounded Progress Bar (Titles & Episode Info Below Card)
-                ZStack(alignment: .bottomLeading) {
-                    imageContent
+            // Clean 16:9 Card Artwork with Bottom Dark Gradient Scrim, Inset Title & Progress Bar
+            ZStack(alignment: .bottomLeading) {
+                imageContent
 
-                    if item.progress > 0 {
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0.56),
-                                .init(color: Color.black.opacity(0.62), location: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .allowsHitTesting(false)
+                // Subtle bottom dark gradient scrim keeping inset title & progress bar legible over artwork
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.42),
+                        .init(color: Color.black.opacity(0.42), location: 0.72),
+                        .init(color: Color.black.opacity(0.84), location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .allowsHitTesting(false)
 
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule()
-                                    .fill(Color.white.opacity(0.28))
-                                    .frame(height: 5)
-
-                                Capsule()
-                                    .fill(Color.white.opacity(0.96))
-                                    .frame(width: max(geo.size.width * min(item.progress, 1.0), 8), height: 5)
-                            }
-                        }
-                        .frame(height: 5)
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 12)
-                    }
-
-                    if hasNewEpisode {
-                        Text("New Episode")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(Color.black)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.95), in: Capsule())
-                            .padding(10)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    }
-                }
-                .frame(width: cardSize.width, height: cardSize.height)
-                .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
-
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 7) {
                     Text(item.title)
                         .font(.system(size: titleFontSize, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
+                        .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
 
-                    Text(subtitleText)
-                        .font(.system(size: subtitleFontSize, weight: .medium))
-                        .foregroundStyle(AuraColorSystem.metadataGray)
-                        .lineLimit(1)
+                    if item.progress > 0 {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.white.opacity(0.30))
+                                    .frame(height: 4)
+
+                                Capsule()
+                                    .fill(Color.white.opacity(0.96))
+                                    .frame(width: max(geo.size.width * min(item.progress, 1.0), 8), height: 4)
+                            }
+                        }
+                        .frame(height: 4)
+                    }
                 }
-                .frame(width: cardSize.width, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
+                .allowsHitTesting(false)
+
+                if hasNewEpisode {
+                    Text("New Episode")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.white.opacity(0.95), in: Capsule())
+                        .padding(10)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
             }
+            .frame(width: cardSize.width, height: cardSize.height)
+            .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
         }
         .buttonStyle(.borderless)
         .focused(focusedItem, equals: focusId)

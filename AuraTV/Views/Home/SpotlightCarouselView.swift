@@ -232,9 +232,9 @@ struct SpotlightCarouselView: View {
             ZStack(alignment: .bottomLeading) {
                 Color.black
 
-                // Full-bleed edge-to-edge hero artwork with scroll-driven dynamic blur & dim
-                heroBackdropLayer(width: nil, height: 690)
-                    .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
+                // Full-bleed edge-to-edge hero artwork with scroll-driven dynamic blur & dim (~75% of 1080p viewport)
+                heroBackdropLayer(width: nil, height: 810)
+                    .frame(maxWidth: .infinity, minHeight: 810, maxHeight: 810)
                     .blur(radius: backdropBlur)
                     .clipped()
                     .overlay(Color.black.opacity(scroll * 0.56))
@@ -247,7 +247,7 @@ struct SpotlightCarouselView: View {
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
                     .padding(.bottom, 44)
             }
-            .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
+            .frame(maxWidth: .infinity, minHeight: 810, maxHeight: 810)
             .contentShape(Rectangle())
             .clipped()
         }
@@ -607,7 +607,7 @@ struct SpotlightCarouselView: View {
         Rectangle()
             .fill(Color.black)
             .frame(maxWidth: .infinity)
-            .frame(height: style == .ambient ? 690 : 500)
+            .frame(height: style == .ambient ? 810 : 500)
             .overlay {
                 ProgressView()
                     .tint(.white.opacity(0.5))

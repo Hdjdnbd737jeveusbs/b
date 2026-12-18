@@ -606,8 +606,12 @@ final class PlayerRemoteTests: XCTestCase {
         let heroAtTop = NSPredicate { _, _ in heroElement.frame.minY <= 8 }
         _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: heroAtTop, object: nil)], timeout: 4.5)
         XCTAssertLessThanOrEqual(heroElement.frame.minY, 8)
-        XCTAssertEqual(heroElement.frame.height, 690, accuracy: 20)
+        XCTAssertEqual(heroElement.frame.height, 810, accuracy: 20)
         XCTAssertGreaterThan(firstCWCard.frame.minY, heroElement.frame.maxY, "Continue Watching row must sit cleanly below hero")
+        let lowerHomeShelfCardBeforeScroll = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'card-home-'")).firstMatch
+        if lowerHomeShelfCardBeforeScroll.exists {
+            XCTAssertGreaterThanOrEqual(lowerHomeShelfCardBeforeScroll.frame.minY, 1060, "Next Home shelf (TV Shows) must remain below the fold on initial load")
+        }
         waitForHeroArtworkProbe(
             identifier: "hero-artwork-probe-home",
             expectedAssetSubstring: "wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",

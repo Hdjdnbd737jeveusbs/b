@@ -38,7 +38,7 @@ struct CastCardView: View, Equatable {
     }
 
     private var cardContent: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 24) {
             Group {
                 let avatarURLs = AuraArtworkURLBuilder.candidateURLs(
                     paths: [member.profilePath],
@@ -89,7 +89,8 @@ struct CastCardView: View, Equatable {
             .multilineTextAlignment(.center)
             .frame(width: max(imageSize + 40, 184))
         }
-        .padding(.vertical, 8)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
         .padding(.horizontal, 4)
     }
 

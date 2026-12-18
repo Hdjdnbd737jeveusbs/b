@@ -775,12 +775,14 @@ struct ChangeArtworkView: View {
         let tabs = ArtworkTab.allCases.filter { mediaType != "movie" || $0 != .seasonPosters }
         return Picker("Artwork Category", selection: $selectedTab) {
             ForEach(tabs) { tab in
-                Text(tab.rawValue).tag(tab)
+                Text(tab.rawValue)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .tag(tab)
             }
         }
         .labelsHidden()
         .pickerStyle(.segmented)
-        .frame(maxWidth: mediaType == "movie" ? 420 : 560)
+        .frame(minWidth: mediaType == "movie" ? 640 : 920, maxWidth: mediaType == "movie" ? 720 : 1020)
         .accessibilityIdentifier("artwork-category-picker")
     }
 
