@@ -49,8 +49,10 @@ struct AuraLandscapeMediaCard<Destination: View, ExtraMenu: View>: View {
     let model: AuraCatalogCardModel
     let cardSize: CGSize
     var focusedItem: FocusState<String?>.Binding
+    var zoomNamespace: Namespace.ID? = nil
     @ViewBuilder let destination: () -> Destination
     @ViewBuilder let extraMenuContent: () -> ExtraMenu
+    @Environment(\.auraZoomNamespace) private var envZoomNamespace
 
     var body: some View {
         NavigationLink(destination: destination()) {
@@ -59,6 +61,10 @@ struct AuraLandscapeMediaCard<Destination: View, ExtraMenu: View>: View {
         }
         .buttonStyle(.borderless)
         .focused(focusedItem, equals: model.id)
+        .auraMatchedZoomSource(
+            id: AuraZoomTransitionID.catalog(tabKey: model.accessibilityId, mediaType: model.mediaType, tmdbId: model.tmdbId),
+            in: zoomNamespace ?? envZoomNamespace
+        )
         .accessibilityIdentifier(model.accessibilityId)
         .accessibilityLabel("\(model.title), \(model.accessibleSubtitle)")
         .accessibilityHint("Opens \(model.mediaType == "series" ? "series" : "movie") details")
@@ -286,14 +292,24 @@ struct AuraCatalogLayoutView<
     @ViewBuilder let extraSectionsBuilder: () -> ExtraContent
     @ViewBuilder let emptyStateBuilder: () -> EmptyContent
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var focusedItemId: String?
     @Namespace private var catalogFocusNamespace
     @State private var navMemory = AuraNavigationMemory.shared
+    @State private var themeCoordinator = AppThemeCoordinator.shared
     @State private var committedHeroItem: AuraCatalogCardModel?
     @State private var lastValidHeroURL: URL?
     @State private var resolvedHeroState: AuraArtworkResolvedState?
     @State private var heroUpdateTask: Task<Void, Never>?
     @State private var didApplyInitialFocus: Bool = false
+    @State private var backdropScrollProgress: CGFloat = 0
+
+    private var localizedScrimTint: Color {
+        guard !reduceTransparency else { return .black }
+        let extracted = themeCoordinator.focusedGlowColor
+        return extracted == .clear ? .black : extracted
+    }
 
     private static var debugCatalogFocusArgument: String? {
         #if DEBUG
@@ -378,42 +394,55 @@ struct AuraCatalogLayoutView<
                     )
                 }
 
+                // Scroll-driven dynamic cinematic top backdrop melting cleanly into the dark grid canvas
+                heroImageOnlyHeader
+
+                let isReduceMotion = reduceMotion
+
                 ScrollViewReader { scrollProxy in
                     ScrollView(.vertical, showsIndicators: false) {
-                        ZStack(alignment: .top) {
-                            heroImageOnlyHeader
-
-                            VStack(alignment: .leading, spacing: 36) {
-                                if items.isEmpty {
-                                    emptyStateBuilder()
-                                        .padding(.top, 120)
-                                        .focusSection()
-                                } else if useListMode {
-                                    listBuilder($focusedItemId)
-                                        .padding(.horizontal, horizontalInset)
-                                        .padding(.bottom, 64)
-                                } else {
-                                    LazyVGrid(
-                                        columns: gridColumns,
-                                        spacing: AuraDesignMetrics.catalogRowVerticalSpacing
-                                    ) {
-                                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                                            cardBuilder(item, index, cardSize, $focusedItemId)
-                                                .id(item.id)
-                                                .onAppear {
-                                                    onAppearPrefetch(items, index, cardSize)
-                                                }
-                                        }
-                                    }
-                                    .accessibilityIdentifier(accessibilityId)
+                        VStack(alignment: .leading, spacing: 36) {
+                            if items.isEmpty {
+                                emptyStateBuilder()
+                                    .padding(.top, 120)
+                                    .focusSection()
+                            } else if useListMode {
+                                listBuilder($focusedItemId)
                                     .padding(.horizontal, horizontalInset)
                                     .padding(.bottom, 64)
+                            } else {
+                                LazyVGrid(
+                                    columns: gridColumns,
+                                    spacing: AuraDesignMetrics.catalogRowVerticalSpacing
+                                ) {
+                                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                                        cardBuilder(item, index, cardSize, $focusedItemId)
+                                            .id(item.id)
+                                            .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                                                content
+                                                    .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.82))
+                                                    .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
+                                            }
+                                            .onAppear {
+                                                onAppearPrefetch(items, index, cardSize)
+                                            }
+                                    }
                                 }
-
-                                extraSectionsBuilder()
+                                .accessibilityIdentifier(accessibilityId)
+                                .padding(.horizontal, horizontalInset)
+                                .padding(.bottom, 64)
                             }
-                            .padding(.top, AuraDesignMetrics.catalogGridTopOffset)
+
+                            extraSectionsBuilder()
                         }
+                        .padding(.top, AuraDesignMetrics.catalogGridTopOffset)
+                    }
+                    .onScrollGeometryChange(for: CGFloat.self) { scrollGeo in
+                        let offset = max(0, scrollGeo.contentOffset.y + scrollGeo.contentInsets.top)
+                        let normalized = min(max(offset / 380.0, 0.0), 1.0)
+                        return (normalized * 60.0).rounded() / 60.0
+                    } action: { _, newProgress in
+                        backdropScrollProgress = newProgress
                     }
                     .scrollClipDisabled()
                     .focusSection()
@@ -460,6 +489,9 @@ struct AuraCatalogLayoutView<
     private var heroImageOnlyHeader: some View {
         let heroHeight = AuraDesignMetrics.catalogHeroHeaderHeight
         let plan = activeHeroCandidatePlan
+        let clampedScroll = min(max(backdropScrollProgress, 0), 1)
+        let dynamicBlur: CGFloat = reduceMotion ? 0 : clampedScroll * 20
+
         return Group {
             if let heroURL = plan.urls.first {
                 AuraCachedImage(
@@ -503,23 +535,17 @@ struct AuraCatalogLayoutView<
             }
         }
         .frame(maxWidth: .infinity, minHeight: heroHeight, maxHeight: heroHeight, alignment: .top)
+        .blur(radius: dynamicBlur)
         .clipped()
+        .overlay(Color.black.opacity(clampedScroll * 0.60))
         .overlay(
             LinearGradient(
                 stops: [
-                    .init(color: Color.black.opacity(0.28), location: 0.0),
-                    .init(color: .clear, location: 0.20)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .overlay(
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.42),
-                    .init(color: Color.black.opacity(0.56), location: 0.68),
-                    .init(color: Color.black.opacity(0.92), location: 0.86),
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .clear, location: 0.44),
+                    .init(color: localizedScrimTint.opacity(0.32), location: 0.62),
+                    .init(color: Color.black.opacity(0.76), location: 0.78),
+                    .init(color: Color.black.opacity(0.95), location: 0.90),
                     .init(color: .black, location: 1.0)
                 ],
                 startPoint: .top,

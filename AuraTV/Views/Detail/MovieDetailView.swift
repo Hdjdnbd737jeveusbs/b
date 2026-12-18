@@ -15,10 +15,12 @@ struct MovieDetailView: View {
     var initialLogoPath: String? = nil
     var initialYear: String? = nil
     var initialVoteAverage: Double? = nil
+    var zoomSourceID: String? = nil
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.auraZoomNamespace) private var envZoomNamespace
     @Query private var settingsList: [AppSettings]
     @Query private var artworkOverrides: [CustomArtwork]
     @State private var viewModel = DetailViewModel()
@@ -163,14 +165,31 @@ struct MovieDetailView: View {
                     .padding(.top, 4)
             }
         } sectionsContent: {
+            let isReduceMotion = reduceMotion
+
             similarMoviesSection
                 .focusSection()
+                .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                    content
+                        .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.80))
+                        .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
+                }
 
             castSection
                 .focusSection()
+                .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                    content
+                        .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.80))
+                        .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
+                }
 
             collectionSection
                 .focusSection()
+                .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                    content
+                        .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.80))
+                        .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
+                }
         }
         .defaultFocus(
             $focusedButton,
@@ -422,6 +441,11 @@ struct MovieDetailView: View {
             } message: {
                 Text(trailerUnavailableMessage ?? "No playable trailer was found for this title.")
             }
+            .auraZoomNavigationTransition(
+                sourceID: zoomSourceID ?? AuraZoomTransitionID.homeShelf(mediaType: "movie", tmdbId: tmdbId),
+                in: envZoomNamespace,
+                reduceMotion: reduceMotion
+            )
     }
 
     private var preferredMovieRating: Double? {
@@ -505,10 +529,10 @@ struct MovieDetailView: View {
     private var castSection: some View {
         if !viewModel.cast.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
-                Text("Cast")
+                Text("Cast & Crew")
                     .font(.system(size: sectionHeaderFontSize, weight: .bold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 80)
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
                 let castList = Array(viewModel.cast.prefix(20))
 
@@ -522,7 +546,7 @@ struct MovieDetailView: View {
                                     initialProfilePath: member.profilePath
                                 )
                             ) {
-                                CastCardView(member: member, imageSize: 150, wrapInButton: false)
+                                CastCardView(member: member, imageSize: AuraDesignMetrics.detailCastAvatarSize, wrapInButton: false)
                                     .equatable()
                             }
                             .buttonStyle(.borderless)
@@ -542,8 +566,8 @@ struct MovieDetailView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 80)
-                    .padding(.vertical, 12)
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+                    .padding(.vertical, 14)
                 }
                 .scrollClipDisabled()
             }
@@ -569,6 +593,7 @@ struct MovieDetailView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: AuraDesignMetrics.detailShelfCardSpacing) {
                         ForEach(Array(parts.enumerated()), id: \.element.id) { idx, part in
+                            let partZoomId = "zoom_collection_\(tmdbId)_movie_\(part.id)"
                             AuraDetailShelfRecommendationCard(
                                 title: part.title,
                                 year: part.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
@@ -580,7 +605,8 @@ struct MovieDetailView: View {
                                 badgeText: part.id == tmdbId ? "This Film" : nil,
                                 cardSize: AuraDesignMetrics.detailShelfCardSize,
                                 isCurrentTitle: part.id == tmdbId,
-                                accessibilityId: "card-collection-movie-\(part.id)"
+                                accessibilityId: "card-collection-movie-\(part.id)",
+                                zoomSourceID: partZoomId
                             ) {
                                 MovieDetailView(
                                     tmdbId: part.id,
@@ -589,7 +615,8 @@ struct MovieDetailView: View {
                                     initialPosterPath: part.posterPath,
                                     initialBackdropPath: part.backdropPath,
                                     initialYear: part.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
-                                    initialVoteAverage: part.voteAverage
+                                    initialVoteAverage: part.voteAverage,
+                                    zoomSourceID: partZoomId
                                 )
                             }
                             .onAppear {
@@ -628,6 +655,7 @@ struct MovieDetailView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: AuraDesignMetrics.detailShelfCardSpacing) {
                         ForEach(Array(similar.enumerated()), id: \.element.id) { idx, item in
+                            let similarZoomId = "zoom_similar_\(tmdbId)_movie_\(item.id)"
                             AuraDetailShelfRecommendationCard(
                                 title: item.title,
                                 year: item.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
@@ -637,7 +665,8 @@ struct MovieDetailView: View {
                                 backdropPath: item.backdropPath,
                                 posterPath: item.posterPath,
                                 cardSize: AuraDesignMetrics.detailShelfCardSize,
-                                accessibilityId: idx == 0 ? "detail-first-similar-card" : "card-similar-movie-\(item.id)"
+                                accessibilityId: idx == 0 ? "detail-first-similar-card" : "card-similar-movie-\(item.id)",
+                                zoomSourceID: similarZoomId
                             ) {
                                 MovieDetailView(
                                     tmdbId: item.id,
@@ -646,7 +675,8 @@ struct MovieDetailView: View {
                                     initialPosterPath: item.posterPath,
                                     initialBackdropPath: item.backdropPath,
                                     initialYear: item.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
-                                    initialVoteAverage: item.voteAverage
+                                    initialVoteAverage: item.voteAverage,
+                                    zoomSourceID: similarZoomId
                                 )
                             }
                             .onAppear {

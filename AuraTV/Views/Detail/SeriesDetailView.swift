@@ -15,10 +15,12 @@ struct SeriesDetailView: View {
     var initialLogoPath: String? = nil
     var initialYear: String? = nil
     var initialVoteAverage: Double? = nil
+    var zoomSourceID: String? = nil
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.auraZoomNamespace) private var envZoomNamespace
     @Query private var settingsList: [AppSettings]
     @Query private var artworkOverrides: [CustomArtwork]
     @State private var viewModel = DetailViewModel()
@@ -185,13 +187,30 @@ struct SeriesDetailView: View {
                     .padding(.top, 4)
             }
         } sectionsContent: {
+            let isReduceMotion = reduceMotion
+
             episodesSection
+                .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                    content
+                        .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.82))
+                        .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
+                }
 
             castSection
                 .focusSection()
+                .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                    content
+                        .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.80))
+                        .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
+                }
 
             similarSeriesSection
                 .focusSection()
+                .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                    content
+                        .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.80))
+                        .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
+                }
         }
         .defaultFocus(
             $focusedButton,
@@ -460,6 +479,11 @@ struct SeriesDetailView: View {
         } message: {
             Text(trailerUnavailableMessage ?? "No playable trailer was found for this title.")
         }
+        .auraZoomNavigationTransition(
+            sourceID: zoomSourceID ?? AuraZoomTransitionID.homeShelf(mediaType: "series", tmdbId: tmdbId),
+            in: envZoomNamespace,
+            reduceMotion: reduceMotion
+        )
     }
 
     private var preferredSeriesRating: Double? {
@@ -687,7 +711,7 @@ struct SeriesDetailView: View {
     private var castSection: some View {
         if !viewModel.cast.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
-                Text("Cast")
+                Text("Cast & Crew")
                     .font(.system(size: sectionHeaderFontSize, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
@@ -725,7 +749,7 @@ struct SeriesDetailView: View {
                         }
                     }
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 14)
                 }
                 .scrollClipDisabled()
             }
@@ -747,6 +771,7 @@ struct SeriesDetailView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: AuraDesignMetrics.detailShelfCardSpacing) {
                         ForEach(Array(similar.enumerated()), id: \.element.id) { idx, item in
+                            let similarZoomId = "zoom_similar_\(tmdbId)_series_\(item.id)"
                             AuraDetailShelfRecommendationCard(
                                 title: item.name,
                                 year: item.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
@@ -755,7 +780,8 @@ struct SeriesDetailView: View {
                                 fallbackSubtitle: "TV Series",
                                 backdropPath: item.backdropPath,
                                 posterPath: item.posterPath,
-                                cardSize: AuraDesignMetrics.detailShelfCardSize
+                                cardSize: AuraDesignMetrics.detailShelfCardSize,
+                                zoomSourceID: similarZoomId
                             ) {
                                 SeriesDetailView(
                                     tmdbId: item.id,
@@ -764,7 +790,8 @@ struct SeriesDetailView: View {
                                     initialPosterPath: item.posterPath,
                                     initialBackdropPath: item.backdropPath,
                                     initialYear: item.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
-                                    initialVoteAverage: item.voteAverage
+                                    initialVoteAverage: item.voteAverage,
+                                    zoomSourceID: similarZoomId
                                 )
                             }
                             .onAppear {

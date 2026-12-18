@@ -2,6 +2,60 @@ import SwiftUI
 import SwiftData
 import os
 
+// MARK: - Shared Zoom Transition Foundation (Batch 1 -> Batch 2)
+
+private struct AuraZoomNamespaceKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+extension EnvironmentValues {
+    var auraZoomNamespace: Namespace.ID? {
+        get { self[AuraZoomNamespaceKey.self] }
+        set { self[AuraZoomNamespaceKey.self] = newValue }
+    }
+}
+
+enum AuraZoomTransitionID {
+    static func hero(mediaType: String, tmdbId: Int) -> String {
+        "zoom_hero_\(mediaType)_\(tmdbId)"
+    }
+
+    static func continueWatching(mediaType: String, tmdbId: Int) -> String {
+        "zoom_cw_\(mediaType)_\(tmdbId)"
+    }
+
+    static func homeShelf(mediaType: String, tmdbId: Int) -> String {
+        "zoom_home_\(mediaType)_\(tmdbId)"
+    }
+
+    static func addon(tabKey: String, catalogKey: String, itemId: String) -> String {
+        "zoom_addon_\(tabKey)_\(catalogKey)_\(itemId)"
+    }
+
+    static func catalog(tabKey: String, mediaType: String, tmdbId: Int) -> String {
+        "zoom_catalog_\(tabKey)_\(mediaType)_\(tmdbId)"
+    }
+
+    static func poster(tmdbId: Int) -> String {
+        "zoom_poster_movie_\(tmdbId)"
+    }
+
+    static func seriesCard(tmdbId: Int) -> String {
+        "zoom_card_series_\(tmdbId)"
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func auraMatchedZoomSource<ID: Hashable>(id: ID, in namespace: Namespace.ID?) -> some View {
+        if let namespace {
+            self.matchedTransitionSource(id: id, in: namespace)
+        } else {
+            self
+        }
+    }
+}
+
 // MARK: - Content View (Native tvOS sidebarAdaptable TabView + Lifecycle State Preservation)
 
 struct ContentView: View {
@@ -109,6 +163,7 @@ struct ContentView: View {
     @State private var navMemory = AuraNavigationMemory.shared
     @State private var refreshCoordinator = AuraLibraryRefreshCoordinator.shared
     @State private var catalogPrefs = AuraCatalogPreferences.shared
+    @Namespace private var mediaZoomNamespace
 
     private struct DeepLinkDestination: Identifiable, Hashable {
         let mediaType: String
@@ -178,7 +233,7 @@ struct ContentView: View {
 
                         Tab(AppTab.home.rawValue, systemImage: AppTab.home.iconName, value: AppTab.home) {
                             NavigationStack {
-                                HomeView(viewModel: homeViewModel)
+                                HomeView(viewModel: homeViewModel, zoomNamespace: mediaZoomNamespace)
                                     .auraTabRootNavigationDestinations(tabKey: AppTab.home.rawValue, navMemory: navMemory)
                             }
                             .background(Color.black.ignoresSafeArea())
@@ -217,6 +272,9 @@ struct ContentView: View {
                         }
                     }
                     .tabViewStyle(.sidebarAdaptable)
+                    .tint(.white)
+                    .preferredColorScheme(.dark)
+                    .environment(\.auraZoomNamespace, mediaZoomNamespace)
                     .background(Color.black.ignoresSafeArea())
                 }
             }

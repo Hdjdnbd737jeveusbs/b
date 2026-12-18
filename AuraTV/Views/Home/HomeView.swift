@@ -20,17 +20,26 @@ private struct HomePlaybackRequest: Sendable {
 
 struct HomeView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.auraZoomNamespace) private var envZoomNamespace
     @Query private var settingsList: [AppSettings]
     @Query private var artworkOverrides: [CustomArtwork]
     let viewModel: HomeViewModel
+    private let explicitZoomNamespace: Namespace.ID?
 
-    init(viewModel: HomeViewModel) {
+    init(viewModel: HomeViewModel, zoomNamespace: Namespace.ID? = nil) {
         self.viewModel = viewModel
+        self.explicitZoomNamespace = zoomNamespace
     }
 
     @MainActor
-    init() {
+    init(zoomNamespace: Namespace.ID? = nil) {
         self.viewModel = HomeViewModel()
+        self.explicitZoomNamespace = zoomNamespace
+    }
+
+    private var resolvedZoomNamespace: Namespace.ID? {
+        explicitZoomNamespace ?? envZoomNamespace
     }
 
     @State private var artworkDate = Date()
@@ -39,6 +48,7 @@ struct HomeView: View {
     @FocusState private var focusedHomeItem: String?
     @Namespace private var homeFocusNamespace
     @State private var didApplyInitialDebugFocus = false
+    @State private var heroScrollProgress: CGFloat = 0
 
     private static var debugHomeFocusArgument: String? {
         #if DEBUG
@@ -196,6 +206,9 @@ struct HomeView: View {
                         uniquingKeysWith: { first, _ in first }
                     )
 
+                    let isReduceMotion = reduceMotion
+                    let activeZoomNamespace = resolvedZoomNamespace
+
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(alignment: .leading, spacing: AuraDesignMetrics.homeSectionSpacing) {
                             if shouldRenderHeroCarousel {
@@ -210,6 +223,8 @@ struct HomeView: View {
                                     customBackdrops: customMovieBackdrops,
                                     showLogos: includeLogos,
                                     autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
+                                    scrollProgress: heroScrollProgress,
+                                    zoomNamespace: activeZoomNamespace,
                                     focusedItem: $focusedHomeItem,
                                     onPlayItem: { movie, forcePicker in
                                         launchPlayback(
@@ -242,7 +257,7 @@ struct HomeView: View {
                                     .id("home_top_anchor")
                             }
 
-                            // Continue Watching Row (16:9 415x233 cards with ClearLogo overlay & edge progress)
+                            // Continue Watching Row (16:9 336x189 landscape cards with inset progress bar)
                             ContinueWatchingRow(
                                 items: viewModel.continueWatching,
                                 backdropOverrides: customContinueBackdrops,
@@ -250,6 +265,7 @@ struct HomeView: View {
                                 includeLogos: includeLogos,
                                 newEpisodeSeriesIds: viewModel.newEpisodeSeriesIds,
                                 autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
+                                zoomNamespace: activeZoomNamespace,
                                 focusedItem: $focusedHomeItem,
                                 onPlayItem: { historyItem, forcePicker in
                                     let artworkKey = CustomArtwork.makeKey(tmdbId: historyItem.tmdbId, mediaType: historyItem.mediaType)
@@ -282,6 +298,11 @@ struct HomeView: View {
                                 }
                             )
                             .id("home_row_cw")
+                            .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                                content
+                                    .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.80))
+                                    .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
+                            }
 
                             // Ordered, Renameable, Hideable Built-In & JSON Addon Shelves
                             ForEach(Array(visibleLayoutRows.enumerated()), id: \.element.id) { rowIndex, row in
@@ -299,11 +320,17 @@ struct HomeView: View {
                                             catalog: catalog,
                                             titleOverride: row.effectiveTitle,
                                             memoryTabKey: "Home",
+                                            zoomNamespace: activeZoomNamespace,
                                             focusedItem: $focusedHomeItem
                                         )
                                     }
                                 }
                                 .id("home_row_\(row.id)")
+                                .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                                    content
+                                        .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.78))
+                                        .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
+                                }
                                 .onAppear {
                                     viewModel.prefetchVerticalRowsAhead(
                                         currentRowIndex: rowIndex,
@@ -318,6 +345,13 @@ struct HomeView: View {
                             Spacer().frame(height: AuraDesignMetrics.homeBottomMargin)
                         }
                         .padding(.top, isAmbientHeroAtTop ? 0 : AuraDesignMetrics.catalogHeaderTopPadding)
+                    }
+                    .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                        let offset = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+                        let normalized = min(max(offset / 420.0, 0.0), 1.0)
+                        return (normalized * 60.0).rounded() / 60.0
+                    } action: { _, newProgress in
+                        heroScrollProgress = newProgress
                     }
                     .ignoresSafeArea(.container, edges: isAmbientHeroAtTop ? [.top, .horizontal] : .horizontal)
                     .focusScope(homeFocusNamespace)
@@ -1024,6 +1058,7 @@ struct HomeView: View {
                     includeLogo: includeLogos,
                     autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
                     isFirstInRow: series.id == firstSeriesId,
+                    zoomNamespace: resolvedZoomNamespace,
                     focusedItem: $focusedHomeItem,
                     onPlayItem: { selectedSeries, forcePicker in
                         launchPlayback(
@@ -1076,6 +1111,7 @@ struct HomeView: View {
                     includeLogo: includeLogos,
                     autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
                     isFirstInRow: movie.id == firstMovieId,
+                    zoomNamespace: resolvedZoomNamespace,
                     focusedItem: $focusedHomeItem,
                     onPlayItem: { selectedMovie, forcePicker in
                         launchPlayback(
@@ -1126,6 +1162,7 @@ private struct HomeLandscapeMovieCard: View, Equatable {
     var includeLogo: Bool = true
     var autoPlayTrailersOnFocus: Bool = false
     var isFirstInRow: Bool = false
+    var zoomNamespace: Namespace.ID? = nil
     var focusedItem: FocusState<String?>.Binding
     var onPlayItem: ((TMDBMovie, Bool) -> Void)? = nil
 
@@ -1139,7 +1176,8 @@ private struct HomeLandscapeMovieCard: View, Equatable {
         lhs.showWatchedBadge == rhs.showWatchedBadge &&
         lhs.includeLogo == rhs.includeLogo &&
         lhs.autoPlayTrailersOnFocus == rhs.autoPlayTrailersOnFocus &&
-        lhs.isFirstInRow == rhs.isFirstInRow
+        lhs.isFirstInRow == rhs.isFirstInRow &&
+        lhs.zoomNamespace == rhs.zoomNamespace
     }
 
     private var cardYear: String? {
@@ -1187,6 +1225,10 @@ private struct HomeLandscapeMovieCard: View, Equatable {
         }
         .buttonStyle(.borderless)
         .focused(focusedItem, equals: focusId)
+        .auraMatchedZoomSource(
+            id: AuraZoomTransitionID.homeShelf(mediaType: "movie", tmdbId: movie.id),
+            in: zoomNamespace
+        )
         .accessibilityIdentifier("card-home-movie-\(movie.id)")
         .accessibilityLabel("\(movie.title), \(subtitleLine)")
         .accessibilityHint("Opens movie details")
@@ -1219,6 +1261,7 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
     var includeLogo: Bool = true
     var autoPlayTrailersOnFocus: Bool = false
     var isFirstInRow: Bool = false
+    var zoomNamespace: Namespace.ID? = nil
     var focusedItem: FocusState<String?>.Binding
     var onPlayItem: ((TMDBSeries, Bool) -> Void)? = nil
 
@@ -1232,7 +1275,8 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
         lhs.showWatchedBadge == rhs.showWatchedBadge &&
         lhs.includeLogo == rhs.includeLogo &&
         lhs.autoPlayTrailersOnFocus == rhs.autoPlayTrailersOnFocus &&
-        lhs.isFirstInRow == rhs.isFirstInRow
+        lhs.isFirstInRow == rhs.isFirstInRow &&
+        lhs.zoomNamespace == rhs.zoomNamespace
     }
 
     private var cardYear: String? {
@@ -1280,6 +1324,10 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
         }
         .buttonStyle(.borderless)
         .focused(focusedItem, equals: focusId)
+        .auraMatchedZoomSource(
+            id: AuraZoomTransitionID.homeShelf(mediaType: "series", tmdbId: series.id),
+            in: zoomNamespace
+        )
         .accessibilityIdentifier("card-home-series-\(series.id)")
         .accessibilityLabel("\(series.name), \(subtitleLine)")
         .accessibilityHint("Opens series details")
@@ -1391,7 +1439,13 @@ struct AddonCatalogShelfView: View {
     let catalog: LoadedAddonCatalog
     var titleOverride: String? = nil
     var memoryTabKey: String = "Home"
+    var zoomNamespace: Namespace.ID? = nil
     var focusedItem: FocusState<String?>.Binding? = nil
+    @Environment(\.auraZoomNamespace) private var envZoomNamespace
+
+    private var resolvedZoomNamespace: Namespace.ID? {
+        zoomNamespace ?? envZoomNamespace
+    }
 
     private var shelfCardSize: CGSize {
         memoryTabKey == "Home" ? AuraDesignMetrics.homeShelfCardSize : AuraDesignMetrics.landscapeCardSize
@@ -1400,6 +1454,7 @@ struct AddonCatalogShelfView: View {
     var body: some View {
         let firstItemId = catalog.items.first?.id
         let targetCardSize = shelfCardSize
+        let activeZoomNamespace = resolvedZoomNamespace
         MediaRowView(title: titleOverride ?? catalog.catalogName) {
             ForEach(Array(catalog.items.enumerated()), id: \.element.id) { idx, item in
                 AddonCatalogMediaCard(
@@ -1408,6 +1463,7 @@ struct AddonCatalogShelfView: View {
                     memoryTabKey: memoryTabKey,
                     isFirstInRow: item.id == firstItemId,
                     cardSize: targetCardSize,
+                    zoomNamespace: activeZoomNamespace,
                     focusedItem: focusedItem
                 )
                 .equatable()
@@ -1434,7 +1490,9 @@ struct AddonCatalogMediaCard: View, Equatable {
     var memoryTabKey: String = "Home"
     var isFirstInRow: Bool = false
     var cardSize: CGSize = AuraDesignMetrics.homeShelfCardSize
+    var zoomNamespace: Namespace.ID? = nil
     var focusedItem: FocusState<String?>.Binding? = nil
+    @Environment(\.auraZoomNamespace) private var envZoomNamespace
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
     @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
 
@@ -1445,7 +1503,8 @@ struct AddonCatalogMediaCard: View, Equatable {
         lhs.catalogKey == rhs.catalogKey &&
         lhs.memoryTabKey == rhs.memoryTabKey &&
         lhs.isFirstInRow == rhs.isFirstInRow &&
-        lhs.cardSize == rhs.cardSize
+        lhs.cardSize == rhs.cardSize &&
+        lhs.zoomNamespace == rhs.zoomNamespace
     }
 
     private var cardYear: String? {
@@ -1526,6 +1585,10 @@ struct AddonCatalogMediaCard: View, Equatable {
         }
         .buttonStyle(.borderless)
         .modifier(OptionalAddonFocusModifier(focusedItem: focusedItem, focusId: focusId, memoryTabKey: memoryTabKey))
+        .auraMatchedZoomSource(
+            id: AuraZoomTransitionID.addon(tabKey: memoryTabKey, catalogKey: catalogKey, itemId: item.id),
+            in: zoomNamespace ?? envZoomNamespace
+        )
         .accessibilityLabel("\(item.displayName), \(subtitleLine)")
         .accessibilityHint("Opens details")
         .modifier(AddonCatalogContextMenuModifier(item: item))

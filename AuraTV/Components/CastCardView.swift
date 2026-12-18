@@ -4,11 +4,11 @@ import SwiftUI
 
 struct CastCardView: View, Equatable {
     let member: TMDBCastMember
-    var imageSize: CGFloat = 112
+    var imageSize: CGFloat = 150
     var wrapInButton: Bool = true
 
-    @ScaledMetric(relativeTo: .footnote) private var nameFontSize: CGFloat = 16
-    @ScaledMetric(relativeTo: .caption2) private var characterFontSize: CGFloat = 14
+    @ScaledMetric(relativeTo: .callout) private var nameFontSize: CGFloat = 18
+    @ScaledMetric(relativeTo: .caption) private var characterFontSize: CGFloat = 15
 
     static func == (lhs: CastCardView, rhs: CastCardView) -> Bool {
         lhs.member == rhs.member &&
@@ -38,10 +38,7 @@ struct CastCardView: View, Equatable {
     }
 
     private var cardContent: some View {
-        VStack(spacing: 10) {
-            // Native tvOS borderless circular focus containment strictly on the portrait avatar
-            // Note: Public tvOS SwiftUI `.borderless` derives overall focus geometry from the control, while
-            // `.contentShape(.hoverEffect, Circle())` + `.hoverEffect(.highlight)` contour the highlight cleanly to the circle.
+        VStack(spacing: 12) {
             Group {
                 let avatarURLs = AuraArtworkURLBuilder.candidateURLs(
                     paths: [member.profilePath],
@@ -67,25 +64,30 @@ struct CastCardView: View, Equatable {
                 }
             }
             .frame(width: imageSize, height: imageSize)
-            .auraNativeCircularArtworkFocusShape()
+            .clipShape(Circle())
+            .contentShape(Circle())
+            .contentShape(.hoverEffect, Circle())
+            .hoverEffect(.highlight)
 
-            // Actor Name
-            Text(member.name)
-                .font(.system(size: nameFontSize, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.92))
-                .lineLimit(1)
-                .minimumScaleFactor(0.9)
-                .frame(width: max(imageSize + 36, 176))
-
-            // Character Name
-            if let character = member.character, !character.isEmpty {
-                Text(character)
-                    .font(.system(size: characterFontSize, weight: .regular))
-                    .foregroundStyle(AuraColorSystem.metadataGray)
+            VStack(spacing: 3) {
+                // Bold Actor Name
+                Text(member.name)
+                    .font(.system(size: nameFontSize, weight: .bold))
+                    .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.9)
-                    .frame(width: max(imageSize + 36, 176))
+
+                // Lighter Character Name
+                if let character = member.character, !character.isEmpty {
+                    Text(character)
+                        .font(.system(size: characterFontSize, weight: .regular))
+                        .foregroundStyle(Color.white.opacity(0.68))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.9)
+                }
             }
+            .multilineTextAlignment(.center)
+            .frame(width: max(imageSize + 40, 184))
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 4)

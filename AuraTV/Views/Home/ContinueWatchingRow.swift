@@ -9,14 +9,17 @@ struct ContinueWatchingRow: View {
     var includeLogos: Bool = true
     var newEpisodeSeriesIds: Set<Int> = []
     var autoPlayTrailersOnFocus: Bool = false
+    var zoomNamespace: Namespace.ID? = nil
     var focusedItem: FocusState<String?>.Binding
     var onPlayItem: ((WatchHistory, Bool) -> Void)? = nil
     var onRemoveItem: ((WatchHistory) -> Void)? = nil
     var onMarkWatched: ((WatchHistory) -> Void)? = nil
+    @Environment(\.auraZoomNamespace) private var envZoomNamespace
     @ScaledMetric(relativeTo: .title3) private var headerFontSize: CGFloat = 25
 
     var body: some View {
         let cardSize = AuraDesignMetrics.continueWatchingCardSize
+        let resolvedZoomNamespace = zoomNamespace ?? envZoomNamespace
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Continue Watching")
@@ -40,6 +43,7 @@ struct ContinueWatchingRow: View {
                                 autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
                                 isFirstInRow: item.id == firstItemId,
                                 cardSize: cardSize,
+                                zoomNamespace: resolvedZoomNamespace,
                                 focusedItem: focusedItem,
                                 onPlayItem: onPlayItem.map { handler in
                                     { chooseStream in handler(item, chooseStream) }
@@ -161,6 +165,7 @@ private struct ContinueWatchingCard: View, Equatable {
     var autoPlayTrailersOnFocus: Bool = false
     var isFirstInRow: Bool = false
     var cardSize: CGSize = AuraDesignMetrics.continueWatchingCardSize
+    var zoomNamespace: Namespace.ID? = nil
     var focusedItem: FocusState<String?>.Binding
     var onPlayItem: ((Bool) -> Void)? = nil
     var onRemoveItem: (() -> Void)? = nil
@@ -179,7 +184,8 @@ private struct ContinueWatchingCard: View, Equatable {
         lhs.hasNewEpisode == rhs.hasNewEpisode &&
         lhs.autoPlayTrailersOnFocus == rhs.autoPlayTrailersOnFocus &&
         lhs.isFirstInRow == rhs.isFirstInRow &&
-        lhs.cardSize == rhs.cardSize
+        lhs.cardSize == rhs.cardSize &&
+        lhs.zoomNamespace == rhs.zoomNamespace
     }
 
     var body: some View {
@@ -246,6 +252,10 @@ private struct ContinueWatchingCard: View, Equatable {
         }
         .buttonStyle(.borderless)
         .focused(focusedItem, equals: focusId)
+        .auraMatchedZoomSource(
+            id: AuraZoomTransitionID.continueWatching(mediaType: item.mediaType, tmdbId: item.tmdbId),
+            in: zoomNamespace
+        )
         .accessibilityIdentifier("card-cw-\(item.mediaType)-\(item.tmdbId)")
         .accessibilityLabel("\(item.title), \(subtitleText)")
         .accessibilityHint("Opens details or resumes playback")

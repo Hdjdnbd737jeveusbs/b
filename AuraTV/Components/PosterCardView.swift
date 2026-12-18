@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import os
 
-// MARK: - Poster Card View (Clean 2:3 Portrait Card + Long-Press Context Menu)
+// MARK: - Poster Card View (16:9 Landscape Card + Long-Press Context Menu)
 
 struct PosterCardView: View, Equatable {
     let movie: TMDBMovie
@@ -11,13 +11,19 @@ struct PosterCardView: View, Equatable {
     var showWatchedBadge: Bool = true
     var autoPlayTrailersOnFocus: Bool = false
     var isFirstInRow: Bool = false
-    var posterWidth: CGFloat = 268
+    var posterWidth: CGFloat = 336
     var memoryTabKey: String? = "Movies"
+    var zoomNamespace: Namespace.ID? = nil
 
     @FocusState private var isFocused: Bool
     @State private var isTrailerExpanded: Bool = false
     @State private var navMemory = AuraNavigationMemory.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.auraZoomNamespace) private var envZoomNamespace
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
+
+    private var cardHeight: CGFloat { (posterWidth * 9.0 / 16.0).rounded() }
 
     static func == (lhs: PosterCardView, rhs: PosterCardView) -> Bool {
         lhs.movie == rhs.movie &&
@@ -26,10 +32,19 @@ struct PosterCardView: View, Equatable {
         lhs.showWatchedBadge == rhs.showWatchedBadge &&
         lhs.autoPlayTrailersOnFocus == rhs.autoPlayTrailersOnFocus &&
         lhs.isFirstInRow == rhs.isFirstInRow && lhs.posterWidth == rhs.posterWidth &&
-        lhs.memoryTabKey == rhs.memoryTabKey
+        lhs.memoryTabKey == rhs.memoryTabKey &&
+        lhs.zoomNamespace == rhs.zoomNamespace
     }
 
     private var focusId: String { "movie_\(movie.id)" }
+
+    private var cardYear: String? {
+        movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
+    }
+
+    private var cardGenre: String? {
+        TMDBGenres.movieGenreNames(for: movie.genreIds).first
+    }
 
     var body: some View {
         NavigationLink(
@@ -39,65 +54,91 @@ struct PosterCardView: View, Equatable {
                 initialOverview: movie.overview,
                 initialPosterPath: overridePosterPath ?? movie.posterPath,
                 initialBackdropPath: movie.backdropPath,
-                initialYear: movie.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                initialYear: cardYear,
                 initialVoteAverage: movie.voteAverage
             )
         ) {
-            ZStack(alignment: .topTrailing) {
-                let posterURLs = AuraArtworkURLBuilder.candidateURLs(
-                    paths: [overridePosterPath ?? movie.posterPath],
-                    role: .posterCard
-                )
-                if let url = posterURLs.first {
-                    AuraCachedImage(
-                        url: url,
-                        role: .posterCard,
-                        targetSize: CGSize(width: posterWidth, height: posterWidth * 1.5),
-                        fallbackURLs: Array(posterURLs.dropFirst())
-                    ) { image in
-                        image
-                            .resizable()
-                            .aspectRatio(2 / 3, contentMode: .fill)
-                            .frame(width: posterWidth, height: posterWidth * 1.5)
-                    } placeholder: {
+            VStack(alignment: .leading, spacing: 10) {
+                ZStack(alignment: .topTrailing) {
+                    let landscapeURLs = AuraArtworkURLBuilder.candidateURLs(
+                        paths: [movie.backdropPath, overridePosterPath, movie.posterPath],
+                        role: .catalogCard
+                    )
+                    if let url = landscapeURLs.first {
+                        AuraCachedImage(
+                            url: url,
+                            role: .catalogCard,
+                            targetSize: CGSize(width: posterWidth, height: cardHeight),
+                            fallbackURLs: Array(landscapeURLs.dropFirst())
+                        ) { image in
+                            image
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: posterWidth, height: cardHeight, alignment: .top)
+                                .clipped()
+                        } placeholder: {
+                            posterPlaceholder
+                        }
+                    } else {
                         posterPlaceholder
                     }
-                } else {
-                    posterPlaceholder
-                }
 
-                if isTrailerExpanded {
-                    VStack {
-                        HStack {
-                            Label("Trailer", systemImage: "play.fill")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(Color.black.opacity(0.75), in: Capsule())
-                                .padding(10)
+                    if isTrailerExpanded {
+                        VStack {
+                            HStack {
+                                Label("Trailer", systemImage: "play.fill")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(Color.black.opacity(0.75), in: Capsule())
+                                    .padding(10)
+                                Spacer()
+                            }
                             Spacer()
                         }
-                        Spacer()
+                        .transition(reduceMotion ? .identity : .opacity)
                     }
-                    .transition(reduceMotion ? .identity : .opacity)
-                }
 
-                // Watched indicator badge (top-right circle checkmark)
-                if isWatched && showWatchedBadge {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 26, height: 26)
-                        .background(Color.black.opacity(0.65), in: Circle())
-                        .padding(10)
+                    // Watched indicator badge (top-right circle checkmark)
+                    if isWatched && showWatchedBadge {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 26, height: 26)
+                            .background(Color.black.opacity(0.65), in: Circle())
+                            .padding(10)
+                    }
                 }
+                .frame(width: posterWidth, height: cardHeight)
+                .auraNativeArtworkFocusShape(cornerRadius: 14)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(movie.title)
+                        .font(.system(size: titleFontSize, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+
+                    AuraMediaMetadataLineView(
+                        year: cardYear,
+                        rating: movie.voteAverage,
+                        genre: cardGenre,
+                        fallbackText: "Movie",
+                        placement: .afterYear,
+                        fontSize: subtitleFontSize,
+                        foregroundColor: AuraColorSystem.metadataGray,
+                        starColor: AuraColorSystem.metadataGray
+                    )
+                }
+                .frame(width: posterWidth, alignment: .leading)
             }
-            .frame(width: posterWidth, height: posterWidth * 1.5)
-            .auraNativeArtworkFocusShape(cornerRadius: 14)
         }
         .buttonStyle(.borderless)
         .focused($isFocused)
+        .auraMatchedZoomSource(
+            id: AuraZoomTransitionID.poster(tmdbId: movie.id),
+            in: zoomNamespace ?? envZoomNamespace
+        )
         .accessibilityIdentifier("card-poster-\(movie.id)")
         .accessibilityLabel(movie.title)
         .accessibilityHint("Opens movie details")
@@ -153,7 +194,7 @@ struct PosterCardView: View, Equatable {
 
     private var posterPlaceholder: some View {
         AuraShimmerPlaceholderView(cornerRadius: 14, iconName: "film")
-            .frame(width: posterWidth, height: posterWidth * 1.5)
+            .frame(width: posterWidth, height: cardHeight)
             .overlay(alignment: .bottom) {
                 Text(movie.title)
                     .font(.system(size: 14, weight: .medium))

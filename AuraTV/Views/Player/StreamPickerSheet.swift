@@ -9,8 +9,13 @@ struct AuraStreamCardPresentation: Equatable, Sendable {
     let isCached: Bool
 }
 
+struct AuraMinimalistStreamLines: Equatable, Sendable {
+    let resolutionLine: String
+    let detailLine: String?
+}
+
 enum AuraStreamPresentationHelper {
-    /// Derives concise 3-line stream card metadata strictly from verified parsed `StremioStream` properties.
+    /// Derives concise stream metadata strictly from verified parsed `StremioStream` properties.
     /// Never invents 4K, Dolby Vision, HDR, audio channels, codecs, or cache claims not present on the stream.
     static func cardPresentation(for stream: StremioStream, index: Int) -> AuraStreamCardPresentation {
         let parsed = stream.parsedInfo
@@ -43,14 +48,14 @@ enum AuraStreamPresentationHelper {
         }
         let detailLine = detailParts.isEmpty ? nil : detailParts.joined(separator: " · ")
 
-        var sourceParts: [String] = []
+        var providerParts: [String] = []
         if let provider = cleanedProviderName(from: parsed.providerName) {
-            sourceParts.append(provider)
+            providerParts.append(provider)
         }
         if parsed.isCached {
-            sourceParts.append("Cached")
+            providerParts.append("Cached")
         }
-        let sourceLine = sourceParts.isEmpty ? nil : sourceParts.joined(separator: " · ")
+        let sourceLine = providerParts.isEmpty ? nil : providerParts.joined(separator: " · ")
 
         return AuraStreamCardPresentation(
             headline: headline,
@@ -60,7 +65,46 @@ enum AuraStreamPresentationHelper {
         )
     }
 
-    /// Selects the auto-preferred stream using AuraTV's existing `StreamAutoSelector` without altering source order.
+    /// Formats strictly two clean lines for the minimalist cinema shelf card from verified stream metadata:
+    /// - Top line: Resolution only (e.g., `4K`, `1080p`).
+    /// - Bottom line: `Quality · HDR/DV · Size` (e.g., `BluRay · HDR10+ · 78.1 GB`).
+    static func minimalistCardLines(for stream: StremioStream, index: Int) -> AuraMinimalistStreamLines {
+        let parsed = stream.parsedInfo
+
+        let resolutionLine: String
+        if parsed.resolution != .unknown {
+            resolutionLine = parsed.resolution.displayName
+        } else if let fallback = cleanedTitleLine(from: stream) {
+            resolutionLine = fallback
+        } else {
+            resolutionLine = "Stream \(index + 1)"
+        }
+
+        var bottomParts: [String] = []
+        if let releaseType = parsed.releaseType?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !releaseType.isEmpty {
+            bottomParts.append(releaseType)
+        }
+        if let hdrDisplay = parsed.hdrType?.displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+           !hdrDisplay.isEmpty {
+            bottomParts.append(hdrDisplay)
+        }
+        if let fileSize = parsed.fileSize?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !fileSize.isEmpty {
+            bottomParts.append(fileSize)
+        }
+
+        if bottomParts.isEmpty,
+           let audio = parsed.audioCodec?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !audio.isEmpty {
+            bottomParts.append(audio)
+        }
+
+        let detailLine = bottomParts.isEmpty ? nil : bottomParts.joined(separator: " · ")
+        return AuraMinimalistStreamLines(resolutionLine: resolutionLine, detailLine: detailLine)
+    }
+
+    /// Selects the auto-preferred stream using AuraTV's existing `StreamAutoSelector` without altering ordering.
     static func bestStream(in streams: [StremioStream]) -> StremioStream? {
         StreamAutoSelector.selectBestStream(from: streams)
             ?? streams.first(where: { stream in
@@ -209,7 +253,7 @@ enum AuraStreamPickerFocusResolver {
     }
 }
 
-// MARK: - Stream Picker Sheet (Approved Hero Backdrop + Compact Floating Bottom Dock)
+// MARK: - Stream Picker Sheet (Minimalist Bottom Cinema Shelf)
 
 struct StreamPickerSheet: View {
     let title: String
@@ -232,11 +276,11 @@ struct StreamPickerSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var focusedControl: PickerFocus?
+    @State private var themeCoordinator = AppThemeCoordinator.shared
     @State private var didApplyInitialFocus = false
     @State private var lastIdentifiedStreams: [AuraIdentifiedStream] = []
 
     enum PickerFocus: Hashable {
-        case playBest
         case close
         case retry
         case stream(String)
@@ -253,8 +297,14 @@ struct StreamPickerSheet: View {
         )
     }
 
-    private var bestPlayableStream: StremioStream? {
-        AuraStreamPresentationHelper.bestStream(in: streams)
+    private var localizedScrimTint: Color {
+        guard !reduceTransparency else { return .black }
+        let coordinated = themeCoordinator.focusedGlowColor
+        return coordinated == .clear ? Color(red: 0.06, green: 0.09, blue: 0.14) : coordinated
+    }
+
+    private var deepBottomCanvasColor: Color {
+        reduceTransparency ? .black : Color(red: 0.04, green: 0.06, blue: 0.09)
     }
 
     private var initialFocusTarget: PickerFocus? {
@@ -282,25 +332,25 @@ struct StreamPickerSheet: View {
         }
     }
 
-    private var effectiveSubtitle: String {
-        if let subtitle, !subtitle.isEmpty {
-            return subtitle
-        }
-        return title
-    }
-
     var body: some View {
         let currentItems = identifiedStreams
         let streamIdentitySignature = currentItems.map(\.stableId)
 
-        ZStack(alignment: .bottom) {
-            Color.black.ignoresSafeArea()
+        ZStack(alignment: .bottomLeading) {
+            deepBottomCanvasColor.ignoresSafeArea()
 
             upperBackdropLayer
 
-            bottomDockPanel(items: currentItems)
-                .padding(.horizontal, 48)
-                .padding(.bottom, 40)
+            VStack(alignment: .leading, spacing: 0) {
+                topBackButton
+                    .padding(.leading, AuraDesignMetrics.screenHorizontalInset)
+                    .padding(.top, 50)
+
+                Spacer()
+
+                bottomCinemaShelf(items: currentItems)
+                    .padding(.bottom, 54)
+            }
         }
         .ignoresSafeArea()
         .defaultFocus($focusedControl, initialFocusTarget)
@@ -336,13 +386,40 @@ struct StreamPickerSheet: View {
         }
     }
 
-    // MARK: - Upper Cinematic Hero Context
+    // MARK: - Top-Left Minimal Back Label
+
+    private var topBackButton: some View {
+        Button(action: onDismiss) {
+            HStack(spacing: 10) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 22, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Color.white.opacity(0.78))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
+        .buttonBorderShape(.capsule)
+        .focused($focusedControl, equals: .close)
+        .accessibilityIdentifier("stream-picker-close")
+        .accessibilityLabel("Back to \(title)")
+        .focusSection()
+    }
+
+    // MARK: - Unobstructed Upper ~60% Cinematic Backdrop + Color-Matched Scrim Melt
 
     private var upperBackdropLayer: some View {
         GeometryReader { geometry in
+            let width = geometry.size.width
             let height = geometry.size.height
+            let backdropHeight = height * 0.78
+            let scrimTint = localizedScrimTint
+            let baseDark = deepBottomCanvasColor
 
-            ZStack(alignment: .bottomLeading) {
+            ZStack(alignment: .top) {
                 Group {
                     if let heroArtworkURL = heroArtworkURLs.first {
                         AuraCachedImage(
@@ -356,172 +433,85 @@ struct StreamPickerSheet: View {
                             image
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
-                                .frame(width: geometry.size.width, height: height * 0.82, alignment: .top)
+                                .frame(width: width, height: backdropHeight, alignment: .top)
                                 .clipped()
                         } placeholder: {
                             Color.auraSurface
-                                .frame(width: geometry.size.width, height: height * 0.82)
+                                .frame(width: width, height: backdropHeight)
                         }
                     } else {
                         LinearGradient(
-                            colors: [Color.auraSurface, Color.black],
+                            colors: [Color.auraSurface, baseDark],
                             startPoint: .top,
                             endPoint: .bottom
                         )
-                        .frame(width: geometry.size.width, height: height * 0.82)
+                        .frame(width: width, height: backdropHeight)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-                AuraCinematicScrim.detailLeftScrim
-                    .frame(width: geometry.size.width, height: height * 0.82)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-
+                // Deep color-matched bottom melt keeping the upper ~60% artwork completely clean & unobstructed
                 LinearGradient(
                     stops: [
-                        .init(color: .clear, location: 0.22),
-                        .init(color: Color.black.opacity(0.62), location: 0.54),
-                        .init(color: Color.black, location: 0.78),
-                        .init(color: Color.black, location: 1.0)
+                        .init(color: .clear, location: 0.0),
+                        .init(color: .clear, location: 0.48),
+                        .init(color: scrimTint.opacity(0.42), location: 0.62),
+                        .init(color: baseDark.opacity(0.92), location: 0.74),
+                        .init(color: baseDark, location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
 
-                VStack(alignment: .leading, spacing: 14) {
-                    if let tmdbId, tmdbId > 0 {
-                        TitleLogoView(
-                            title: title,
-                            mediaType: mediaType == "series" ? "tv" : "movie",
-                            tmdbId: tmdbId,
-                            preloadedLogoPath: logoPath,
-                            maxWidth: 520,
-                            maxHeight: 118,
-                            fallbackFontSize: 52,
-                            alignment: .leading
-                        )
-                    } else {
-                        Text(title)
-                            .font(.system(size: 52, weight: .bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                    }
-
-                    if let metadataText, !metadataText.isEmpty {
-                        Text(metadataText)
-                            .font(.system(size: 22, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.78))
-                            .lineLimit(1)
-                    }
-
-                    if let contextBadgeText, !contextBadgeText.isEmpty {
-                        HStack(spacing: 8) {
-                            Image(systemName: AuraSymbols.play)
-                                .font(.system(size: 14, weight: .bold))
-                            Text(contextBadgeText)
-                                .font(.system(size: 18, weight: .semibold))
-                        }
-                        .foregroundStyle(.white.opacity(0.92))
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 9)
-                        .background(
-                            reduceTransparency ? AuraColorSystem.reducedTransparencySurface : Color.white.opacity(0.12),
-                            in: Capsule(style: .continuous)
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.20), lineWidth: 1)
-                        )
-                    }
+                if !reduceTransparency {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.58),
+                            .init(color: scrimTint.opacity(0.24), location: 0.84),
+                            .init(color: scrimTint.opacity(0.32), location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                 }
-                .frame(maxWidth: geometry.size.width * 0.56, alignment: .leading)
-                .padding(.leading, AuraDesignMetrics.screenHorizontalInset)
-                .padding(.bottom, 340)
             }
-            .frame(width: geometry.size.width, height: height, alignment: .topLeading)
+            .frame(width: width, height: height, alignment: .top)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
-    // MARK: - Compact Floating Bottom Presentation Dock Panel
+    // MARK: - Minimalist Lower-Left Title + Bottom Horizontal Stream Shelf
 
-    private func bottomDockPanel(items: [AuraIdentifiedStream]) -> some View {
-        VStack(alignment: .leading, spacing: 20) {
-            dockHeaderBar
-
-            dockContentRow(items: items)
-        }
-        .padding(.horizontal, 36)
-        .padding(.vertical, 26)
-        .auraNativeGlassContainerSurface(cornerRadius: 28)
-    }
-
-    private var dockHeaderBar: some View {
-        HStack(alignment: .center, spacing: 18) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 12) {
-                    Text("Select Stream")
-                        .font(.system(size: 28, weight: .bold))
-                        .foregroundStyle(.white)
-
-                    if isLoadingMore && !streams.isEmpty {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(.white)
-                            Text("Finding more sources...")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(Color.white.opacity(0.74))
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.10), in: Capsule(style: .continuous))
-                    }
-                }
-
-                Text(effectiveSubtitle)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(AuraColorSystem.metadataGray)
+    private func bottomCinemaShelf(items: [AuraIdentifiedStream]) -> some View {
+        VStack(alignment: .leading, spacing: 26) {
+            HStack(alignment: .center, spacing: 16) {
+                Text(title.uppercased())
+                    .font(.system(size: 50, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(.white)
                     .lineLimit(1)
-            }
+                    .truncationMode(.tail)
 
-            Spacer()
-
-            HStack(spacing: 12) {
-                if let best = bestPlayableStream {
-                    AuraNativeCapsuleButton(title: "Play Best", prominent: false) {
-                        onSelect(best)
-                    }
-                    .controlSize(.small)
-                    .focused($focusedControl, equals: .playBest)
-                    .accessibilityIdentifier("stream-picker-play-first")
-                    .accessibilityLabel("Play Best")
-                    .accessibilityHint("Starts the top compatible stream immediately")
+                if isLoadingMore && !streams.isEmpty {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white.opacity(0.75))
                 }
-
-                Button(action: onDismiss) {
-                    Image(systemName: AuraSymbols.dismiss)
-                        .font(AuraTypography.actionLabel)
-                        .frame(width: 30, height: 30)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.small)
-                .focused($focusedControl, equals: .close)
-                .accessibilityIdentifier("stream-picker-close")
-                .accessibilityLabel("Close")
             }
+            .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+
+            shelfContentRow(items: items)
         }
-        .focusSection()
     }
 
     @ViewBuilder
-    private func dockContentRow(items: [AuraIdentifiedStream]) -> some View {
+    private func shelfContentRow(items: [AuraIdentifiedStream]) -> some View {
         if let errorMessage, streams.isEmpty && !isLoadingMore {
             HStack(spacing: 18) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 30))
+                    .font(.system(size: 28))
                     .foregroundStyle(.white.opacity(0.84))
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -530,7 +520,7 @@ struct StreamPickerSheet: View {
                         .foregroundStyle(.white)
                     Text(errorMessage)
                         .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(AuraColorSystem.metadataGray)
+                        .foregroundStyle(Color.white.opacity(0.68))
                         .lineLimit(2)
                 }
 
@@ -543,45 +533,51 @@ struct StreamPickerSheet: View {
                         .accessibilityIdentifier("stream-picker-retry")
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 136, alignment: .leading)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 22)
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
+            .modifier(StreamShelfStatusSurfaceModifier(reduceTransparency: reduceTransparency))
+            .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("stream-picker-error-state")
         } else if streams.isEmpty {
             if isLoadingMore {
                 HStack(spacing: 18) {
                     ProgressView()
-                        .scaleEffect(1.25)
+                        .scaleEffect(1.2)
                         .tint(.white)
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Searching Streams...")
                             .font(.system(size: 21, weight: .bold))
                             .foregroundStyle(.white)
-                        Text("Checking configured AIOStreams and addon providers...")
+                        Text("Checking configured stream providers...")
                             .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(AuraColorSystem.metadataGray)
+                            .foregroundStyle(Color.white.opacity(0.68))
                     }
 
                     Spacer()
                 }
-                .frame(maxWidth: .infinity, minHeight: 136, alignment: .leading)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 28)
+                .padding(.vertical, 22)
+                .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
+                .modifier(StreamShelfStatusSurfaceModifier(reduceTransparency: reduceTransparency))
+                .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("stream-picker-loading-state")
             } else {
                 HStack(spacing: 18) {
                     Image(systemName: "play.slash")
-                        .font(.system(size: 30))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .font(.system(size: 28))
+                        .foregroundStyle(.white.opacity(0.5))
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text("No Streams Available")
                             .font(.system(size: 21, weight: .bold))
                             .foregroundStyle(.white)
-                        Text("Configure a valid AIOStreams, Stremio, or Nuvio manifest URL in Settings → Servers & Accounts.")
+                        Text("Configure a valid AIOStreams, Stremio, or Nuvio manifest URL in Settings.")
                             .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(AuraColorSystem.metadataGray)
+                            .foregroundStyle(Color.white.opacity(0.68))
                             .lineLimit(2)
                     }
 
@@ -594,8 +590,11 @@ struct StreamPickerSheet: View {
                             .accessibilityIdentifier("stream-picker-retry")
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 136, alignment: .leading)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 28)
+                .padding(.vertical, 22)
+                .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
+                .modifier(StreamShelfStatusSurfaceModifier(reduceTransparency: reduceTransparency))
+                .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("stream-picker-empty-state")
             }
@@ -609,7 +608,7 @@ struct StreamPickerSheet: View {
                                 stream: item.stream,
                                 isActive: AuraStreamPickerIdentity.matchesSelected(item.stream, selected: selectedStream),
                                 isFocused: focusedControl == .stream(item.stableId),
-                                presentation: AuraStreamPresentationHelper.cardPresentation(for: item.stream, index: item.index),
+                                lines: AuraStreamPresentationHelper.minimalistCardLines(for: item.stream, index: item.index),
                                 onSelect: { onSelect(item.stream) }
                             )
                             .equatable()
@@ -617,8 +616,8 @@ struct StreamPickerSheet: View {
                             .id(item.stableId)
                         }
                     }
-                    .padding(.vertical, 12)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+                    .padding(.vertical, 14)
                     .onChange(of: focusedControl) { _, target in
                         if case .stream(let stableId) = target {
                             withAnimation(AuraAccessibility.effectiveAnimation(.easeInOut(duration: 0.18), reduceMotion: reduceMotion)) {
@@ -634,20 +633,41 @@ struct StreamPickerSheet: View {
                 }
             }
             .scrollClipDisabled()
-            .frame(height: 158)
+            .frame(height: 140)
             .focusSection()
         }
     }
 }
 
-// MARK: - Horizontal Stream Card (4 Across Primary Dock Viewport)
+// MARK: - Translucent Status Surface Helper
+
+private struct StreamShelfStatusSurfaceModifier: ViewModifier {
+    let reduceTransparency: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        if reduceTransparency {
+            content
+                .background(AuraColorSystem.reducedTransparencySurface, in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+        } else {
+            content
+                .background(Color.black.opacity(0.38), in: shape)
+                .glassEffect(.regular, in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+        }
+    }
+}
+
+// MARK: - Minimalist 2-Line Native Liquid Glass Stream Card
 
 private struct StreamPickerCardView: View, Equatable {
     let index: Int
     let stream: StremioStream
     let isActive: Bool
     let isFocused: Bool
-    let presentation: AuraStreamCardPresentation
+    let lines: AuraMinimalistStreamLines
     let onSelect: () -> Void
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -657,89 +677,79 @@ private struct StreamPickerCardView: View, Equatable {
         lhs.stream == rhs.stream &&
         lhs.isActive == rhs.isActive &&
         lhs.isFocused == rhs.isFocused &&
-        lhs.presentation == rhs.presentation
-    }
-
-    private var primaryColor: Color {
-        isFocused ? .black : .white
-    }
-
-    private var secondaryColor: Color {
-        isFocused ? Color.black.opacity(0.76) : Color.white.opacity(0.84)
-    }
-
-    private var tertiaryColor: Color {
-        isFocused ? Color.black.opacity(0.58) : AuraColorSystem.metadataGray
-    }
-
-    private var cardBackground: Color {
-        if isFocused {
-            return .white
-        }
-        return reduceTransparency ? AuraColorSystem.reducedTransparencySurface : Color.white.opacity(0.08)
-    }
-
-    private var borderStrokeColor: Color {
-        if isFocused {
-            return .clear
-        }
-        return Color.white.opacity(isActive ? 0.45 : 0.14)
+        lhs.lines == rhs.lines
     }
 
     private var cardAccessibilityLabel: String {
-        [presentation.headline, presentation.detailLine, presentation.sourceLine]
+        [lines.resolutionLine, lines.detailLine]
             .compactMap { $0 }
             .joined(separator: ", ")
     }
 
     var body: some View {
+        let cardShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+
         Button(action: onSelect) {
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    if isActive {
-                        Image(systemName: AuraSymbols.watchedFill)
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(isFocused ? Color.black : Color.white)
-                    }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(lines.resolutionLine)
+                    .font(.system(size: 23, weight: .bold))
+                    .foregroundStyle(isFocused ? Color.black : Color.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
 
-                    Text(presentation.headline)
-                        .font(.system(size: 19, weight: .bold))
-                        .foregroundStyle(primaryColor)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-
-                if let detailLine = presentation.detailLine {
+                if let detailLine = lines.detailLine {
                     Text(detailLine)
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(secondaryColor)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-
-                if let sourceLine = presentation.sourceLine {
-                    Text(sourceLine)
-                        .font(.system(size: 14, weight: .regular))
-                        .foregroundStyle(tertiaryColor)
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(isFocused ? Color.black.opacity(0.68) : Color.white.opacity(0.72))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
             }
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 16)
-            .frame(width: 412, height: 132)
-            .background(cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(borderStrokeColor, lineWidth: isActive ? 1.5 : 1.0)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+            .frame(width: 416, height: 112, alignment: .leading)
+            .modifier(
+                StreamCardSurfaceModifier(
+                    shape: cardShape,
+                    isFocused: isFocused,
+                    isActive: isActive,
+                    reduceTransparency: reduceTransparency
+                )
             )
-            .auraNativeArtworkFocusShape(cornerRadius: 16)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.card)
+        .buttonBorderShape(.roundedRectangle(radius: 18))
         .accessibilityIdentifier("stream-card-\(index)")
         .accessibilityLabel(cardAccessibilityLabel)
         .accessibilityValue(isActive ? "Current" : "")
         .accessibilityHint("Starts playback using this stream")
+    }
+}
+
+private struct StreamCardSurfaceModifier: ViewModifier {
+    let shape: RoundedRectangle
+    let isFocused: Bool
+    let isActive: Bool
+    let reduceTransparency: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isFocused {
+            content
+                .background(Color.white, in: shape)
+        } else if reduceTransparency {
+            content
+                .background(AuraColorSystem.reducedTransparencySurface, in: shape)
+                .overlay(
+                    shape.strokeBorder(Color.white.opacity(isActive ? 0.42 : 0.16), lineWidth: isActive ? 1.5 : 1.0)
+                )
+        } else {
+            content
+                .background(Color.black.opacity(0.42), in: shape)
+                .glassEffect(.regular, in: shape)
+                .overlay(
+                    shape.strokeBorder(Color.white.opacity(isActive ? 0.42 : 0.18), lineWidth: isActive ? 1.5 : 1.0)
+                )
+        }
     }
 }

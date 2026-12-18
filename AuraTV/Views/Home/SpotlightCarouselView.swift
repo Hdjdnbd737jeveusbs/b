@@ -27,6 +27,8 @@ struct SpotlightCarouselView: View {
     var customBackdrops: [Int: String] = [:]
     var showLogos: Bool = true
     var autoPlayTrailersOnFocus: Bool = false
+    var scrollProgress: CGFloat = 0
+    var zoomNamespace: Namespace.ID? = nil
     var focusedItem: FocusState<String?>.Binding
     var onPlayItem: ((TMDBMovie, Bool) -> Void)? = nil
     var onPlayPreview: ((HomeFocusedTrailerPreview, Bool) -> Void)? = nil
@@ -37,6 +39,7 @@ struct SpotlightCarouselView: View {
     @State private var metadataRevealTask: Task<Void, Never>? = nil
     @State private var heroNavigationTarget: HeroNavDestination? = nil
     @State private var previewStore = HeroTrailerPreviewStore.shared
+    @State private var themeCoordinator = AppThemeCoordinator.shared
     @State private var resolvedHeroState: AuraArtworkResolvedState? = nil
 
     private struct HeroNavDestination: Identifiable, Hashable {
@@ -52,7 +55,37 @@ struct SpotlightCarouselView: View {
         let voteAverage: Double?
     }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .callout) private var metadataFontSize: CGFloat = 20
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.auraZoomNamespace) private var envZoomNamespace
+
+    private var resolvedZoomNamespace: Namespace.ID? {
+        zoomNamespace ?? envZoomNamespace
+    }
+
+    private var clampedScrollProgress: CGFloat {
+        min(max(scrollProgress, 0), 1)
+    }
+
+    private var activeHeroZoomID: String {
+        if let preview = trailerPreview {
+            return AuraZoomTransitionID.hero(mediaType: preview.mediaType, tmdbId: preview.tmdbId)
+        }
+        guard !items.isEmpty else { return "zoom_hero_empty" }
+        return AuraZoomTransitionID.hero(mediaType: "movie", tmdbId: currentItem.id)
+    }
+
+    private var activeHeroAccessibilityTitle: String {
+        if let preview = trailerPreview {
+            return preview.title
+        }
+        return items.isEmpty ? "Featured" : currentItem.title
+    }
+
+    private var localizedScrimTint: Color {
+        guard !reduceTransparency else { return .black }
+        let extracted = themeCoordinator.focusedGlowColor
+        return extracted == .clear ? .black : extracted
+    }
 
     private var isHeroFocused: Bool {
         focusedItem.wrappedValue == "home_hero"
@@ -186,69 +219,33 @@ struct SpotlightCarouselView: View {
         items[(currentIndex + 1) % items.count]
     }
 
-    // MARK: - Style A: Full-Bleed Ambient Hero (Approved Clean Hero: ClearLogo + Compact Metadata)
+    // MARK: - Style A: Full-Bleed Ambient Hero (Clean Title Logo Only + Localized Color-Matched Scrim)
 
     private var ambientHero: some View {
-        Button {
+        let scroll = clampedScrollProgress
+        let backdropBlur: CGFloat = reduceMotion ? 0 : scroll * 22
+        let titleScrollOpacity = max(0.0, 1.0 - (scroll * 1.35))
+
+        return Button {
             heroNavigationTarget = makeHeroNavDestination()
         } label: {
             ZStack(alignment: .bottomLeading) {
                 Color.black
 
-                // Full-bleed edge-to-edge hero backdrop dissolving smoothly into pure black canvas
+                // Full-bleed edge-to-edge hero artwork with scroll-driven dynamic blur & dim
                 heroBackdropLayer(width: nil, height: 690)
                     .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
+                    .blur(radius: backdropBlur)
                     .clipped()
-                    .overlay(
-                        LinearGradient(
-                            stops: [
-                                .init(color: Color.black.opacity(0.62), location: 0.0),
-                                .init(color: Color.black.opacity(0.26), location: 0.44),
-                                .init(color: Color.black.opacity(0.0), location: 0.78)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .overlay(
-                        LinearGradient(
-                            stops: [
-                                .init(color: Color.black.opacity(0.24), location: 0.0),
-                                .init(color: .clear, location: 0.24),
-                                .init(color: Color.black.opacity(0.28), location: 0.54),
-                                .init(color: Color.black.opacity(0.68), location: 0.78),
-                                .init(color: Color.black.opacity(0.94), location: 0.92),
-                                .init(color: .black, location: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
+                    .overlay(Color.black.opacity(scroll * 0.56))
+                    .overlay(localizedColorMatchedHeroScrim)
 
-                // Lower-Left Hero Identity Block (ClearLogo + Compact Metadata with Gray Star)
-                VStack(alignment: .leading, spacing: 12) {
-                    if let preview = trailerPreview {
-                        HStack(spacing: 8) {
-                            Image(systemName: preview.trailerStreamURL != nil ? "speaker.slash.fill" : "play.tv.fill")
-                                .font(.system(size: 12, weight: .bold))
-                            Text(preview.trailerName.map { "TRAILER PREVIEW · \($0.uppercased())" } ?? "TRAILER PREVIEW")
-                                .font(.system(size: 13, weight: .bold))
-                                .tracking(2.4)
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(AuraColorSystem.metadataGray)
-                    }
-
-                    activeTitleView(maxWidth: 540, maxHeight: 112, fallbackSize: 54)
-                        .opacity(metadataVisible ? 1.0 : 0.0)
-                        .offset(y: metadataVisible ? 0 : 8)
-
-                    activeMetadataRow
-                        .opacity(metadataVisible ? 1.0 : 0.0)
-                        .offset(y: metadataVisible ? 0 : 10)
-                }
-                .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
-                .padding(.bottom, 44)
+                // Lower-Left Hero Identity: Title Logo ONLY (zero pagination dots, buttons, or extra clutter)
+                activeTitleView(maxWidth: 560, maxHeight: 132, fallbackSize: 54)
+                    .opacity(metadataVisible ? titleScrollOpacity : 0.0)
+                    .offset(y: metadataVisible ? 0 : 8)
+                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+                    .padding(.bottom, 44)
             }
             .frame(maxWidth: .infinity, minHeight: 690, maxHeight: 690)
             .contentShape(Rectangle())
@@ -258,7 +255,10 @@ struct SpotlightCarouselView: View {
         .buttonStyle(AuraHeroClearButtonStyle())
         .focusEffectDisabled()
         .focused(focusedItem, equals: "home_hero")
+        .auraMatchedZoomSource(id: activeHeroZoomID, in: resolvedZoomNamespace)
         .accessibilityIdentifier("home-ambient-hero")
+        .accessibilityLabel(activeHeroAccessibilityTitle)
+        .accessibilityHint("Opens featured title details")
         .onPlayPauseCommand {
             handlePlayAction(forcePicker: false)
         }
@@ -277,107 +277,109 @@ struct SpotlightCarouselView: View {
         })
     }
 
-    // MARK: - Style B: Spotlight Rounded Carousel (With Peeking Next Card)
+    private var localizedColorMatchedHeroScrim: some View {
+        ZStack(alignment: .bottomLeading) {
+            // Localized color-matched bottom transition (upper 50% artwork stays clean and unobstructed)
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .clear, location: 0.50),
+                    .init(color: localizedScrimTint.opacity(0.36), location: 0.68),
+                    .init(color: Color.black.opacity(0.76), location: 0.85),
+                    .init(color: .black, location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            // Localized color-matched radial vignette strictly behind the lower-left Title Logo
+            RadialGradient(
+                stops: [
+                    .init(color: Color.black.opacity(0.64), location: 0.0),
+                    .init(color: localizedScrimTint.opacity(0.38), location: 0.36),
+                    .init(color: .clear, location: 0.78)
+                ],
+                center: .bottomLeading,
+                startRadius: 20,
+                endRadius: 620
+            )
+        }
+        .allowsHitTesting(false)
+    }
+
+    // MARK: - Style B: Spotlight Rounded Carousel (Clean Title Logo Only, Zero Pagination Dots)
 
     private var spotlightHero: some View {
-        VStack(spacing: 18) {
-            GeometryReader { geometry in
-                let cardWidth = max(geometry.size.width - 200, 960)
-                let cardHeight: CGFloat = 490
+        let scroll = clampedScrollProgress
+        let backdropBlur: CGFloat = reduceMotion ? 0 : scroll * 18
 
-                HStack(spacing: 28) {
-                    // Main Active Hero Card
-                    NavigationLink(destination: activeHeroDestination) {
-                        ZStack(alignment: .bottomLeading) {
-                            heroBackdropLayer(width: cardWidth, height: cardHeight)
+        return GeometryReader { geometry in
+            let cardWidth = max(geometry.size.width - 200, 960)
+            let cardHeight: CGFloat = 490
 
-                            LinearGradient(
-                                stops: [
-                                    .init(color: Color.black.opacity(0.88), location: 0.0),
-                                    .init(color: Color.black.opacity(0.52), location: 0.42),
-                                    .init(color: .clear, location: 0.88)
-                                ],
-                                startPoint: .bottomLeading,
-                                endPoint: .topTrailing
-                            )
+            HStack(spacing: 28) {
+                // Main Active Hero Card
+                NavigationLink(destination: activeHeroDestination) {
+                    ZStack(alignment: .bottomLeading) {
+                        heroBackdropLayer(width: cardWidth, height: cardHeight)
+                            .blur(radius: backdropBlur)
+                            .overlay(Color.black.opacity(scroll * 0.45))
 
-                            LinearGradient(
-                                colors: [Color.black.opacity(0.92), .clear],
-                                startPoint: .bottom,
-                                endPoint: .center
-                            )
+                        localizedColorMatchedHeroScrim
 
-                            VStack(alignment: .leading, spacing: 12) {
-                                if let preview = trailerPreview {
-                                    HStack(spacing: 8) {
-                                        Image(systemName: preview.trailerStreamURL != nil ? "speaker.slash.fill" : "play.tv.fill")
-                                            .font(.system(size: 12, weight: .bold))
-                                        Text(preview.trailerName.map { "TRAILER PREVIEW · \($0.uppercased())" } ?? "TRAILER PREVIEW")
-                                            .font(.system(size: 13, weight: .bold))
-                                            .tracking(2.4)
-                                            .lineLimit(1)
-                                    }
-                                    .foregroundStyle(Color.auraAccent)
-                                }
-
-                                activeTitleView(maxWidth: 520, maxHeight: 130, fallbackSize: 54)
-                                    .opacity(metadataVisible ? 1.0 : 0.0)
-                                    .offset(y: metadataVisible ? 0 : 8)
-
-                                activeMetadataRow
-                                    .opacity(metadataVisible ? 1.0 : 0.0)
-                                    .offset(y: metadataVisible ? 0 : 10)
-                            }
+                        activeTitleView(maxWidth: 520, maxHeight: 130, fallbackSize: 54)
+                            .opacity(metadataVisible ? 1.0 : 0.0)
+                            .offset(y: metadataVisible ? 0 : 8)
                             .padding(.horizontal, 52)
                             .padding(.bottom, 38)
-                        }
-                        .frame(width: cardWidth, height: cardHeight)
-                        .auraNativeArtworkFocusShape(cornerRadius: 22)
                     }
-                    .buttonStyle(.borderless)
-                    .focused(focusedItem, equals: "home_hero")
-                    .onPlayPauseCommand {
-                        handlePlayAction(forcePicker: false)
-                    }
-                    .modifier(MediaPosterContextMenuModifier(
-                        tmdbId: trailerPreview?.tmdbId ?? currentItem.id,
-                        mediaType: trailerPreview?.mediaType ?? "movie",
-                        title: trailerPreview?.title ?? currentItem.title,
-                        posterPath: trailerPreview?.posterPath ?? currentItem.posterPath,
-                        backdropPath: trailerPreview?.backdropPath ?? currentItem.backdropPath
-                    ))
+                    .frame(width: cardWidth, height: cardHeight)
+                    .auraNativeArtworkFocusShape(cornerRadius: 22)
+                }
+                .buttonStyle(.borderless)
+                .focused(focusedItem, equals: "home_hero")
+                .auraMatchedZoomSource(id: activeHeroZoomID, in: resolvedZoomNamespace)
+                .accessibilityLabel(activeHeroAccessibilityTitle)
+                .onPlayPauseCommand {
+                    handlePlayAction(forcePicker: false)
+                }
+                .modifier(MediaPosterContextMenuModifier(
+                    tmdbId: trailerPreview?.tmdbId ?? currentItem.id,
+                    mediaType: trailerPreview?.mediaType ?? "movie",
+                    title: trailerPreview?.title ?? currentItem.title,
+                    posterPath: trailerPreview?.posterPath ?? currentItem.posterPath,
+                    backdropPath: trailerPreview?.backdropPath ?? currentItem.backdropPath
+                ))
 
-                    // Next Peeking Card on the right edge
-                    if items.count > 1 {
-                        ZStack(alignment: .bottomLeading) {
-                            backdropImage(for: nextItem, width: cardWidth, height: cardHeight)
+                // Next Peeking Card on the right edge
+                if items.count > 1 {
+                    ZStack(alignment: .bottomLeading) {
+                        backdropImage(for: nextItem, width: cardWidth, height: cardHeight)
 
-                            LinearGradient(
-                                colors: [Color.black.opacity(0.88), .clear],
-                                startPoint: .bottom,
-                                endPoint: .top
-                            )
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .clear, location: 0.52),
+                                .init(color: Color.black.opacity(0.84), location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
 
-                            VStack(alignment: .leading, spacing: 8) {
-                                heroTitleView(for: nextItem, maxWidth: 360, maxHeight: 80, fallbackSize: 36)
-                            }
+                        heroTitleView(for: nextItem, maxWidth: 360, maxHeight: 80, fallbackSize: 36)
                             .padding(.leading, 36)
                             .padding(.bottom, 36)
-                        }
-                        .frame(width: cardWidth, height: cardHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                        .opacity(0.78)
                     }
+                    .frame(width: cardWidth, height: cardHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .opacity(0.78)
                 }
-                .padding(.leading, 80)
-                .padding(.vertical, 14)
             }
-            .scrollClipDisabled()
-            .frame(height: 518)
-
-            // Centered pagination dots underneath Spotlight card
-            paginationDots(activeWidth: 22, dotWidth: 8, height: 5)
+            .padding(.leading, 80)
+            .padding(.vertical, 14)
         }
+        .scrollClipDisabled()
+        .frame(height: 518)
     }
 
     // MARK: - Subviews
@@ -490,27 +492,6 @@ struct SpotlightCarouselView: View {
     }
 
     @ViewBuilder
-    private var activeMetadataRow: some View {
-        switch activePresentation {
-        case .preview(let preview):
-            let displayVote = (preview.mediaType == "movie" ? ratings[preview.tmdbId] : nil) ?? preview.voteAverage
-            AuraMediaMetadataLineView(
-                year: preview.releaseYear,
-                rating: displayVote,
-                genre: preview.mediaType == "series" ? "Series" : "Movie",
-                placement: .trailing,
-                fontSize: metadataFontSize,
-                starSize: 15,
-                foregroundColor: Color.white.opacity(0.76),
-                starColor: AuraColorSystem.metadataGray,
-                ratingColor: Color.white.opacity(0.86)
-            )
-        case .spotlight(let movie):
-            metadataRow(for: movie)
-        }
-    }
-
-    @ViewBuilder
     private func heroBackdropLayer(width: CGFloat?, height: CGFloat) -> some View {
         switch activePresentation {
         case .preview(let preview):
@@ -548,28 +529,6 @@ struct SpotlightCarouselView: View {
             maxHeight: maxHeight,
             fallbackFontSize: fallbackSize,
             alignment: .leading
-        )
-    }
-
-    @ViewBuilder
-    private func metadataRow(for item: TMDBMovie) -> some View {
-        let year = item.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
-        let genres = item.genreIds.flatMap {
-            let names = TMDBGenres.movieGenreNames(for: $0).prefix(2).joined(separator: ", ")
-            return names.isEmpty ? nil : names
-        }
-        let vote = ratings[item.id] ?? item.voteAverage
-
-        AuraMediaMetadataLineView(
-            year: year,
-            rating: vote,
-            genre: genres,
-            placement: .trailing,
-            fontSize: metadataFontSize,
-            starSize: 15,
-            foregroundColor: Color.white.opacity(0.76),
-            starColor: AuraColorSystem.metadataGray,
-            ratingColor: Color.white.opacity(0.86)
         )
     }
 
@@ -642,24 +601,6 @@ struct SpotlightCarouselView: View {
     private func backdropPlaceholder(width: CGFloat?, height: CGFloat) -> some View {
         AuraShimmerPlaceholderView(cornerRadius: 0, iconName: "film")
             .frame(maxWidth: width ?? .infinity, minHeight: height, maxHeight: height)
-    }
-
-    private func paginationDots(
-        activeWidth: CGFloat,
-        dotWidth: CGFloat,
-        height: CGFloat,
-        spacing: CGFloat = 10,
-        maxDots: Int = 6
-    ) -> some View {
-        let count = min(max(items.count, 1), maxDots)
-        let activeIdx = currentIndex % count
-        return HStack(spacing: spacing) {
-            ForEach(0..<count, id: \.self) { index in
-                Capsule()
-                    .fill(index == activeIdx ? Color.white : Color.white.opacity(0.35))
-                    .frame(width: index == activeIdx ? activeWidth : dotWidth, height: height)
-            }
-        }
     }
 
     private var heroPlaceholder: some View {

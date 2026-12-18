@@ -527,18 +527,18 @@ struct ChangeArtworkView: View {
 
             VStack(spacing: 0) {
                 topBarHeader
-                    .padding(.top, 52)
+                    .padding(.top, 48)
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
 
                 Spacer()
 
                 lowerLeftLogoAndStatus
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
-                    .padding(.bottom, 22)
+                    .padding(.bottom, 26)
 
                 bottomFloatingDock
-                    .padding(.horizontal, 48)
-                    .padding(.bottom, 40)
+                    .padding(.horizontal, 52)
+                    .padding(.bottom, 44)
             }
 
             VStack {
@@ -553,6 +553,7 @@ struct ChangeArtworkView: View {
             }
         }
         .ignoresSafeArea()
+        .preferredColorScheme(.dark)
         .task {
             draft.syncCommitted(
                 backdrop: committedBackdropPath,
@@ -682,14 +683,14 @@ struct ChangeArtworkView: View {
                     .allowsHitTesting(false)
                 }
 
-                // Top & bottom scrims preserving header legibility and dock contrast
+                // Restrained top & bottom scrims keeping upper/center artwork bright while preserving header & dock contrast
                 LinearGradient(
                     stops: [
-                        .init(color: Color.black.opacity(0.58), location: 0.0),
-                        .init(color: .clear, location: 0.24),
-                        .init(color: .clear, location: 0.50),
-                        .init(color: Color.black.opacity(0.76), location: 0.80),
-                        .init(color: Color.black.opacity(0.94), location: 1.0)
+                        .init(color: Color.black.opacity(0.50), location: 0.0),
+                        .init(color: .clear, location: 0.22),
+                        .init(color: .clear, location: 0.56),
+                        .init(color: Color.black.opacity(0.72), location: 0.82),
+                        .init(color: Color.black.opacity(0.92), location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -716,9 +717,8 @@ struct ChangeArtworkView: View {
                     Text("Change Artwork")
                         .font(.system(size: 24, weight: .medium))
                 }
-                .foregroundStyle(.white.opacity(0.92))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
                 .contentShape(Capsule(style: .continuous))
             }
             .buttonStyle(.plain)
@@ -841,7 +841,9 @@ struct ChangeArtworkView: View {
     // MARK: - Floating Bottom Liquid Glass Thumbnail Strip Dock
 
     private var bottomFloatingDock: some View {
-        Group {
+        let dockShape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+
+        return Group {
             if isLoading {
                 HStack(spacing: 16) {
                     ProgressView().tint(.white)
@@ -849,31 +851,31 @@ struct ChangeArtworkView: View {
                         .font(.system(size: 19, weight: .medium))
                         .foregroundStyle(.white.opacity(0.84))
                 }
-                .frame(maxWidth: .infinity, minHeight: 224)
+                .frame(maxWidth: .infinity, minHeight: 236)
             } else if let errorMessage, currentAssets.isEmpty {
                 VStack(spacing: 8) {
                     Text("Unable to Load Artwork")
                         .font(.system(size: 20, weight: .bold))
                         .foregroundStyle(.white)
                     Text(errorMessage)
-                        .font(.system(size: 16))
+                        .font(.system(size: 16, weight: .regular))
                         .foregroundStyle(AuraColorSystem.metadataGray)
                 }
-                .frame(maxWidth: .infinity, minHeight: 224)
+                .frame(maxWidth: .infinity, minHeight: 236)
             } else if currentAssets.isEmpty {
                 HStack(spacing: 12) {
                     Image(systemName: "photo.on.rectangle.angled")
-                        .font(.system(size: 24))
+                        .font(.system(size: 24, weight: .medium))
                         .foregroundStyle(.white.opacity(0.45))
                     Text("No \(selectedTab.rawValue) Available")
                         .font(.system(size: 19, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.75))
                 }
-                .frame(maxWidth: .infinity, minHeight: 224)
+                .frame(maxWidth: .infinity, minHeight: 236)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     ScrollViewReader { proxy in
-                        LazyHStack(spacing: 20) {
+                        LazyHStack(spacing: 24) {
                             ForEach(Array(currentAssets.enumerated()), id: \.element.filePath) { idx, asset in
                                 ArtworkThumbnailCardView(
                                     index: idx,
@@ -898,8 +900,8 @@ struct ChangeArtworkView: View {
                                 .id(asset.filePath)
                             }
                         }
-                        .padding(.horizontal, 26)
-                        .padding(.vertical, 18)
+                        .padding(.horizontal, 28)
+                        .padding(.vertical, 22)
                         .onChange(of: focusTarget) { _, newTarget in
                             guard case .asset(let newPath) = newTarget else { return }
                             withAnimation(AuraAccessibility.effectiveAnimation(.easeInOut(duration: 0.18), reduceMotion: reduceMotion)) {
@@ -909,11 +911,26 @@ struct ChangeArtworkView: View {
                     }
                 }
                 .scrollClipDisabled()
-                .frame(height: 238)
+                .frame(height: 248)
                 .focusSection()
             }
         }
-        .auraNativeMaterialContainerSurface(cornerRadius: 28)
+        .background {
+            if reduceTransparency {
+                dockShape
+                    .fill(AuraColorSystem.reducedTransparencySurface)
+                    .overlay(
+                        dockShape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                    )
+            } else {
+                dockShape
+                    .fill(Color.black.opacity(0.46))
+                    .glassEffect(.regular, in: dockShape)
+                    .overlay(
+                        dockShape.strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                    )
+            }
+        }
     }
 
     // MARK: - Persistence & Data Loading
@@ -1161,6 +1178,8 @@ private struct ArtworkThumbnailCardView: View, Equatable {
     }
 
     var body: some View {
+        let cardShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
         Button(action: onActivate) {
             ZStack {
                 Group {
@@ -1202,16 +1221,16 @@ private struct ArtworkThumbnailCardView: View, Equatable {
                                         .font(.system(size: 10, weight: .bold))
                                 }
                                 Text(stateBadgeText)
-                                    .font(.system(size: 11, weight: .bold))
+                                    .font(.system(size: 11, weight: .semibold))
                             }
                             .foregroundStyle(isCommitted ? .black : .white)
-                            .padding(.horizontal, 9)
+                            .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .background(
-                                isCommitted ? Color.white : Color.black.opacity(0.74),
+                                isCommitted ? Color.white : Color.black.opacity(0.76),
                                 in: Capsule(style: .continuous)
                             )
-                            .padding(8)
+                            .padding(10)
 
                             Spacer()
                         }
@@ -1223,23 +1242,25 @@ private struct ArtworkThumbnailCardView: View, Equatable {
                         HStack {
                             Spacer()
                             Image(systemName: isMultiSelected ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 20))
+                                .font(.system(size: 20, weight: .medium))
                                 .foregroundStyle(.white)
-                                .padding(8)
+                                .padding(10)
                         }
                         Spacer()
                     }
                 }
             }
             .frame(width: cardSize.width, height: cardSize.height)
+            .clipShape(cardShape)
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                cardShape
                     .strokeBorder(
-                        isFocused ? Color.white : (isPreviewed ? Color.white.opacity(0.65) : Color.white.opacity(0.14)),
-                        lineWidth: isFocused ? 3.0 : (isPreviewed ? 2.0 : 1.0)
+                        isFocused ? Color.white : (isPreviewed ? Color.white.opacity(0.58) : Color.white.opacity(0.14)),
+                        lineWidth: isFocused ? 3.5 : (isPreviewed ? 2.0 : 1.0)
                     )
             )
-            .auraNativeArtworkFocusShape(cornerRadius: 12)
+            .contentShape(.hoverEffect, cardShape)
+            .hoverEffect(.highlight)
         }
         .buttonStyle(.borderless)
         .accessibilityIdentifier("artwork-option-\(index)")

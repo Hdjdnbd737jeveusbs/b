@@ -8,9 +8,11 @@ struct SeriesCardView: View, Equatable {
     var cardWidth: CGFloat = 400
     var isFirstInRow: Bool = false
     var memoryTabKey: String? = "Series"
+    var zoomNamespace: Namespace.ID? = nil
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
+    @Environment(\.auraZoomNamespace) private var envZoomNamespace
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
     @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
 
@@ -22,7 +24,8 @@ struct SeriesCardView: View, Equatable {
         lhs.overrideBackdropPath == rhs.overrideBackdropPath &&
         lhs.cardWidth == rhs.cardWidth &&
         lhs.isFirstInRow == rhs.isFirstInRow &&
-        lhs.memoryTabKey == rhs.memoryTabKey
+        lhs.memoryTabKey == rhs.memoryTabKey &&
+        lhs.zoomNamespace == rhs.zoomNamespace
     }
 
     private var cardYear: String? {
@@ -105,6 +108,10 @@ struct SeriesCardView: View, Equatable {
         }
         .buttonStyle(.borderless)
         .focused($isFocused)
+        .auraMatchedZoomSource(
+            id: AuraZoomTransitionID.seriesCard(tmdbId: series.id),
+            in: zoomNamespace ?? envZoomNamespace
+        )
         .accessibilityIdentifier("card-series-\(series.id)")
         .accessibilityLabel("\(series.name), \(subtitleLine)")
         .accessibilityHint("Opens series details")

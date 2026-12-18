@@ -20,17 +20,9 @@ struct PlayerHUDView: View {
         #endif
 
         ZStack {
-            // Static top scrim + compact upper-left title (plain value props -> never re-evaluates on focus or time ticks)
+            // Static top scrim + crisp bold uppercase title ONLY (matching Apple TV Player HUD)
             VStack {
-                PlayerHUDTopBar(
-                    title: viewModel.title,
-                    mediaType: viewModel.mediaType,
-                    tmdbId: viewModel.tmdbId,
-                    logoPath: viewModel.logoPath,
-                    seasonNumber: viewModel.seasonNumber,
-                    episodeNumber: viewModel.episodeNumber,
-                    episodeTitle: viewModel.episodeTitle
-                )
+                PlayerHUDTopBar(title: viewModel.title)
                 Spacer()
             }
             .allowsHitTesting(false)
@@ -67,6 +59,7 @@ struct PlayerHUDView: View {
             }
         }
         .ignoresSafeArea()
+        .preferredColorScheme(.dark)
         .defaultFocus($focusedControl, Optional(viewModel.requestedHUDFocusControl ?? .subtitles))
         .onAppear {
             applyRequestedHUDFocus(fallback: .subtitles)
@@ -107,65 +100,27 @@ struct PlayerHUDView: View {
 
 private struct PlayerHUDTopBar: View {
     let title: String
-    let mediaType: String
-    let tmdbId: Int
-    var logoPath: String? = nil
-    let seasonNumber: Int?
-    let episodeNumber: Int?
-    let episodeTitle: String?
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             LinearGradient(
-                gradient: Gradient(colors: [Color.black.opacity(0.68), .clear]),
+                gradient: Gradient(colors: [Color.black.opacity(0.58), .clear]),
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 148)
+            .frame(height: 120)
 
-            VStack(alignment: .leading, spacing: 8) {
-                if tmdbId > 0 {
-                    TitleLogoView(
-                        title: title,
-                        mediaType: mediaType == "series" ? "tv" : mediaType,
-                        tmdbId: tmdbId,
-                        preloadedLogoPath: logoPath,
-                        maxWidth: 420,
-                        maxHeight: 40,
-                        fallbackFontSize: 34,
-                        alignment: .leading
-                    )
-                } else {
-                    Text(title.uppercased())
-                        .font(.system(size: 34, weight: .bold))
-                        .tracking(5)
-                        .foregroundStyle(.white)
-                }
-
-                if mediaType == "series",
-                   let season = seasonNumber,
-                   let episode = episodeNumber {
-                    HStack(spacing: 10) {
-                        Text("S\(season) • E\(episode)")
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.88))
-
-                        if let epTitle = episodeTitle, !epTitle.isEmpty {
-                            Text("—")
-                                .foregroundStyle(.white.opacity(0.5))
-                            Text(epTitle)
-                                .font(.system(size: 22, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.82))
-                                .lineLimit(1)
-                        }
-                    }
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("hud-title")
-            .accessibilityLabel(title)
-            .padding(.horizontal, 80)
-            .padding(.top, 42)
+            Text(title.uppercased())
+                .font(.system(size: 30, weight: .bold))
+                .tracking(3.0)
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("hud-title")
+                .accessibilityLabel(title)
+                .padding(.horizontal, 80)
+                .padding(.top, 44)
         }
     }
 }
@@ -174,6 +129,7 @@ private struct PlayerHUDTopBar: View {
 
 private struct PlayerHUDBottomBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("auratv.player.reduceLoudSounds") private var reduceLoudSoundsEnabled: Bool = false
     let viewModel: PlayerViewModel
     let isDisabled: Bool
     var focusedControl: FocusState<HUDFocusTarget?>.Binding
@@ -186,6 +142,29 @@ private struct PlayerHUDBottomBar: View {
         viewModel.selectedExternalSubtitle != nil || viewModel.selectedSubtitleTrackId >= 0
     }
 
+    private var activeSubtitleLanguageLabel: String {
+        if let external = viewModel.selectedExternalSubtitle {
+            let trimmed = external.language.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? external.displayName : trimmed
+        }
+        if viewModel.selectedSubtitleTrackId >= 0,
+           let embedded = viewModel.availableSubtitleTracks.first(where: { $0.id == viewModel.selectedSubtitleTrackId }) {
+            if let localized = AuraAudioTrackFormatter.localizedLanguageName(for: embedded.language), !localized.isEmpty {
+                return localized
+            }
+            let cleanName = embedded.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return cleanName.isEmpty ? "On" : cleanName
+        }
+        return "Off"
+    }
+
+    private var subtitleSyncSubtitleText: String {
+        if abs(viewModel.subtitleSyncSettings.manualOffset) >= 0.005 {
+            return SubtitleSyncEngine.formatOffset(viewModel.subtitleSyncSettings.manualOffset)
+        }
+        return viewModel.subtitleSyncSettings.autoSyncEnabled ? "Auto" : "0.0s"
+    }
+
     var body: some View {
         #if DEBUG
         let _ = Self._printChanges()
@@ -193,134 +172,68 @@ private struct PlayerHUDBottomBar: View {
 
         ZStack(alignment: .bottom) {
             LinearGradient(
-                gradient: Gradient(colors: [.clear, Color.black.opacity(0.72)]),
+                gradient: Gradient(colors: [.clear, Color.black.opacity(0.68)]),
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 204)
+            .frame(height: 172)
 
-            VStack(spacing: 24) {
+            VStack(spacing: 16) {
                 HStack(alignment: .center) {
-                    GlassEffectContainer {
-                        PlayerHUDIconButton(
-                            icon: viewModel.isPlaying ? "pause.fill" : "play.fill",
-                            accessibilityLabel: viewModel.isPlaying ? "Pause" : "Play",
-                            accessibilityValue: viewModel.isPlaying ? "Playing" : "Paused",
-                            control: .playPause,
-                            isActive: !viewModel.isPlaying,
-                            isPopoverOpen: false,
-                            focusedControl: focusedControl
-                        ) {
-                            viewModel.togglePlayPause()
-                        }
+                    PlayerHUDIconButton(
+                        icon: viewModel.isPlaying ? "pause.fill" : "play.fill",
+                        accessibilityLabel: viewModel.isPlaying ? "Pause" : "Play",
+                        accessibilityValue: viewModel.isPlaying ? "Playing" : "Paused",
+                        control: .playPause,
+                        isActive: !viewModel.isPlaying,
+                        isPopoverOpen: false,
+                        focusedControl: focusedControl
+                    ) {
+                        viewModel.togglePlayPause()
                     }
-                    .controlSize(.small)
 
                     Spacer()
 
-                    // Approved exact 5-control right cluster order:
+                    // Approved exact 5-control right cluster order directly above scrubber:
                     // 1. Subtitles  2. Subtitle Style (Aa)  3. Audio  4. Chapters/Options  5. Source Information (i)
-                    GlassEffectContainer(spacing: 22) {
-                        HStack(spacing: 22) {
-                            PlayerHUDIconButton(
-                                icon: "captions.bubble",
-                                accessibilityLabel: "Subtitles",
-                                accessibilityValue: hasActiveSubtitles ? "On" : "Off",
-                                control: .subtitles,
-                                isActive: viewModel.showSubtitlePicker || hasActiveSubtitles,
-                                isPopoverOpen: viewModel.showSubtitlePicker,
-                                focusedControl: focusedControl
-                            ) {
-                                viewModel.lastOpenedModalControl = .subtitles
-                                viewModel.pauseHUDTimer()
-                                withAnimation(popoverAnimation) {
-                                    viewModel.showSubtitlePicker.toggle()
-                                    viewModel.showAudioPicker = false
-                                    viewModel.showOptionsMenu = false
-                                    viewModel.showInfoPanel = false
-                                }
-                            }
+                    HStack(spacing: 18) {
+                        subtitlesMenu
 
-                            PlayerHUDIconButton(
-                                textLabel: "Aa",
-                                accessibilityLabel: "Subtitle Style",
-                                accessibilityValue: viewModel.showSubtitleStyleSheet ? "Open" : "",
-                                control: .subtitleStyle,
-                                isActive: viewModel.showSubtitleStyleSheet,
-                                isPopoverOpen: viewModel.showSubtitleStyleSheet,
-                                focusedControl: focusedControl
-                            ) {
-                                viewModel.lastOpenedModalControl = .subtitleStyle
-                                viewModel.pauseHUDTimer()
-                                withAnimation(popoverAnimation) {
-                                    viewModel.showSubtitleStyleSheet = true
-                                    viewModel.showSubtitlePicker = false
-                                    viewModel.showAudioPicker = false
-                                    viewModel.showOptionsMenu = false
-                                    viewModel.showInfoPanel = false
-                                }
-                                viewModel.refreshSubtitleHUDShift()
-                            }
+                        PlayerHUDIconButton(
+                            textLabel: "Aa",
+                            accessibilityLabel: "Subtitle Style",
+                            accessibilityValue: viewModel.showSubtitleStyleSheet ? "Open" : "",
+                            control: .subtitleStyle,
+                            isActive: viewModel.showSubtitleStyleSheet,
+                            isPopoverOpen: viewModel.showSubtitleStyleSheet,
+                            focusedControl: focusedControl
+                        ) {
+                            openSubtitleStyleSheet(origin: .subtitleStyle)
+                        }
 
-                            PlayerHUDIconButton(
-                                icon: "waveform",
-                                accessibilityLabel: "Audio",
-                                accessibilityValue: viewModel.showAudioPicker ? "Open" : (viewModel.dialogueBoostEnabled ? "Dialogue Boost On" : ""),
-                                control: .audio,
-                                isActive: viewModel.showAudioPicker || viewModel.dialogueBoostEnabled,
-                                isPopoverOpen: viewModel.showAudioPicker,
-                                focusedControl: focusedControl
-                            ) {
-                                viewModel.lastOpenedModalControl = .audio
-                                viewModel.pauseHUDTimer()
-                                withAnimation(popoverAnimation) {
-                                    viewModel.showAudioPicker.toggle()
-                                    viewModel.showSubtitlePicker = false
-                                    viewModel.showOptionsMenu = false
-                                    viewModel.showInfoPanel = false
-                                }
-                            }
+                        audioMenu
 
-                            PlayerHUDIconButton(
-                                icon: "list.bullet.rectangle",
-                                accessibilityLabel: "Chapters and Playback Options",
-                                accessibilityValue: viewModel.showOptionsMenu ? "Open" : "",
-                                control: .chapters,
-                                isActive: viewModel.showOptionsMenu || abs(viewModel.playbackRate - 1.0) > 0.01 || viewModel.sleepTimerOption != 0,
-                                isPopoverOpen: viewModel.showOptionsMenu,
-                                focusedControl: focusedControl
-                            ) {
-                                viewModel.lastOpenedModalControl = .chapters
-                                viewModel.pauseHUDTimer()
-                                withAnimation(popoverAnimation) {
-                                    viewModel.showOptionsMenu.toggle()
-                                    viewModel.showSubtitlePicker = false
-                                    viewModel.showAudioPicker = false
-                                    viewModel.showInfoPanel = false
-                                }
-                            }
+                        chaptersMenu
 
-                            PlayerHUDIconButton(
-                                icon: "info.circle",
-                                accessibilityLabel: "Source Information",
-                                accessibilityValue: viewModel.showInfoPanel ? "Open" : (viewModel.showLiveStatsHUD ? "Live Stats On" : ""),
-                                control: .info,
-                                isActive: viewModel.showInfoPanel || viewModel.showLiveStatsHUD,
-                                isPopoverOpen: viewModel.showInfoPanel,
-                                focusedControl: focusedControl
-                            ) {
-                                viewModel.lastOpenedModalControl = .info
-                                viewModel.pauseHUDTimer()
-                                withAnimation(popoverAnimation) {
-                                    viewModel.showInfoPanel.toggle()
-                                    viewModel.showSubtitlePicker = false
-                                    viewModel.showAudioPicker = false
-                                    viewModel.showOptionsMenu = false
-                                }
+                        PlayerHUDIconButton(
+                            icon: "info.circle",
+                            accessibilityLabel: "Source Information",
+                            accessibilityValue: viewModel.showInfoPanel ? "Open" : (viewModel.showLiveStatsHUD ? "Live Stats On" : ""),
+                            control: .info,
+                            isActive: viewModel.showInfoPanel || viewModel.showLiveStatsHUD,
+                            isPopoverOpen: viewModel.showInfoPanel,
+                            focusedControl: focusedControl
+                        ) {
+                            viewModel.lastOpenedModalControl = .info
+                            viewModel.pauseHUDTimer()
+                            withAnimation(popoverAnimation) {
+                                viewModel.showInfoPanel.toggle()
+                                viewModel.showSubtitlePicker = false
+                                viewModel.showAudioPicker = false
+                                viewModel.showOptionsMenu = false
                             }
                         }
                     }
-                    .controlSize(.small)
                 }
                 .focusSection()
 
@@ -351,10 +264,422 @@ private struct PlayerHUDBottomBar: View {
                 .focusSection()
             }
             .padding(.horizontal, 80)
-            .padding(.bottom, 58)
+            .padding(.bottom, 48)
         }
         .disabled(isDisabled)
         .allowsHitTesting(!isDisabled)
+    }
+
+    // MARK: - Native tvOS 27.2 Floating Menus
+
+    private var subtitlesMenu: some View {
+        Menu {
+            Section("Subtitles") {
+                Toggle(
+                    "On",
+                    isOn: Binding(
+                        get: { hasActiveSubtitles },
+                        set: { _ in
+                            enablePreferredSubtitle()
+                            viewModel.resetHUDTimer()
+                        }
+                    )
+                )
+                .accessibilityIdentifier("subtitle-menu-on")
+
+                Toggle(
+                    "Off",
+                    isOn: Binding(
+                        get: { !hasActiveSubtitles },
+                        set: { _ in
+                            viewModel.turnSubtitlesOff(userInitiated: true)
+                            viewModel.resetHUDTimer()
+                        }
+                    )
+                )
+                .accessibilityIdentifier("Off")
+            }
+
+            Section {
+                Menu {
+                    if viewModel.isFetchingSubtitles {
+                        Button("Searching subtitles...") {}
+                            .disabled(true)
+                    }
+
+                    if !viewModel.filteredSubtitleTracks.isEmpty {
+                        Section("Online Subtitles") {
+                            ForEach(viewModel.filteredSubtitleTracks) { track in
+                                let isSelected = viewModel.selectedExternalSubtitle?.id == track.id
+                                Toggle(
+                                    PlayerHUDSubtitleFormatter.subtitleRowLabel(for: track),
+                                    isOn: Binding(
+                                        get: { isSelected },
+                                        set: { _ in
+                                            viewModel.requestExternalSubtitleTrack(track, userInitiated: true)
+                                            viewModel.resetHUDTimer()
+                                        }
+                                    )
+                                )
+                                .accessibilityIdentifier("subtitle-ext-\(track.id)")
+                            }
+                        }
+                    }
+
+                    if !viewModel.availableSubtitleTracks.isEmpty {
+                        Section("Embedded Subtitles") {
+                            ForEach(viewModel.availableSubtitleTracks) { embeddedTrack in
+                                let isSelected = viewModel.selectedSubtitleTrackId == embeddedTrack.id
+                                    && viewModel.selectedExternalSubtitle == nil
+                                Toggle(
+                                    PlayerHUDSubtitleFormatter.embeddedTrackLabel(for: embeddedTrack),
+                                    isOn: Binding(
+                                        get: { isSelected },
+                                        set: { _ in
+                                            viewModel.selectSubtitleTrack(embeddedTrack.id, userInitiated: true)
+                                            viewModel.resetHUDTimer()
+                                        }
+                                    )
+                                )
+                                .accessibilityIdentifier("subtitle-emb-\(embeddedTrack.id)")
+                            }
+                        }
+                    }
+
+                    Section {
+                        Button("Search Subtitles...") {
+                            viewModel.lastOpenedModalControl = .subtitles
+                            viewModel.pauseHUDTimer()
+                            withAnimation(popoverAnimation) {
+                                viewModel.showSubtitlePicker = true
+                                viewModel.showAudioPicker = false
+                                viewModel.showOptionsMenu = false
+                                viewModel.showInfoPanel = false
+                            }
+                        }
+                        .accessibilityIdentifier("search-subtitles")
+
+                        Button("Refresh Subtitles") {
+                            Task { await viewModel.fetchSubtitles() }
+                        }
+                    }
+                } label: {
+                    Text("Language")
+                    Text(activeSubtitleLanguageLabel)
+                }
+
+                Button {
+                    openSubtitleStyleSheet(origin: .subtitles)
+                } label: {
+                    Text("Style")
+                    Text("Customize")
+                }
+                .accessibilityIdentifier("subtitle-open-style")
+
+                Button {
+                    openSubtitleSyncSheet(origin: .subtitles)
+                } label: {
+                    Text("Sync")
+                    Text(subtitleSyncSubtitleText)
+                }
+                .accessibilityIdentifier("subtitle-open-sync")
+
+                Menu {
+                    Toggle(
+                        viewModel.isSyncingSubtitles ? "Auto Sync (Syncing...)" : "Auto Sync",
+                        isOn: Binding(
+                            get: { viewModel.subtitleSyncSettings.autoSyncEnabled },
+                            set: { viewModel.setAutoSyncEnabled($0) }
+                        )
+                    )
+                    .accessibilityIdentifier("subtitle-toggle-auto-sync")
+
+                    Toggle(
+                        "Fix RTL",
+                        isOn: Binding(
+                            get: { viewModel.subtitleSyncSettings.fixRTL },
+                            set: { viewModel.setFixRTL($0) }
+                        )
+                    )
+                    .accessibilityIdentifier("subtitle-toggle-fix-rtl")
+
+                    Toggle(
+                        "Fix Reversed Punctuation",
+                        isOn: Binding(
+                            get: { viewModel.subtitleSyncSettings.fixReversedPunctuation },
+                            set: { viewModel.setFixReversedPunctuation($0) }
+                        )
+                    )
+                    .accessibilityIdentifier("subtitle-toggle-fix-punctuation")
+
+                    if !viewModel.syncableCueCandidates.isEmpty {
+                        Button("Sync to a Line...") {
+                            openSyncToLineSheet(origin: .subtitles)
+                        }
+                        .accessibilityIdentifier("subtitle-open-sync-to-line")
+                    }
+                } label: {
+                    Text("Arabic & Auto Sync")
+                    Text(viewModel.subtitleSyncSettings.autoSyncEnabled ? "Auto Sync On" : "Options")
+                }
+            }
+        } label: {
+            Image(systemName: "captions.bubble")
+                .font(.system(size: 21, weight: .medium))
+                .frame(width: 36, height: 36)
+        }
+        .buttonStyle(.plain)
+        .buttonBorderShape(.circle)
+        .controlSize(.small)
+        .accessibilityIdentifier("hud-subtitles")
+        .accessibilityLabel("Subtitles")
+        .accessibilityValue(hasActiveSubtitles ? "On" : "Off")
+        .accessibilityAddTraits((viewModel.showSubtitlePicker || hasActiveSubtitles) ? .isSelected : [])
+        .focused(focusedControl, equals: .subtitles)
+    }
+
+    private var audioMenu: some View {
+        Menu {
+            Section("Audio Adjustments") {
+                Menu {
+                    Toggle(
+                        "Off",
+                        isOn: Binding(
+                            get: { !viewModel.dialogueBoostEnabled },
+                            set: { _ in
+                                if viewModel.dialogueBoostEnabled {
+                                    viewModel.toggleDialogueBoost()
+                                }
+                                viewModel.resetHUDTimer()
+                            }
+                        )
+                    )
+
+                    Toggle(
+                        "Enhance",
+                        isOn: Binding(
+                            get: { viewModel.dialogueBoostEnabled },
+                            set: { _ in
+                                if !viewModel.dialogueBoostEnabled {
+                                    viewModel.toggleDialogueBoost()
+                                }
+                                viewModel.resetHUDTimer()
+                            }
+                        )
+                    )
+                } label: {
+                    Text("Enhance Dialogue")
+                    Text(viewModel.dialogueBoostEnabled ? "Enhance" : "Off")
+                }
+                .accessibilityIdentifier("audio-dialogue-boost")
+
+                Toggle(
+                    "Reduce Loud Sounds",
+                    isOn: Binding(
+                        get: { reduceLoudSoundsEnabled },
+                        set: { newValue in
+                            reduceLoudSoundsEnabled = newValue
+                            if newValue && !viewModel.dialogueBoostEnabled {
+                                viewModel.toggleDialogueBoost()
+                            }
+                            viewModel.resetHUDTimer()
+                        }
+                    )
+                )
+                .accessibilityIdentifier("audio-reduce-loud-sounds")
+            }
+
+            Section("Audio Track") {
+                if viewModel.availableAudioTracks.isEmpty {
+                    Toggle(
+                        "Default Audio",
+                        isOn: .constant(true)
+                    )
+                    .accessibilityIdentifier("audio-track-default")
+                } else {
+                    ForEach(viewModel.availableAudioTracks) { track in
+                        let isSelected = viewModel.selectedAudioTrackId == track.id
+                        let primaryTitle = AuraAudioTrackFormatter.primaryTitle(for: track)
+                        let techSubtitle = AuraAudioTrackFormatter.technicalSubtitle(for: track)
+
+                        Toggle(
+                            isOn: Binding(
+                                get: { isSelected },
+                                set: { _ in
+                                    viewModel.selectAudioTrack(track.id)
+                                    viewModel.resetHUDTimer()
+                                }
+                            )
+                        ) {
+                            if let techSubtitle, !techSubtitle.isEmpty {
+                                Text(primaryTitle)
+                                Text(techSubtitle)
+                            } else {
+                                Text(primaryTitle)
+                            }
+                        }
+                        .accessibilityIdentifier("audio-track-\(track.id)")
+                        .accessibilityLabel(AuraAudioTrackFormatter.accessibleLabel(for: track))
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "waveform")
+                .font(.system(size: 21, weight: .medium))
+                .frame(width: 36, height: 36)
+        }
+        .buttonStyle(.plain)
+        .buttonBorderShape(.circle)
+        .controlSize(.small)
+        .accessibilityIdentifier("hud-audio")
+        .accessibilityLabel("Audio")
+        .accessibilityValue(viewModel.showAudioPicker ? "Open" : (viewModel.dialogueBoostEnabled ? "Dialogue Boost On" : ""))
+        .accessibilityAddTraits((viewModel.showAudioPicker || viewModel.dialogueBoostEnabled) ? .isSelected : [])
+        .focused(focusedControl, equals: .audio)
+    }
+
+    private var chaptersMenu: some View {
+        let activeChapterId = viewModel.activeChapterId
+
+        return Menu {
+            if !viewModel.availableChapters.isEmpty {
+                Section("Chapters") {
+                    ForEach(viewModel.availableChapters, id: \.id) { chapter in
+                        let isCurrent = chapter.id == activeChapterId
+                        Toggle(
+                            isOn: Binding(
+                                get: { isCurrent },
+                                set: { _ in
+                                    viewModel.seekToChapter(chapter)
+                                    viewModel.resetHUDTimer()
+                                }
+                            )
+                        ) {
+                            Text(chapter.title)
+                            Text(TimelineState.formatTime(chapter.startSeconds))
+                        }
+                        .accessibilityIdentifier("options-chapter-\(chapter.id)")
+                    }
+                }
+            }
+
+            Section("Playback Options") {
+                Button {
+                    viewModel.cycleAspectRatio()
+                    viewModel.resetHUDTimer()
+                } label: {
+                    Text("Aspect Ratio")
+                    Text(viewModel.aspectRatioMode.rawValue)
+                }
+                .accessibilityIdentifier("options-aspect-ratio")
+
+                Button {
+                    viewModel.cyclePlaybackSpeed()
+                    viewModel.resetHUDTimer()
+                } label: {
+                    Text("Playback Speed")
+                    Text(viewModel.speedDisplayText)
+                }
+                .accessibilityIdentifier("options-playback-speed")
+
+                Button {
+                    viewModel.cycleSleepTimer()
+                    viewModel.resetHUDTimer()
+                } label: {
+                    Text("Sleep Timer")
+                    Text(viewModel.sleepTimerDisplayText)
+                }
+                .accessibilityIdentifier("options-sleep-timer")
+
+                Toggle(
+                    "Live Stats",
+                    isOn: Binding(
+                        get: { viewModel.showLiveStatsHUD },
+                        set: { newValue in
+                            viewModel.showLiveStatsHUD = newValue
+                            viewModel.resetHUDTimer()
+                        }
+                    )
+                )
+                .accessibilityIdentifier("options-live-stats")
+
+                Button {
+                    viewModel.lastOpenedModalControl = .chapters
+                    viewModel.pauseHUDTimer()
+                    viewModel.showOptionsMenu = false
+                    viewModel.showStreamPicker = true
+                } label: {
+                    Text("Switch Stream")
+                    Text(viewModel.selectedStream?.parsedInfo.resolution.displayName ?? "Select")
+                }
+                .accessibilityIdentifier("options-switch-stream")
+            }
+        } label: {
+            Image(systemName: "list.bullet.rectangle")
+                .font(.system(size: 21, weight: .medium))
+                .frame(width: 36, height: 36)
+        }
+        .buttonStyle(.plain)
+        .buttonBorderShape(.circle)
+        .controlSize(.small)
+        .accessibilityIdentifier("hud-chapters")
+        .accessibilityLabel("Chapters and Playback Options")
+        .accessibilityValue(viewModel.showOptionsMenu ? "Open" : "")
+        .accessibilityAddTraits(
+            (viewModel.showOptionsMenu || abs(viewModel.playbackRate - 1.0) > 0.01 || viewModel.sleepTimerOption != 0)
+            ? .isSelected : []
+        )
+        .focused(focusedControl, equals: .chapters)
+    }
+
+    private func enablePreferredSubtitle() {
+        guard !hasActiveSubtitles else { return }
+        if let firstExternal = viewModel.filteredSubtitleTracks.first ?? viewModel.externalSubtitleTracks.first {
+            viewModel.requestExternalSubtitleTrack(firstExternal, userInitiated: true)
+        } else if let firstEmbedded = viewModel.availableSubtitleTracks.first {
+            viewModel.selectSubtitleTrack(firstEmbedded.id, userInitiated: true)
+        } else {
+            Task { await viewModel.fetchSubtitles() }
+        }
+    }
+
+    private func openSubtitleStyleSheet(origin: HUDFocusTarget) {
+        viewModel.lastOpenedModalControl = origin
+        viewModel.pauseHUDTimer()
+        withAnimation(popoverAnimation) {
+            viewModel.showSubtitleStyleSheet = true
+            viewModel.showSubtitlePicker = false
+            viewModel.showAudioPicker = false
+            viewModel.showOptionsMenu = false
+            viewModel.showInfoPanel = false
+        }
+        viewModel.refreshSubtitleHUDShift()
+    }
+
+    private func openSubtitleSyncSheet(origin: HUDFocusTarget) {
+        viewModel.lastOpenedModalControl = origin
+        viewModel.pauseHUDTimer()
+        withAnimation(popoverAnimation) {
+            viewModel.showSubtitleSyncSheet = true
+            viewModel.showSubtitlePicker = false
+            viewModel.showAudioPicker = false
+            viewModel.showOptionsMenu = false
+            viewModel.showInfoPanel = false
+        }
+        viewModel.refreshSubtitleHUDShift()
+    }
+
+    private func openSyncToLineSheet(origin: HUDFocusTarget) {
+        viewModel.lastOpenedModalControl = origin
+        viewModel.pauseHUDTimer()
+        withAnimation(popoverAnimation) {
+            viewModel.showSyncToLineSheet = true
+            viewModel.showSubtitlePicker = false
+            viewModel.showAudioPicker = false
+            viewModel.showOptionsMenu = false
+            viewModel.showInfoPanel = false
+        }
+        viewModel.refreshSubtitleHUDShift()
     }
 }
 
@@ -378,16 +703,17 @@ private struct PlayerHUDIconButton: View {
             Group {
                 if let icon {
                     Image(systemName: icon)
-                        .font(.system(size: 24, weight: .medium))
+                        .font(.system(size: 21, weight: .medium))
                 } else if let textLabel {
                     Text(textLabel)
-                        .font(.system(size: 22, weight: .semibold))
+                        .font(.system(size: 20, weight: .semibold))
                 }
             }
-            .frame(width: 40, height: 40)
+            .frame(width: 36, height: 36)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.plain)
         .buttonBorderShape(.circle)
+        .controlSize(.small)
         .overlay {
             if isPopoverOpen && !isFocused {
                 Circle()
@@ -400,6 +726,40 @@ private struct PlayerHUDIconButton: View {
         .accessibilityValue(accessibilityValue)
         .accessibilityAddTraits(isActive ? .isSelected : [])
         .focused(focusedControl, equals: control)
+    }
+}
+
+// MARK: - Shared Subtitle Menu Label Formatter
+
+private enum PlayerHUDSubtitleFormatter {
+    static func subtitleRowLabel(for track: SubtitleTrackItem) -> String {
+        if let rel = track.releaseInfo, !rel.isEmpty {
+            return "\(track.language) · \(rel)"
+        }
+        return track.displayName
+    }
+
+    static func embeddedTrackLabel(for track: MediaTrack) -> String {
+        let lang = AuraAudioTrackFormatter.localizedLanguageName(for: track.language)
+        let cleanName = track.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var base: String
+        if let lang, !cleanName.isEmpty,
+           !cleanName.lowercased().hasPrefix(lang.lowercased()) {
+            base = "\(lang) · \(cleanName)"
+        } else if !cleanName.isEmpty {
+            base = cleanName
+        } else if let lang {
+            base = lang
+        } else {
+            base = "Subtitle \(track.id)"
+        }
+        if track.isHearingImpaired && !base.localizedCaseInsensitiveContains("SDH") {
+            base += " · SDH"
+        }
+        if track.isForced && !base.localizedCaseInsensitiveContains("Forced") {
+            base += " · Forced"
+        }
+        return base
     }
 }
 
@@ -786,33 +1146,11 @@ private struct SubtitlePickerPopover: View {
     }
 
     private static func subtitleRowLabel(for track: SubtitleTrackItem) -> String {
-        if let rel = track.releaseInfo, !rel.isEmpty {
-            return "\(track.language) · \(rel)"
-        }
-        return track.displayName
+        PlayerHUDSubtitleFormatter.subtitleRowLabel(for: track)
     }
 
     private static func embeddedTrackLabel(for track: MediaTrack) -> String {
-        let lang = AuraAudioTrackFormatter.localizedLanguageName(for: track.language)
-        let cleanName = track.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        var base: String
-        if let lang, !cleanName.isEmpty,
-           !cleanName.lowercased().hasPrefix(lang.lowercased()) {
-            base = "\(lang) · \(cleanName)"
-        } else if !cleanName.isEmpty {
-            base = cleanName
-        } else if let lang {
-            base = lang
-        } else {
-            base = "Subtitle \(track.id)"
-        }
-        if track.isHearingImpaired && !base.localizedCaseInsensitiveContains("SDH") {
-            base += " · SDH"
-        }
-        if track.isForced && !base.localizedCaseInsensitiveContains("Forced") {
-            base += " · Forced"
-        }
-        return base
+        PlayerHUDSubtitleFormatter.embeddedTrackLabel(for: track)
     }
 }
 
@@ -1523,7 +1861,7 @@ private struct PlayerTimelineScrubberBar: View {
     @State private var moveHoldStartTimestamp: CFAbsoluteTime = 0
     @State private var idleCommitTask: Task<Void, Never>?
 
-    private static let timestampUIFont = UIFont.monospacedDigitSystemFont(ofSize: 24, weight: .semibold)
+    private static let timestampUIFont = UIFont.monospacedDigitSystemFont(ofSize: 22, weight: .semibold)
 
     private static func measureWidth(_ text: String) -> CGFloat {
         ceil((text as NSString).size(withAttributes: [.font: timestampUIFont]).width)
@@ -1538,8 +1876,8 @@ private struct PlayerTimelineScrubberBar: View {
             let width = max(geometry.size.width, 1)
             let progress = timeline.displayProgress
             let playheadX = width * progress
-            let thumbWidth: CGFloat = (isFocused || timeline.isScrubbing) ? 6 : 4
-            let trackHeight: CGFloat = (isFocused || timeline.isScrubbing) ? 10 : 8
+            let thumbWidth: CGFloat = (isFocused || timeline.isScrubbing) ? 5 : 4
+            let trackHeight: CGFloat = (isFocused || timeline.isScrubbing) ? 8 : 6
             let tickX = max(0, min(width - thumbWidth, playheadX - (thumbWidth * 0.5)))
 
             let elapsedText = timeline.displayCurrentTimeFormatted
@@ -1581,13 +1919,13 @@ private struct PlayerTimelineScrubberBar: View {
                                 .frame(width: max(playheadX, progress > 0 ? 4 : 0), height: trackHeight)
 
                             if timeline.hasKnownDuration {
-                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                                     .fill(Color.white)
-                                    .frame(width: thumbWidth, height: isFocused || timeline.isScrubbing ? 24 : 18)
+                                    .frame(width: thumbWidth, height: isFocused || timeline.isScrubbing ? 22 : 18)
                                     .offset(x: tickX)
                             }
                         }
-                        .frame(height: 24, alignment: .center)
+                        .frame(height: 22, alignment: .center)
                         .contentShape(Rectangle())
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isFocused)
                     }
@@ -1634,10 +1972,10 @@ private struct PlayerTimelineScrubberBar: View {
                         }
                     }
 
-                    // 24pt Semibold Monospaced Timestamps: Elapsed Tracks Playhead (Clamped), Remaining Fixed Right
+                    // 22pt Semibold Monospaced Timestamps: Elapsed Tracks Playhead (Clamped), Remaining Fixed Right
                     ZStack(alignment: .leading) {
                         Text(elapsedText)
-                            .font(.system(size: 24, weight: .semibold).monospacedDigit())
+                            .font(.system(size: 22, weight: .semibold).monospacedDigit())
                             .foregroundStyle(.white)
                             .fixedSize()
                             .offset(x: clampedElapsedX)
@@ -1646,7 +1984,7 @@ private struct PlayerTimelineScrubberBar: View {
                         HStack {
                             Spacer()
                             Text(remainingText)
-                                .font(.system(size: 24, weight: .semibold).monospacedDigit())
+                                .font(.system(size: 22, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(.white)
                                 .fixedSize()
                                 .accessibilityIdentifier("hud-remaining-time")
@@ -1656,7 +1994,7 @@ private struct PlayerTimelineScrubberBar: View {
                 }
             }
         }
-        .frame(height: 64)
+        .frame(height: 58)
         .onDisappear {
             idleCommitTask?.cancel()
             idleCommitTask = nil

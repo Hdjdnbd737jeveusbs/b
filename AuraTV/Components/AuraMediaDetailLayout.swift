@@ -1,6 +1,34 @@
 import SwiftUI
 import AVKit
 
+// MARK: - Detail Hero Stagger Reveal & Zoom Transition Helpers
+
+private struct AuraDetailHeroRevealStageKey: EnvironmentKey {
+    static let defaultValue: Int = 3
+}
+
+extension EnvironmentValues {
+    var auraDetailHeroRevealStage: Int {
+        get { self[AuraDetailHeroRevealStageKey.self] }
+        set { self[AuraDetailHeroRevealStageKey.self] = newValue }
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func auraZoomNavigationTransition<ID: Hashable>(
+        sourceID: ID,
+        in namespace: Namespace.ID?,
+        reduceMotion: Bool
+    ) -> some View {
+        if let namespace, !reduceMotion {
+            self.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+        } else {
+            self
+        }
+    }
+}
+
 // MARK: - Shared Detail Focus Targets
 
 enum AuraDetailFocusButton: Hashable {
@@ -53,8 +81,18 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
     @ViewBuilder var heroContent: () -> HeroContent
     @ViewBuilder var sectionsContent: () -> SectionsContent
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var themeCoordinator = AppThemeCoordinator.shared
+    @State private var scrollBackdropProgress: CGFloat = 0
     @State private var headerBlurProgress: CGFloat = 0
+    @State private var heroRevealStage: Int = 0
+    @State private var revealTask: Task<Void, Never>?
     @State private var resolvedBackdropState: AuraArtworkResolvedState?
+
+    private struct DetailScrollMetrics: Equatable, Sendable {
+        let backdropProgress: CGFloat
+        let headerProgress: CGFloat
+    }
 
     private var backdropPresentationIdentity: String {
         "detail:\(mediaType.lowercased()):\(tmdbId):\(backdropPath ?? posterPath ?? "none")"
@@ -67,6 +105,15 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
         )
     }
 
+    private var localizedScrimTint: Color {
+        guard !reduceTransparency, backgroundStyle != "OLED Black" else { return .black }
+        if let ambientGlowColor, ambientGlowColor != .clear {
+            return ambientGlowColor
+        }
+        let coordinated = themeCoordinator.focusedGlowColor
+        return coordinated == .clear ? .black : coordinated
+    }
+
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .topLeading) {
@@ -76,22 +123,8 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
 
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: AuraDesignMetrics.detailSectionSpacing) {
-                        Color.clear
-                            .frame(height: 1)
-                            .background(
-                                GeometryReader { scrollGeo in
-                                    let minY = scrollGeo.frame(in: .named("detailScroll")).minY
-                                    Color.clear
-                                        .onChange(of: minY) { _, newY in
-                                            let progress = min(max((-newY - 260) / 140, 0), 1)
-                                            if abs(progress - headerBlurProgress) > 0.02 {
-                                                headerBlurProgress = progress
-                                            }
-                                        }
-                                }
-                            )
-
                         heroContent()
+                            .environment(\.auraDetailHeroRevealStage, reduceMotion ? 3 : heroRevealStage)
                             .frame(
                                 maxWidth: geometry.size.width * 0.58,
                                 minHeight: geometry.size.height * 0.50,
@@ -105,7 +138,18 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
                         Spacer().frame(height: 60)
                     }
                 }
-                .coordinateSpace(name: "detailScroll")
+                .onScrollGeometryChange(for: DetailScrollMetrics.self) { scrollGeo in
+                    let offset = max(0, scrollGeo.contentOffset.y + scrollGeo.contentInsets.top)
+                    let rawBackdrop = min(max(offset / 420.0, 0.0), 1.0)
+                    let rawHeader = min(max((offset - 260.0) / 140.0, 0.0), 1.0)
+                    return DetailScrollMetrics(
+                        backdropProgress: (rawBackdrop * 60.0).rounded() / 60.0,
+                        headerProgress: (rawHeader * 50.0).rounded() / 50.0
+                    )
+                } action: { _, metrics in
+                    scrollBackdropProgress = metrics.backdropProgress
+                    headerBlurProgress = metrics.headerProgress
+                }
 
                 if headerBlurProgress > 0.02 {
                     stickyHeaderBar
@@ -114,10 +158,15 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
                         .transition(.opacity)
                 }
             }
-            .scaleEffect(detailEntered ? 1.0 : 0.97)
-            .opacity(detailEntered ? 1.0 : 0.0)
         }
         .ignoresSafeArea()
+        .onAppear {
+            startStaggeredHeroReveal()
+        }
+        .onDisappear {
+            revealTask?.cancel()
+            revealTask = nil
+        }
         .overlay(alignment: .topLeading) {
             AuraUITestArtworkProbeView(
                 identifier: "hero-artwork-probe-detail",
@@ -126,11 +175,44 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
         }
     }
 
+    private func startStaggeredHeroReveal() {
+        revealTask?.cancel()
+        if reduceMotion {
+            heroRevealStage = 3
+            return
+        }
+        guard heroRevealStage < 3 else { return }
+        heroRevealStage = 0
+        revealTask = Task { @MainActor in
+            // Brief clean artwork arrival before staggered spring reveal
+            try? await Task.sleep(for: .milliseconds(55))
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(duration: 0.45, bounce: 0)) {
+                heroRevealStage = 1
+            }
+
+            try? await Task.sleep(for: .milliseconds(70))
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(duration: 0.45, bounce: 0)) {
+                heroRevealStage = 2
+            }
+
+            try? await Task.sleep(for: .milliseconds(70))
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(duration: 0.45, bounce: 0)) {
+                heroRevealStage = 3
+            }
+        }
+    }
+
     @ViewBuilder
     private func backdropLayer(geometry: GeometryProxy) -> some View {
         let width = geometry.size.width
         let fullHeight = geometry.size.height
-        let heroHeight = fullHeight * 0.86
+        let heroHeight = fullHeight * 0.88
+        let scroll = min(max(scrollBackdropProgress, 0), 1)
+        let dynamicBlur: CGFloat = reduceMotion ? 0 : scroll * 28
+        let scrimTint = localizedScrimTint
 
         ZStack(alignment: .top) {
             if let primaryURL = backdropCandidateURLs.first {
@@ -166,34 +248,47 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
             }
         }
         .frame(width: width, height: fullHeight, alignment: .top)
+        .blur(radius: dynamicBlur)
+        .clipped()
+        // Scroll-driven transition into a soft color-matched ambient canvas for lower shelves
         .overlay {
-            if let ambientGlowColor, backgroundStyle != "OLED Black" {
-                RadialGradient(
-                    stops: [
-                        .init(color: ambientGlowColor.opacity(0.14), location: 0.0),
-                        .init(color: ambientGlowColor.opacity(0.04), location: 0.46),
-                        .init(color: .clear, location: 0.84)
-                    ],
-                    center: UnitPoint(x: 0.68, y: 0.14),
-                    startRadius: 20,
-                    endRadius: 680
-                )
-                .allowsHitTesting(false)
-                .animation(AuraMotion.atmosphericTransition, value: ambientGlowColor)
+            ZStack {
+                if backgroundStyle != "OLED Black" {
+                    scrimTint.opacity(scroll * 0.42)
+                }
+                Color.black.opacity(scroll * 0.56)
             }
+            .allowsHitTesting(false)
         }
-        .overlay(AuraCinematicScrim.detailLeftScrim)
+        // Localized color-matched bottom-leading scrim behind Title Logo, metadata & actions
+        // (keeps upper hero artwork completely clean and unobstructed)
+        .overlay(alignment: .bottomLeading) {
+            RadialGradient(
+                stops: [
+                    .init(color: Color.black.opacity(0.68), location: 0.0),
+                    .init(color: scrimTint.opacity(0.42), location: 0.34),
+                    .init(color: .clear, location: 0.74)
+                ],
+                center: UnitPoint(x: 0.06, y: 0.86),
+                startRadius: 30,
+                endRadius: 820
+            )
+            .allowsHitTesting(false)
+        }
         .overlay(
             LinearGradient(
                 stops: [
-                    .init(color: .clear, location: 0.34),
-                    .init(color: Color.black.opacity(0.60), location: 0.58),
-                    .init(color: Color.black, location: 0.80),
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .clear, location: 0.44),
+                    .init(color: scrimTint.opacity(0.36), location: 0.62),
+                    .init(color: Color.black.opacity(0.78), location: 0.78),
+                    .init(color: Color.black.opacity(0.96), location: 0.90),
                     .init(color: Color.black, location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
+            .allowsHitTesting(false)
         )
         .ignoresSafeArea()
     }
@@ -257,27 +352,36 @@ struct AuraDetailHeroIdentityBlock: View {
     let preferredRating: Double?
     let overview: String?
 
+    @Environment(\.auraDetailHeroRevealStage) private var revealStage
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var overviewFontSize: CGFloat = 22
+
+    private var logoVisible: Bool { reduceMotion || revealStage >= 1 }
+    private var metadataVisible: Bool { reduceMotion || revealStage >= 2 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Spacer().frame(height: AuraDesignMetrics.detailHeroTopInset)
 
-            if let title, !title.isEmpty {
-                TitleLogoView(
-                    title: title,
-                    mediaType: tmdbMediaType,
-                    tmdbId: tmdbId,
-                    preloadedLogoPath: logoPath,
-                    maxWidth: 540,
-                    maxHeight: 124,
-                    fallbackFontSize: 54,
-                    alignment: .leading
-                )
-            } else {
-                ProgressView()
-                    .tint(.white)
+            Group {
+                if let title, !title.isEmpty {
+                    TitleLogoView(
+                        title: title,
+                        mediaType: tmdbMediaType,
+                        tmdbId: tmdbId,
+                        preloadedLogoPath: logoPath,
+                        maxWidth: 540,
+                        maxHeight: 124,
+                        fallbackFontSize: 54,
+                        alignment: .leading
+                    )
+                } else {
+                    ProgressView()
+                        .tint(.white)
+                }
             }
+            .opacity(logoVisible ? 1.0 : 0.0)
+            .offset(y: logoVisible ? 0 : 12)
 
             let primarySummary: String? = {
                 if !metadataItems.isEmpty {
@@ -323,6 +427,8 @@ struct AuraDetailHeroIdentityBlock: View {
                             .overlay(Capsule().stroke(AppPalette.badgeBorder, lineWidth: 1))
                     }
                 }
+                .opacity(metadataVisible ? 1.0 : 0.0)
+                .offset(y: metadataVisible ? 0 : 10)
             }
 
             if let overview, !overview.isEmpty {
@@ -333,6 +439,8 @@ struct AuraDetailHeroIdentityBlock: View {
                     .lineSpacing(5)
                     .frame(maxWidth: 700, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
+                    .opacity(metadataVisible ? 1.0 : 0.0)
+                    .offset(y: metadataVisible ? 0 : 10)
             }
         }
     }
@@ -357,6 +465,11 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
     let onWatchTrailer: () -> Void
     let onFocusRecorded: (AuraDetailFocusButton) -> Void
     @ViewBuilder var extraMenuContent: () -> ExtraMenuContent
+
+    @Environment(\.auraDetailHeroRevealStage) private var revealStage
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var actionsVisible: Bool { reduceMotion || revealStage >= 3 }
 
     var body: some View {
         let isResuming = (resumeProgress ?? 0) > 0 && (resumeProgress ?? 0) < 0.90
@@ -456,6 +569,8 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
             .focused(focusedButton, equals: .more)
             .accessibilityIdentifier("detail-more-menu")
         }
+        .opacity(actionsVisible ? 1.0 : 0.0)
+        .offset(y: actionsVisible ? 0 : 8)
     }
 }
 
@@ -606,8 +721,10 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
     var artworkRole: AuraArtworkRole = .shelfCard
     var isCurrentTitle: Bool = false
     var accessibilityId: String? = nil
+    var zoomSourceID: String? = nil
     @ViewBuilder var destination: () -> Destination
 
+    @Environment(\.auraZoomNamespace) private var envZoomNamespace
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
     @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
 
@@ -641,6 +758,7 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
             }
         }
         .buttonStyle(.borderless)
+        .auraMatchedZoomSource(id: zoomSourceID ?? "", in: zoomSourceID != nil ? envZoomNamespace : nil)
         .accessibilityIdentifier(accessibilityId ?? "")
         .accessibilityLabel("\(title), \(accessibleSubtitle)")
         .accessibilityHint(isCurrentTitle ? "Current title" : "Opens details")
