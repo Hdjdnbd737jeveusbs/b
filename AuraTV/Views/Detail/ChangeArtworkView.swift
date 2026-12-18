@@ -519,6 +519,17 @@ struct ChangeArtworkView: View {
         draft.hasAnyUncommittedChange
     }
 
+    private var preferredInitialFocusTarget: ArtworkFocus? {
+        let candidates = [
+            draft.activePreviewPath(for: selectedTab),
+            draft.committedPath(for: selectedTab)
+        ].compactMap { $0 }
+        let targetPath = candidates.first(where: { candidate in
+            currentAssets.contains(where: { $0.filePath == candidate })
+        }) ?? currentAssets.first?.filePath
+        return targetPath.map { .asset($0) }
+    }
+
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -554,6 +565,7 @@ struct ChangeArtworkView: View {
         }
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
+        .defaultFocus($focusTarget, preferredInitialFocusTarget)
         .task {
             draft.syncCommitted(
                 backdrop: committedBackdropPath,
@@ -990,6 +1002,12 @@ struct ChangeArtworkView: View {
         isLoading = false
         await Task.yield()
         focusInitialAssetForCurrentTab()
+        // When opened from a native Menu, UIKit's menu-dismiss + fullScreenCover presentation
+        // transition can settle after the initial yield and fall back to the top-left Back button.
+        try? await Task.sleep(for: .milliseconds(300))
+        if !Task.isCancelled && (focusTarget == nil || focusTarget == .back) {
+            focusInitialAssetForCurrentTab()
+        }
     }
 
     private func ensureFallbackArtworkIfNeeded() {

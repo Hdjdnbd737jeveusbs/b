@@ -1386,6 +1386,12 @@ final class PlayerRemoteTests: XCTestCase {
         let option1Asset = extractProbeField("asset", from: option1Summary) ?? ""
         XCTAssertFalse(option1Asset.isEmpty)
         XCTAssertNotEqual(option1Asset, option0Asset, "Previewing option1 must load a distinct artwork asset")
+        XCTAssertNotEqual(option1Asset, initialDetailAsset, "Previewing option1 must differ from initial detail artwork")
+        guard !option1Asset.isEmpty, option1Asset != option0Asset, option1Asset != initialDetailAsset else {
+            XCTFail("Cannot verify Cancel/Apply/Restore probes without a distinct alternate artwork asset (initial=\(initialDetailAsset), option0=\(option0Asset), option1=\(option1Asset))")
+            return
+        }
+        let alternateAsset = option1Asset
         settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase09_09_ChangeArtwork_AltPreview", in: app)
 
@@ -1397,7 +1403,7 @@ final class PlayerRemoteTests: XCTestCase {
         waitForHeroArtworkProbe(
             identifier: "hero-artwork-probe-detail",
             expectedAssetSubstring: initialDetailAsset,
-            forbiddenAssetSubstrings: [option1Asset],
+            forbiddenAssetSubstrings: [alternateAsset],
             in: app,
             context: "Phase09_Detail_AfterCancelPreservesInitial"
         )
@@ -1431,8 +1437,8 @@ final class PlayerRemoteTests: XCTestCase {
         }
         waitForHeroArtworkProbe(
             identifier: "hero-artwork-probe-detail",
-            expectedAssetSubstring: option1Asset,
-            forbiddenAssetSubstrings: initialDetailAsset == option1Asset ? [] : [initialDetailAsset],
+            expectedAssetSubstring: alternateAsset,
+            forbiddenAssetSubstrings: [initialDetailAsset],
             in: app,
             context: "Phase09_Detail_AfterApplyUpdatesHero"
         )
@@ -1448,7 +1454,8 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertEqual(option1.value as? String, "Committed")
         waitForHeroArtworkProbe(
             identifier: "hero-artwork-probe-changeartwork",
-            expectedAssetSubstring: option1Asset,
+            expectedAssetSubstring: alternateAsset,
+            forbiddenAssetSubstrings: [initialDetailAsset],
             in: app,
             context: "Phase09_ChangeArtwork_ReopenAfterApply"
         )
@@ -1470,7 +1477,7 @@ final class PlayerRemoteTests: XCTestCase {
                     waitForHeroArtworkProbe(
                         identifier: "hero-artwork-probe-changeartwork",
                         expectedAssetSubstring: option0Asset,
-                        forbiddenAssetSubstrings: [option1Asset],
+                        forbiddenAssetSubstrings: [alternateAsset],
                         in: app,
                         context: "Phase09_ChangeArtwork_AfterRestoreDefault"
                     )
@@ -1492,7 +1499,7 @@ final class PlayerRemoteTests: XCTestCase {
         waitForHeroArtworkProbe(
             identifier: "hero-artwork-probe-detail",
             expectedAssetSubstring: initialDetailAsset,
-            forbiddenAssetSubstrings: [option1Asset],
+            forbiddenAssetSubstrings: [alternateAsset],
             in: app,
             context: "Phase09_Detail_AfterRestoreDefault"
         )
@@ -1922,7 +1929,17 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected D-Pad left from hud-info to focus hud-chapters")
         }
         remote.press(.select)
-        guard let switchStreamOption = waitForMenuOption(titled: "Switch Stream", exactMatch: false, in: app, timeout: 8) else {
+        var switchStreamOption = waitForMenuOption(titled: "Switch Stream", exactMatch: false, in: app, timeout: 5)
+        if switchStreamOption == nil {
+            for _ in 0..<10 {
+                remote.press(.down)
+                if let found = waitForMenuOption(titled: "Switch Stream", exactMatch: false, in: app, timeout: 0.75) {
+                    switchStreamOption = found
+                    break
+                }
+            }
+        }
+        guard let switchStreamOption else {
             logAccessibilitySnapshot(in: app, context: "Phase10_2->ChaptersMenuOpened")
             XCTFail("Expected native Chapters & Playback Options Menu to include 'Switch Stream'")
             return

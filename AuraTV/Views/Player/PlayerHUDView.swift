@@ -565,6 +565,17 @@ private struct PlayerHUDBottomBar: View {
 
             Section("Playback Options") {
                 Button {
+                    viewModel.lastOpenedModalControl = .chapters
+                    viewModel.pauseHUDTimer()
+                    viewModel.showOptionsMenu = false
+                    viewModel.showStreamPicker = true
+                } label: {
+                    Text("Switch Stream")
+                    Text(viewModel.selectedStream?.parsedInfo.resolution.displayName ?? "Select")
+                }
+                .accessibilityIdentifier("options-switch-stream")
+
+                Button {
                     viewModel.cycleAspectRatio()
                     viewModel.resetHUDTimer()
                 } label: {
@@ -602,17 +613,6 @@ private struct PlayerHUDBottomBar: View {
                     )
                 )
                 .accessibilityIdentifier("options-live-stats")
-
-                Button {
-                    viewModel.lastOpenedModalControl = .chapters
-                    viewModel.pauseHUDTimer()
-                    viewModel.showOptionsMenu = false
-                    viewModel.showStreamPicker = true
-                } label: {
-                    Text("Switch Stream")
-                    Text(viewModel.selectedStream?.parsedInfo.resolution.displayName ?? "Select")
-                }
-                .accessibilityIdentifier("options-switch-stream")
             }
         } label: {
             Image(systemName: "list.bullet.rectangle")
