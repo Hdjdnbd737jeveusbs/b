@@ -212,22 +212,30 @@ struct PersonDetailView: View {
     private var profileAvatar: some View {
         let size = CGSize(width: 248, height: 248)
         let urls = AuraArtworkURLBuilder.candidateURLs(paths: [profilePath], role: .castAvatar)
-        return Group {
-            if let url = urls.first {
-                AuraCachedImage(url: url, role: .castAvatar, targetSize: size, fallbackURLs: Array(urls.dropFirst())) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    avatarPlaceholder
+        // The square surface is both the layout and accessibility anchor;
+        // the resolved image must not contribute its original 2:3 bounds.
+        return avatarPlaceholder
+            .frame(width: size.width, height: size.height)
+            .overlay {
+                if let url = urls.first {
+                    AuraCachedImage(url: url, role: .castAvatar, targetSize: size, fallbackURLs: Array(urls.dropFirst())) { image in
+                        image
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: size.width, height: size.height)
+                            .clipped()
+                    } placeholder: {
+                        Color.clear
+                    }
+                    .frame(width: size.width, height: size.height)
+                    .clipped()
+                    .accessibilityHidden(true)
                 }
-            } else {
-                avatarPlaceholder
             }
-        }
-        .frame(width: size.width, height: size.height)
-        .clipShape(Circle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(profilePath == nil ? "Profile image unavailable" : "Profile photo of \(effectiveName)")
-        .accessibilityIdentifier("person-detail-avatar")
+            .clipShape(Circle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(profilePath == nil ? "Profile image unavailable" : "Profile photo of \(effectiveName)")
+            .accessibilityIdentifier("person-detail-avatar")
     }
 
     private var avatarPlaceholder: some View {
