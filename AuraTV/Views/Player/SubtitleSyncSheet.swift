@@ -115,10 +115,20 @@ struct SubtitleSyncSheet: View {
 
                     // Keep the five increments together for horizontal remote navigation.
                     HStack(spacing: 8) {
-                        syncPillButton(title: "− Earlier 0.1 s", target: .earlierPointOne, id: "subtitle-sync-earlier-01") {
+                        syncPillButton(
+                            title: "−0.1 s",
+                            target: .earlierPointOne,
+                            id: "subtitle-sync-earlier-01",
+                            accessibilityTitle: Text("Earlier 0.1 seconds")
+                        ) {
                             onAdjustOffset(-0.1)
                         }
-                        syncPillButton(title: "+ Later 0.1 s", target: .laterPointOne, id: "subtitle-sync-later-01") {
+                        syncPillButton(
+                            title: "+0.1 s",
+                            target: .laterPointOne,
+                            id: "subtitle-sync-later-01",
+                            accessibilityTitle: Text("Later 0.1 seconds")
+                        ) {
                             onAdjustOffset(0.1)
                         }
                         syncPillButton(title: "−1 s", target: .earlierOne, id: "subtitle-sync-earlier-1") {
@@ -288,6 +298,7 @@ struct SubtitleSyncSheet: View {
         title: String,
         target: SyncFocusTarget,
         id: String,
+        accessibilityTitle: Text? = nil,
         isDisabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
@@ -304,6 +315,7 @@ struct SubtitleSyncSheet: View {
         .disabled(isDisabled)
         .focused($focusedControl, equals: target)
         .accessibilityIdentifier(id)
+        .accessibilityLabel(accessibilityTitle ?? Text(title))
     }
 
     private func syncToggleRow(
