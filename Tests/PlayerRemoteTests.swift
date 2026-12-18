@@ -800,33 +800,39 @@ final class PlayerRemoteTests: XCTestCase {
         attachScreenshot(named: "Phase08_10_SeriesDetail_ManySeasons", in: app)
         app.terminate()
 
-        // 3. Person Detail Default + 4-Column Card Focused + Person Artwork Fallback
+        // 3. Person Detail Default (Circular Portrait + Liquid Glass Bio + 16:9 Movies/Shows Shelves) & Artwork Fallback
         app.launchArguments = ["-screenshotTab", "PersonDetail"]
         app.launch()
         let personName = app.staticTexts["person-detail-name"]
-        let kf0 = app.buttons["card-person-knownfor-0"]
-        let kf3 = app.buttons["card-person-knownfor-3"]
+        let firstMovieCard = app.buttons["card-person-movies-0"]
+        let secondMovieCard = app.buttons["card-person-movies-1"]
         XCTAssertTrue(personName.waitForExistence(timeout: 12))
         XCTAssertTrue(app.staticTexts["person-detail-metadata"].waitForExistence(timeout: 10))
-        XCTAssertTrue(kf0.waitForExistence(timeout: 12))
-        XCTAssertTrue(kf3.waitForExistence(timeout: 12))
-        XCTAssertLessThanOrEqual(personName.frame.minX, 95, "Person name must align with 80pt leading margin without legacy 114pt distortion")
-        XCTAssertEqual(kf0.frame.minY, kf3.frame.minY, accuracy: 6, "Person Known For row must place 4 cards cleanly across row 1")
-        let personCardFrame = kf0.frame
-        XCTAssertEqual(personCardFrame.width, 416, accuracy: 20, "Person filmography card must match 416pt 4-column catalog width")
+        XCTAssertTrue(firstMovieCard.waitForExistence(timeout: 12), "Expected 16:9 Movies shelf card on PersonDetailView")
+        // Name sits beside the 236pt circular portrait (80pt margin + 236pt portrait + 48pt spacing = 364pt)
+        XCTAssertGreaterThanOrEqual(personName.frame.minX, 320, "Person name must sit to the right of the circular portrait")
+        XCTAssertLessThanOrEqual(personName.frame.minX, 420, "Person name must align cleanly beside the circular portrait")
+        if secondMovieCard.waitForExistence(timeout: 6) {
+            XCTAssertEqual(firstMovieCard.frame.minY, secondMovieCard.frame.minY, accuracy: 12, "Person Movies shelf cards must sit horizontally on the same row")
+            XCTAssertLessThan(firstMovieCard.frame.maxX, secondMovieCard.frame.minX)
+        }
+        let personCardFrame = firstMovieCard.frame
+        XCTAssertEqual(personCardFrame.width, 336, accuracy: 36, "Person filmography card must match 16:9 shelf width")
+        XCTAssertEqual(personCardFrame.width / max(personCardFrame.height, 1), 16.0 / 9.0, accuracy: 0.12)
         settleArtwork(seconds: 2.2)
         attachScreenshot(named: "Phase08_11_PersonDetail_Default", in: app)
 
-        let kf1 = app.buttons["card-person-knownfor-1"]
-        if elementOrDescendantHasFocus(kf0), kf1.exists {
+        if elementOrDescendantHasFocus(firstMovieCard), secondMovieCard.exists {
             remote.press(.right)
-            _ = waitForFocusResult(kf1, in: app, context: "Phase08->PersonKnownForSecondFocus")
+            _ = waitForFocusResult(secondMovieCard, in: app, context: "Phase08->PersonMoviesSecondFocus")
         } else {
-            if !elementOrDescendantHasFocus(kf0) {
+            for _ in 0..<2 {
+                if elementOrDescendantHasFocus(firstMovieCard) { break }
                 remote.press(.down)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.25))
             }
-            if !waitForFocusResult(kf0, in: app, context: "Phase08->PersonKnownForFocus") {
-                XCTFail("Expected first Known For card to receive focus on PersonDetailView")
+            if !waitForFocusResult(firstMovieCard, in: app, context: "Phase08->PersonMoviesFirstFocus") {
+                XCTFail("Expected first Movies shelf card to receive focus on PersonDetailView")
             }
         }
         settleArtwork(seconds: 1.8)
@@ -836,7 +842,7 @@ final class PlayerRemoteTests: XCTestCase {
         app.launchArguments = ["-screenshotTab", "PersonDetail", "-personFallback"]
         app.launch()
         XCTAssertTrue(app.staticTexts["person-detail-name"].waitForExistence(timeout: 12))
-        XCTAssertTrue(app.buttons["card-person-knownfor-0"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["card-person-movies-0"].waitForExistence(timeout: 12))
         settleArtwork(seconds: 2.0)
         attachScreenshot(named: "Phase08_13_PersonDetail_Fallback", in: app)
 
