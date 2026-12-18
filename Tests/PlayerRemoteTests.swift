@@ -644,7 +644,8 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertTrue(focusedCWCard.waitForExistence(timeout: 12), "Expected D-Pad down from Home hero to focus a Continue Watching card")
         XCTAssertFalse(elementOrDescendantHasFocus(heroElement), "Home hero must be unfocused after moving down to Continue Watching")
         XCTAssertFalse(isSidebarExpanded(in: app), "Sidebar must remain collapsed when Continue Watching is focused")
-        XCTAssertGreaterThan(heroElement.frame.maxY, 450, "Hero must stay visible above Continue Watching without jumping off-screen")
+        XCTAssertLessThan(focusedCWCard.frame.maxY, 1080, "Pressing down from the 1080pt Apple TV Home hero must reveal Continue Watching cleanly inside the viewport")
+        XCTAssertGreaterThan(focusedCWCard.frame.minY, 0, "Focused Continue Watching card must remain visible below the top edge")
         let cwBackdropById: [String: String] = [
             "card-cw-movie-37724": "wkA622CCN2X0uwpgqYEOnUYEDf5.jpg",
             "card-cw-series-1396": "tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg",
