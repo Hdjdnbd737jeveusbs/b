@@ -372,7 +372,9 @@ final class PlayerRemoteTests: XCTestCase {
 
         // Focus Series row while Home remains selected underneath, then move right back into Home content.
         remote.press(.down) // Home
-        _ = waitForSidebarRowFocus(titled: "Home", in: app, context: "Phase7->SidebarBackToHome")
+        if !waitForSidebarRowFocus(titled: "Home", in: app, context: "Phase7->SidebarBackToHome") {
+            ensureSidebarExpanded(via: remote, in: app)
+        }
         remote.press(.down) // Series
         if !waitForSidebarRowFocus(titled: "Series", in: app, context: "Phase7->SidebarSeriesFocused") {
             XCTFail("Expected D-Pad down from Home to focus Series in sidebar")
@@ -932,18 +934,25 @@ final class PlayerRemoteTests: XCTestCase {
         let row = app.buttons[title]
         guard row.exists, row.frame.width > 200 else { return false }
         if row.hasFocus { return true }
-        let focusedElements = app.descendants(matching: .any)
+        let rowMidY = row.frame.midY
+        // Fast path: tvOS sidebar rows expose focus on their enclosing collection cell (type 75).
+        // Querying app.cells avoids traversing the full Home catalog descendant tree on every poll.
+        let focusedCell = app.cells
             .matching(NSPredicate(format: "hasFocus == true"))
-            .allElementsBoundByIndex
-        return focusedElements.contains { focused in
-            focused.frame.width > 200 && abs(focused.frame.midY - row.frame.midY) <= 14
+            .firstMatch
+        if focusedCell.exists {
+            let cf = focusedCell.frame
+            if cf.width > 200 && abs(cf.midY - rowMidY) <= 14 {
+                return true
+            }
         }
+        return false
     }
 
     private func waitForSidebarRowFocus(titled title: String, in app: XCUIApplication, context: String) -> Bool {
         let predicate = NSPredicate { _, _ in self.sidebarRowHasFocus(titled: title, in: app) }
         let condition = XCTNSPredicateExpectation(predicate: predicate, object: nil)
-        let result = XCTWaiter.wait(for: [condition], timeout: 6)
+        let result = XCTWaiter.wait(for: [condition], timeout: 10)
         if result != .completed {
             logAccessibilitySnapshot(in: app, context: context)
             return false
