@@ -146,7 +146,8 @@ struct MovieDetailView: View {
             ambientGlowColor: ambientGlowColor,
             backgroundStyle: backgroundStyle,
             detailEntered: detailEntered,
-            reduceMotion: reduceMotion
+            reduceMotion: reduceMotion,
+            heroLayoutStyle: .fullViewportBottomAnchored
         ) {
             VStack(alignment: .leading, spacing: 18) {
                 AuraDetailHeroIdentityBlock(
@@ -157,8 +158,7 @@ struct MovieDetailView: View {
                     metadataItems: resolvedMetadataItems,
                     fallbackYear: initialYear,
                     addonMetaSourceName: viewModel.addonMetaSourceName,
-                    preferredRating: preferredMovieRating,
-                    overview: resolvedOverview
+                    preferredRating: preferredMovieRating
                 )
 
                 actionButtons
@@ -190,6 +190,8 @@ struct MovieDetailView: View {
                         .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.80))
                         .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
                 }
+
+            AuraDetailSynopsisSection(overview: resolvedOverview)
         }
         .defaultFocus(
             $focusedButton,
@@ -319,7 +321,7 @@ struct MovieDetailView: View {
             }
             .onChange(of: showChangeArtwork) { _, isPresented in
                 if !isPresented {
-                    restoreFocusAfterPresentationDismiss(target: .artwork)
+                    restoreFocusAfterPresentationDismiss(target: .more)
                 }
             }
     }
@@ -370,7 +372,7 @@ struct MovieDetailView: View {
                 .presentationBackground(Color.black)
             }
             .fullScreenCover(isPresented: $showChangeArtwork, onDismiss: {
-                restoreFocusAfterPresentationDismiss(target: .artwork)
+                restoreFocusAfterPresentationDismiss(target: .more)
             }) {
                 ChangeArtworkView(
                     tmdbId: tmdbId,
@@ -480,7 +482,6 @@ struct MovieDetailView: View {
             resumeProgress: hasProgress ? viewModel.watchProgress?.progress : nil,
             showRewatch: hasProgress || ((viewModel.watchProgress?.currentTime ?? 0) > 0),
             isWatched: viewModel.isWatched,
-            hasCustomArtwork: customArtwork != nil,
             isInWatchlist: viewModel.isInWatchlist,
             focusedButton: $focusedButton,
             onPlay: { forcePicker in

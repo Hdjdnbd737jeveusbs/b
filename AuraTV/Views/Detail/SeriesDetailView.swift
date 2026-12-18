@@ -168,7 +168,8 @@ struct SeriesDetailView: View {
             ambientGlowColor: ambientGlowColor,
             backgroundStyle: backgroundStyle,
             detailEntered: detailEntered,
-            reduceMotion: reduceMotion
+            reduceMotion: reduceMotion,
+            heroLayoutStyle: .lowerThirdWithPeekingShelf
         ) {
             VStack(alignment: .leading, spacing: 18) {
                 AuraDetailHeroIdentityBlock(
@@ -179,8 +180,7 @@ struct SeriesDetailView: View {
                     metadataItems: resolvedMetadataItems,
                     fallbackYear: initialYear,
                     addonMetaSourceName: viewModel.addonMetaSourceName,
-                    preferredRating: preferredSeriesRating,
-                    overview: resolvedOverview
+                    preferredRating: preferredSeriesRating
                 )
 
                 actionButtons
@@ -209,6 +209,8 @@ struct SeriesDetailView: View {
                         .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
                 }
                 .focusSection()
+
+            AuraDetailSynopsisSection(overview: resolvedOverview)
         }
         .defaultFocus(
             $focusedButton,
@@ -349,7 +351,7 @@ struct SeriesDetailView: View {
         }
         .onChange(of: showChangeArtwork) { _, isPresented in
             if !isPresented {
-                restoreFocusToButton(.artwork)
+                restoreFocusToButton(.more)
             }
         }
         .sheet(isPresented: $showStreamPicker, onDismiss: {
@@ -422,7 +424,7 @@ struct SeriesDetailView: View {
             .presentationBackground(Color.black)
         }
         .fullScreenCover(isPresented: $showChangeArtwork, onDismiss: {
-            restoreFocusToButton(.artwork)
+            restoreFocusToButton(.more)
         }) {
             ChangeArtworkView(
                 tmdbId: tmdbId,
@@ -537,13 +539,14 @@ struct SeriesDetailView: View {
             return "Play S\(currentEp.seasonNumber), E\(currentEp.episodeNumber)"
         }()
 
+        let canRewatch = viewModel.watchProgress != nil && (isResumingSameEpisode || (viewModel.watchProgress?.currentTime ?? 0) > 0)
+
         AuraDetailActionBar(
             playAccessibilityLabel: playAccessibilityLabel,
             resumeLabel: resumeLabel,
             resumeProgress: isResumingSameEpisode ? viewModel.watchProgress?.progress : nil,
-            showRewatch: viewModel.watchProgress != nil && (isResumingSameEpisode || (viewModel.watchProgress?.currentTime ?? 0) > 0),
+            showRewatch: canRewatch,
             isWatched: viewModel.isWatched,
-            hasCustomArtwork: customArtwork != nil,
             isInWatchlist: viewModel.isInWatchlist,
             focusedButton: $focusedButton,
             onPlay: { forcePicker in
@@ -584,11 +587,13 @@ struct SeriesDetailView: View {
                 lastActionButton = btn
             }
         ) {
-            Button {
-                lastActionButton = .more
-                rewatchSeries()
-            } label: {
-                Label("Restart from S1 • E1", systemImage: AuraSymbols.rewatch)
+            if !canRewatch {
+                Button {
+                    lastActionButton = .more
+                    rewatchSeries()
+                } label: {
+                    Label("Restart from S1 • E1", systemImage: AuraSymbols.rewatch)
+                }
             }
         }
     }

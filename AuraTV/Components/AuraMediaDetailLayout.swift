@@ -33,9 +33,8 @@ extension View {
 
 enum AuraDetailFocusButton: Hashable {
     case play
-    case rewatch
+    case watchlist
     case watched
-    case artwork
     case more
 
     static var launchFocusArgument: String? {
@@ -51,10 +50,9 @@ enum AuraDetailFocusButton: Hashable {
     static var initialButtonFromLaunchArguments: AuraDetailFocusButton? {
         #if DEBUG
         switch launchFocusArgument {
-        case "rewatch": return .rewatch
+        case "watchlist": return .watchlist
         case "watched": return .watched
-        case "artwork": return .artwork
-        case "more": return .more
+        case "artwork", "rewatch", "more": return .more
         case "season", "episode", "cast": return nil
         default: break
         }
@@ -63,7 +61,14 @@ enum AuraDetailFocusButton: Hashable {
     }
 }
 
-// MARK: - Unified Movie & Series Detail Shell (Approved Series Master Reference)
+enum AuraDetailHeroLayoutStyle: Equatable, Sendable {
+    /// Full-viewport 100% hero with bottom-left anchored identity + 4-button bar; shelves start below the fold.
+    case fullViewportBottomAnchored
+    /// Lower-third hero positioned above the horizontal season selector and peeking episode shelf.
+    case lowerThirdWithPeekingShelf
+}
+
+// MARK: - Unified Movie & Series Detail Shell (Approved Golden References)
 
 struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
     let title: String
@@ -78,6 +83,7 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
     let backgroundStyle: String
     let detailEntered: Bool
     let reduceMotion: Bool
+    var heroLayoutStyle: AuraDetailHeroLayoutStyle = .fullViewportBottomAnchored
     @ViewBuilder var heroContent: () -> HeroContent
     @ViewBuilder var sectionsContent: () -> SectionsContent
 
@@ -114,21 +120,31 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
         return coordinated == .clear ? .black : coordinated
     }
 
+    private var breadcrumbTitle: String {
+        mediaType.lowercased() == "series" ? "TV Shows" : "Movies"
+    }
+
     var body: some View {
         GeometryReader { geometry in
+            let isPeekingSeriesHero = heroLayoutStyle == .lowerThirdWithPeekingShelf
+            let heroMinHeight = isPeekingSeriesHero ? (geometry.size.height * 0.805) : geometry.size.height
+            let heroBottomInset: CGFloat = isPeekingSeriesHero ? 10 : 64
+            let sectionSpacing: CGFloat = isPeekingSeriesHero ? 20 : AuraDesignMetrics.detailSectionSpacing
+
             ZStack(alignment: .topLeading) {
                 Color.black.ignoresSafeArea()
 
                 backdropLayer(geometry: geometry)
 
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: AuraDesignMetrics.detailSectionSpacing) {
+                    VStack(alignment: .leading, spacing: sectionSpacing) {
                         heroContent()
                             .environment(\.auraDetailHeroRevealStage, reduceMotion ? 3 : heroRevealStage)
+                            .padding(.bottom, heroBottomInset)
                             .frame(
-                                maxWidth: geometry.size.width * 0.58,
-                                minHeight: geometry.size.height * 0.50,
-                                alignment: .topLeading
+                                maxWidth: geometry.size.width * 0.62,
+                                minHeight: heroMinHeight,
+                                alignment: .bottomLeading
                             )
                             .padding(.leading, AuraDesignMetrics.screenHorizontalInset)
                             .focusSection()
@@ -150,6 +166,11 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
                     scrollBackdropProgress = metrics.backdropProgress
                     headerBlurProgress = metrics.headerProgress
                 }
+
+                // Subtle top-left breadcrumb/back indicator matching Movie.webp & Seires.webp
+                breadcrumbHeader
+                    .opacity(max(0.0, 1.0 - (headerBlurProgress * 1.4)))
+                    .allowsHitTesting(false)
 
                 if headerBlurProgress > 0.02 {
                     stickyHeaderBar
@@ -209,7 +230,7 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
     private func backdropLayer(geometry: GeometryProxy) -> some View {
         let width = geometry.size.width
         let fullHeight = geometry.size.height
-        let heroHeight = fullHeight * 0.88
+        let heroHeight = fullHeight
         let scroll = min(max(scrollBackdropProgress, 0), 1)
         let dynamicBlur: CGFloat = reduceMotion ? 0 : scroll * 28
         let scrimTint = localizedScrimTint
@@ -260,29 +281,43 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
             }
             .allowsHitTesting(false)
         }
-        // Localized color-matched bottom-leading scrim behind Title Logo, metadata & actions
-        // (keeps upper hero artwork completely clean and unobstructed)
-        .overlay(alignment: .bottomLeading) {
-            RadialGradient(
+        // Subtle top-edge gradient keeping top-left '< Movies' / '< TV Shows' crisp over bright skies
+        .overlay(alignment: .top) {
+            LinearGradient(
                 stops: [
-                    .init(color: Color.black.opacity(0.68), location: 0.0),
-                    .init(color: scrimTint.opacity(0.42), location: 0.34),
-                    .init(color: .clear, location: 0.74)
+                    .init(color: Color.black.opacity(0.42), location: 0.0),
+                    .init(color: .clear, location: 0.18)
                 ],
-                center: UnitPoint(x: 0.06, y: 0.86),
-                startRadius: 30,
-                endRadius: 820
+                startPoint: .top,
+                endPoint: .bottom
             )
             .allowsHitTesting(false)
         }
+        // Strengthened localized bottom-leading dark scrim behind Title, metadata, action bar & seasons
+        .overlay(alignment: .bottomLeading) {
+            RadialGradient(
+                stops: [
+                    .init(color: Color.black.opacity(0.86), location: 0.0),
+                    .init(color: Color.black.opacity(0.64), location: 0.34),
+                    .init(color: scrimTint.opacity(0.32), location: 0.54),
+                    .init(color: .clear, location: 0.82)
+                ],
+                center: UnitPoint(x: 0.08, y: 0.90),
+                startRadius: 30,
+                endRadius: 940
+            )
+            .allowsHitTesting(false)
+        }
+        // Smooth multi-stop bottom dark gradient scrim keeping white labels & season tabs legible over bright backdrops
         .overlay(
             LinearGradient(
                 stops: [
                     .init(color: .clear, location: 0.0),
                     .init(color: .clear, location: 0.44),
-                    .init(color: scrimTint.opacity(0.36), location: 0.62),
-                    .init(color: Color.black.opacity(0.78), location: 0.78),
-                    .init(color: Color.black.opacity(0.96), location: 0.90),
+                    .init(color: Color.black.opacity(0.34), location: 0.60),
+                    .init(color: Color.black.opacity(0.66), location: 0.74),
+                    .init(color: Color.black.opacity(0.86), location: 0.86),
+                    .init(color: Color.black.opacity(0.95), location: 0.94),
                     .init(color: Color.black, location: 1.0)
                 ],
                 startPoint: .top,
@@ -291,6 +326,22 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
             .allowsHitTesting(false)
         )
         .ignoresSafeArea()
+    }
+
+    private var breadcrumbHeader: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 18, weight: .semibold))
+            Text(breadcrumbTitle)
+                .font(.system(size: 22, weight: .medium))
+        }
+        .foregroundStyle(Color.white.opacity(0.76))
+        .shadow(color: .black.opacity(0.48), radius: 3, y: 1)
+        .padding(.leading, AuraDesignMetrics.screenHorizontalInset)
+        .padding(.top, 46)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("detail-breadcrumb-label")
+        .accessibilityLabel(breadcrumbTitle)
     }
 
     private var stickyHeaderBar: some View {
@@ -339,7 +390,7 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
     }
 }
 
-// MARK: - Unified Hero Identity Column (ClearLogo, Compact Metadata, Technical Badges & Synopsis)
+// MARK: - Unified Hero Identity Column (ClearLogo & Single-Line Metadata Only — Zero Synopsis in Hero)
 
 struct AuraDetailHeroIdentityBlock: View {
     let title: String?
@@ -350,19 +401,15 @@ struct AuraDetailHeroIdentityBlock: View {
     let fallbackYear: String?
     let addonMetaSourceName: String?
     let preferredRating: Double?
-    let overview: String?
 
     @Environment(\.auraDetailHeroRevealStage) private var revealStage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .body) private var overviewFontSize: CGFloat = 22
 
     private var logoVisible: Bool { reduceMotion || revealStage >= 1 }
     private var metadataVisible: Bool { reduceMotion || revealStage >= 2 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Spacer().frame(height: AuraDesignMetrics.detailHeroTopInset)
-
             Group {
                 if let title, !title.isEmpty {
                     TitleLogoView(
@@ -371,7 +418,7 @@ struct AuraDetailHeroIdentityBlock: View {
                         tmdbId: tmdbId,
                         preloadedLogoPath: logoPath,
                         maxWidth: 540,
-                        maxHeight: 124,
+                        maxHeight: 120,
                         fallbackFontSize: 54,
                         alignment: .leading
                     )
@@ -402,10 +449,11 @@ struct AuraDetailHeroIdentityBlock: View {
                         placement: .trailing,
                         fontSize: 23,
                         starSize: 16,
-                        foregroundColor: Color.white.opacity(0.84),
+                        foregroundColor: Color.white.opacity(0.88),
                         starColor: AuraColorSystem.metadataGray,
-                        ratingColor: Color.white.opacity(0.88)
+                        ratingColor: Color.white.opacity(0.92)
                     )
+                    .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("detail-metadata-line")
                     .accessibilityLabel(
@@ -420,7 +468,7 @@ struct AuraDetailHeroIdentityBlock: View {
                     if let addonMetaSourceName, !addonMetaSourceName.isEmpty {
                         Text(addonMetaSourceName)
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.84))
+                            .foregroundStyle(.white.opacity(0.88))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .background(AppPalette.badgeFill, in: Capsule())
@@ -430,23 +478,39 @@ struct AuraDetailHeroIdentityBlock: View {
                 .opacity(metadataVisible ? 1.0 : 0.0)
                 .offset(y: metadataVisible ? 0 : 10)
             }
-
-            if let overview, !overview.isEmpty {
-                Text(overview)
-                    .font(.system(size: overviewFontSize, weight: .regular))
-                    .foregroundStyle(Color.white.opacity(0.84))
-                    .lineLimit(3)
-                    .lineSpacing(5)
-                    .frame(maxWidth: 700, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .opacity(metadataVisible ? 1.0 : 0.0)
-                    .offset(y: metadataVisible ? 0 : 10)
-            }
         }
     }
 }
 
-// MARK: - Unified Detail Action Bar (Icon-Only Play Pill / Resume Pill + Circle & More Controls)
+// MARK: - Below-the-Fold About / Synopsis Section (Keeps Hero Clean While Preserving Synopsis Below Fold)
+
+struct AuraDetailSynopsisSection: View {
+    let overview: String?
+
+    @ScaledMetric(relativeTo: .title3) private var headerFontSize: CGFloat = 26
+    @ScaledMetric(relativeTo: .body) private var overviewFontSize: CGFloat = 21
+
+    var body: some View {
+        if let overview, !overview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("About")
+                    .font(.system(size: headerFontSize, weight: .bold))
+                    .foregroundStyle(.white)
+
+                Text(overview)
+                    .font(.system(size: overviewFontSize, weight: .regular))
+                    .foregroundStyle(Color.white.opacity(0.80))
+                    .lineSpacing(5)
+                    .frame(maxWidth: 960, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+            .accessibilityIdentifier("detail-about-section")
+        }
+    }
+}
+
+// MARK: - Unified 4-Button Detail Action Bar (Play Capsule + Watchlist '+' + Watched '✓' + More '⋯')
 
 struct AuraDetailActionBar<ExtraMenuContent: View>: View {
     let playAccessibilityLabel: String
@@ -454,7 +518,6 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
     let resumeProgress: Double?
     let showRewatch: Bool
     let isWatched: Bool
-    let hasCustomArtwork: Bool
     let isInWatchlist: Bool
     let focusedButton: FocusState<AuraDetailFocusButton?>.Binding
     let onPlay: (Bool) -> Void
@@ -491,14 +554,16 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
             .focused(focusedButton, equals: .play)
             .accessibilityIdentifier("detail-play-button")
 
-            if showRewatch {
-                AuraNativeCapsuleButton(title: "Rewatch", systemImage: AuraSymbols.rewatch) {
-                    onFocusRecorded(.rewatch)
-                    onRewatch()
-                }
-                .focused(focusedButton, equals: .rewatch)
-                .accessibilityIdentifier("detail-rewatch-button")
+            AuraNativeCircleButton(
+                systemImage: isInWatchlist ? "bookmark.fill" : AuraSymbols.add,
+                accessibilityTitle: isInWatchlist ? "Remove from Watchlist" : "Add to Watchlist",
+                isSelected: isInWatchlist
+            ) {
+                onFocusRecorded(.watchlist)
+                onToggleWatchlist()
             }
+            .focused(focusedButton, equals: .watchlist)
+            .accessibilityIdentifier("detail-watchlist-button")
 
             AuraNativeCircleButton(
                 systemImage: isWatched ? AuraSymbols.watchedFill : AuraSymbols.checkmark,
@@ -511,17 +576,6 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
             .focused(focusedButton, equals: .watched)
             .accessibilityIdentifier("detail-watched-button")
 
-            AuraNativeCircleButton(
-                systemImage: AuraSymbols.artwork,
-                accessibilityTitle: "Change Artwork",
-                isSelected: hasCustomArtwork
-            ) {
-                onFocusRecorded(.artwork)
-                onOpenArtwork()
-            }
-            .focused(focusedButton, equals: .artwork)
-            .accessibilityIdentifier("detail-artwork-button")
-
             AuraNativeMoreMenu {
                 Button {
                     onFocusRecorded(.more)
@@ -530,21 +584,13 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
                     Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
                 }
 
-                Button {
-                    onFocusRecorded(.more)
-                    onWatchTrailer()
-                } label: {
-                    Label("Watch Trailer", systemImage: AuraSymbols.trailer)
-                }
-
-                Button {
-                    onFocusRecorded(.more)
-                    onToggleWatchlist()
-                } label: {
-                    Label(
-                        isInWatchlist ? "Remove from Watchlist" : "Add to Watchlist",
-                        systemImage: isInWatchlist ? "bookmark.slash" : "bookmark"
-                    )
+                if showRewatch {
+                    Button {
+                        onFocusRecorded(.more)
+                        onRewatch()
+                    } label: {
+                        Label("Rewatch", systemImage: AuraSymbols.rewatch)
+                    }
                 }
 
                 Button {
@@ -556,12 +602,9 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
 
                 Button {
                     onFocusRecorded(.more)
-                    onToggleWatched()
+                    onWatchTrailer()
                 } label: {
-                    Label(
-                        isWatched ? "Mark as Unwatched" : "Mark as Watched",
-                        systemImage: isWatched ? "eye.slash" : AuraSymbols.checkmark
-                    )
+                    Label("Watch Trailer", systemImage: AuraSymbols.trailer)
                 }
 
                 extraMenuContent()
@@ -674,9 +717,10 @@ struct AuraHorizontalSeasonSelector: View {
     }
 }
 
-/// Approved A5-3 compact intrinsic native `.plain` capsule season tab:
-/// bare unfocused typography with stronger semantic emphasis on the selected season, and native tvOS 27.2
-/// `.plain` white capsule focus without hardcoded width bloat or manual focus fills.
+/// Approved compact native `.plain` capsule season tab:
+/// selected unfocused season shows a dark frosted-glass capsule with a crisp subtle hairline border
+/// (matching Seires.webp), unselected labels remain clearly readable over the dark bottom scrim,
+/// and focused tabs render tvOS's native high-contrast focus capsule without identity swaps or width bloat.
 private struct AuraSeasonTabButton: View {
     let title: String
     let seasonNumber: Int
@@ -684,16 +728,43 @@ private struct AuraSeasonTabButton: View {
     var focusedSeasonNumber: FocusState<Int?>.Binding
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ScaledMetric(relativeTo: .callout) private var labelFontSize: CGFloat = 20
+
+    private var isFocused: Bool {
+        focusedSeasonNumber.wrappedValue == seasonNumber
+    }
 
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: labelFontSize, weight: isSelected ? .bold : .medium))
+                .font(.system(size: labelFontSize, weight: isSelected ? .semibold : .medium))
                 .foregroundStyle(
-                    isSelected ? AuraColorSystem.adaptivePrimaryInk : AuraColorSystem.adaptiveSecondaryInk
+                    isFocused
+                        ? AuraColorSystem.adaptivePrimaryInk
+                        : (isSelected ? Color.white : Color.white.opacity(0.78))
                 )
+                .shadow(color: isFocused ? .clear : .black.opacity(0.45), radius: 2, y: 1)
                 .lineLimit(1)
+                .background {
+                    if isSelected && !isFocused {
+                        ZStack {
+                            if reduceTransparency {
+                                Capsule(style: .continuous)
+                                    .fill(AuraColorSystem.reducedTransparencySurface)
+                            } else {
+                                Capsule(style: .continuous)
+                                    .fill(.ultraThinMaterial)
+                                Capsule(style: .continuous)
+                                    .fill(Color.black.opacity(0.38))
+                            }
+                            Capsule(style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.32), lineWidth: 1.2)
+                        }
+                        .padding(.horizontal, -18)
+                        .padding(.vertical, -8)
+                    }
+                }
         }
         .buttonStyle(.plain)
         .buttonBorderShape(.capsule)
