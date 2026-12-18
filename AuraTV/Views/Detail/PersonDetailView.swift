@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Person identity and works
 
@@ -212,30 +213,37 @@ struct PersonDetailView: View {
     private var profileAvatar: some View {
         let size = CGSize(width: 248, height: 248)
         let urls = AuraArtworkURLBuilder.candidateURLs(paths: [profilePath], role: .castAvatar)
-        // The square surface is both the layout and accessibility anchor;
-        // the resolved image must not contribute its original 2:3 bounds.
-        return avatarPlaceholder
-            .frame(width: size.width, height: size.height)
-            .overlay {
-                if let url = urls.first {
-                    AuraCachedImage(url: url, role: .castAvatar, targetSize: size, fallbackURLs: Array(urls.dropFirst())) { image in
-                        image
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: size.width, height: size.height)
-                            .clipped()
-                    } placeholder: {
-                        Color.clear
+        let label = profilePath == nil
+            ? String(localized: "Profile image unavailable")
+            : String(localized: "Profile photo of \(effectiveName)")
+
+        return ZStack {
+            avatarPlaceholder
+                .frame(width: size.width, height: size.height)
+                .overlay {
+                    if let url = urls.first {
+                        AuraCachedImage(url: url, role: .castAvatar, targetSize: size, fallbackURLs: Array(urls.dropFirst())) { image in
+                            image
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: size.width, height: size.height)
+                                .clipped()
+                        } placeholder: {
+                            Color.clear
+                        }
+                        .frame(width: size.width, height: size.height)
+                        .clipped()
                     }
-                    .frame(width: size.width, height: size.height)
-                    .clipped()
-                    .accessibilityHidden(true)
                 }
-            }
-            .clipShape(Circle())
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(profilePath == nil ? "Profile image unavailable" : "Profile photo of \(effectiveName)")
-            .accessibilityIdentifier("person-detail-avatar")
+                .clipShape(Circle())
+                .accessibilityHidden(true)
+
+            // The native AX object uses this square's layout rather than the
+            // underlying image's uncropped 2:3 SwiftUI accessibility frame.
+            PersonAvatarAccessibility(label: label)
+                .frame(width: size.width, height: size.height)
+        }
+        .frame(width: size.width, height: size.height)
     }
 
     private var avatarPlaceholder: some View {
@@ -474,6 +482,42 @@ struct PersonDetailView: View {
         ]
     }
     #endif
+}
+
+private struct PersonAvatarAccessibility: UIViewRepresentable {
+    let label: String
+
+    func makeUIView(context: Context) -> PersonAvatarAccessibilityContainer {
+        let view = PersonAvatarAccessibilityContainer()
+        view.configure(label: label)
+        return view
+    }
+
+    func updateUIView(_ uiView: PersonAvatarAccessibilityContainer, context: Context) {
+        uiView.configure(label: label)
+    }
+}
+
+private final class PersonAvatarAccessibilityContainer: UIView {
+    private lazy var avatar = UIAccessibilityElement(accessibilityContainer: self)
+
+    func configure(label: String) {
+        backgroundColor = .clear
+        isAccessibilityElement = false
+        avatar.isAccessibilityElement = true
+        avatar.accessibilityIdentifier = "person-detail-avatar"
+        avatar.accessibilityTraits = .image
+        avatar.accessibilityLabel = label
+        avatar.accessibilityFrameInContainerSpace = bounds
+        accessibilityElements = [avatar]
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        avatar.accessibilityFrameInContainerSpace = bounds
+    }
+
+    override var canBecomeFocused: Bool { false }
 }
 
 private struct PersonWorkPoster: View {
