@@ -210,7 +210,7 @@ struct HomeView: View {
                     let activeZoomNamespace = resolvedZoomNamespace
 
                     ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: AuraDesignMetrics.homeSectionSpacing) {
+                        VStack(alignment: .leading, spacing: AuraDesignMetrics.homeSectionSpacing) {
                             if shouldRenderHeroCarousel {
                                 // Hero Spotlight / Ambient Banner (zero top spacing offset so Ambient stays full-bleed)
                                 SpotlightCarouselView(
@@ -305,40 +305,42 @@ struct HomeView: View {
                             }
 
                             // Ordered, Renameable, Hideable Built-In & JSON Addon Shelves
-                            ForEach(Array(visibleLayoutRows.enumerated()), id: \.element.id) { rowIndex, row in
-                                Group {
-                                    if row.id == HomeCatalogRowConfig.tvShowsID {
-                                        if !viewModel.trendingSeries.isEmpty {
-                                            tvShowsShelf(title: row.effectiveTitle)
+                            LazyVStack(alignment: .leading, spacing: AuraDesignMetrics.homeSectionSpacing) {
+                                ForEach(Array(visibleLayoutRows.enumerated()), id: \.element.id) { rowIndex, row in
+                                    Group {
+                                        if row.id == HomeCatalogRowConfig.tvShowsID {
+                                            if !viewModel.trendingSeries.isEmpty {
+                                                tvShowsShelf(title: row.effectiveTitle)
+                                            }
+                                        } else if row.id == HomeCatalogRowConfig.moviesID {
+                                            if !viewModel.trendingMovies.isEmpty {
+                                                moviesShelf(title: row.effectiveTitle)
+                                            }
+                                        } else if let catalog = catalogsByConfigID[row.id] {
+                                            AddonCatalogShelfView(
+                                                catalog: catalog,
+                                                titleOverride: row.effectiveTitle,
+                                                memoryTabKey: "Home",
+                                                zoomNamespace: activeZoomNamespace,
+                                                focusedItem: $focusedHomeItem
+                                            )
                                         }
-                                    } else if row.id == HomeCatalogRowConfig.moviesID {
-                                        if !viewModel.trendingMovies.isEmpty {
-                                            moviesShelf(title: row.effectiveTitle)
-                                        }
-                                    } else if let catalog = catalogsByConfigID[row.id] {
-                                        AddonCatalogShelfView(
-                                            catalog: catalog,
-                                            titleOverride: row.effectiveTitle,
-                                            memoryTabKey: "Home",
-                                            zoomNamespace: activeZoomNamespace,
-                                            focusedItem: $focusedHomeItem
+                                    }
+                                    .id("home_row_\(row.id)")
+                                    .scrollTransition(.interactive, axis: .vertical) { content, phase in
+                                        content
+                                            .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.78))
+                                            .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
+                                    }
+                                    .onAppear {
+                                        viewModel.prefetchVerticalRowsAhead(
+                                            currentRowIndex: rowIndex,
+                                            visibleRows: visibleLayoutRows,
+                                            catalogsByConfigID: catalogsByConfigID,
+                                            customMovieBackdrops: customMovieBackdrops,
+                                            customSeriesBackdrops: customSeriesBackdrops
                                         )
                                     }
-                                }
-                                .id("home_row_\(row.id)")
-                                .scrollTransition(.interactive, axis: .vertical) { content, phase in
-                                    content
-                                        .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.78))
-                                        .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
-                                }
-                                .onAppear {
-                                    viewModel.prefetchVerticalRowsAhead(
-                                        currentRowIndex: rowIndex,
-                                        visibleRows: visibleLayoutRows,
-                                        catalogsByConfigID: catalogsByConfigID,
-                                        customMovieBackdrops: customMovieBackdrops,
-                                        customSeriesBackdrops: customSeriesBackdrops
-                                    )
                                 }
                             }
 
@@ -353,7 +355,7 @@ struct HomeView: View {
                     } action: { _, newProgress in
                         heroScrollProgress = newProgress
                     }
-                    .ignoresSafeArea(.container, edges: isAmbientHeroAtTop ? [.top, .horizontal] : .horizontal)
+                    .ignoresSafeArea(.container, edges: isAmbientHeroAtTop ? [.top, .bottom, .horizontal] : .horizontal)
                     .focusScope(homeFocusNamespace)
                     .defaultFocus($focusedHomeItem, resolvedDefaultFocusTarget)
                     .task(id: viewModel.continueWatching.first?.tmdbId) {
@@ -361,7 +363,7 @@ struct HomeView: View {
                         guard !didApplyInitialDebugFocus,
                               Self.debugHomeFocusArgument == "cw",
                               !viewModel.continueWatching.isEmpty else { return }
-                        scrollProxy.scrollTo("home_top_anchor", anchor: .top)
+                        scrollProxy.scrollTo("home_row_cw", anchor: .bottom)
                         try? await Task.sleep(for: .milliseconds(160))
                         guard !Task.isCancelled else { return }
                         didApplyInitialDebugFocus = true

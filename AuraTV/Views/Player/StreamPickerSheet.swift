@@ -397,12 +397,13 @@ struct StreamPickerSheet: View {
                     .font(.system(size: 22, weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(Color.white.opacity(0.78))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .foregroundStyle(focusedControl == .close ? .black : Color.white.opacity(0.78))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
         }
         .buttonStyle(.plain)
         .buttonBorderShape(.capsule)
+        .controlSize(.small)
         .focused($focusedControl, equals: .close)
         .accessibilityIdentifier("stream-picker-close")
         .accessibilityLabel("Back to \(title)")

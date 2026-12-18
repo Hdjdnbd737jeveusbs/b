@@ -339,6 +339,7 @@ struct AuraNativePlayCapsuleButton: View {
     let title: String
     var progress: Double? = nil
     var iconOnly: Bool = false
+    var prominentHeroSize: Bool = false
     var onLongPress: (() -> Void)? = nil
     let action: () -> Void
 
@@ -372,24 +373,28 @@ struct AuraNativePlayCapsuleButton: View {
 
     @ViewBuilder
     private var labelContent: some View {
+        let minHeight: CGFloat = prominentHeroSize ? 46 : 32
         if let progress, progress > 0 && progress < 0.90 {
             AuraNativePlayProgressLabel(remainingTimeText: title, progress: progress)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 32)
+                .padding(.horizontal, prominentHeroSize ? 20 : 14)
+                .frame(minHeight: minHeight)
         } else if iconOnly {
             Image(systemName: AuraSymbols.play)
-                .font(AuraTypography.actionLabel)
-                .frame(minWidth: AuraDesignMetrics.detailPlayIconCapsuleMinWidth, minHeight: 32)
+                .font(prominentHeroSize ? .system(size: 26, weight: .bold) : AuraTypography.actionLabel)
+                .frame(
+                    minWidth: prominentHeroSize ? 104 : AuraDesignMetrics.detailPlayIconCapsuleMinWidth,
+                    minHeight: minHeight
+                )
         } else {
             HStack(spacing: 10) {
                 Image(systemName: AuraSymbols.play)
-                    .font(AuraTypography.actionLabel)
+                    .font(prominentHeroSize ? .system(size: 24, weight: .bold) : AuraTypography.actionLabel)
                 Text(title)
                     .font(AuraTypography.actionLabel)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 32)
+            .padding(.horizontal, prominentHeroSize ? 20 : 14)
+            .frame(minHeight: minHeight)
         }
     }
 }

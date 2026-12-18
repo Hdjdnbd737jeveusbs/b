@@ -543,6 +543,7 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
                 title: buttonTitle,
                 progress: isResuming ? resumeProgress : nil,
                 iconOnly: !isResuming,
+                prominentHeroSize: true,
                 onLongPress: {
                     onFocusRecorded(.play)
                     onPlay(true)
@@ -655,7 +656,7 @@ struct AuraHorizontalSeasonSelector: View {
     private var seasonScrollBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             ScrollViewReader { proxy in
-                HStack(spacing: AuraDesignMetrics.detailSeasonTextSpacing) {
+                HStack(spacing: AuraDesignMetrics.detailSeasonSpacing) {
                     ForEach(seasons) { season in
                         AuraSeasonTabButton(
                             title: AuraSeasonDisplayOrdering.label(for: season),
@@ -717,10 +718,17 @@ struct AuraHorizontalSeasonSelector: View {
     }
 }
 
-/// Approved compact native `.plain` capsule season tab:
-/// selected unfocused season shows a dark frosted-glass capsule with a crisp subtle hairline border
-/// (matching Seires.webp), unselected labels remain clearly readable over the dark bottom scrim,
-/// and focused tabs render tvOS's native high-contrast focus capsule without identity swaps or width bloat.
+/// Refined frosted-gray season pill button:
+/// avoids bright solid white focus platters by rendering a medium frosted-gray capsule when focused,
+/// a subtle dark frosted-gray capsule when selected-unfocused, and clean bare text when unselected.
+private struct AuraSeasonPillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
 private struct AuraSeasonTabButton: View {
     let title: String
     let seasonNumber: Int
@@ -729,6 +737,7 @@ private struct AuraSeasonTabButton: View {
     let action: () -> Void
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .callout) private var labelFontSize: CGFloat = 20
 
     private var isFocused: Bool {
@@ -736,39 +745,50 @@ private struct AuraSeasonTabButton: View {
     }
 
     var body: some View {
+        let shape = Capsule(style: .continuous)
+
         Button(action: action) {
             Text(title)
-                .font(.system(size: labelFontSize, weight: isSelected ? .semibold : .medium))
+                .font(.system(size: labelFontSize, weight: isFocused ? .bold : (isSelected ? .semibold : .medium)))
                 .foregroundStyle(
                     isFocused
-                        ? AuraColorSystem.adaptivePrimaryInk
-                        : (isSelected ? Color.white : Color.white.opacity(0.78))
+                        ? Color.white
+                        : (isSelected ? Color.white.opacity(0.95) : Color.white.opacity(0.72))
                 )
-                .shadow(color: isFocused ? .clear : .black.opacity(0.45), radius: 2, y: 1)
+                .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                 .lineLimit(1)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 9)
                 .background {
-                    if isSelected && !isFocused {
+                    if isFocused {
                         ZStack {
                             if reduceTransparency {
-                                Capsule(style: .continuous)
-                                    .fill(AuraColorSystem.reducedTransparencySurface)
+                                shape.fill(Color(white: 0.34))
                             } else {
-                                Capsule(style: .continuous)
-                                    .fill(.ultraThinMaterial)
-                                Capsule(style: .continuous)
-                                    .fill(Color.black.opacity(0.38))
+                                shape.fill(.ultraThinMaterial)
+                                shape.fill(Color(white: 0.36).opacity(0.84))
                             }
-                            Capsule(style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.32), lineWidth: 1.2)
+                            shape.strokeBorder(Color.white.opacity(0.54), lineWidth: 1.5)
                         }
-                        .padding(.horizontal, -18)
-                        .padding(.vertical, -8)
+                    } else if isSelected {
+                        ZStack {
+                            if reduceTransparency {
+                                shape.fill(AuraColorSystem.reducedTransparencySurface)
+                            } else {
+                                shape.fill(.ultraThinMaterial)
+                                shape.fill(Color(white: 0.18).opacity(0.76))
+                            }
+                            shape.strokeBorder(Color.white.opacity(0.28), lineWidth: 1.2)
+                        }
                     }
                 }
+                .contentShape(shape)
+                .scaleEffect(isFocused && !reduceMotion ? 1.05 : 1.0)
+                .shadow(color: isFocused ? Color.black.opacity(0.35) : .clear, radius: 8, y: 4)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
         }
-        .buttonStyle(.plain)
-        .buttonBorderShape(.capsule)
-        .controlSize(.small)
+        .buttonStyle(AuraSeasonPillButtonStyle())
+        .focusEffectDisabled()
         .focused(focusedSeasonNumber, equals: seasonNumber)
         .accessibilityIdentifier("series-season-pill-\(seasonNumber)")
         .accessibilityLabel(title)

@@ -345,7 +345,7 @@ struct SettingsView: View {
                 .padding(.leading, 18)
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
                     ForEach(SettingsCategory.allCases) { category in
                         let rowState = AuraSettingsHighlightPolicy.visualState(
                             for: category,
@@ -1648,12 +1648,22 @@ struct SettingsView: View {
 
 // MARK: - Left-Column Category Row (Strictly Single White Focus Highlight)
 
+private struct SettingsCategoryCapsuleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
 private struct SettingsCategoryRowButton: View, Equatable {
     let category: SettingsCategory
     let visualState: AuraSettingsRowVisualState
     let isSelected: Bool
     let reduceTransparency: Bool
     let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static func == (lhs: SettingsCategoryRowButton, rhs: SettingsCategoryRowButton) -> Bool {
         lhs.category == rhs.category &&
@@ -1676,8 +1686,7 @@ private struct SettingsCategoryRowButton: View, Equatable {
     private var surfaceFill: Color {
         switch visualState {
         case .focused:
-            // Native .plain + .capsule button style renders the crisp luminous white focus capsule cleanly.
-            return .clear
+            return Color(white: 0.94)
         case .selectedInactive:
             return reduceTransparency ? AuraColorSystem.reducedTransparencySurface : Color.white.opacity(0.08)
         case .idle:
@@ -1707,16 +1716,17 @@ private struct SettingsCategoryRowButton: View, Equatable {
 
     var body: some View {
         let shape = Capsule(style: .continuous)
+        let isFocused = visualState == .focused
 
         Button(action: action) {
-            HStack(spacing: 16) {
+            HStack(spacing: 14) {
                 Image(systemName: category.iconName)
-                    .font(.system(size: 21, weight: visualState == .focused ? .semibold : .medium))
+                    .font(.system(size: 20, weight: isFocused ? .semibold : .medium))
                     .foregroundStyle(foregroundColor)
-                    .frame(width: 28)
+                    .frame(width: 26)
 
                 Text(category.rawValue)
-                    .font(.system(size: 22, weight: visualState == .idle ? .medium : .semibold))
+                    .font(.system(size: 21, weight: visualState == .idle ? .medium : .semibold))
                     .foregroundStyle(foregroundColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -1729,8 +1739,9 @@ private struct SettingsCategoryRowButton: View, Equatable {
                         .frame(width: 7, height: 7)
                 }
             }
-            .padding(.horizontal, 22)
-            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
             .background {
                 if visualState == .selectedInactive && !reduceTransparency {
                     shape
@@ -1742,9 +1753,13 @@ private struct SettingsCategoryRowButton: View, Equatable {
             }
             .overlay(shape.strokeBorder(strokeColor, lineWidth: 1))
             .clipShape(shape)
+            .contentShape(shape)
+            .scaleEffect(isFocused && !reduceMotion ? 1.02 : 1.0)
+            .shadow(color: isFocused ? Color.black.opacity(0.32) : .clear, radius: 10, y: 4)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isFocused)
         }
-        .buttonStyle(.plain)
-        .buttonBorderShape(.capsule)
+        .buttonStyle(SettingsCategoryCapsuleButtonStyle())
+        .focusEffectDisabled()
         .accessibilityIdentifier("settings-cat-\(category.accessibilitySlug)")
         .accessibilityLabel(category.rawValue)
         .accessibilityValue(accessibilityStateValue)

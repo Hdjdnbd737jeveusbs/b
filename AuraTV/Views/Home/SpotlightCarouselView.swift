@@ -232,22 +232,22 @@ struct SpotlightCarouselView: View {
             ZStack(alignment: .bottomLeading) {
                 Color.black
 
-                // Full-bleed edge-to-edge hero artwork with scroll-driven dynamic blur & dim (~75% of 1080p viewport)
-                heroBackdropLayer(width: nil, height: 810)
-                    .frame(maxWidth: .infinity, minHeight: 810, maxHeight: 810)
+                // Full-bleed 100% edge-to-edge 1080pt Apple TV style hero artwork with scroll-driven dynamic blur & dim
+                heroBackdropLayer(width: nil, height: 1080)
+                    .frame(maxWidth: .infinity, minHeight: 1080, maxHeight: 1080)
                     .blur(radius: backdropBlur)
                     .clipped()
                     .overlay(Color.black.opacity(scroll * 0.56))
                     .overlay(localizedColorMatchedHeroScrim)
 
-                // Lower-Left Hero Identity: Title Logo ONLY (zero pagination dots, buttons, or extra clutter)
+                // Lower-Left Hero Identity: Title Logo ONLY (zero buttons, badges, metadata, or overview text)
                 activeTitleView(maxWidth: 560, maxHeight: 132, fallbackSize: 54)
                     .opacity(metadataVisible ? titleScrollOpacity : 0.0)
                     .offset(y: metadataVisible ? 0 : 8)
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
-                    .padding(.bottom, 44)
+                    .padding(.bottom, 88)
             }
-            .frame(maxWidth: .infinity, minHeight: 810, maxHeight: 810)
+            .frame(maxWidth: .infinity, minHeight: 1080, maxHeight: 1080)
             .contentShape(Rectangle())
             .clipped()
         }
@@ -279,14 +279,14 @@ struct SpotlightCarouselView: View {
 
     private var localizedColorMatchedHeroScrim: some View {
         ZStack(alignment: .bottomLeading) {
-            // Localized color-matched bottom transition (upper 50% artwork stays clean and unobstructed)
+            // Localized color-matched bottom transition (upper 56% artwork stays clean and unobstructed, no hard black cut)
             LinearGradient(
                 stops: [
                     .init(color: .clear, location: 0.0),
-                    .init(color: .clear, location: 0.50),
-                    .init(color: localizedScrimTint.opacity(0.36), location: 0.68),
-                    .init(color: Color.black.opacity(0.76), location: 0.85),
-                    .init(color: .black, location: 1.0)
+                    .init(color: .clear, location: 0.56),
+                    .init(color: localizedScrimTint.opacity(0.30), location: 0.74),
+                    .init(color: Color.black.opacity(0.64), location: 0.89),
+                    .init(color: Color.black.opacity(0.90), location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -607,7 +607,7 @@ struct SpotlightCarouselView: View {
         Rectangle()
             .fill(Color.black)
             .frame(maxWidth: .infinity)
-            .frame(height: style == .ambient ? 810 : 500)
+            .frame(height: style == .ambient ? 1080 : 500)
             .overlay {
                 ProgressView()
                     .tint(.white.opacity(0.5))

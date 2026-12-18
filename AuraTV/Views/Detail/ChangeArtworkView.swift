@@ -723,18 +723,19 @@ struct ChangeArtworkView: View {
     private var topBarHeader: some View {
         HStack(alignment: .center, spacing: 20) {
             Button(action: dismissWithoutCommitting) {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 18, weight: .semibold))
                     Text("Change Artwork")
-                        .font(.system(size: 24, weight: .medium))
+                        .font(.system(size: 22, weight: .medium))
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
                 .contentShape(Capsule(style: .continuous))
             }
             .buttonStyle(.plain)
             .buttonBorderShape(.capsule)
+            .controlSize(.small)
             .focused($focusTarget, equals: .back)
             .accessibilityIdentifier("artwork-back-button")
             .accessibilityLabel("Back without saving")

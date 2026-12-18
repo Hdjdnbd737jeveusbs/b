@@ -169,7 +169,7 @@ struct SeriesDetailView: View {
             backgroundStyle: backgroundStyle,
             detailEntered: detailEntered,
             reduceMotion: reduceMotion,
-            heroLayoutStyle: .lowerThirdWithPeekingShelf
+            heroLayoutStyle: .fullViewportBottomAnchored
         ) {
             VStack(alignment: .leading, spacing: 18) {
                 AuraDetailHeroIdentityBlock(

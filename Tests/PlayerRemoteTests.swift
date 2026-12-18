@@ -123,8 +123,9 @@ final class PlayerRemoteTests: XCTestCase {
         print(summary)
         XCTContext.runActivity(named: summary) { _ in }
 
-        XCTAssertGreaterThan(playFocusedFrame.width, 100)
-        XCTAssertEqual(playFocusedFrame.height, watchlistFocusedFrame.height, accuracy: 8)
+        XCTAssertGreaterThanOrEqual(playFocusedFrame.width, 145, "Prominent Play capsule must be upscaled")
+        XCTAssertGreaterThanOrEqual(playFocusedFrame.height, 60, "Prominent Play capsule must be taller than compact secondary controls")
+        XCTAssertGreaterThanOrEqual(playFocusedFrame.height, watchlistFocusedFrame.height - 2)
         XCTAssertEqual(watchlistUnfocusedFrame.width, watchlistUnfocusedFrame.height, accuracy: 6)
         XCTAssertEqual(watchlistFocusedFrame.width, watchlistFocusedFrame.height, accuracy: 6)
         XCTAssertEqual(watchedUnfocusedFrame.width, watchedUnfocusedFrame.height, accuracy: 6)
@@ -158,6 +159,9 @@ final class PlayerRemoteTests: XCTestCase {
 
         let playButton = app.buttons["detail-play-button"]
         waitForFocus(playButton)
+        XCTAssertGreaterThanOrEqual(playButton.frame.minY, 760, "Series Detail hero action bar must anchor cleanly at bottom-left matching Movie Detail")
+        XCTAssertGreaterThanOrEqual(playButton.frame.width, 145, "Series Detail Play capsule must match upscaled prominent proportions")
+        XCTAssertGreaterThanOrEqual(playButton.frame.height, 60)
 
         let s1Episode1 = app.buttons["episode-card-S1-E1"]
         XCTAssertTrue(s1Episode1.waitForExistence(timeout: 12))
@@ -170,11 +174,13 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertTrue(season1Pill.waitForExistence(timeout: 12), "Expected horizontal Season 1 pill")
         XCTAssertTrue(season2Pill.waitForExistence(timeout: 8), "Expected horizontal Season 2 pill")
         XCTAssertTrue(season3Pill.waitForExistence(timeout: 8), "Expected horizontal Season 3 pill")
+        XCTAssertGreaterThanOrEqual(season1Pill.frame.minY, 1060, "Season selector row must start completely below the fold on initial Series Detail load")
+        XCTAssertGreaterThanOrEqual(s1Episode1.frame.minY, 1100, "Episode cards must start completely below the fold on initial Series Detail load")
         XCTAssertEqual(season1Pill.frame.minY, season2Pill.frame.minY, accuracy: 6, "Season pills must sit horizontally on the same row")
         XCTAssertLessThan(season1Pill.frame.maxX, season2Pill.frame.minX)
-        // Phase 12.1-C1 (A5-3): compact intrinsic .plain capsule pills with ~22pt spacing (replacing 164pt bloat & 64pt gap).
-        XCTAssertLessThanOrEqual(season1Pill.frame.width, 150, "A5-3 Season 1 pill must use compact intrinsic width without legacy 164pt bloat")
-        XCTAssertLessThanOrEqual(season2Pill.frame.minX - season1Pill.frame.maxX, 40, "A5-3 inter-season spacing must stay compact (~22pt) without legacy 64pt gap")
+        // Compact frosted-gray capsule season tabs with ~22pt spacing.
+        XCTAssertLessThanOrEqual(season1Pill.frame.width, 150, "Season 1 pill must use compact intrinsic width without legacy 164pt bloat")
+        XCTAssertLessThanOrEqual(season2Pill.frame.minX - season1Pill.frame.maxX, 40, "Inter-season spacing must stay compact (~22pt) without legacy 64pt gap")
 
         let metadataLine = app.descendants(matching: .any).matching(identifier: "detail-metadata-line").firstMatch
         XCTAssertTrue(metadataLine.waitForExistence(timeout: 8), "Expected inline Series detail metadata line")
@@ -616,8 +622,9 @@ final class PlayerRemoteTests: XCTestCase {
         let heroAtTop = NSPredicate { _, _ in heroElement.frame.minY <= 8 }
         _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: heroAtTop, object: nil)], timeout: 4.5)
         XCTAssertLessThanOrEqual(heroElement.frame.minY, 8)
-        XCTAssertEqual(heroElement.frame.height, 810, accuracy: 20)
-        XCTAssertGreaterThan(firstCWCard.frame.minY, heroElement.frame.maxY, "Continue Watching row must sit cleanly below hero")
+        XCTAssertEqual(heroElement.frame.height, 1080, accuracy: 24)
+        XCTAssertGreaterThan(firstCWCard.frame.minY, heroElement.frame.maxY, "Continue Watching row must sit cleanly below full-bleed 1080pt hero")
+        XCTAssertGreaterThanOrEqual(firstCWCard.frame.minY, 1060, "Continue Watching must remain below the fold on initial Home load")
         let lowerHomeShelfCardBeforeScroll = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'card-home-'")).firstMatch
         if lowerHomeShelfCardBeforeScroll.exists {
             XCTAssertGreaterThanOrEqual(lowerHomeShelfCardBeforeScroll.frame.minY, 1060, "Next Home shelf (TV Shows) must remain below the fold on initial load")
@@ -708,10 +715,10 @@ final class PlayerRemoteTests: XCTestCase {
         let movieWatched = app.buttons["detail-watched-button"]
         waitForFocus(moviePlay)
         XCTAssertFalse(app.staticTexts["Play"].exists, "Standard Movie Play capsule must be icon-only with no visible 'Play' text")
-        XCTAssertGreaterThanOrEqual(moviePlay.frame.width, 100)
-        // Phase 12.1-C1 (A4-2-52): compact icon-only Play capsule (~112pt unfocused / ~120pt focused, replacing ~172-180pt baseline).
-        XCTAssertLessThanOrEqual(moviePlay.frame.width, 145)
-        XCTAssertGreaterThanOrEqual(moviePlay.frame.minY, 780, "Movie hero action bar must anchor cleanly near the bottom-left of the viewport")
+        XCTAssertGreaterThanOrEqual(moviePlay.frame.width, 145, "Prominent Movie Play capsule must be upscaled")
+        XCTAssertLessThanOrEqual(moviePlay.frame.width, 220)
+        XCTAssertGreaterThanOrEqual(moviePlay.frame.height, 60)
+        XCTAssertGreaterThanOrEqual(moviePlay.frame.minY, 760, "Movie hero action bar must anchor cleanly near the bottom-left of the viewport")
         XCTAssertEqual(movieWatchlist.frame.width, movieWatchlist.frame.height, accuracy: 6)
         XCTAssertEqual(movieWatched.frame.width, movieWatched.frame.height, accuracy: 6)
 
@@ -798,7 +805,12 @@ final class PlayerRemoteTests: XCTestCase {
         let seriesPlay = app.buttons["detail-play-button"]
         waitForFocus(seriesPlay)
         XCTAssertFalse(app.staticTexts["Play"].exists, "Standard Series Play capsule must be icon-only with no visible 'Play' text")
-        XCTAssertTrue(app.buttons["series-season-pill-1"].waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(seriesPlay.frame.width, 145, "Prominent Series Play capsule must match Movie Detail")
+        XCTAssertGreaterThanOrEqual(seriesPlay.frame.height, 60)
+        XCTAssertGreaterThanOrEqual(seriesPlay.frame.minY, 760, "Series hero action bar must anchor bottom-left identically to Movie Detail")
+        let defaultSeriesSeason1 = app.buttons["series-season-pill-1"]
+        XCTAssertTrue(defaultSeriesSeason1.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(defaultSeriesSeason1.frame.minY, 1060, "Season selector must sit below the fold on initial Series Detail load")
         XCTAssertTrue(app.buttons["episode-card-S1-E1"].waitForExistence(timeout: 10))
         settleArtwork(seconds: 2.2)
         attachScreenshot(named: "Phase08_06_SeriesDetail_Default", in: app)
@@ -1644,6 +1656,7 @@ final class PlayerRemoteTests: XCTestCase {
         }
 
         XCTAssertEqual(countFocusedCategoryRows(), 1, "Settings must render strictly ONE focused white category highlight")
+        XCTAssertLessThanOrEqual(playbackRow.frame.height, 64, "Focused Settings category capsule must fit tightly without oversized vertical padding")
         settleArtwork(seconds: 1.8)
         attachScreenshot(named: "Phase10_07_Settings_Initial", in: app)
         attachScreenshot(named: "Phase10_08_Settings_Playback", in: app)
