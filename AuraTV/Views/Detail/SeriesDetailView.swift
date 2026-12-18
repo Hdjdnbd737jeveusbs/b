@@ -189,28 +189,26 @@ struct SeriesDetailView: View {
         } sectionsContent: {
             let isReduceMotion = reduceMotion
 
+            // Keep above-the-fold Season Selector + Episodes shelf free of .scrollTransition
+            // transforms so UIFocusSystem reliably stops on series-season-pill-1 when moving
+            // Down from detail-play-button rather than skipping to episode-card-S1-E1.
             episodesSection
-                .scrollTransition(.interactive, axis: .vertical) { content, phase in
-                    content
-                        .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.82))
-                        .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
-                }
 
             castSection
-                .focusSection()
                 .scrollTransition(.interactive, axis: .vertical) { content, phase in
                     content
                         .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.80))
                         .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
                 }
+                .focusSection()
 
             similarSeriesSection
-                .focusSection()
                 .scrollTransition(.interactive, axis: .vertical) { content, phase in
                     content
                         .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.80))
                         .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
                 }
+                .focusSection()
         }
         .defaultFocus(
             $focusedButton,
@@ -626,6 +624,7 @@ struct SeriesDetailView: View {
                             viewModel.showAllSpoilers.toggle()
                         }
                     )
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 if let episodes = viewModel.seasonDetail?.episodes, !episodes.isEmpty {
