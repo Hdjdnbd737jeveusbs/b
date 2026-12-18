@@ -188,6 +188,8 @@ private struct ContinueWatchingCard: View, Equatable {
                     imageContent
 
                     if item.progress > 0 {
+                        let progressBarHeight: CGFloat = 7
+
                         LinearGradient(
                             stops: [
                                 .init(color: .clear, location: 0.56),
@@ -202,15 +204,15 @@ private struct ContinueWatchingCard: View, Equatable {
                             ZStack(alignment: .leading) {
                                 Capsule()
                                     .fill(Color.white.opacity(0.28))
-                                    .frame(height: 5)
+                                    .frame(height: progressBarHeight)
 
                                 Capsule()
                                     .fill(Color.white.opacity(0.96))
-                                    .frame(width: max(geo.size.width * min(item.progress, 1.0), 8), height: 5)
+                                    .frame(width: max(geo.size.width * min(item.progress, 1.0), 8), height: progressBarHeight)
                             }
                         }
-                        .frame(height: 5)
-                        .padding(.horizontal, 14)
+                        .frame(height: progressBarHeight)
+                        .padding(.horizontal, 17)
                         .padding(.bottom, 12)
                     }
 
