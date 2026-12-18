@@ -569,7 +569,8 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
             .focused(focusedButton, equals: .more)
             .accessibilityIdentifier("detail-more-menu")
         }
-        .opacity(actionsVisible ? 1.0 : 0.0)
+        // Keep action bar at full opacity from frame 0 so tvOS UIFocusSystem always allows
+        // initial .defaultFocus on detail-play-button during the staggered hero reveal.
         .offset(y: actionsVisible ? 0 : 8)
     }
 }

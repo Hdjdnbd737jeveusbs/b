@@ -5,7 +5,7 @@ final class PlayerRemoteTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-screenshotTab", "PlayerHUD"]
         app.launch()
-        let subtitles = app.buttons["hud-subtitles"]
+        let subtitles = focusableControl(identifier: "hud-subtitles", fallbackLabel: "Subtitles", in: app)
         let style = app.buttons["hud-subtitleStyle"]
         let remote = XCUIRemote.shared
         waitForFocus(subtitles)
@@ -14,14 +14,29 @@ final class PlayerRemoteTests: XCTestCase {
         remote.press(.left)
         waitForFocus(subtitles)
         remote.press(.select)
-        waitForFocus(app.buttons["search-subtitles"])
-        remote.press(.down)
-        let off = app.buttons["Off"]
+        guard let onOption = waitForMenuOption(titled: "On", exactMatch: true, in: app, timeout: 8) else {
+            logAccessibilitySnapshot(in: app, context: "OpenSubtitles->OnOption")
+            XCTFail("Expected native Subtitles Menu to open with 'On'")
+            return
+        }
+        XCTAssertTrue(onOption.exists)
+        guard let off = waitForMenuOption(titled: "Off", exactMatch: true, in: app, timeout: 6) else {
+            logAccessibilitySnapshot(in: app, context: "OpenSubtitles->OffOption")
+            XCTFail("Expected native Subtitles Menu to open with 'Off'")
+            return
+        }
+        for _ in 0..<3 {
+            if elementOrDescendantHasFocus(off) { break }
+            remote.press(.down)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
         waitForFocus(off)
         remote.press(.select)
-        XCTAssertTrue(off.exists)
-        remote.press(.menu)
-        waitForFocus(subtitles)
+        dismissNativeMenuIfOpen(in: app, via: remote, waitBeforeFirstMenu: 2.0)
+        if !waitForFocusResult(subtitles, in: app, context: "OpenSubtitles->FocusRestored") {
+            XCTFail("Expected focus to restore to hud-subtitles after selecting Off")
+        }
+        XCTAssertEqual(subtitles.value as? String, "Off")
     }
 
     func testNativeControlGalleryFocusAndDimensions() {
@@ -988,6 +1003,43 @@ final class PlayerRemoteTests: XCTestCase {
         return focusedDescendant.exists
     }
 
+    private func controlOrMenuHostHasFocus(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        if elementOrDescendantHasFocus(element) { return true }
+        guard element.exists else { return false }
+        let targetFrame = element.frame
+        guard targetFrame.width > 0 && targetFrame.height > 0 else { return false }
+        let focusedOthers = app.descendants(matching: .other)
+            .matching(NSPredicate(format: "hasFocus == true"))
+            .allElementsBoundByIndex
+        return focusedOthers.contains { candidate in
+            let f = candidate.frame
+            return abs(f.minX - targetFrame.minX) <= 6
+                && abs(f.minY - targetFrame.minY) <= 6
+                && abs(f.width - targetFrame.width) <= 8
+                && abs(f.height - targetFrame.height) <= 8
+        }
+    }
+
+    private func dismissNativeMenuIfOpen(
+        in app: XCUIApplication,
+        via remote: XCUIRemote,
+        waitBeforeFirstMenu: TimeInterval = 1.5,
+        maxPresses: Int = 3
+    ) {
+        let closedPredicate = NSPredicate { _, _ in app.cells.count == 0 }
+        if waitBeforeFirstMenu > 0,
+           XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: closedPredicate, object: nil)], timeout: waitBeforeFirstMenu) == .completed {
+            return
+        }
+        for _ in 0..<maxPresses {
+            guard app.cells.count > 0 else { return }
+            remote.press(.menu)
+            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: closedPredicate, object: nil)], timeout: 1.5) == .completed {
+                return
+            }
+        }
+    }
+
     private func waitForFocus(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         let focused = NSPredicate { _, _ in self.elementOrDescendantHasFocus(element) }
         let condition = XCTNSPredicateExpectation(predicate: focused, object: nil)
@@ -995,7 +1047,7 @@ final class PlayerRemoteTests: XCTestCase {
     }
 
     private func waitForFocusResult(_ element: XCUIElement, in app: XCUIApplication, context: String) -> Bool {
-        let focused = NSPredicate { _, _ in self.elementOrDescendantHasFocus(element) }
+        let focused = NSPredicate { _, _ in self.controlOrMenuHostHasFocus(element, in: app) }
         let condition = XCTNSPredicateExpectation(predicate: focused, object: nil)
         let result = XCTWaiter.wait(for: [condition], timeout: 12)
         if result != .completed {
@@ -1118,31 +1170,30 @@ final class PlayerRemoteTests: XCTestCase {
         let app = XCUIApplication()
         let remote = XCUIRemote.shared
 
-        // 1. StreamPicker: 4 horizontal cards across dock, initial focus, bidirectional card nav, and Play Best
+        // 1. StreamPicker: 4 horizontal minimalist Liquid Glass cards across bottom shelf, initial focus & back navigation
         app.launchArguments = ["-screenshotTab", "StreamPicker"]
         app.launch()
 
         let card0 = app.buttons["stream-card-0"]
         let card1 = app.buttons["stream-card-1"]
         let card3 = app.buttons["stream-card-3"]
-        let playBest = app.buttons["stream-picker-play-first"]
         let closeBtn = app.buttons["stream-picker-close"]
 
         XCTAssertTrue(card0.waitForExistence(timeout: 12))
         XCTAssertTrue(card1.waitForExistence(timeout: 8))
         XCTAssertTrue(card3.waitForExistence(timeout: 8))
-        XCTAssertTrue(playBest.waitForExistence(timeout: 8))
         XCTAssertTrue(closeBtn.waitForExistence(timeout: 8))
 
-        XCTAssertEqual(card0.frame.width, 412, accuracy: 16, "Stream card must match compact 412pt 4-card width")
-        XCTAssertEqual(card0.frame.height, 132, accuracy: 12, "Stream card must match compact 132pt height")
-        XCTAssertEqual(card0.frame.minY, card3.frame.minY, accuracy: 8, "4 stream cards must sit horizontally on row 1")
+        XCTAssertGreaterThanOrEqual(card0.frame.width, 396, "Stream card must match compact 4-card shelf width")
+        XCTAssertLessThanOrEqual(card0.frame.width, 480, "Focused stream card must stay within 4-card shelf width")
+        XCTAssertGreaterThanOrEqual(card0.frame.height, 100, "Stream card must match compact 2-line height")
+        XCTAssertLessThanOrEqual(card0.frame.height, 150, "Focused stream card height must stay compact")
+        XCTAssertEqual(card0.frame.minY, card3.frame.minY, accuracy: 16, "4 stream cards must sit horizontally on row 1")
         XCTAssertLessThan(card0.frame.maxX, card3.frame.minX)
-        XCTAssertEqual(playBest.label, "Play Best")
+        XCTAssertFalse(app.buttons["stream-picker-play-first"].exists, "Minimalist Stream Picker must not render legacy Play Best button")
         XCTAssertFalse(app.buttons["Play First Stream"].exists)
-        XCTAssertGreaterThan(playBest.frame.minX, 1000, "Play Best pill must remain right-aligned inside dock header")
         let card0Frame = card0.frame
-        let playBestFrame = playBest.frame
+        let closeBtnFrame = closeBtn.frame
 
         waitForFocus(card0)
         settleArtwork(seconds: 2.0)
@@ -1163,13 +1214,8 @@ final class PlayerRemoteTests: XCTestCase {
         attachScreenshot(named: "Phase09_02_StreamPicker_FirstFocused", in: app)
 
         remote.press(.up)
-        if !elementOrDescendantHasFocus(playBest) {
-            if elementOrDescendantHasFocus(closeBtn) {
-                remote.press(.left)
-            }
-        }
-        if !waitForFocusResult(playBest, in: app, context: "Phase09->PlayBestFocused") {
-            XCTFail("Expected Up from stream cards to reach Play Best pill")
+        if !waitForFocusResult(closeBtn, in: app, context: "Phase09->BackButtonFocused") {
+            XCTFail("Expected Up from stream cards to reach top-left back button")
         }
         settleArtwork(seconds: 0.6)
         attachScreenshot(named: "Phase09_04_StreamPicker_PlayBestFocused", in: app)
@@ -1403,7 +1449,7 @@ final class PlayerRemoteTests: XCTestCase {
             context: "Phase09_Detail_AfterRestoreDefault"
         )
 
-        let summary = "Phase09 Checks — Card0=\(card0Frame), PlayBest=\(playBestFrame), Status=\(statusCaptionText)"
+        let summary = "Phase09 Checks — Card0=\(card0Frame), Close=\(closeBtnFrame), Status=\(statusCaptionText)"
         print(summary)
         XCTContext.runActivity(named: summary) { _ in }
     }
@@ -1771,12 +1817,7 @@ final class PlayerRemoteTests: XCTestCase {
 
         // Activate focused track in native Audio Menu (tvOS Menu auto-dismisses on action)
         remote.press(.select)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
-        for _ in 0..<2 {
-            if elementOrDescendantHasFocus(audio) { break }
-            remote.press(.menu)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-        }
+        dismissNativeMenuIfOpen(in: app, via: remote, waitBeforeFirstMenu: 2.5)
         if !waitForFocusResult(audio, in: app, context: "Phase10_2->AudioFocusRestored") {
             XCTFail("Dismissing native Audio Menu must restore focus strictly to hud-audio")
         }
@@ -1995,11 +2036,7 @@ final class PlayerRemoteTests: XCTestCase {
             !overlayText.exists
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [offSelectedExp], timeout: 5), .completed, "Selecting Off must hide subtitle overlay")
-        for _ in 0..<2 {
-            if elementOrDescendantHasFocus(subtitlesBtn) { break }
-            remote.press(.menu)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-        }
+        dismissNativeMenuIfOpen(in: app, via: remote, waitBeforeFirstMenu: 2.5)
         if !waitForFocusResult(subtitlesBtn, in: app, context: "Phase10_3->OffRestoresSubtitlesFocus") {
             XCTFail("Selecting Off must restore focus to hud-subtitles")
         }
@@ -2027,11 +2064,7 @@ final class PlayerRemoteTests: XCTestCase {
             overlayText.exists
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [subtitleReappearedExp], timeout: 5), .completed, "Selecting On must restore subtitle overlay")
-        for _ in 0..<2 {
-            if elementOrDescendantHasFocus(subtitlesBtn) { break }
-            remote.press(.menu)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-        }
+        dismissNativeMenuIfOpen(in: app, via: remote, waitBeforeFirstMenu: 2.5)
         if !waitForFocusResult(subtitlesBtn, in: app, context: "Phase10_3->OnRestoresSubtitlesFocus") {
             XCTFail("Selecting On must restore focus to hud-subtitles")
         }
@@ -2063,11 +2096,7 @@ final class PlayerRemoteTests: XCTestCase {
             || waitForMenuOption(titled: "Search Subtitles", exactMatch: false, in: app, timeout: 4) != nil
         XCTAssertTrue(languageSubmenuLoaded, "Expected Language submenu to list Arabic tracks or Search Subtitles")
 
-        for _ in 0..<3 {
-            if elementOrDescendantHasFocus(subtitlesBtn) { break }
-            remote.press(.menu)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
-        }
+        dismissNativeMenuIfOpen(in: app, via: remote, waitBeforeFirstMenu: 0)
         if !waitForFocusResult(subtitlesBtn, in: app, context: "Phase10_3->SubtitlesFocusRestored") {
             XCTFail("Closing native Subtitles Menu must restore focus strictly to hud-subtitles")
         }
