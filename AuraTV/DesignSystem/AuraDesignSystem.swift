@@ -1147,7 +1147,7 @@ struct AuraParallaxArtworkView<Overlay: View>: View {
                     return await AuraImageCache.shared.loadUIImage(for: req, isPrefetch: false)
                 },
                 onProvisional: { provisionalURL, _, provisionalImage in
-                    guard !Task.isCancelled, requestKey == currentKey else { return }
+                    guard requestKey == currentKey else { return }
                     let req = buildRequest(for: provisionalURL)
                     let renderKey = AuraParallaxCardImageCache.shared.cacheKey(
                         sourceIdentity: req.memoryCacheKey,
@@ -1156,8 +1156,11 @@ struct AuraParallaxArtworkView<Overlay: View>: View {
                         alignment: targetAlignment,
                         displayScale: scale
                     )
-                    let rounded = await Task.detached(priority: .userInitiated) {
-                        AuraParallaxCardImageCache.shared.renderAndCache(
+                    if let cached = AuraParallaxCardImageCache.shared.cachedImage(for: renderKey) {
+                        renderedImage = cached
+                        renderedKey = currentKey
+                    } else {
+                        let rounded = AuraParallaxCardImageCache.shared.renderAndCache(
                             source: provisionalImage,
                             cacheKey: renderKey,
                             size: targetSize,
@@ -1165,10 +1168,9 @@ struct AuraParallaxArtworkView<Overlay: View>: View {
                             alignment: targetAlignment,
                             displayScale: scale
                         )
-                    }.value
-                    guard !Task.isCancelled, requestKey == currentKey else { return }
-                    renderedImage = rounded
-                    renderedKey = currentKey
+                        renderedImage = rounded
+                        renderedKey = currentKey
+                    }
                 }
             )
 

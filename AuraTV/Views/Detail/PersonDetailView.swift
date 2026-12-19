@@ -399,15 +399,14 @@ struct PersonDetailView: View {
                                     }
                                 )
                             } else {
-                                NavigationLink(destination: destinationView(for: credit, zoomSourceID: zoomId)) {
-                                    PersonLandscapeCreditVisualBody(credit: credit, cardSize: cardSize)
-                                        .equatable()
+                                PersonLandscapeCreditNavigationCard(
+                                    credit: credit,
+                                    cardSize: cardSize,
+                                    accessibilityId: accessibilityId,
+                                    zoomSourceID: zoomId
+                                ) {
+                                    destinationView(for: credit, zoomSourceID: zoomId)
                                 }
-                                .buttonStyle(.borderless)
-                                .auraMatchedZoomSource(id: zoomId, in: envZoomNamespace)
-                                .accessibilityIdentifier(accessibilityId)
-                                .accessibilityLabel(credit.displayTitle)
-                                .accessibilityHint("Opens \(credit.isTVSeries ? "series" : "movie") details")
                             }
                         }
                         .id(focusToken)
@@ -696,6 +695,53 @@ private struct PersonLandscapeCreditCard: View {
             .auraMatchedZoomSource(id: zoomSourceID ?? "", in: zoomSourceID != nil ? envZoomNamespace : nil)
             .accessibilityIdentifier(accessibilityId)
             .accessibilityLabel(credit.displayTitle)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(credit.displayTitle)
+                    .font(.system(size: titleFontSize, weight: .semibold))
+                    .foregroundStyle(isFocused ? Color.white : Color.white.opacity(0.92))
+                    .lineLimit(1)
+
+                if let year = credit.releaseYear, !year.isEmpty {
+                    Text(year)
+                        .font(.system(size: subtitleFontSize, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.66))
+                        .lineLimit(1)
+                }
+            }
+            .frame(width: cardSize.width, alignment: .leading)
+            .offset(y: isFocused ? 14 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct PersonLandscapeCreditNavigationCard<Destination: View>: View {
+    let credit: TMDBPersonCredit
+    let cardSize: CGSize
+    let accessibilityId: String
+    let zoomSourceID: String?
+    @ViewBuilder let destination: () -> Destination
+
+    @Environment(\.auraZoomNamespace) private var envZoomNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var isFocused: Bool
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            NavigationLink(destination: destination()) {
+                PersonLandscapeCreditArtworkBody(credit: credit, cardSize: cardSize)
+                    .equatable()
+            }
+            .auraNativeParallaxCardStyle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+            .focused($isFocused)
+            .auraMatchedZoomSource(id: zoomSourceID ?? "", in: zoomSourceID != nil ? envZoomNamespace : nil)
+            .accessibilityIdentifier(accessibilityId)
+            .accessibilityLabel(credit.displayTitle)
+            .accessibilityHint("Opens \(credit.isTVSeries ? "series" : "movie") details")
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(credit.displayTitle)
