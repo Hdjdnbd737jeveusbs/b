@@ -177,7 +177,6 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
                     }
                 }
                 .contentMargins(.all, 0, for: .scrollContent)
-                .scrollContentBackground(.hidden)
                 .onScrollGeometryChange(for: DetailScrollMetrics.self) { scrollGeo in
                     let offset = max(0, scrollGeo.contentOffset.y + scrollGeo.contentInsets.top)
                     let rawBackdrop = min(max(offset / 420.0, 0.0), 1.0)
