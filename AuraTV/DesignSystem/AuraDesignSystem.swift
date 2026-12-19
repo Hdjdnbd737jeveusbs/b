@@ -714,10 +714,11 @@ struct AuraMediaMetadataLineView: View {
 
     let year: String?
     let rating: Double?
+    var ratingScale: AuraRatingScale = .ten
     let genre: String?
     var fallbackText: String? = nil
     var placement: RatingPlacement = .afterYear
-    var fontSize: CGFloat = 16
+    var fontSize: CGFloat = 18
     var starSize: CGFloat? = nil
     var foregroundColor: Color = AuraColorSystem.metadataGray
     var starColor: Color = AuraColorSystem.metadataGray
@@ -728,13 +729,17 @@ struct AuraMediaMetadataLineView: View {
     static func accessibleText(
         year: String?,
         rating: Double?,
+        ratingScale: AuraRatingScale = .ten,
         genre: String?,
         fallbackText: String? = nil,
         placement: RatingPlacement = .afterYear
     ) -> String {
         let cleanYear = year?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanGenre = genre?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ratingString = rating.flatMap { $0 > 0 ? String(format: "%.1f", $0) : nil }
+        let ratingString = rating.flatMap { score -> String? in
+            guard score > 0 else { return nil }
+            return AuraResolvedRating(value: score, scale: ratingScale).formattedScore
+        }
 
         var parts: [String] = []
         if let cleanYear, !cleanYear.isEmpty {
@@ -770,7 +775,7 @@ struct AuraMediaMetadataLineView: View {
 
     private var formattedRating: String? {
         guard let rating, rating > 0 else { return nil }
-        return String(format: "%.1f", rating)
+        return AuraResolvedRating(value: rating, scale: ratingScale).formattedScore
     }
 
     private var effectiveFontSize: CGFloat {

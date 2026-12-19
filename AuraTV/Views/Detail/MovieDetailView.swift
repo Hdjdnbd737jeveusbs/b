@@ -139,7 +139,8 @@ struct MovieDetailView: View {
             tmdbId: tmdbId,
             logoPath: effectiveLogoPath,
             yearText: resolvedYear,
-            rating: preferredMovieRating,
+            rating: preferredMovieRating?.value,
+            ratingScale: preferredMovieRating?.scale ?? .ten,
             backdropPath: effectiveBackdropPath,
             posterPath: effectivePosterPath,
             ambientGlowColor: ambientGlowColor,
@@ -157,7 +158,8 @@ struct MovieDetailView: View {
                     metadataItems: resolvedMetadataItems,
                     fallbackYear: initialYear,
                     addonMetaSourceName: viewModel.addonMetaSourceName,
-                    preferredRating: preferredMovieRating
+                    preferredRating: preferredMovieRating?.value,
+                    preferredRatingScale: preferredMovieRating?.scale ?? .ten
                 )
 
                 actionButtons
@@ -433,19 +435,19 @@ struct MovieDetailView: View {
             )
     }
 
-    private var preferredMovieRating: Double? {
+    private var preferredMovieRating: AuraResolvedRating? {
         if let letterboxd = viewModel.mdblistRatings?.letterboxd, letterboxd > 0 {
-            return letterboxd
+            return AuraResolvedRating(value: letterboxd, scale: .five)
         }
         if let imdb = viewModel.mdblistRatings?.imdb, imdb > 0 {
-            return imdb
+            return AuraResolvedRating(value: imdb, scale: .ten)
         }
         if let addonStr = viewModel.addonMeta?.imdbRating?.trimmingCharacters(in: .whitespacesAndNewlines),
            let addonImdb = Double(addonStr), addonImdb > 0 {
-            return addonImdb
+            return AuraResolvedRating(value: addonImdb, scale: .ten)
         }
         if let vote = viewModel.movieDetail?.voteAverage ?? initialVoteAverage, vote > 0 {
-            return vote
+            return AuraResolvedRating(value: vote, scale: .ten)
         }
         return nil
     }
@@ -578,10 +580,15 @@ struct MovieDetailView: View {
                     LazyHStack(spacing: AuraDesignMetrics.detailShelfCardSpacing) {
                         ForEach(Array(parts.enumerated()), id: \.element.id) { idx, part in
                             let partZoomId = "zoom_collection_\(tmdbId)_movie_\(part.id)"
+                            let resolvedPartRating = MDBListService.shared.cachedMovieRating(
+                                tmdbId: part.id,
+                                fallbackVoteAverage: part.voteAverage
+                            )
                             AuraDetailShelfRecommendationCard(
                                 title: part.title,
                                 year: part.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
-                                rating: part.voteAverage,
+                                rating: resolvedPartRating?.value,
+                                ratingScale: resolvedPartRating?.scale ?? .ten,
                                 genre: nil,
                                 fallbackSubtitle: part.id == tmdbId ? "Current" : "Movie",
                                 backdropPath: part.backdropPath,
@@ -640,10 +647,15 @@ struct MovieDetailView: View {
                     LazyHStack(spacing: AuraDesignMetrics.detailShelfCardSpacing) {
                         ForEach(Array(similar.enumerated()), id: \.element.id) { idx, item in
                             let similarZoomId = "zoom_similar_\(tmdbId)_movie_\(item.id)"
+                            let resolvedSimilarRating = MDBListService.shared.cachedMovieRating(
+                                tmdbId: item.id,
+                                fallbackVoteAverage: item.voteAverage
+                            )
                             AuraDetailShelfRecommendationCard(
                                 title: item.title,
                                 year: item.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
-                                rating: item.voteAverage,
+                                rating: resolvedSimilarRating?.value,
+                                ratingScale: resolvedSimilarRating?.scale ?? .ten,
                                 genre: TMDBGenres.movieGenreNames(for: item.genreIds).first,
                                 fallbackSubtitle: "Movie",
                                 backdropPath: item.backdropPath,

@@ -23,6 +23,7 @@ final class DetailViewModel {
     var addonMeta: StremioMeta?
     var addonMetaSourceName: String?
     var resolvedImdbId: String?
+    var episodeImdbRatings: [Int: Double] = [:]
     var episodeWatchedVersion: Int = 0
     var revealedEpisodeTokens: Set<String> = []
     var showAllSpoilers: Bool = false
@@ -47,9 +48,11 @@ final class DetailViewModel {
     private var startedPrefetchRequests: [AuraArtworkRequest] = []
     private var activeLoadTask: Task<Void, Never>?
     private var seasonLoadTask: Task<Void, Never>?
+    private var episodeRatingsTask: Task<Void, Never>?
     private var loadGeneration: UInt64 = 0
     private var seasonLoadGeneration: UInt64 = 0
     private var seasonCache: [Int: [Int: TMDBSeasonDetail]] = [:]
+    private var episodeImdbRatingsBySeason: [String: [Int: Double]] = [:]
 
     init(imageCache: AuraImageCache? = nil) {
         self.imageCache = imageCache ?? .shared
@@ -76,6 +79,8 @@ final class DetailViewModel {
         activeLoadTask = nil
         seasonLoadTask?.cancel()
         seasonLoadTask = nil
+        episodeRatingsTask?.cancel()
+        episodeRatingsTask = nil
         isLoading = false
     }
 
@@ -246,6 +251,8 @@ final class DetailViewModel {
         seasonLoadGeneration &+= 1
         seasonLoadTask?.cancel()
         seasonLoadTask = nil
+        episodeRatingsTask?.cancel()
+        episodeRatingsTask = nil
         activeLoadTask?.cancel()
 
         isLoading = true
@@ -253,6 +260,7 @@ final class DetailViewModel {
         movieDetail = nil
         seriesDetail = nil
         seasonDetail = nil
+        episodeImdbRatings = [:]
         collectionName = nil
         collectionParts = []
         similarMovies = []
@@ -359,6 +367,8 @@ final class DetailViewModel {
         seasonLoadGeneration &+= 1
         seasonLoadTask?.cancel()
         seasonLoadTask = nil
+        episodeRatingsTask?.cancel()
+        episodeRatingsTask = nil
         activeLoadTask?.cancel()
 
         isLoading = true
@@ -366,6 +376,7 @@ final class DetailViewModel {
         movieDetail = nil
         seriesDetail = nil
         seasonDetail = nil
+        episodeImdbRatings = [:]
         collectionName = nil
         collectionParts = []
         similarMovies = []
@@ -478,11 +489,13 @@ final class DetailViewModel {
             self.seasonDetail = cached
             self.selectedSeasonNumber = seasonNumber
             self.prefetchDetailAssets(episodes: cached.episodes ?? [])
+            self.loadEpisodeImdbRatingsIfNeeded(seriesId: seriesId, seasonNumber: seasonNumber)
             return
         }
         seasonLoadGeneration &+= 1
         let seasonGen = seasonLoadGeneration
         seasonLoadTask?.cancel()
+        self.loadEpisodeImdbRatingsIfNeeded(seriesId: seriesId, seasonNumber: seasonNumber)
 
         let svc = service
         let task = Task { @MainActor [weak self] in
@@ -500,6 +513,11 @@ final class DetailViewModel {
                 self.seasonDetail = detail
                 self.selectedSeasonNumber = seasonNumber
                 self.prefetchDetailAssets(episodes: detail.episodes ?? [])
+                if let imdbId = self.resolvedImdbId?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !imdbId.isEmpty,
+                   let cachedRatings = self.episodeImdbRatingsBySeason["\(imdbId)_S\(seasonNumber)"] {
+                    self.episodeImdbRatings = cachedRatings
+                }
             } catch {
                 guard !Self.isCancellationError(error), !Task.isCancelled, self.seasonLoadGeneration == seasonGen else { return }
                 self.error = error.localizedDescription
@@ -510,6 +528,46 @@ final class DetailViewModel {
             await task.value
         } onCancel: {
             task.cancel()
+        }
+    }
+
+    @MainActor
+    private func loadEpisodeImdbRatingsIfNeeded(seriesId: Int, seasonNumber: Int) {
+        episodeRatingsTask?.cancel()
+        episodeRatingsTask = nil
+
+        guard seasonNumber > 0,
+              let imdbId = resolvedImdbId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !imdbId.isEmpty else {
+            episodeImdbRatings = [:]
+            return
+        }
+
+        let cacheKey = "\(imdbId)_S\(seasonNumber)"
+        if let cached = episodeImdbRatingsBySeason[cacheKey] {
+            episodeImdbRatings = cached
+            return
+        }
+
+        // Clear stale ratings from the previously viewed season while fetching
+        episodeImdbRatings = [:]
+
+        guard !OMDbSeasonRatingsService.shared.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
+
+        let expectedSeriesId = seriesId
+        let expectedSeason = seasonNumber
+        episodeRatingsTask = Task { @MainActor [weak self] in
+            let ratings = await OMDbSeasonRatingsService.shared.fetchSeasonRatings(
+                imdbId: imdbId,
+                seasonNumber: seasonNumber
+            )
+            guard !Task.isCancelled, let self else { return }
+            self.episodeImdbRatingsBySeason[cacheKey] = ratings
+            if self.seriesDetail?.id == expectedSeriesId && self.selectedSeasonNumber == expectedSeason {
+                self.episodeImdbRatings = ratings
+            }
         }
     }
 

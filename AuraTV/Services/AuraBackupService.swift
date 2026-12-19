@@ -8,6 +8,7 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
     var aioStreamsUrl: String
     var aioStreamsAdditionalUrls: String
     var mdblistApiKey: String
+    var omdbApiKey: String = ""
     var preferredQuality: String
     var preferredLanguage: String
     var subtitleLanguage: String
@@ -79,7 +80,7 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
     var traktScrobbleEnabled: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
-        case tmdbApiKey, aioStreamsUrl, aioStreamsAdditionalUrls, mdblistApiKey, preferredQuality, preferredLanguage, subtitleLanguage
+        case tmdbApiKey, aioStreamsUrl, aioStreamsAdditionalUrls, mdblistApiKey, omdbApiKey, preferredQuality, preferredLanguage, subtitleLanguage
         case subdlApiKey, openSubtitlesApiKey, subtitleFontSize, subtitleFontWeight, subtitleFontName, subtitleTextColor
         case subtitleTextOpacity, subtitleBackgroundOpacity, subtitleBottomOffset, fixArabicRTL, fixReversedPunctuation
         case autoSyncSubtitles, subtitleAutoMode, secondarySubtitleLanguage
@@ -103,6 +104,7 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         self.aioStreamsUrl = try c.decode(String.self, forKey: .aioStreamsUrl)
         self.aioStreamsAdditionalUrls = try c.decode(String.self, forKey: .aioStreamsAdditionalUrls)
         self.mdblistApiKey = try c.decode(String.self, forKey: .mdblistApiKey)
+        self.omdbApiKey = try c.decodeIfPresent(String.self, forKey: .omdbApiKey) ?? ""
         self.preferredQuality = try c.decode(String.self, forKey: .preferredQuality)
         self.preferredLanguage = try c.decode(String.self, forKey: .preferredLanguage)
         self.subtitleLanguage = try c.decode(String.self, forKey: .subtitleLanguage)
@@ -185,6 +187,7 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
             self.aioStreamsUrl = model.aioStreamsUrl
             self.aioStreamsAdditionalUrls = model.aioStreamsAdditionalUrls
             self.mdblistApiKey = credentials.mdblistApiKey
+            self.omdbApiKey = credentials.omdbApiKey
             self.subdlApiKey = credentials.subdlApiKey
             self.openSubtitlesApiKey = credentials.openSubtitlesApiKey
             self.aiTranslationApiKey = credentials.aiTranslationApiKey
@@ -193,6 +196,7 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
             self.aioStreamsUrl = ""
             self.aioStreamsAdditionalUrls = ""
             self.mdblistApiKey = ""
+            self.omdbApiKey = ""
             self.subdlApiKey = ""
             self.openSubtitlesApiKey = ""
             self.aiTranslationApiKey = ""
@@ -269,8 +273,8 @@ struct BackupAppSettingsDTO: Codable, Equatable, Sendable {
         preserveExistingManifestsWhenEmpty: Bool = false
     ) -> Bool {
         let imported = AuraStoredCredentials(
-            tmdbApiKey: tmdbApiKey, mdblistApiKey: mdblistApiKey, subdlApiKey: subdlApiKey,
-            openSubtitlesApiKey: openSubtitlesApiKey, aiTranslationApiKey: aiTranslationApiKey
+            tmdbApiKey: tmdbApiKey, mdblistApiKey: mdblistApiKey, omdbApiKey: omdbApiKey,
+            subdlApiKey: subdlApiKey, openSubtitlesApiKey: openSubtitlesApiKey, aiTranslationApiKey: aiTranslationApiKey
         )
         do {
             try AuraKeychainStore.saveCredentials(imported, clearing: model, store: credentialStore, preserveEmpty: true)
@@ -825,6 +829,7 @@ enum AuraBackupService {
             let credentials = AuraKeychainStore.loadCredentials(for: targetSettings, store: credentialStore)
             TMDBService.shared.apiKey = credentials.tmdbApiKey
             MDBListService.shared.apiKey = credentials.mdblistApiKey
+            OMDbSeasonRatingsService.shared.apiKey = credentials.omdbApiKey
             SubtitleService.shared.subdlApiKey = credentials.subdlApiKey
             SubtitleService.shared.openSubtitlesApiKey = credentials.openSubtitlesApiKey
             AIOStreamsService.shared.reloadFromPersistedDefaults()

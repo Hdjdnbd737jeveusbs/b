@@ -94,9 +94,14 @@ struct AuraLandscapeMediaCard<Destination: View, ExtraMenu: View>: View {
                     .foregroundStyle(isCardFocused ? Color.white : Color.white.opacity(0.92))
                     .lineLimit(1)
 
+                let resolvedCatalogRating: AuraResolvedRating? = (model.mediaType == "movie")
+                    ? MDBListService.shared.cachedMovieRating(tmdbId: model.tmdbId, fallbackVoteAverage: model.rating)
+                    : model.rating.flatMap { $0 > 0 ? AuraResolvedRating(value: $0, scale: .ten) : nil }
+
                 AuraMediaMetadataLineView(
                     year: model.year,
-                    rating: model.rating,
+                    rating: resolvedCatalogRating?.value,
+                    ratingScale: resolvedCatalogRating?.scale ?? .ten,
                     genre: model.genre,
                     fallbackText: model.fallbackSubtitle,
                     placement: .afterYear,

@@ -33,6 +33,7 @@ final class SettingsViewModel {
     var quickManifestInput: String = ""
     var libraryAddonURLInput: String = ""
     var mdblistApiKey: String = ""
+    var omdbApiKey: String = ""
     var preferredQuality: String = "4K"
     var preferredLanguage: String = "en"
     var subtitleLanguage: String = "ar"
@@ -227,6 +228,7 @@ final class SettingsViewModel {
                 aioStreamsUrl = AIOStreamsService.shared.manifestURL
                 aioStreamsAdditionalUrls = AIOStreamsService.shared.additionalManifestURLs
                 mdblistApiKey = credentials.mdblistApiKey
+                omdbApiKey = credentials.omdbApiKey
                 preferredQuality = settings.preferredQuality
                 preferredLanguage = settings.preferredLanguage
                 subtitleLanguage = settings.subtitleLanguage
@@ -350,6 +352,7 @@ final class SettingsViewModel {
             let credentials = AuraStoredCredentials(
                 tmdbApiKey: tmdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines),
                 mdblistApiKey: mdblistApiKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                omdbApiKey: omdbApiKey.trimmingCharacters(in: .whitespacesAndNewlines),
                 subdlApiKey: subdlApiKey.trimmingCharacters(in: .whitespacesAndNewlines),
                 openSubtitlesApiKey: openSubtitlesApiKey.trimmingCharacters(in: .whitespacesAndNewlines),
                 aiTranslationApiKey: aiTranslationApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -443,6 +446,7 @@ final class SettingsViewModel {
             AIOStreamsService.shared.manifestURL = settings.aioStreamsUrl
             AIOStreamsService.shared.additionalManifestURLs = settings.aioStreamsAdditionalUrls
             MDBListService.shared.apiKey = credentials.mdblistApiKey
+            OMDbSeasonRatingsService.shared.apiKey = credentials.omdbApiKey
             SubtitleService.shared.subdlApiKey = credentials.subdlApiKey
             SubtitleService.shared.openSubtitlesApiKey = credentials.openSubtitlesApiKey
         } catch {

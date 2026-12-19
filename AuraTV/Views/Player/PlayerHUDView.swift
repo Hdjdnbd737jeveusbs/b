@@ -218,6 +218,12 @@ private struct PlayerHUDBottomBar: View {
                 // Isolated leaf scrubber bar + playhead-tracked elapsed & fixed remaining timestamps
                 PlayerTimelineScrubberBar(
                     timeline: viewModel.timeline,
+                    chapters: viewModel.availableChapters,
+                    fallbackPreviewURL: AuraArtworkURLBuilder.primaryURL(
+                        path: viewModel.episodeStillPath ?? viewModel.backdropPath,
+                        role: .upNextThumbnail
+                    ),
+                    showPreviewThumbnails: viewModel.seekPreviewThumbnailsEnabled,
                     isFocused: focusedControl.wrappedValue == .timeline,
                     focusedControl: focusedControl,
                     onTogglePlayPause: {
@@ -1437,6 +1443,9 @@ private struct PlayerHUDTimelineButtonStyle: ButtonStyle {
 private struct PlayerTimelineScrubberBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var timeline: TimelineState
+    let chapters: [AuraMediaChapter]
+    let fallbackPreviewURL: URL?
+    let showPreviewThumbnails: Bool
     let isFocused: Bool
     var focusedControl: FocusState<HUDFocusTarget?>.Binding
     let onTogglePlayPause: () -> Void
@@ -1483,16 +1492,44 @@ private struct PlayerTimelineScrubberBar: View {
             let maxElapsedX = max(0, width - remainingWidth - elapsedWidth - 20)
             let clampedElapsedX = min(max(0, idealElapsedX), maxElapsedX)
 
+            let chapterMarkers = SeekThumbnailService.chapterMarkers(
+                from: chapters,
+                totalDuration: timeline.totalDuration
+            )
+
             let pillWidth: CGFloat = max(130, elapsedWidth + 44)
-            let previewClampedX = min(max(0, playheadX - (pillWidth * 0.5)), max(0, width - pillWidth))
+            let previewCardWidth: CGFloat = 252
+            let activePreviewWidth: CGFloat = showPreviewThumbnails ? previewCardWidth : pillWidth
+            let previewClampedX = min(
+                max(0, playheadX - (activePreviewWidth * 0.5)),
+                max(0, width - activePreviewWidth)
+            )
+            let hasChapterTitle = (timeline.scrubChapterTitle?.isEmpty == false)
+            let previewOffsetY: CGFloat = showPreviewThumbnails
+                ? (hasChapterTitle ? -224 : -194)
+                : (hasChapterTitle ? -94 : -62)
 
             ZStack(alignment: .topLeading) {
                 if timeline.isScrubbing && timeline.hasKnownDuration {
-                    ScrubTimestampPillView(timestampText: elapsedText)
-                        .frame(width: pillWidth)
-                        .offset(x: previewClampedX, y: -62)
-                        .allowsHitTesting(false)
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
+                    Group {
+                        if showPreviewThumbnails {
+                            ScrubPreviewCardView(
+                                thumbnail: timeline.scrubPreviewImage,
+                                fallbackURL: fallbackPreviewURL,
+                                timestampText: elapsedText,
+                                chapterTitle: timeline.scrubChapterTitle
+                            )
+                        } else {
+                            ScrubTimestampPillView(
+                                timestampText: elapsedText,
+                                chapterTitle: timeline.scrubChapterTitle
+                            )
+                        }
+                    }
+                    .frame(width: activePreviewWidth)
+                    .offset(x: previewClampedX, y: previewOffsetY)
+                    .allowsHitTesting(false)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
@@ -1516,6 +1553,14 @@ private struct PlayerTimelineScrubberBar: View {
                                     radius: 8,
                                     y: 0
                                 )
+
+                            ForEach(chapterMarkers) { marker in
+                                Rectangle()
+                                    .fill(Color.black.opacity(0.65))
+                                    .frame(width: 2.5, height: trackHeight)
+                                    .offset(x: max(0, min(width - 2.5, (width * marker.normalizedPosition) - 1.25)))
+                                    .allowsHitTesting(false)
+                            }
 
                             if timeline.hasKnownDuration {
                                 Capsule(style: .continuous)
@@ -1638,18 +1683,91 @@ private struct PlayerTimelineScrubberBar: View {
     }
 }
 
-// MARK: - Live Scrub Timestamp Pill
+// MARK: - Live Scrub Preview Thumbnail Card & Timestamp Pill
+
+private struct ScrubPreviewCardView: View {
+    let thumbnail: UIImage?
+    let fallbackURL: URL?
+    let timestampText: String
+    let chapterTitle: String?
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ZStack {
+                if let thumbnail {
+                    Image(uiImage: thumbnail)
+                        .resizable()
+                        .scaledToFill()
+                } else if let fallbackURL {
+                    AuraCachedImage(
+                        url: fallbackURL,
+                        role: .upNextThumbnail
+                    ) { image in
+                        image
+                            .resizable()
+                            .scaledToFill()
+                    } placeholder: {
+                        Color(white: 0.10)
+                    }
+                } else {
+                    Color(white: 0.10)
+                        .overlay {
+                            Image(systemName: "film")
+                                .font(.system(size: 26, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.42))
+                        }
+                }
+            }
+            .frame(width: 240, height: 135)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.white.opacity(0.32), lineWidth: 1.5)
+            )
+            .shadow(color: .black.opacity(0.55), radius: 18, y: 10)
+
+            if let chapterTitle, !chapterTitle.isEmpty {
+                Text(chapterTitle)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.95))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .shadow(color: .black.opacity(0.8), radius: 4, y: 1)
+            }
+
+            Text(timestampText)
+                .font(.system(size: 20, weight: .bold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .auraNativeGlassContainerSurface(cornerRadius: 18)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityIdentifier("hud-scrub-preview")
+    }
+}
 
 private struct ScrubTimestampPillView: View {
     let timestampText: String
+    var chapterTitle: String? = nil
 
     var body: some View {
-        Text(timestampText)
-            .font(.system(size: 22, weight: .bold).monospacedDigit())
-            .foregroundStyle(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 8)
-            .auraNativeGlassContainerSurface(cornerRadius: 20)
+        VStack(spacing: 6) {
+            if let chapterTitle, !chapterTitle.isEmpty {
+                Text(chapterTitle)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.95))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .shadow(color: .black.opacity(0.8), radius: 4, y: 1)
+            }
+            Text(timestampText)
+                .font(.system(size: 22, weight: .bold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 8)
+                .auraNativeGlassContainerSurface(cornerRadius: 20)
+        }
     }
 }
 

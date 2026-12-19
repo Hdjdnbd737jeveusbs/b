@@ -2,6 +2,7 @@ import Foundation
 import SwiftData
 import Observation
 import CoreGraphics
+import UIKit
 import os
 
 // MARK: - Aspect Ratio & Live Playback Stats
@@ -490,6 +491,8 @@ final class TimelineState {
     var seekTargetTime: Double?
     var isScrubbing: Bool = false
     var scrubPreviewTime: Double = 0
+    var scrubPreviewImage: UIImage? = nil
+    var scrubChapterTitle: String? = nil
     var isLiveStream: Bool = false
     var skipIntroCountdownRemaining: Int? = nil
     var upNextCountdownRemaining: Int = 10
@@ -590,6 +593,8 @@ final class TimelineState {
         if seekTargetTime != nil { seekTargetTime = nil }
         if isScrubbing { isScrubbing = false }
         if scrubPreviewTime != 0 { scrubPreviewTime = 0 }
+        if scrubPreviewImage != nil { scrubPreviewImage = nil }
+        if scrubChapterTitle != nil { scrubChapterTitle = nil }
         if isLiveStream { isLiveStream = false }
         if skipIntroCountdownRemaining != nil { skipIntroCountdownRemaining = nil }
         if upNextCountdownRemaining != 10 { upNextCountdownRemaining = 10 }
@@ -714,7 +719,11 @@ final class PlayerViewModel {
 
     // MARK: - Playback State
 
-    var streamURL: URL?
+    var streamURL: URL? {
+        didSet {
+            seekThumbnailService.configure(streamURL: streamURL)
+        }
+    }
     var isPlaying: Bool = false
     var isBuffering: Bool = true
     var playbackRate: Double = 1.0
@@ -727,6 +736,7 @@ final class PlayerViewModel {
     var playerEngineName: String = "AetherEngine"
     var audioOutputMode: String = "Dolby Digital Plus 5.1"
     var dialogueBoostEnabled: Bool = false
+    var seekPreviewThumbnailsEnabled: Bool = true
     var autoPlayBestStream: Bool = true
     var dolbyVisionEnabled: Bool = true
     var dolbyVisionP7ToHDR10Fallback: Bool = true
@@ -751,6 +761,7 @@ final class PlayerViewModel {
     @ObservationIgnored private var exitConfirmationState = ExitConfirmationState()
     @ObservationIgnored private var exitConfirmationTimeoutTask: Task<Void, Never>?
     @ObservationIgnored private var preScrubTargetTime: Double? = nil
+    @ObservationIgnored private let seekThumbnailService = SeekThumbnailService()
     @ObservationIgnored var onDialogueBoostChanged: (@MainActor (Bool) -> Void)?
 
     // Static stream summary labels (mutated ONLY on stream/format changes, never on stats ticks)
@@ -1741,6 +1752,10 @@ final class PlayerViewModel {
         rawIsSeekingActive = true
         timeline.isScrubbing = true
         timeline.scrubPreviewTime = anchor
+        timeline.scrubChapterTitle = SeekThumbnailService.chapterTitle(at: anchor, in: availableChapters)
+        if seekPreviewThumbnailsEnabled {
+            requestScrubPreviewThumbnail(at: anchor)
+        }
         timeline.isSeekingActive = true
         timeline.seekTargetTime = anchor
         pauseHUDTimer()
@@ -1775,8 +1790,26 @@ final class PlayerViewModel {
         let upperBound = rawTotalDuration > 0 ? rawTotalDuration : max(rawCurrentTime, target)
         let clamped = max(0, min(target, upperBound))
         timeline.scrubPreviewTime = clamped
+        timeline.scrubChapterTitle = SeekThumbnailService.chapterTitle(at: clamped, in: availableChapters)
         timeline.seekTargetTime = clamped
         rawSeekTargetTime = clamped
+        if seekPreviewThumbnailsEnabled {
+            requestScrubPreviewThumbnail(at: clamped)
+        }
+    }
+
+    @MainActor
+    private func requestScrubPreviewThumbnail(at seconds: Double) {
+        let duration = rawTotalDuration > 0 ? rawTotalDuration : timeline.totalDuration
+        guard duration.isFinite, duration > 0 else { return }
+        if let cached = seekThumbnailService.cachedThumbnail(at: seconds, duration: duration) {
+            timeline.scrubPreviewImage = cached
+            return
+        }
+        seekThumbnailService.requestThumbnail(at: seconds, duration: duration) { [weak self] image in
+            guard let self, self.timeline.isScrubbing else { return }
+            self.timeline.scrubPreviewImage = image
+        }
     }
 
     @MainActor
@@ -1784,7 +1817,10 @@ final class PlayerViewModel {
         guard timeline.isScrubbing else { return }
         let target = timeline.scrubPreviewTime
         preScrubTargetTime = nil
+        seekThumbnailService.cancelPendingRequests()
         timeline.isScrubbing = false
+        timeline.scrubPreviewImage = nil
+        timeline.scrubChapterTitle = nil
         seek(to: target)
         if isPlaying {
             resetHUDTimer()
@@ -1796,8 +1832,11 @@ final class PlayerViewModel {
         guard timeline.isScrubbing else { return }
         let restore = preScrubTargetTime ?? rawCurrentTime
         preScrubTargetTime = nil
+        seekThumbnailService.cancelPendingRequests()
         timeline.isScrubbing = false
         timeline.scrubPreviewTime = restore
+        timeline.scrubPreviewImage = nil
+        timeline.scrubChapterTitle = nil
         rawIsSeekingActive = false
         rawSeekTargetTime = nil
         syncClockSnapshot(force: true)
@@ -3770,6 +3809,7 @@ final class PlayerViewModel {
             playAtOnceEnabled = settings.playAtOnce
             autoPlayBestStream = settings.autoPlayBestStream
             dialogueBoostEnabled = settings.dialogueBoostEnabled
+            seekPreviewThumbnailsEnabled = settings.seekPreviewThumbnailsEnabled
             playerEngineName = SettingsViewModel.playerEngineOptions.contains(settings.playerEngineName)
                 ? settings.playerEngineName
                 : "AetherEngine"
@@ -4097,6 +4137,7 @@ final class PlayerViewModel {
         availableAudioTracks.removeAll()
         availableSubtitleTracks.removeAll()
         streamURL = nil
+        seekThumbnailService.reset()
         mediaChapters.removeAll()
         activeIntroWindow = nil
         activeCreditsWindow = nil

@@ -210,6 +210,7 @@ final class CacheMaintenanceService {
         URLCache.shared.removeAllCachedResponses()
         AuraImageCache.shared.clearAllCaches()
         MDBListService.shared.clearMemoryCache()
+        OMDbSeasonRatingsService.shared.clearMemoryCache()
         #if canImport(AetherEngine)
         AetherEngine.discardRetainedSessionCache()
         #endif
@@ -234,6 +235,7 @@ final class CacheMaintenanceService {
         if let cachesRoot = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
             dirs.append(cachesRoot.appendingPathComponent("AuraSubtitles", isDirectory: true))
             dirs.append(cachesRoot.appendingPathComponent("AuraMDBList", isDirectory: true))
+            dirs.append(cachesRoot.appendingPathComponent("AuraOMDbSeasons", isDirectory: true))
             dirs.append(cachesRoot.appendingPathComponent(Self.streamCacheFolderName, isDirectory: true))
         }
         dirs.append(contentsOf: AuraImageCache.shared.diskCacheDirectories)

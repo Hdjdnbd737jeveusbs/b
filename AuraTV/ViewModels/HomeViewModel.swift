@@ -422,9 +422,11 @@ final class HomeViewModel {
 
                     let runtime = detail?.runtime
                     let cert = Self.extractUSCertification(from: detail)
+                    // Keep spotlightRatings strictly on the 10-point scale so /5 Letterboxd scores
+                    // are never rendered as misleading low /10 numbers; Letterboxd /5 is surfaced via MDBListService.
                     let movieRating: Double? = {
-                        if let lb = mdblist?.letterboxd, lb > 0 { return lb }
                         if let imdb = mdblist?.imdb, imdb > 0 { return imdb }
+                        if let lb = mdblist?.letterboxd, lb > 0 { return min(10.0, (lb * 2.0 * 10.0).rounded() / 10.0) }
                         return nil
                     }()
                     return (item.id, logo, runtime, cert, movieRating)

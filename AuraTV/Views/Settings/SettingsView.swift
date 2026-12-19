@@ -1527,6 +1527,10 @@ struct SettingsView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
 
+                SecureField("OMDb API Key (Optional — Episode IMDb)", text: $viewModel.omdbApiKey)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+
                 SecureField("SubDL API Key (Optional)", text: $viewModel.subdlApiKey)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()

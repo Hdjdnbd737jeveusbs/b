@@ -5834,3 +5834,179 @@ private final class StageB1StubURLProtocol: URLProtocol {
         }
     }
 }
+
+// MARK: - Phase 3: Letterboxd /5 Scale, OMDb 7-Day Episode Ratings & Seek Thumbnail / Chapter Marker Tests
+
+final class Phase3RatingsAndScrubberTests: XCTestCase {
+
+    func testLetterboxdFivePointScaleNormalizationAndFormatting() {
+        XCTAssertEqual(MDBListService.normalizeLetterboxdScore(value: 4.2, score: nil), 4.2)
+        XCTAssertEqual(MDBListService.normalizeLetterboxdScore(value: 8.4, score: nil), 4.2)
+        XCTAssertEqual(MDBListService.normalizeLetterboxdScore(value: nil, score: 84), 4.2)
+        XCTAssertEqual(MDBListService.normalizeLetterboxdScore(value: 5.0, score: 100), 5.0)
+        XCTAssertNil(MDBListService.normalizeLetterboxdScore(value: 0, score: 0))
+        XCTAssertNil(MDBListService.normalizeLetterboxdScore(value: -1.5, score: nil))
+        XCTAssertNil(MDBListService.normalizeLetterboxdScore(value: nil, score: nil))
+
+        let letterboxd = AuraResolvedRating(value: 4.2, scale: .five)
+        XCTAssertEqual(letterboxd.formattedScore, "4.2/5")
+        XCTAssertEqual(letterboxd.accessibleScore, "★ 4.2/5")
+
+        let imdb = AuraResolvedRating(value: 8.9, scale: .ten)
+        XCTAssertEqual(imdb.formattedScore, "8.9")
+        XCTAssertEqual(imdb.accessibleScore, "★ 8.9")
+
+        let metadataAccessible = AuraMediaMetadataLineView.accessibleText(
+            year: "2017",
+            rating: 4.2,
+            ratingScale: .five,
+            genre: "Sci-Fi"
+        )
+        XCTAssertTrue(metadataAccessible.contains("★ 4.2/5"))
+        XCTAssertFalse(metadataAccessible.contains("PG-13"))
+
+        let json = """
+        {
+          "ratings": [
+            { "source": "imdb", "value": 8.0, "score": 80 },
+            { "source": "letterboxd", "value": 4.1, "score": 82 },
+            { "source": "tomatoes", "value": 88, "score": 88 },
+            { "source": "metacritic", "value": 81, "score": 81 }
+          ]
+        }
+        """
+        let parsed = MDBListService.parseRatings(from: Data(json.utf8))
+        XCTAssertEqual(parsed?.imdb, 8.0)
+        XCTAssertEqual(parsed?.letterboxd, 4.1)
+        XCTAssertEqual(parsed?.rottenTomatoes, 88)
+        XCTAssertEqual(parsed?.metacritic, 81)
+    }
+
+    func testOMDbSeasonRatingsParsingAndSevenDayCache() async throws {
+        let sampleJSON = """
+        {
+          "Title": "Breaking Bad",
+          "Season": "1",
+          "Response": "True",
+          "Episodes": [
+            { "Title": "Pilot", "Episode": "1", "imdbRating": "9.0" },
+            { "Title": "Cat's in the Bag...", "Episode": "2", "imdbRating": "8.6" },
+            { "Title": "Upcoming", "Episode": "3", "imdbRating": "N/A" },
+            { "Title": "Malformed", "Episode": "4", "imdbRating": "14.2" },
+            { "Title": "Zero", "Episode": "5", "imdbRating": "0.0" }
+          ]
+        }
+        """
+        let payload = Data(sampleJSON.utf8)
+
+        let parsed = OMDbSeasonRatingsService.parseSeasonRatings(from: payload)
+        XCTAssertEqual(parsed?[1], 9.0)
+        XCTAssertEqual(parsed?[2], 8.6)
+        XCTAssertNil(parsed?[3], "N/A episode rating must be omitted gracefully")
+        XCTAssertNil(parsed?[4], "Out-of-range rating > 10 must be rejected")
+        XCTAssertNil(parsed?[5], "Zero rating must be omitted")
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AuraOMDbTest_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fetchCounter = OSAllocatedUnfairLock(initialState: 0)
+        let service = OMDbSeasonRatingsService(
+            cacheDirectory: tempDir,
+            cacheTTL: 7 * 24 * 60 * 60,
+            fetchData: { _ in
+                fetchCounter.withLock { $0 += 1 }
+                return (payload, 200)
+            }
+        )
+
+        // Missing API key must never make a network request
+        let emptyWithoutKey = await service.fetchSeasonRatings(imdbId: "tt0903747", seasonNumber: 1)
+        XCTAssertTrue(emptyWithoutKey.isEmpty)
+        XCTAssertEqual(fetchCounter.withLock { $0 }, 0)
+
+        service.apiKey = "test-omdb-key"
+        let baseDate = Date(timeIntervalSince1970: 1_750_000_000)
+
+        // First call performs exactly 1 season request
+        let first = await service.fetchSeasonRatings(imdbId: "tt0903747", seasonNumber: 1, now: baseDate)
+        XCTAssertEqual(first[1], 9.0)
+        XCTAssertEqual(first[2], 8.6)
+        XCTAssertEqual(fetchCounter.withLock { $0 }, 1)
+
+        // Repeated call within 7 days hits in-memory cache with 0 additional network calls
+        let second = await service.fetchSeasonRatings(
+            imdbId: "tt0903747",
+            seasonNumber: 1,
+            now: baseDate.addingTimeInterval(3 * 24 * 60 * 60)
+        )
+        XCTAssertEqual(second, first)
+        XCTAssertEqual(fetchCounter.withLock { $0 }, 1)
+
+        // Fresh service instance pointing to the same cache directory loads from 7-day disk cache
+        let coldService = OMDbSeasonRatingsService(
+            cacheDirectory: tempDir,
+            cacheTTL: 7 * 24 * 60 * 60,
+            fetchData: { _ in
+                fetchCounter.withLock { $0 += 1 }
+                return (payload, 200)
+            }
+        )
+        coldService.apiKey = "test-omdb-key"
+        let fromDisk = await coldService.fetchSeasonRatings(
+            imdbId: "tt0903747",
+            seasonNumber: 1,
+            now: baseDate.addingTimeInterval(6 * 24 * 60 * 60)
+        )
+        XCTAssertEqual(fromDisk, first)
+        XCTAssertEqual(fetchCounter.withLock { $0 }, 1, "Cold instance within 7-day TTL must use disk cache")
+
+        // After 7-day TTL expires, exactly 1 fresh season request is issued
+        let refreshed = await coldService.fetchSeasonRatings(
+            imdbId: "tt0903747",
+            seasonNumber: 1,
+            now: baseDate.addingTimeInterval(8 * 24 * 60 * 60)
+        )
+        XCTAssertEqual(refreshed[1], 9.0)
+        XCTAssertEqual(fetchCounter.withLock { $0 }, 2, "Expired 7-day cache must refresh once")
+    }
+
+    @MainActor
+    func testSeekThumbnailBucketsChapterMarkersAndScrubState() {
+        XCTAssertEqual(SeekThumbnailService.bucketInterval(for: 7200), 10.0)
+        XCTAssertEqual(SeekThumbnailService.bucketInterval(for: 120), 2.0)
+        XCTAssertEqual(SeekThumbnailService.bucketTime(for: 14.2, duration: 7200), 10.0)
+        XCTAssertEqual(SeekThumbnailService.bucketTime(for: 16.0, duration: 7200), 20.0)
+        XCTAssertEqual(SeekThumbnailService.bucketTime(for: -5.0, duration: 7200), 0.0)
+        XCTAssertEqual(SeekThumbnailService.bucketTime(for: 9999.0, duration: 7200), 7200.0)
+
+        let chapters: [AuraMediaChapter] = [
+            AuraMediaChapter(id: 0, title: "Opening", startSeconds: 0, endSeconds: 600),
+            AuraMediaChapter(id: 1, title: "Act I", startSeconds: 600, endSeconds: 1800),
+            AuraMediaChapter(id: 2, title: "Too Close", startSeconds: 610, endSeconds: 1800),
+            AuraMediaChapter(id: 3, title: "Act II", startSeconds: 1800, endSeconds: 3200),
+            AuraMediaChapter(id: 4, title: "End Credits", startSeconds: 3580, endSeconds: 3600)
+        ]
+
+        let markers = SeekThumbnailService.chapterMarkers(from: chapters, totalDuration: 3600)
+        XCTAssertEqual(markers.map(\.id), [1, 3], "Should omit 0s/end-edge ticks and coalesce overlapping ticks")
+        XCTAssertEqual(markers[0].normalizedPosition, 600.0 / 3600.0, accuracy: 0.0001)
+        XCTAssertEqual(markers[1].normalizedPosition, 1800.0 / 3600.0, accuracy: 0.0001)
+
+        XCTAssertEqual(SeekThumbnailService.chapterTitle(at: 120, in: chapters), "Opening")
+        XCTAssertEqual(SeekThumbnailService.chapterTitle(at: 1850, in: chapters), "Act II")
+        XCTAssertNil(SeekThumbnailService.chapterTitle(at: 100, in: []))
+
+        let vm = PlayerViewModel()
+        vm.updateMediaChapters(chapters, duration: 3600)
+        vm.beginScrubbing()
+        vm.updateScrubPreview(to: 1850)
+        XCTAssertTrue(vm.timeline.isScrubbing)
+        XCTAssertEqual(vm.timeline.scrubChapterTitle, "Act II")
+
+        vm.cancelScrubbing()
+        XCTAssertFalse(vm.timeline.isScrubbing)
+        XCTAssertNil(vm.timeline.scrubChapterTitle)
+        XCTAssertNil(vm.timeline.scrubPreviewImage)
+    }
+}

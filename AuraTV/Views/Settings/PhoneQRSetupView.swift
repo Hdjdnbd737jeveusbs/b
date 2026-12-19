@@ -166,6 +166,11 @@ struct PhoneQRSetupView: View {
                                 isConfigured: !settingsViewModel.mdblistApiKey.isEmpty
                             )
                             statusRow(
+                                title: "OMDb Episode IMDb",
+                                value: settingsViewModel.omdbApiKey.isEmpty ? "Optional" : "Stored in Keychain",
+                                isConfigured: !settingsViewModel.omdbApiKey.isEmpty
+                            )
+                            statusRow(
                                 title: "AI Translation (\(settingsViewModel.aiTranslationProvider))",
                                 value: settingsViewModel.aiTranslationApiKey.isEmpty ? "Optional" : "Stored in Keychain",
                                 isConfigured: !settingsViewModel.aiTranslationApiKey.isEmpty

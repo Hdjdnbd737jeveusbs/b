@@ -213,6 +213,7 @@ struct AuraTVApp: App {
                     additional: settings.aioStreamsAdditionalUrls
                 )
                 MDBListService.shared.apiKey = credentials.mdblistApiKey
+                OMDbSeasonRatingsService.shared.apiKey = credentials.omdbApiKey
                 SubtitleService.shared.subdlApiKey = credentials.subdlApiKey
                 SubtitleService.shared.openSubtitlesApiKey = credentials.openSubtitlesApiKey
                 Self.logger.notice("Loaded existing AppSettings (TMDB key configured: \(!credentials.tmdbApiKey.isEmpty))")
@@ -227,6 +228,7 @@ struct AuraTVApp: App {
                 let credentials = AuraKeychainStore.loadCredentials(for: defaults)
                 TMDBService.shared.apiKey = credentials.tmdbApiKey
                 MDBListService.shared.apiKey = credentials.mdblistApiKey
+                OMDbSeasonRatingsService.shared.apiKey = credentials.omdbApiKey
                 SubtitleService.shared.subdlApiKey = credentials.subdlApiKey
                 SubtitleService.shared.openSubtitlesApiKey = credentials.openSubtitlesApiKey
                 Self.logger.notice("First launch - inserted default AppSettings")

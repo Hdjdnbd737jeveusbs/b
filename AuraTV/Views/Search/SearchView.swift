@@ -532,9 +532,14 @@ private struct SearchResultCardView: View, Equatable {
                     .foregroundStyle(isFocused ? Color.white : Color.white.opacity(0.92))
                     .lineLimit(1)
 
+                let resolvedSearchRating: AuraResolvedRating? = result.isMovie
+                    ? MDBListService.shared.cachedMovieRating(tmdbId: result.id, fallbackVoteAverage: result.voteAverage)
+                    : result.voteAverage.flatMap { $0 > 0 ? AuraResolvedRating(value: $0, scale: .ten) : nil }
+
                 AuraMediaMetadataLineView(
                     year: yearString,
-                    rating: result.voteAverage,
+                    rating: resolvedSearchRating?.value,
+                    ratingScale: resolvedSearchRating?.scale ?? .ten,
                     genre: mediaKindLabel,
                     fallbackText: mediaKindLabel,
                     placement: .afterYear,

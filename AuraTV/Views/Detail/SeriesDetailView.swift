@@ -638,6 +638,7 @@ struct SeriesDetailView: View {
                                         episode: episode.episodeNumber
                                     ),
                                     progress: epProgress,
+                                    imdbRating: viewModel.episodeImdbRatings[episode.episodeNumber],
                                     fallbackBackdropPath: effectiveBackdropPath,
                                     blurThumbnail: blurUnwatchedThumbnails,
                                     hideDescription: hideUnwatchedDescriptions,

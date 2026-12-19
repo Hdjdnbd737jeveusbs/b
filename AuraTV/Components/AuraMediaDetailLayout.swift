@@ -86,6 +86,7 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
     let logoPath: String?
     let yearText: String?
     let rating: Double?
+    var ratingScale: AuraRatingScale = .ten
     let backdropPath: String?
     let posterPath: String?
     let ambientGlowColor: Color?
@@ -393,7 +394,7 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
                         Image(systemName: AuraSymbols.rating)
                             .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(AuraColorSystem.metadataGray)
-                        Text(String(format: "%.1f", rating))
+                        Text(AuraResolvedRating(value: rating, scale: ratingScale).formattedScore)
                             .font(.system(size: 18, weight: .semibold).monospacedDigit())
                             .foregroundStyle(Color.white.opacity(0.88))
                     }
@@ -424,6 +425,7 @@ struct AuraDetailHeroIdentityBlock: View {
     let fallbackYear: String?
     let addonMetaSourceName: String?
     let preferredRating: Double?
+    var preferredRatingScale: AuraRatingScale = .ten
 
     @Environment(\.auraDetailHeroRevealStage) private var revealStage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -468,10 +470,11 @@ struct AuraDetailHeroIdentityBlock: View {
                     AuraMediaMetadataLineView(
                         year: primarySummary,
                         rating: preferredRating,
+                        ratingScale: preferredRatingScale,
                         genre: nil,
                         placement: .trailing,
                         fontSize: 23,
-                        starSize: 16,
+                        starSize: 18,
                         foregroundColor: Color.white.opacity(0.88),
                         starColor: AuraColorSystem.metadataGray,
                         ratingColor: Color.white.opacity(0.92)
@@ -483,6 +486,7 @@ struct AuraDetailHeroIdentityBlock: View {
                         AuraMediaMetadataLineView.accessibleText(
                             year: primarySummary,
                             rating: preferredRating,
+                            ratingScale: preferredRatingScale,
                             genre: nil,
                             placement: .trailing
                         )
@@ -812,6 +816,7 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
     let title: String
     let year: String?
     let rating: Double?
+    var ratingScale: AuraRatingScale = .ten
     let genre: String?
     let fallbackSubtitle: String
     let backdropPath: String?
@@ -841,6 +846,7 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
         AuraMediaMetadataLineView.accessibleText(
             year: year,
             rating: rating,
+            ratingScale: ratingScale,
             genre: genre,
             fallbackText: fallbackSubtitle,
             placement: .afterYear
@@ -876,6 +882,7 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
                 AuraMediaMetadataLineView(
                     year: year,
                     rating: rating,
+                    ratingScale: ratingScale,
                     genre: genre,
                     fallbackText: fallbackSubtitle,
                     placement: .afterYear,

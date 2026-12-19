@@ -1346,10 +1346,15 @@ private struct HomeLandscapeMovieCard: View, Equatable {
                 }
             })
 
+            let resolvedMovieRating = MDBListService.shared.cachedMovieRating(
+                tmdbId: movie.id,
+                fallbackVoteAverage: movie.voteAverage
+            )
             HomeLandscapeCardCaption(
                 title: movie.title,
                 year: cardYear,
-                rating: movie.voteAverage,
+                rating: resolvedMovieRating?.value,
+                ratingScale: resolvedMovieRating?.scale ?? .ten,
                 genre: cardGenre,
                 fallbackSubtitle: "Movie",
                 isFocused: isLocalCardFocused
@@ -1507,6 +1512,7 @@ private struct HomeLandscapeCardCaption: View {
     let title: String
     let year: String?
     let rating: Double?
+    var ratingScale: AuraRatingScale = .ten
     let genre: String?
     let fallbackSubtitle: String
     let isFocused: Bool
@@ -1527,6 +1533,7 @@ private struct HomeLandscapeCardCaption: View {
             AuraMediaMetadataLineView(
                 year: year,
                 rating: rating,
+                ratingScale: ratingScale,
                 genre: genre,
                 fallbackText: fallbackSubtitle,
                 placement: .afterYear,

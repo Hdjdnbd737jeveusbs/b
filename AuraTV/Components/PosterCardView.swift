@@ -128,9 +128,14 @@ struct PosterCardView: View, Equatable {
                     .foregroundStyle(isFocused ? Color.white : Color.white.opacity(0.92))
                     .lineLimit(1)
 
+                let resolvedMovieRating = MDBListService.shared.cachedMovieRating(
+                    tmdbId: movie.id,
+                    fallbackVoteAverage: movie.voteAverage
+                )
                 AuraMediaMetadataLineView(
                     year: cardYear,
-                    rating: movie.voteAverage,
+                    rating: resolvedMovieRating?.value,
+                    ratingScale: resolvedMovieRating?.scale ?? .ten,
                     genre: cardGenre,
                     fallbackText: "Movie",
                     placement: .afterYear,

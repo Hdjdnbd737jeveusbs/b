@@ -8,6 +8,7 @@ import os
 enum AuraCredentialKey: String, CaseIterable, Sendable {
     case tmdbApiKey = "tmdb_api_key"
     case mdblistApiKey = "mdblist_api_key"
+    case omdbApiKey = "omdb_api_key"
     case subdlApiKey = "subdl_api_key"
     case openSubtitlesApiKey = "opensubtitles_api_key"
     case aiTranslationApiKey = "ai_translation_api_key"
@@ -16,6 +17,7 @@ enum AuraCredentialKey: String, CaseIterable, Sendable {
 struct AuraStoredCredentials: Equatable, Sendable {
     var tmdbApiKey: String = ""
     var mdblistApiKey: String = ""
+    var omdbApiKey: String = ""
     var subdlApiKey: String = ""
     var openSubtitlesApiKey: String = ""
     var aiTranslationApiKey: String = ""
@@ -164,6 +166,7 @@ final class AuraKeychainStore: AuraCredentialStorage, Sendable {
 
         migrate(settings.tmdbApiKey, key: .tmdbApiKey) { settings.tmdbApiKey = "" }
         migrate(settings.mdblistApiKey, key: .mdblistApiKey) { settings.mdblistApiKey = "" }
+        migrate(settings.omdbApiKey, key: .omdbApiKey) { settings.omdbApiKey = "" }
         migrate(settings.subdlApiKey, key: .subdlApiKey) { settings.subdlApiKey = "" }
         migrate(settings.openSubtitlesApiKey, key: .openSubtitlesApiKey) { settings.openSubtitlesApiKey = "" }
         migrate(settings.aiTranslationApiKey, key: .aiTranslationApiKey) { settings.aiTranslationApiKey = "" }
@@ -185,6 +188,7 @@ final class AuraKeychainStore: AuraCredentialStorage, Sendable {
         return AuraStoredCredentials(
             tmdbApiKey: resolved(.tmdbApiKey, fallback: settings?.tmdbApiKey ?? ""),
             mdblistApiKey: resolved(.mdblistApiKey, fallback: settings?.mdblistApiKey ?? ""),
+            omdbApiKey: resolved(.omdbApiKey, fallback: settings?.omdbApiKey ?? ""),
             subdlApiKey: resolved(.subdlApiKey, fallback: settings?.subdlApiKey ?? ""),
             openSubtitlesApiKey: resolved(.openSubtitlesApiKey, fallback: settings?.openSubtitlesApiKey ?? ""),
             aiTranslationApiKey: resolved(.aiTranslationApiKey, fallback: settings?.aiTranslationApiKey ?? "")
@@ -210,6 +214,7 @@ final class AuraKeychainStore: AuraCredentialStorage, Sendable {
 
         try persist(credentials.tmdbApiKey, key: .tmdbApiKey) { settings?.tmdbApiKey = "" }
         try persist(credentials.mdblistApiKey, key: .mdblistApiKey) { settings?.mdblistApiKey = "" }
+        try persist(credentials.omdbApiKey, key: .omdbApiKey) { settings?.omdbApiKey = "" }
         try persist(credentials.subdlApiKey, key: .subdlApiKey) { settings?.subdlApiKey = "" }
         try persist(credentials.openSubtitlesApiKey, key: .openSubtitlesApiKey) { settings?.openSubtitlesApiKey = "" }
         try persist(credentials.aiTranslationApiKey, key: .aiTranslationApiKey) { settings?.aiTranslationApiKey = "" }
@@ -225,6 +230,7 @@ class AppSettings {
     var aioStreamsUrl: String = ""
     var aioStreamsAdditionalUrls: String = ""
     var mdblistApiKey: String = ""
+    var omdbApiKey: String = ""
     var preferredQuality: String = "4K"
     var preferredLanguage: String = "en"
     var subtitleLanguage: String = "ar"
@@ -331,6 +337,7 @@ class AppSettings {
         aioStreamsUrl: String = "",
         aioStreamsAdditionalUrls: String = "",
         mdblistApiKey: String = "",
+        omdbApiKey: String = "",
         preferredQuality: String = "4K",
         preferredLanguage: String = "en",
         subtitleLanguage: String = "ar",
@@ -399,6 +406,7 @@ class AppSettings {
         self.aioStreamsUrl = aioStreamsUrl
         self.aioStreamsAdditionalUrls = aioStreamsAdditionalUrls
         self.mdblistApiKey = mdblistApiKey
+        self.omdbApiKey = omdbApiKey
         self.preferredQuality = preferredQuality
         self.preferredLanguage = preferredLanguage
         self.subtitleLanguage = subtitleLanguage

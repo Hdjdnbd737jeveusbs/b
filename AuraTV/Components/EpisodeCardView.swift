@@ -6,6 +6,7 @@ struct EpisodeCardView: View, Equatable {
     let episode: TMDBEpisode
     var isWatched: Bool = false
     var progress: Double? = nil
+    var imdbRating: Double? = nil
     var fallbackBackdropPath: String? = nil
     var blurThumbnail: Bool = false
     var hideDescription: Bool = false
@@ -28,6 +29,7 @@ struct EpisodeCardView: View, Equatable {
         lhs.episode == rhs.episode &&
         lhs.isWatched == rhs.isWatched &&
         lhs.progress == rhs.progress &&
+        lhs.imdbRating == rhs.imdbRating &&
         lhs.fallbackBackdropPath == rhs.fallbackBackdropPath &&
         lhs.blurThumbnail == rhs.blurThumbnail &&
         lhs.hideDescription == rhs.hideDescription &&
@@ -40,6 +42,7 @@ struct EpisodeCardView: View, Equatable {
         episode: TMDBEpisode,
         isWatched: Bool = false,
         progress: Double? = nil,
+        imdbRating: Double? = nil,
         fallbackBackdropPath: String? = nil,
         blurThumbnail: Bool = false,
         hideDescription: Bool = false,
@@ -54,6 +57,7 @@ struct EpisodeCardView: View, Equatable {
         self.episode = episode
         self.isWatched = isWatched
         self.progress = progress
+        self.imdbRating = imdbRating
         self.fallbackBackdropPath = fallbackBackdropPath
         self.blurThumbnail = blurThumbnail
         self.hideDescription = hideDescription
@@ -92,6 +96,18 @@ struct EpisodeCardView: View, Equatable {
             return String(airDate.prefix(4))
         }
         return "Episode \(episode.episodeNumber)"
+    }
+
+    private var validImdbRating: Double? {
+        guard !shouldHideDescription, let imdbRating, imdbRating > 0 else { return nil }
+        return imdbRating
+    }
+
+    private var accessibleSubtitleValue: String {
+        if let validImdbRating {
+            return "\(primarySubtitleText) · ★ \(String(format: "%.1f", validImdbRating))"
+        }
+        return primarySubtitleText
     }
 
     var body: some View {
@@ -184,7 +200,7 @@ struct EpisodeCardView: View, Equatable {
             .focused($isFocused)
             .accessibilityIdentifier("episode-card-S\(episode.seasonNumber)-E\(episode.episodeNumber)")
             .accessibilityLabel("Episode \(episode.episodeNumber): \(episode.name)")
-            .accessibilityValue(primarySubtitleText)
+            .accessibilityValue(accessibleSubtitleValue)
             .accessibilityHint(episode.overview ?? "Plays episode \(episode.episodeNumber)")
             .contextMenu {
                 if let onPlay {
@@ -230,10 +246,23 @@ struct EpisodeCardView: View, Equatable {
                     .foregroundStyle(isFocused ? Color.white : Color.white.opacity(0.92))
                     .lineLimit(1)
 
-                Text(primarySubtitleText)
-                    .font(.system(size: descFontSize, weight: .medium))
-                    .foregroundStyle(AuraColorSystem.metadataGray)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(primarySubtitleText)
+                        .lineLimit(1)
+
+                    if let validImdbRating {
+                        Text("·")
+                        HStack(spacing: 3) {
+                            Image(systemName: AuraSymbols.rating)
+                                .font(.system(size: descFontSize, weight: .semibold))
+                            Text(String(format: "%.1f", validImdbRating))
+                        }
+                        .fixedSize()
+                    }
+                }
+                .font(.system(size: descFontSize, weight: .medium))
+                .foregroundStyle(AuraColorSystem.metadataGray)
+                .lineLimit(1)
             }
             .frame(width: cardSize.width, alignment: .leading)
             .offset(y: isFocused ? 14 : 0)
