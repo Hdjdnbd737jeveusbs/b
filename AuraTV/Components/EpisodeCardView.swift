@@ -97,30 +97,18 @@ struct EpisodeCardView: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Button(action: { onPlay?() }) {
-                // Exact 16:9 336x189 episode still fitting 5 cards cleanly across 1920pt
-                ZStack(alignment: .bottomLeading) {
-                    Group {
-                        if let url = stillCandidateURLs.first {
-                            AuraCachedImage(
-                                url: url,
-                                role: .episodeStill,
-                                targetSize: cardSize,
-                                fallbackURLs: Array(stillCandidateURLs.dropFirst())
-                            ) { image in
-                                image
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fill)
-                                    .frame(width: cardSize.width, height: cardSize.height)
-                                    .clipped()
-                            } placeholder: {
-                                episodePlaceholder
-                            }
-                        } else {
-                            episodePlaceholder
-                        }
-                    }
-                    .frame(width: cardSize.width, height: cardSize.height)
-                    .overlay {
+                // Exact 16:9 336x189 native 3D parallax episode still with overlays in overlayContentView
+                AuraParallaxArtworkView(
+                    candidateURLs: stillCandidateURLs,
+                    role: .episodeStill,
+                    cardSize: cardSize,
+                    cornerRadius: AuraDesignMetrics.cardCornerRadius,
+                    cropAlignment: .center,
+                    placeholderIcon: "play.rectangle"
+                ) {
+                    ZStack(alignment: .bottomLeading) {
+                        Color.clear
+
                         if shouldBlurThumbnail {
                             RoundedRectangle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
                                 .fill(Color.auraCardSurface)
@@ -147,52 +135,50 @@ struct EpisodeCardView: View, Equatable {
                                 }
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                    }
 
-                    if isWatched {
-                        VStack {
-                            HStack {
+                        if isWatched {
+                            VStack {
+                                HStack {
+                                    Spacer()
+                                    Image(systemName: AuraSymbols.watchedFill)
+                                        .font(.system(size: 16, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .padding(5)
+                                        .background(Color.black.opacity(0.65), in: Circle())
+                                        .padding(8)
+                                }
                                 Spacer()
-                                Image(systemName: AuraSymbols.watchedFill)
-                                    .font(.system(size: 16, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .padding(5)
-                                    .background(Color.black.opacity(0.65), in: Circle())
-                                    .padding(8)
-                            }
-                            Spacer()
-                        }
-                    }
-
-                    if let progress, progress > 0 && progress < 0.90 {
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0.56),
-                                .init(color: Color.black.opacity(0.62), location: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .allowsHitTesting(false)
-
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule()
-                                    .fill(Color.white.opacity(0.28))
-                                    .frame(height: 4)
-
-                                Capsule()
-                                    .fill(Color.white.opacity(0.96))
-                                    .frame(width: max(geo.size.width * min(progress, 1.0), 8), height: 4)
                             }
                         }
-                        .frame(height: 4)
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 10)
+
+                        if let progress, progress > 0 && progress < 0.90 {
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0.56),
+                                    .init(color: Color.black.opacity(0.62), location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .allowsHitTesting(false)
+
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.28))
+                                        .frame(height: 4)
+
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.96))
+                                        .frame(width: max(geo.size.width * min(progress, 1.0), 8), height: 4)
+                                }
+                            }
+                            .frame(height: 4)
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 10)
+                        }
                     }
                 }
-                .frame(width: cardSize.width, height: cardSize.height)
-                .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
             }
             .auraNativeParallaxCardStyle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
             .focused($isFocused)
@@ -250,7 +236,7 @@ struct EpisodeCardView: View, Equatable {
                     .lineLimit(1)
             }
             .frame(width: cardSize.width, alignment: .leading)
-            .offset(y: isFocused ? 10 : 0)
+            .offset(y: isFocused ? 14 : 0)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
             .allowsHitTesting(false)
         }
@@ -262,11 +248,6 @@ struct EpisodeCardView: View, Equatable {
                 }
             }
         }
-    }
-
-    private var episodePlaceholder: some View {
-        AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "play.rectangle")
-            .frame(width: cardSize.width, height: cardSize.height)
     }
 
     private func formatRuntime(_ minutes: Int) -> String {

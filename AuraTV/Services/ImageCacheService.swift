@@ -3908,10 +3908,12 @@ struct AuraCachedImage<Content: View, Placeholder: View>: View {
         ZStack {
             if keepPreviousWhileLoading, let previousImage, (loadedKey != requestKey || imageOpacity < 1.0) {
                 content(Image(uiImage: previousImage))
+                    .id(ObjectIdentifier(previousImage))
             }
 
             if let uiImage = activeImage {
                 content(Image(uiImage: uiImage))
+                    .id(ObjectIdentifier(uiImage))
                     .opacity(effectiveCrossfadeDuration > 0 && loadedKey == requestKey ? imageOpacity : 1.0)
             } else if !keepPreviousWhileLoading || previousImage == nil {
                 placeholder()

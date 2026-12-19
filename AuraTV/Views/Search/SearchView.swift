@@ -504,29 +504,14 @@ private struct SearchResultCardView: View, Equatable {
                     paths: [result.backdropPath, result.posterPath],
                     role: .catalogCard
                 )
-
-                Group {
-                    if let primaryURL = candidateURLs.first {
-                        AuraCachedImage(
-                            url: primaryURL,
-                            role: .catalogCard,
-                            targetSize: cardSize,
-                            fallbackURLs: Array(candidateURLs.dropFirst())
-                        ) { image in
-                            image
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: cardSize.width, height: cardSize.height, alignment: .top)
-                                .clipped()
-                        } placeholder: {
-                            placeholder
-                        }
-                    } else {
-                        placeholder
-                    }
-                }
-                .frame(width: cardSize.width, height: cardSize.height)
-                .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+                AuraParallaxArtworkView(
+                    candidateURLs: candidateURLs,
+                    role: .catalogCard,
+                    cardSize: cardSize,
+                    cornerRadius: AuraDesignMetrics.cardCornerRadius,
+                    cropAlignment: .top,
+                    placeholderIcon: result.isMovie ? "film" : "tv"
+                )
             }
             .auraNativeParallaxCardStyle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
             .accessibilityIdentifier("card-search-\(result.mediaType ?? "m")-\(result.id)")
@@ -559,17 +544,9 @@ private struct SearchResultCardView: View, Equatable {
                 )
             }
             .frame(width: cardSize.width, alignment: .leading)
-            .offset(y: isFocused ? 12 : 0)
+            .offset(y: isFocused ? 16 : 0)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
             .allowsHitTesting(false)
         }
-    }
-
-    private var placeholder: some View {
-        AuraShimmerPlaceholderView(
-            cornerRadius: AuraDesignMetrics.cardCornerRadius,
-            iconName: result.isMovie ? "film" : "tv"
-        )
-        .frame(width: cardSize.width, height: cardSize.height)
     }
 }

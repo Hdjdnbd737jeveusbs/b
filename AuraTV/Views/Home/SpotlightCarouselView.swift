@@ -192,10 +192,18 @@ struct SpotlightCarouselView: View {
     }
 
     private func triggerKenBurnsCycle() {
-        kenBurnsExpanded = false
+        var resetTx = Transaction()
+        resetTx.disablesAnimations = true
+        withTransaction(resetTx) {
+            kenBurnsExpanded = false
+        }
         guard !reduceMotion else { return }
-        withAnimation(.linear(duration: 14.0)) {
-            kenBurnsExpanded = true
+        let expectedIndex = currentIndex
+        DispatchQueue.main.async {
+            guard currentIndex == expectedIndex, !reduceMotion else { return }
+            withAnimation(.linear(duration: 14.0)) {
+                kenBurnsExpanded = true
+            }
         }
     }
 
@@ -301,36 +309,42 @@ struct SpotlightCarouselView: View {
         return Button {
             heroNavigationTarget = makeHeroNavDestination()
         } label: {
-            ZStack(alignment: .bottomLeading) {
-                Color.black
+            GeometryReader { geometry in
+                let resolvedWidth = geometry.size.width > 1 ? geometry.size.width : 1920
+                let resolvedHeight = geometry.size.height > 1 ? geometry.size.height : 1080
 
-                // Full-bleed 100% edge-to-edge 1080pt Apple TV style hero artwork with scroll-driven dynamic blur & dim
-                heroBackdropLayer(width: nil, height: 1080)
-                    .frame(maxWidth: .infinity, minHeight: 1080, maxHeight: 1080)
-                    .blur(radius: backdropBlur)
-                    .clipped()
-                    .overlay(Color.black.opacity(scroll * 0.56))
-                    .overlay(localizedColorMatchedHeroScrim)
+                ZStack(alignment: .bottomLeading) {
+                    Color.black
 
-                // Lower-Left Hero Identity: Title Logo ONLY (zero buttons, badges, metadata, or overview text)
-                activeTitleView(maxWidth: 560, maxHeight: 132, fallbackSize: 54)
-                    .opacity(metadataVisible ? titleScrollOpacity : 0.0)
-                    .offset(y: metadataVisible ? 0 : 8)
-                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
-                    .padding(.bottom, 88)
+                    // Full-bleed 100% edge-to-edge 1080pt Apple TV style hero artwork with explicit pixel-locked frame
+                    heroBackdropLayer(width: resolvedWidth, height: resolvedHeight)
+                        .frame(width: resolvedWidth, height: resolvedHeight, alignment: .top)
+                        .blur(radius: backdropBlur)
+                        .clipped()
+                        .overlay(Color.black.opacity(scroll * 0.56))
+                        .overlay(localizedColorMatchedHeroScrim)
 
-                // Subtle Apple TV-style page indicator dots centered near the bottom edge
-                if items.count > 1 && trailerPreview == nil {
-                    heroPageIndicatorDots
-                        .padding(.bottom, 34)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .opacity(titleScrollOpacity)
-                        .allowsHitTesting(false)
+                    // Lower-Left Hero Identity: Title Logo ONLY (zero buttons, badges, metadata, or overview text)
+                    activeTitleView(maxWidth: 560, maxHeight: 132, fallbackSize: 54)
+                        .opacity(metadataVisible ? titleScrollOpacity : 0.0)
+                        .offset(y: metadataVisible ? 0 : 8)
+                        .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+                        .padding(.bottom, 88)
+
+                    // Subtle Apple TV-style page indicator dots centered near the bottom edge
+                    if items.count > 1 && trailerPreview == nil {
+                        heroPageIndicatorDots
+                            .padding(.bottom, 34)
+                            .frame(width: resolvedWidth, alignment: .center)
+                            .opacity(titleScrollOpacity)
+                            .allowsHitTesting(false)
+                    }
                 }
+                .frame(width: resolvedWidth, height: resolvedHeight)
+                .contentShape(Rectangle())
+                .clipped()
             }
             .frame(maxWidth: .infinity, minHeight: 1080, maxHeight: 1080)
-            .contentShape(Rectangle())
-            .clipped()
         }
         // Platter-free custom ButtonStyle prevents tvOS .plain white focus highlight behind the ambient hero.
         .buttonStyle(AuraHeroClearButtonStyle())
@@ -656,6 +670,7 @@ struct SpotlightCarouselView: View {
         width: CGFloat?,
         height: CGFloat
     ) -> some View {
+        let resolvedWidth = max(width ?? 1920, 1)
         let shouldKenBurns = trailerPreview?.trailerStreamURL == nil
         let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
             paths: paths.map { Optional($0) },
@@ -665,7 +680,7 @@ struct SpotlightCarouselView: View {
             AuraCachedImage(
                 url: url,
                 role: .homeBackdrop,
-                targetSize: CGSize(width: width ?? 1920, height: height),
+                targetSize: CGSize(width: resolvedWidth, height: height),
                 keepPreviousWhileLoading: true,
                 crossfadeDuration: 0.28,
                 fallbackURLs: Array(candidateURLs.dropFirst()),
@@ -676,22 +691,21 @@ struct SpotlightCarouselView: View {
                     }
                 }
             ) { image in
-                // Lock geometry strictly to the full-bleed container via Color.clear.overlay so
-                // intrinsic image size/aspect changes can never shrink the hero or expose black bars.
-                Color.clear
-                    .frame(maxWidth: width ?? .infinity, minHeight: height, maxHeight: height)
-                    .overlay(alignment: .top) {
-                        image
-                            .resizable()
-                            .scaledToFill()
-                            .scaleEffect(shouldKenBurns ? (kenBurnsExpanded ? 1.05 : 1.0) : 1.0, anchor: .top)
-                    }
+                // Lock the Image itself to explicit resolvedWidth × height so every slide fills 100% edge-to-edge.
+                image
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: resolvedWidth, height: height, alignment: .top)
                     .clipped()
             } placeholder: {
-                backdropPlaceholder(width: width, height: height)
+                backdropPlaceholder(width: resolvedWidth, height: height)
             }
+            .frame(width: resolvedWidth, height: height)
+            .scaleEffect(shouldKenBurns ? (kenBurnsExpanded ? 1.05 : 1.0) : 1.0, anchor: .center)
+            .frame(width: resolvedWidth, height: height)
+            .clipped()
         } else {
-            backdropPlaceholder(width: width, height: height)
+            backdropPlaceholder(width: resolvedWidth, height: height)
                 .onAppear {
                     resolvedHeroState = AuraArtworkResolvedState(
                         presentationIdentity: presentationIdentity,

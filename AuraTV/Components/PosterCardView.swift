@@ -59,59 +59,50 @@ struct PosterCardView: View, Equatable {
                     initialVoteAverage: movie.voteAverage
                 )
             ) {
-                ZStack(alignment: .topTrailing) {
-                    let landscapeURLs = AuraArtworkURLBuilder.candidateURLs(
-                        paths: [movie.backdropPath, overridePosterPath, movie.posterPath],
-                        role: .catalogCard
-                    )
-                    if let url = landscapeURLs.first {
-                        AuraCachedImage(
-                            url: url,
-                            role: .catalogCard,
-                            targetSize: CGSize(width: posterWidth, height: cardHeight),
-                            fallbackURLs: Array(landscapeURLs.dropFirst())
-                        ) { image in
-                            image
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: posterWidth, height: cardHeight, alignment: .top)
-                                .clipped()
-                        } placeholder: {
-                            posterPlaceholder
-                        }
-                    } else {
-                        posterPlaceholder
-                    }
+                let landscapeURLs = AuraArtworkURLBuilder.candidateURLs(
+                    paths: [movie.backdropPath, overridePosterPath, movie.posterPath],
+                    role: .catalogCard
+                )
+                AuraParallaxArtworkView(
+                    candidateURLs: landscapeURLs,
+                    role: .catalogCard,
+                    cardSize: CGSize(width: posterWidth, height: cardHeight),
+                    cornerRadius: 14,
+                    cropAlignment: .top,
+                    placeholderIcon: "film",
+                    hasOverlay: isTrailerExpanded || (isWatched && showWatchedBadge)
+                ) {
+                    ZStack(alignment: .topTrailing) {
+                        Color.clear
 
-                    if isTrailerExpanded {
-                        VStack {
-                            HStack {
-                                Label("Trailer", systemImage: "play.fill")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(Color.black.opacity(0.75), in: Capsule())
-                                    .padding(10)
+                        if isTrailerExpanded {
+                            VStack {
+                                HStack {
+                                    Label("Trailer", systemImage: "play.fill")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .background(Color.black.opacity(0.75), in: Capsule())
+                                        .padding(10)
+                                    Spacer()
+                                }
                                 Spacer()
                             }
-                            Spacer()
+                            .transition(reduceMotion ? .identity : .opacity)
                         }
-                        .transition(reduceMotion ? .identity : .opacity)
-                    }
 
-                    // Watched indicator badge (top-right circle checkmark)
-                    if isWatched && showWatchedBadge {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 26, height: 26)
-                            .background(Color.black.opacity(0.65), in: Circle())
-                            .padding(10)
+                        // Watched indicator badge (top-right circle checkmark)
+                        if isWatched && showWatchedBadge {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 26, height: 26)
+                                .background(Color.black.opacity(0.65), in: Circle())
+                                .padding(10)
+                        }
                     }
                 }
-                .frame(width: posterWidth, height: cardHeight)
-                .auraNativeArtworkFocusShape(cornerRadius: 14)
             }
             .auraNativeParallaxCardStyle(cornerRadius: 14)
             .focused($isFocused)
@@ -149,7 +140,7 @@ struct PosterCardView: View, Equatable {
                 )
             }
             .frame(width: posterWidth, alignment: .leading)
-            .offset(y: isFocused ? 10 : 0)
+            .offset(y: isFocused ? 14 : 0)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
             .allowsHitTesting(false)
         }
@@ -193,20 +184,6 @@ struct PosterCardView: View, Equatable {
                 AppThemeCoordinator.shared.onHomeCardBlurred(mediaType: "movie", tmdbId: movie.id)
             }
         }
-    }
-
-    private var posterPlaceholder: some View {
-        AuraShimmerPlaceholderView(cornerRadius: 14, iconName: "film")
-            .frame(width: posterWidth, height: cardHeight)
-            .overlay(alignment: .bottom) {
-                Text(movie.title)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.45))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 16)
-            }
     }
 }
 

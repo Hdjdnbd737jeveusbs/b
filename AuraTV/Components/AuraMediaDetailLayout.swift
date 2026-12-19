@@ -885,47 +885,35 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
                 )
             }
             .frame(width: cardSize.width, alignment: .leading)
-            .offset(y: isCardFocused ? 10 : 0)
+            .offset(y: isCardFocused ? 14 : 0)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isCardFocused)
             .allowsHitTesting(false)
         }
     }
 
     private var artworkContent: some View {
-        ZStack(alignment: .topLeading) {
-            if let url = candidateURLs.first {
-                AuraCachedImage(
-                    url: url,
-                    role: artworkRole,
-                    targetSize: cardSize,
-                    fallbackURLs: Array(candidateURLs.dropFirst())
-                ) { image in
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: cardSize.width, height: cardSize.height)
-                        .clipped()
-                } placeholder: {
-                    AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "film")
-                        .frame(width: cardSize.width, height: cardSize.height)
-                }
-            } else {
-                AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "film")
-                    .frame(width: cardSize.width, height: cardSize.height)
-            }
-
+        AuraParallaxArtworkView(
+            candidateURLs: candidateURLs,
+            role: artworkRole,
+            cardSize: cardSize,
+            cornerRadius: AuraDesignMetrics.cardCornerRadius,
+            cropAlignment: .top,
+            placeholderIcon: "film",
+            hasOverlay: (badgeText?.isEmpty == false)
+        ) {
             if let badgeText, !badgeText.isEmpty {
-                Text(badgeText)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(Color.black)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.92), in: Capsule())
-                    .padding(10)
+                ZStack(alignment: .topLeading) {
+                    Color.clear
+                    Text(badgeText)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.92), in: Capsule())
+                        .padding(10)
+                }
             }
         }
-        .frame(width: cardSize.width, height: cardSize.height)
-        .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
     }
 }
 

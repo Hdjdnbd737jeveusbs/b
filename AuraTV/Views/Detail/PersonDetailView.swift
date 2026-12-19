@@ -648,63 +648,27 @@ private struct PersonGlassBioSurfaceModifier: ViewModifier {
 
 // MARK: - Clean 16:9 Landscape Filmography Card (Zero Artwork Overlays / Badges)
 
-private struct PersonLandscapeCreditVisualBody: View, Equatable {
+private struct PersonLandscapeCreditArtworkBody: View, Equatable {
     let credit: TMDBPersonCredit
     let cardSize: CGSize
 
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
-
-    static func == (lhs: PersonLandscapeCreditVisualBody, rhs: PersonLandscapeCreditVisualBody) -> Bool {
+    static func == (lhs: PersonLandscapeCreditArtworkBody, rhs: PersonLandscapeCreditArtworkBody) -> Bool {
         lhs.credit == rhs.credit && lhs.cardSize == rhs.cardSize
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
-                paths: [credit.backdropPath, credit.posterPath],
-                role: .shelfCard
-            )
-            Group {
-                if let url = candidateURLs.first {
-                    AuraCachedImage(
-                        url: url,
-                        role: .shelfCard,
-                        targetSize: cardSize,
-                        fallbackURLs: Array(candidateURLs.dropFirst())
-                    ) { image in
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: cardSize.width, height: cardSize.height, alignment: .top)
-                            .clipped()
-                    } placeholder: {
-                        AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: credit.isTVSeries ? "tv" : "film")
-                            .frame(width: cardSize.width, height: cardSize.height)
-                    }
-                } else {
-                    AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: credit.isTVSeries ? "tv" : "film")
-                        .frame(width: cardSize.width, height: cardSize.height)
-                }
-            }
-            .frame(width: cardSize.width, height: cardSize.height)
-            .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(credit.displayTitle)
-                    .font(.system(size: titleFontSize, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-
-                if let year = credit.releaseYear, !year.isEmpty {
-                    Text(year)
-                        .font(.system(size: subtitleFontSize, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.66))
-                        .lineLimit(1)
-                }
-            }
-            .frame(width: cardSize.width, alignment: .leading)
-        }
+        let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
+            paths: [credit.backdropPath, credit.posterPath],
+            role: .shelfCard
+        )
+        AuraParallaxArtworkView(
+            candidateURLs: candidateURLs,
+            role: .shelfCard,
+            cardSize: cardSize,
+            cornerRadius: AuraDesignMetrics.cardCornerRadius,
+            cropAlignment: .top,
+            placeholderIcon: credit.isTVSeries ? "tv" : "film"
+        )
     }
 }
 
@@ -716,15 +680,40 @@ private struct PersonLandscapeCreditCard: View {
     let onTap: () -> Void
 
     @Environment(\.auraZoomNamespace) private var envZoomNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var isFocused: Bool
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
 
     var body: some View {
-        Button(action: onTap) {
-            PersonLandscapeCreditVisualBody(credit: credit, cardSize: cardSize)
-                .equatable()
+        VStack(alignment: .leading, spacing: 12) {
+            Button(action: onTap) {
+                PersonLandscapeCreditArtworkBody(credit: credit, cardSize: cardSize)
+                    .equatable()
+            }
+            .auraNativeParallaxCardStyle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+            .focused($isFocused)
+            .auraMatchedZoomSource(id: zoomSourceID ?? "", in: zoomSourceID != nil ? envZoomNamespace : nil)
+            .accessibilityIdentifier(accessibilityId)
+            .accessibilityLabel(credit.displayTitle)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(credit.displayTitle)
+                    .font(.system(size: titleFontSize, weight: .semibold))
+                    .foregroundStyle(isFocused ? Color.white : Color.white.opacity(0.92))
+                    .lineLimit(1)
+
+                if let year = credit.releaseYear, !year.isEmpty {
+                    Text(year)
+                        .font(.system(size: subtitleFontSize, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.66))
+                        .lineLimit(1)
+                }
+            }
+            .frame(width: cardSize.width, alignment: .leading)
+            .offset(y: isFocused ? 14 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
+            .allowsHitTesting(false)
         }
-        .buttonStyle(.borderless)
-        .auraMatchedZoomSource(id: zoomSourceID ?? "", in: zoomSourceID != nil ? envZoomNamespace : nil)
-        .accessibilityIdentifier(accessibilityId)
-        .accessibilityLabel(credit.displayTitle)
     }
 }

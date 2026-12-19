@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Observation
 
 // MARK: - Global Monochrome Color System
@@ -871,5 +872,470 @@ final class AuraLibraryRefreshCoordinator {
 
     func requestRefresh() {
         refreshRequestCount += 1
+    }
+}
+
+// MARK: - Native Apple TV 3D Parallax Artwork Bridge (UIImageView.adjustsImageWhenAncestorFocused)
+
+enum AuraParallaxCropAlignment: String, Sendable {
+    case top
+    case center
+}
+
+/// Thread-safe bounded cache producing exact-aspect rounded `UIImage` bitmaps for `UIImageView`
+/// with `adjustsImageWhenAncestorFocused = true` and `clipsToBounds = false` so tvOS renders
+/// unclipped 3D Siri Remote tilt parallax, specular highlight sweep, luminous rim, and deep shadow.
+final class AuraParallaxCardImageCache: @unchecked Sendable {
+    static let shared = AuraParallaxCardImageCache()
+
+    private let renderedCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 72
+        cache.totalCostLimit = 48 * 1024 * 1024
+        return cache
+    }()
+
+    private let placeholderCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 24
+        return cache
+    }()
+
+    private init() {}
+
+    nonisolated func cacheKey(
+        sourceIdentity: String,
+        size: CGSize,
+        cornerRadius: CGFloat,
+        alignment: AuraParallaxCropAlignment,
+        displayScale: CGFloat
+    ) -> NSString {
+        let w = Int(size.width.rounded())
+        let h = Int(size.height.rounded())
+        let r = Int(cornerRadius.rounded())
+        let s = Int(max(displayScale, 1.0).rounded())
+        return "\(sourceIdentity)|\(w)x\(h)|r\(r)|\(alignment.rawValue)|@\(s)" as NSString
+    }
+
+    nonisolated func cachedImage(for key: NSString) -> UIImage? {
+        renderedCache.object(forKey: key)
+    }
+
+    nonisolated func renderAndCache(
+        source: UIImage,
+        cacheKey key: NSString,
+        size: CGSize,
+        cornerRadius: CGFloat,
+        alignment: AuraParallaxCropAlignment,
+        displayScale: CGFloat
+    ) -> UIImage {
+        if let hit = renderedCache.object(forKey: key) {
+            return hit
+        }
+
+        let scale = max(displayScale, 1.0)
+        let pixelW = max(Int((size.width * scale).rounded()), 2)
+        let pixelH = max(Int((size.height * scale).rounded()), 2)
+        let radiusPx = min(cornerRadius * scale, min(CGFloat(pixelW), CGFloat(pixelH)) * 0.5)
+
+        guard let cgSource = source.cgImage,
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                data: nil,
+                width: pixelW,
+                height: pixelH,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+              ) else {
+            return source
+        }
+
+        ctx.interpolationQuality = .high
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(pixelW), height: CGFloat(pixelH))
+        let clipPath = CGPath(roundedRect: bounds, cornerWidth: radiusPx, cornerHeight: radiusPx, transform: nil)
+        ctx.addPath(clipPath)
+        ctx.clip()
+
+        let srcW = CGFloat(cgSource.width)
+        let srcH = CGFloat(cgSource.height)
+        let fillScale = max(CGFloat(pixelW) / max(srcW, 1), CGFloat(pixelH) / max(srcH, 1))
+        let drawW = srcW * fillScale
+        let drawH = srcH * fillScale
+        let drawX = (CGFloat(pixelW) - drawW) * 0.5
+        // Core Graphics origin is bottom-left: y = pixelH - drawH anchors top of artwork to top edge.
+        let drawY: CGFloat = (alignment == .top)
+            ? (CGFloat(pixelH) - drawH)
+            : ((CGFloat(pixelH) - drawH) * 0.5)
+
+        ctx.draw(cgSource, in: CGRect(x: drawX, y: drawY, width: drawW, height: drawH))
+
+        guard let outCG = ctx.makeImage() else {
+            return source
+        }
+        let result = UIImage(cgImage: outCG, scale: scale, orientation: .up)
+        let cost = pixelW * pixelH * 4
+        renderedCache.setObject(result, forKey: key, cost: cost)
+        return result
+    }
+
+    @MainActor
+    func placeholderImage(
+        size: CGSize,
+        cornerRadius: CGFloat,
+        iconName: String,
+        displayScale: CGFloat
+    ) -> UIImage {
+        let scale = max(displayScale, 1.0)
+        let key = "ph|\(Int(size.width.rounded()))x\(Int(size.height.rounded()))|r\(Int(cornerRadius.rounded()))|\(iconName)|@\(Int(scale.rounded()))" as NSString
+        if let hit = placeholderCache.object(forKey: key) {
+            return hit
+        }
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let image = renderer.image { ctx in
+            let rect = CGRect(origin: .zero, size: size)
+            let path = UIBezierPath(roundedRect: rect, cornerRadius: cornerRadius)
+            path.addClip()
+
+            UIColor(red: 26.0 / 255.0, green: 26.0 / 255.0, blue: 29.0 / 255.0, alpha: 1.0).setFill()
+            ctx.fill(rect)
+
+            let symbolConfig = UIImage.SymbolConfiguration(pointSize: 34, weight: .regular)
+            if let symbol = UIImage(systemName: iconName, withConfiguration: symbolConfig)?
+                .withTintColor(UIColor.white.withAlphaComponent(0.22), renderingMode: .alwaysOriginal) {
+                let symSize = symbol.size
+                let origin = CGPoint(
+                    x: (size.width - symSize.width) * 0.5,
+                    y: (size.height - symSize.height) * 0.5
+                )
+                symbol.draw(at: origin)
+            }
+        }
+        placeholderCache.setObject(image, forKey: key)
+        return image
+    }
+}
+
+/// Reusable tvOS native 3D parallax artwork card view backed by `UIImageView(adjustsImageWhenAncestorFocused = true)`
+/// connected directly to `AuraImageCache`. Supports optional SwiftUI overlays hosted inside `imageView.overlayContentView`
+/// so inset progress bars, titles, and watched indicators lift and tilt in 3D lockstep with the artwork.
+struct AuraParallaxArtworkView<Overlay: View>: View {
+    let candidateURLs: [URL]
+    let role: AuraArtworkRole
+    let cardSize: CGSize
+    var cornerRadius: CGFloat = AuraDesignMetrics.cardCornerRadius
+    var cropAlignment: AuraParallaxCropAlignment = .top
+    var placeholderIcon: String = "film"
+    var hasOverlay: Bool = true
+    @ViewBuilder let overlay: () -> Overlay
+
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var revisionStore = AuraArtworkRevisionStore.shared
+    @State private var renderedImage: UIImage?
+    @State private var renderedKey: String?
+
+    init(
+        candidateURLs: [URL],
+        role: AuraArtworkRole,
+        cardSize: CGSize,
+        cornerRadius: CGFloat = AuraDesignMetrics.cardCornerRadius,
+        cropAlignment: AuraParallaxCropAlignment = .top,
+        placeholderIcon: String = "film",
+        hasOverlay: Bool = true,
+        @ViewBuilder overlay: @escaping () -> Overlay
+    ) {
+        self.candidateURLs = candidateURLs
+        self.role = role
+        self.cardSize = cardSize
+        self.cornerRadius = cornerRadius
+        self.cropAlignment = cropAlignment
+        self.placeholderIcon = placeholderIcon
+        self.hasOverlay = hasOverlay
+        self.overlay = overlay
+    }
+
+    private func buildRequest(for candidate: URL) -> AuraArtworkRequest {
+        let effectiveRev = revisionStore.effectiveRevisionToken(
+            for: candidate.absoluteString,
+            explicit: nil
+        )
+        return AuraArtworkRequest.make(
+            url: candidate,
+            role: role,
+            logicalSize: cardSize,
+            displayScale: displayScale,
+            cropMode: .none,
+            revisionToken: effectiveRev
+        )
+    }
+
+    private var requestKey: String {
+        guard !candidateURLs.isEmpty else { return "empty" }
+        let part = candidateURLs.map { buildRequest(for: $0).memoryCacheKey }.joined(separator: ",")
+        return "\(part)|\(Int(cardSize.width.rounded()))x\(Int(cardSize.height.rounded()))|r\(Int(cornerRadius.rounded()))|\(cropAlignment.rawValue)"
+    }
+
+    private var synchronousWarmImage: UIImage? {
+        if let renderedImage, renderedKey == requestKey {
+            return renderedImage
+        }
+        for candidate in candidateURLs {
+            let req = buildRequest(for: candidate)
+            let renderCacheKey = AuraParallaxCardImageCache.shared.cacheKey(
+                sourceIdentity: req.memoryCacheKey,
+                size: cardSize,
+                cornerRadius: cornerRadius,
+                alignment: cropAlignment,
+                displayScale: displayScale
+            )
+            if let hit = AuraParallaxCardImageCache.shared.cachedImage(for: renderCacheKey) {
+                return hit
+            }
+        }
+        return nil
+    }
+
+    var body: some View {
+        let resolvedImage: UIImage = synchronousWarmImage
+            ?? AuraParallaxCardImageCache.shared.placeholderImage(
+                size: cardSize,
+                cornerRadius: cornerRadius,
+                iconName: placeholderIcon,
+                displayScale: displayScale
+            )
+        let isPlaceholder = (synchronousWarmImage == nil)
+
+        AuraNativeParallaxUIImageView(
+            image: resolvedImage,
+            isPlaceholder: isPlaceholder,
+            cardSize: cardSize,
+            cornerRadius: cornerRadius,
+            reduceMotion: reduceMotion,
+            hasOverlay: hasOverlay,
+            overlay: overlay()
+        )
+        .frame(width: cardSize.width, height: cardSize.height)
+        .task(id: requestKey) {
+            AuraImageCache.shared.updateDisplayScale(displayScale)
+            let currentKey = requestKey
+            let candidates = candidateURLs
+            guard !candidates.isEmpty else {
+                renderedImage = nil
+                renderedKey = currentKey
+                return
+            }
+
+            let targetSize = cardSize
+            let targetRadius = cornerRadius
+            let targetAlignment = cropAlignment
+            let scale = displayScale
+
+            let resolved = await AuraImageLoadResolver.resolveOrderedWithProvisional(
+                candidates: candidates,
+                warmLookup: { candidate in
+                    let req = buildRequest(for: candidate)
+                    return AuraImageCache.shared.cachedUIImage(for: req, markPresentationAccess: true)
+                },
+                asyncLoader: { candidate in
+                    let req = buildRequest(for: candidate)
+                    return await AuraImageCache.shared.loadUIImage(for: req, isPrefetch: false)
+                },
+                onProvisional: { provisionalURL, _, provisionalImage in
+                    guard !Task.isCancelled, requestKey == currentKey else { return }
+                    let req = buildRequest(for: provisionalURL)
+                    let renderKey = AuraParallaxCardImageCache.shared.cacheKey(
+                        sourceIdentity: req.memoryCacheKey,
+                        size: targetSize,
+                        cornerRadius: targetRadius,
+                        alignment: targetAlignment,
+                        displayScale: scale
+                    )
+                    let rounded = await Task.detached(priority: .userInitiated) {
+                        AuraParallaxCardImageCache.shared.renderAndCache(
+                            source: provisionalImage,
+                            cacheKey: renderKey,
+                            size: targetSize,
+                            cornerRadius: targetRadius,
+                            alignment: targetAlignment,
+                            displayScale: scale
+                        )
+                    }.value
+                    guard !Task.isCancelled, requestKey == currentKey else { return }
+                    renderedImage = rounded
+                    renderedKey = currentKey
+                }
+            )
+
+            guard !Task.isCancelled, requestKey == currentKey else { return }
+            if let resolved {
+                let req = buildRequest(for: resolved.url)
+                let renderKey = AuraParallaxCardImageCache.shared.cacheKey(
+                    sourceIdentity: req.memoryCacheKey,
+                    size: targetSize,
+                    cornerRadius: targetRadius,
+                    alignment: targetAlignment,
+                    displayScale: scale
+                )
+                let rounded: UIImage
+                if let cached = AuraParallaxCardImageCache.shared.cachedImage(for: renderKey) {
+                    rounded = cached
+                } else {
+                    rounded = await Task.detached(priority: .userInitiated) {
+                        AuraParallaxCardImageCache.shared.renderAndCache(
+                            source: resolved.image,
+                            cacheKey: renderKey,
+                            size: targetSize,
+                            cornerRadius: targetRadius,
+                            alignment: targetAlignment,
+                            displayScale: scale
+                        )
+                    }.value
+                }
+                guard !Task.isCancelled, requestKey == currentKey else { return }
+                renderedImage = rounded
+                renderedKey = currentKey
+            } else {
+                renderedImage = nil
+                renderedKey = currentKey
+            }
+        }
+    }
+}
+
+extension AuraParallaxArtworkView where Overlay == EmptyView {
+    init(
+        candidateURLs: [URL],
+        role: AuraArtworkRole,
+        cardSize: CGSize,
+        cornerRadius: CGFloat = AuraDesignMetrics.cardCornerRadius,
+        cropAlignment: AuraParallaxCropAlignment = .top,
+        placeholderIcon: String = "film"
+    ) {
+        self.candidateURLs = candidateURLs
+        self.role = role
+        self.cardSize = cardSize
+        self.cornerRadius = cornerRadius
+        self.cropAlignment = cropAlignment
+        self.placeholderIcon = placeholderIcon
+        self.hasOverlay = false
+        self.overlay = { EmptyView() }
+    }
+}
+
+private final class AuraParallaxContainerView: UIView {
+    let imageView = UIImageView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        clipsToBounds = false
+        isUserInteractionEnabled = false
+
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.backgroundColor = .clear
+        imageView.contentMode = .scaleToFill
+        imageView.clipsToBounds = false
+        imageView.adjustsImageWhenAncestorFocused = true
+        imageView.isUserInteractionEnabled = false
+        addSubview(imageView)
+
+        NSLayoutConstraint.activate([
+            imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            imageView.topAnchor.constraint(equalTo: topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+private struct AuraNativeParallaxUIImageView<Overlay: View>: UIViewRepresentable {
+    let image: UIImage
+    let isPlaceholder: Bool
+    let cardSize: CGSize
+    let cornerRadius: CGFloat
+    let reduceMotion: Bool
+    let hasOverlay: Bool
+    let overlay: Overlay
+
+    final class Coordinator {
+        var lastImageID: ObjectIdentifier?
+        var wasPlaceholder: Bool = true
+        var overlayHostingController: UIHostingController<Overlay>?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> AuraParallaxContainerView {
+        let container = AuraParallaxContainerView(frame: CGRect(origin: .zero, size: cardSize))
+        container.imageView.image = image
+        context.coordinator.lastImageID = ObjectIdentifier(image)
+        context.coordinator.wasPlaceholder = isPlaceholder
+
+        if hasOverlay {
+            attachOverlay(to: container, coordinator: context.coordinator)
+        }
+
+        return container
+    }
+
+    private func attachOverlay(to container: AuraParallaxContainerView, coordinator: Coordinator) {
+        let hosting = UIHostingController(rootView: overlay)
+        hosting.view.translatesAutoresizingMaskIntoConstraints = false
+        hosting.view.backgroundColor = .clear
+        hosting.view.isUserInteractionEnabled = false
+        hosting.view.layer.cornerRadius = cornerRadius
+        hosting.view.layer.cornerCurve = .continuous
+        hosting.view.layer.masksToBounds = true
+
+        let hostOverlay = container.imageView.overlayContentView
+        hostOverlay.clipsToBounds = false
+        hostOverlay.addSubview(hosting.view)
+        NSLayoutConstraint.activate([
+            hosting.view.leadingAnchor.constraint(equalTo: hostOverlay.leadingAnchor),
+            hosting.view.trailingAnchor.constraint(equalTo: hostOverlay.trailingAnchor),
+            hosting.view.topAnchor.constraint(equalTo: hostOverlay.topAnchor),
+            hosting.view.bottomAnchor.constraint(equalTo: hostOverlay.bottomAnchor)
+        ])
+        coordinator.overlayHostingController = hosting
+    }
+
+    func updateUIView(_ container: AuraParallaxContainerView, context: Context) {
+        let currentID = ObjectIdentifier(image)
+        if context.coordinator.lastImageID != currentID {
+            context.coordinator.lastImageID = currentID
+            context.coordinator.wasPlaceholder = isPlaceholder
+            container.imageView.image = image
+        }
+
+        if hasOverlay {
+            if let hosting = context.coordinator.overlayHostingController {
+                hosting.rootView = overlay
+                if hosting.view.layer.cornerRadius != cornerRadius {
+                    hosting.view.layer.cornerRadius = cornerRadius
+                }
+            } else {
+                attachOverlay(to: container, coordinator: context.coordinator)
+            }
+        } else if let hosting = context.coordinator.overlayHostingController {
+            hosting.view.removeFromSuperview()
+            context.coordinator.overlayHostingController = nil
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: AuraParallaxContainerView, context: Context) -> CGSize? {
+        cardSize
     }
 }

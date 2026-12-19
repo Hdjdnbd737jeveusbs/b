@@ -1462,46 +1462,31 @@ private struct HomeLandscapeCardArtwork: View {
     private let cardSize = AuraDesignMetrics.homeShelfCardSize
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
-                paths: [backdropPath, fallbackPath],
-                role: .shelfCard
-            )
-            if let url = candidateURLs.first {
-                AuraCachedImage(
-                    url: url,
-                    role: .shelfCard,
-                    targetSize: cardSize,
-                    fallbackURLs: Array(candidateURLs.dropFirst())
-                ) { image in
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: cardSize.width, height: cardSize.height)
-                        .clipped()
-                } placeholder: {
-                    cardPlaceholder
-                }
-            } else {
-                cardPlaceholder
-            }
-
+        let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
+            paths: [backdropPath, fallbackPath],
+            role: .shelfCard
+        )
+        AuraParallaxArtworkView(
+            candidateURLs: candidateURLs,
+            role: .shelfCard,
+            cardSize: cardSize,
+            cornerRadius: AuraDesignMetrics.cardCornerRadius,
+            cropAlignment: .top,
+            placeholderIcon: placeholderIcon,
+            hasOverlay: isWatched
+        ) {
             if isWatched {
-                Image(systemName: AuraSymbols.checkmark)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 26, height: 26)
-                    .background(Color.black.opacity(0.65), in: Circle())
-                    .padding(10)
+                ZStack(alignment: .topTrailing) {
+                    Color.clear
+                    Image(systemName: AuraSymbols.checkmark)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 26, height: 26)
+                        .background(Color.black.opacity(0.65), in: Circle())
+                        .padding(10)
+                }
             }
         }
-        .frame(width: cardSize.width, height: cardSize.height)
-        .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
-    }
-
-    private var cardPlaceholder: some View {
-        AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: placeholderIcon)
-            .frame(width: cardSize.width, height: cardSize.height)
     }
 }
 
@@ -1538,7 +1523,7 @@ private struct HomeLandscapeCardCaption: View {
             )
         }
         .frame(width: cardWidth, alignment: .leading)
-        .offset(y: isFocused ? 10 : 0)
+        .offset(y: isFocused ? 14 : 0)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
         .allowsHitTesting(false)
     }
@@ -1650,32 +1635,18 @@ struct AddonCatalogMediaCard: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             NavigationLink(destination: CatalogItemDestinationView(item: item)) {
-                ZStack {
-                    let addonURLs = AuraArtworkURLBuilder.candidateURLs(
-                        paths: [item.background, item.poster],
-                        role: .shelfCard
-                    )
-                    if let imageURL = addonURLs.first {
-                        AuraCachedImage(
-                            url: imageURL,
-                            role: .shelfCard,
-                            targetSize: cardSize,
-                            fallbackURLs: Array(addonURLs.dropFirst())
-                        ) { image in
-                            image
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: cardSize.width, height: cardSize.height)
-                                .clipped()
-                        } placeholder: {
-                            cardPlaceholder
-                        }
-                    } else {
-                        cardPlaceholder
-                    }
-                }
-                .frame(width: cardSize.width, height: cardSize.height)
-                .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+                let addonURLs = AuraArtworkURLBuilder.candidateURLs(
+                    paths: [item.background, item.poster],
+                    role: .shelfCard
+                )
+                AuraParallaxArtworkView(
+                    candidateURLs: addonURLs,
+                    role: .shelfCard,
+                    cardSize: cardSize,
+                    cornerRadius: AuraDesignMetrics.cardCornerRadius,
+                    cropAlignment: .top,
+                    placeholderIcon: item.normalizedMediaType == "series" ? "tv" : "film"
+                )
             }
             .auraNativeParallaxCardStyle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
             .modifier(
@@ -1712,15 +1683,10 @@ struct AddonCatalogMediaCard: View, Equatable {
                 )
             }
             .frame(width: cardSize.width, alignment: .leading)
-            .offset(y: isLocalAddonFocused ? 10 : 0)
+            .offset(y: isLocalAddonFocused ? 14 : 0)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isLocalAddonFocused)
             .allowsHitTesting(false)
         }
-    }
-
-    private var cardPlaceholder: some View {
-        AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: item.normalizedMediaType == "series" ? "tv" : "film")
-            .frame(width: cardSize.width, height: cardSize.height)
     }
 }
 

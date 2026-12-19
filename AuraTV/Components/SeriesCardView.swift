@@ -60,32 +60,18 @@ struct SeriesCardView: View, Equatable {
                     initialVoteAverage: series.voteAverage
                 )
             ) {
-                ZStack {
-                    let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
-                        paths: [overrideBackdropPath, series.backdropPath, series.posterPath],
-                        role: .catalogCard
-                    )
-                    if let url = candidateURLs.first {
-                        AuraCachedImage(
-                            url: url,
-                            role: .catalogCard,
-                            targetSize: CGSize(width: cardWidth, height: cardHeight),
-                            fallbackURLs: Array(candidateURLs.dropFirst())
-                        ) { image in
-                            image
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: cardWidth, height: cardHeight, alignment: .top)
-                                .clipped()
-                        } placeholder: {
-                            backdropPlaceholder
-                        }
-                    } else {
-                        backdropPlaceholder
-                    }
-                }
-                .frame(width: cardWidth, height: cardHeight)
-                .auraNativeArtworkFocusShape(cornerRadius: 14)
+                let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
+                    paths: [overrideBackdropPath, series.backdropPath, series.posterPath],
+                    role: .catalogCard
+                )
+                AuraParallaxArtworkView(
+                    candidateURLs: candidateURLs,
+                    role: .catalogCard,
+                    cardSize: CGSize(width: cardWidth, height: cardHeight),
+                    cornerRadius: 14,
+                    cropAlignment: .top,
+                    placeholderIcon: "tv"
+                )
             }
             .auraNativeParallaxCardStyle(cornerRadius: 14)
             .focused($isFocused)
@@ -123,7 +109,7 @@ struct SeriesCardView: View, Equatable {
                 )
             }
             .frame(width: cardWidth, alignment: .leading)
-            .offset(y: isFocused ? 12 : 0)
+            .offset(y: isFocused ? 16 : 0)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
             .allowsHitTesting(false)
         }
@@ -146,10 +132,5 @@ struct SeriesCardView: View, Equatable {
                 }
             }
         }
-    }
-
-    private var backdropPlaceholder: some View {
-        AuraShimmerPlaceholderView(cornerRadius: 14, iconName: "tv")
-            .frame(width: cardWidth, height: cardHeight)
     }
 }

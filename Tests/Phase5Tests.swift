@@ -3880,6 +3880,36 @@ final class StageBArtworkPipelineTests: XCTestCase {
         XCTAssertEqual(visibleHero.memoryCacheKey, changeArtworkHero.memoryCacheKey)
         XCTAssertEqual(visibleHero.memoryCacheKey, homeHero.memoryCacheKey)
 
+        // Verify native UIImageView parallax card renderer crops 2:3 source to exact 16:9 @2x with transparent rounded corners
+        let portraitRenderer = UIGraphicsImageRenderer(size: CGSize(width: 200, height: 300))
+        let portraitSource = portraitRenderer.image { ctx in
+            UIColor(red: 0.1, green: 0.7, blue: 0.9, alpha: 1.0).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 200, height: 150))
+            UIColor(red: 0.9, green: 0.2, blue: 0.1, alpha: 1.0).setFill()
+            ctx.fill(CGRect(x: 0, y: 150, width: 200, height: 150))
+        }
+        let cardTarget = CGSize(width: 336, height: 189)
+        let pKey = AuraParallaxCardImageCache.shared.cacheKey(
+            sourceIdentity: "unit-test-portrait-parallax",
+            size: cardTarget,
+            cornerRadius: 14,
+            alignment: .top,
+            displayScale: 2.0
+        )
+        let roundedCard = AuraParallaxCardImageCache.shared.renderAndCache(
+            source: portraitSource,
+            cacheKey: pKey,
+            size: cardTarget,
+            cornerRadius: 14,
+            alignment: .top,
+            displayScale: 2.0
+        )
+        XCTAssertEqual(roundedCard.size.width, 336, accuracy: 1.0)
+        XCTAssertEqual(roundedCard.size.height, 189, accuracy: 1.0)
+        XCTAssertEqual(roundedCard.cgImage?.width, 672)
+        XCTAssertEqual(roundedCard.cgImage?.height, 378)
+        XCTAssertNotNil(AuraParallaxCardImageCache.shared.cachedImage(for: pKey))
+
         // 3. Reconcile ALL 6 historical cache/prefetch mismatch sites by verifying identical canonical keys:
         let cardPath = "/rings_of_power.jpg"
         let posterPath = "/dune_poster.jpg"

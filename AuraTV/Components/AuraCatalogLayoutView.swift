@@ -106,7 +106,7 @@ struct AuraLandscapeMediaCard<Destination: View, ExtraMenu: View>: View {
                 )
             }
             .frame(width: cardSize.width, alignment: .leading)
-            .offset(y: isCardFocused ? 12 : 0)
+            .offset(y: isCardFocused ? 16 : 0)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isCardFocused)
             .allowsHitTesting(false)
         }
@@ -122,46 +122,31 @@ private struct AuraCatalogCardVisualBody: View, Equatable {
     }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
-                paths: model.orderedBackdropCandidatePaths,
-                role: .catalogCard
-            )
-            if let primaryURL = candidateURLs.first {
-                AuraCachedImage(
-                    url: primaryURL,
-                    role: .catalogCard,
-                    targetSize: cardSize,
-                    fallbackURLs: Array(candidateURLs.dropFirst())
-                ) { image in
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: cardSize.width, height: cardSize.height, alignment: .top)
-                        .clipped()
-                } placeholder: {
-                    cardPlaceholder
-                }
-            } else {
-                cardPlaceholder
-            }
-
+        let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
+            paths: model.orderedBackdropCandidatePaths,
+            role: .catalogCard
+        )
+        AuraParallaxArtworkView(
+            candidateURLs: candidateURLs,
+            role: .catalogCard,
+            cardSize: cardSize,
+            cornerRadius: AuraDesignMetrics.cardCornerRadius,
+            cropAlignment: .top,
+            placeholderIcon: model.placeholderIcon,
+            hasOverlay: model.isWatched
+        ) {
             if model.isWatched {
-                Image(systemName: AuraSymbols.checkmark)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 26, height: 26)
-                    .background(Color.black.opacity(0.65), in: Circle())
-                    .padding(10)
+                ZStack(alignment: .topTrailing) {
+                    Color.clear
+                    Image(systemName: AuraSymbols.checkmark)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 26, height: 26)
+                        .background(Color.black.opacity(0.65), in: Circle())
+                        .padding(10)
+                }
             }
         }
-        .frame(width: cardSize.width, height: cardSize.height)
-        .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
-    }
-
-    private var cardPlaceholder: some View {
-        AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: model.placeholderIcon)
-            .frame(width: cardSize.width, height: cardSize.height)
     }
 }
 
