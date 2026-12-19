@@ -520,6 +520,10 @@ struct ChangeArtworkView: View {
         draft.previewedLogoPath ?? committedLogoPath
     }
 
+    private var activeStagedOrFirstPath: String? {
+        focusedAssetPath ?? draft.activePreviewPath(for: selectedTab) ?? currentAssets.first?.filePath
+    }
+
     private var hasAnyUncommittedChange: Bool {
         draft.hasAnyUncommittedChange
     }
