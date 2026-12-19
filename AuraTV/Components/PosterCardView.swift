@@ -111,7 +111,7 @@ struct PosterCardView: View, Equatable {
                     }
                 }
                 .frame(width: posterWidth, height: cardHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .auraNativeArtworkFocusShape(cornerRadius: 14)
             }
             .auraNativeParallaxCardStyle(cornerRadius: 14)
             .focused($isFocused)

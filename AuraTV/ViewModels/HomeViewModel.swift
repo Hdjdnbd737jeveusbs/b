@@ -513,6 +513,12 @@ final class HomeViewModel {
 
     @MainActor
     func loadContinueWatching(context: ModelContext) {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-emptyContinueWatching") {
+            continueWatching = []
+            return
+        }
+        #endif
         let descriptor = FetchDescriptor<WatchHistory>(
             predicate: #Predicate<WatchHistory> { item in
                 !item.isCompleted && (item.currentTime > 0 || (item.mediaType == "series" && item.episodeNumber != nil))

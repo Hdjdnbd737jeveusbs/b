@@ -315,8 +315,8 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertTrue(secondCWCard.waitForExistence(timeout: 6), "Expected second Continue Watching card to exist for resting geometry comparison")
         let unfocusedCWWidth = secondCWCard.frame.width
         XCTAssertEqual(unfocusedCWWidth, 336, accuracy: 16, "Unfocused Continue Watching cards must fit ~5 across 1920pt Home shelf")
-        XCTAssertEqual(initialCardFrame.width, 336, accuracy: 48, "Focused Continue Watching card must stay within native tvOS .card focus lift (~376pt)")
-        XCTAssertGreaterThan(initialCardFrame.width, unfocusedCWWidth, "Focused Continue Watching card must exhibit native tvOS .card parallax focus enlargement")
+        XCTAssertEqual(initialCardFrame.width, 336, accuracy: 28, "Focused Continue Watching card must use sleek .borderless highlight focus without bloated +40pt .card bezel")
+        XCTAssertLessThanOrEqual(initialCardFrame.width, 364, "Focused Continue Watching card must not bloat into a 376pt .card chrome tile")
 
         let heroElement = app.buttons["home-ambient-hero"]
         if heroElement.exists {
@@ -645,14 +645,17 @@ final class PlayerRemoteTests: XCTestCase {
         settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase72_01_Home_HeroFocused", in: app)
 
-        // Verify Home Hero D-Pad Right switches to next featured slide and Left returns to slide 0 without opening sidebar
+        // Verify Home Hero D-Pad Right switches to next featured slide and Left returns to slide 0 without shrinking or opening sidebar
         let initialHeroLabel = heroElement.label
+        XCTAssertEqual(heroElement.frame.width, 1920, accuracy: 24, "Initial Home Hero must remain 100% full-bleed 1920pt wide")
         remote.press(.right)
         let heroAdvancedExp = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in heroElement.label != initialHeroLabel },
             object: nil
         )
         XCTAssertEqual(XCTWaiter.wait(for: [heroAdvancedExp], timeout: 6), .completed, "Pressing Right on focused Home Hero must advance to next featured slide")
+        XCTAssertEqual(heroElement.frame.width, 1920, accuracy: 24, "Home Hero must stay 100% full-bleed 1920pt wide after switching slides")
+        XCTAssertEqual(heroElement.frame.height, 1080, accuracy: 24, "Home Hero must stay 100% full-bleed 1080pt tall after switching slides")
         XCTAssertFalse(isSidebarExpanded(in: app), "Switching Home Hero slides must keep sidebar collapsed")
         remote.press(.left)
         let heroReturnedExp = XCTNSPredicateExpectation(
@@ -660,6 +663,8 @@ final class PlayerRemoteTests: XCTestCase {
             object: nil
         )
         XCTAssertEqual(XCTWaiter.wait(for: [heroReturnedExp], timeout: 6), .completed, "Pressing Left from Home Hero slide 1 must return to slide 0 without opening sidebar")
+        XCTAssertEqual(heroElement.frame.width, 1920, accuracy: 24, "Home Hero must remain full-bleed 1920pt wide after returning to slide 0")
+        XCTAssertEqual(heroElement.frame.height, 1080, accuracy: 24, "Home Hero must remain full-bleed 1080pt tall after returning to slide 0")
         XCTAssertFalse(isSidebarExpanded(in: app), "Stepping back from slide 1 to slide 0 must NOT prematurely open sidebar")
 
         remote.press(.down)
@@ -725,6 +730,22 @@ final class PlayerRemoteTests: XCTestCase {
         )
         settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase72_05c_Catalog_ArtworkFallback", in: app)
+
+        // Verify Down from full-bleed 1080pt Home Hero ALWAYS reaches the first shelf even when Continue Watching is empty
+        app.terminate()
+        app.launchArguments = ["-screenshotTab", "Home", "-previewCatalogSeed", "-emptyContinueWatching"]
+        app.launch()
+
+        let emptyCWHero = app.buttons["home-ambient-hero"]
+        XCTAssertTrue(emptyCWHero.waitForExistence(timeout: 12), "Expected full-bleed Home hero when Continue Watching is empty")
+        ensureSidebarCollapsed(via: remote, in: app)
+        XCTAssertTrue(waitForFocusResult(emptyCWHero, in: app, context: "EmptyCW->HeroFocus"), "Expected Home hero focus when Continue Watching is empty")
+        XCTAssertEqual(emptyCWHero.frame.height, 1080, accuracy: 24, "Home hero must remain 1080pt full-bleed when Continue Watching is empty")
+        XCTAssertFalse(app.buttons["card-cw-movie-37724"].exists, "Continue Watching row must be absent under -emptyContinueWatching")
+        remote.press(.down)
+        let firstShelfWithoutCW = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'card-home-' AND hasFocus == true")).firstMatch
+        XCTAssertTrue(firstShelfWithoutCW.waitForExistence(timeout: 10), "Pressing Down from 1080pt Home Hero must reach the first Home shelf even when Continue Watching is empty")
+        XCTAssertFalse(elementOrDescendantHasFocus(emptyCWHero), "Home hero must yield focus when pressing Down with empty Continue Watching")
     }
 
     func testPhase08MediaDetailsAllStatesAndGeometry() {

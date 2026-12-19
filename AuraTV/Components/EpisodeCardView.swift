@@ -18,6 +18,7 @@ struct EpisodeCardView: View, Equatable {
     var onChooseSource: (() -> Void)? = nil
 
     @FocusState private var isFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
     @ScaledMetric(relativeTo: .caption) private var descFontSize: CGFloat = 15
 
@@ -94,8 +95,8 @@ struct EpisodeCardView: View, Equatable {
     }
 
     var body: some View {
-        Button(action: { onPlay?() }) {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            Button(action: { onPlay?() }) {
                 // Exact 16:9 336x189 episode still fitting 5 cards cleanly across 1920pt
                 ZStack(alignment: .bottomLeading) {
                     Group {
@@ -192,69 +193,72 @@ struct EpisodeCardView: View, Equatable {
                 }
                 .frame(width: cardSize.width, height: cardSize.height)
                 .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
-
-                // Episode Number · Title & Duration below artwork (matches approved Series layout)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("S\(episode.seasonNumber), E\(episode.episodeNumber) · \(episode.name)")
-                        .font(.system(size: titleFontSize, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-
-                    Text(primarySubtitleText)
-                        .font(.system(size: descFontSize, weight: .medium))
-                        .foregroundStyle(AuraColorSystem.metadataGray)
-                        .lineLimit(1)
-                }
-                .frame(width: cardSize.width, alignment: .leading)
             }
+            .auraNativeParallaxCardStyle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+            .focused($isFocused)
+            .accessibilityIdentifier("episode-card-S\(episode.seasonNumber)-E\(episode.episodeNumber)")
+            .accessibilityLabel("Episode \(episode.episodeNumber): \(episode.name)")
+            .accessibilityValue(primarySubtitleText)
+            .accessibilityHint(episode.overview ?? "Plays episode \(episode.episodeNumber)")
+            .contextMenu {
+                if let onPlay {
+                    Button {
+                        onPlay()
+                    } label: {
+                        Label("Play Episode", systemImage: "play.fill")
+                    }
+                }
+                if let onChooseSource {
+                    Button {
+                        onChooseSource()
+                    } label: {
+                        Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
+                    }
+                }
+                if let onToggleWatched {
+                    Button {
+                        onToggleWatched()
+                    } label: {
+                        Label(
+                            isWatched ? "Mark Episode as Unwatched" : "Mark Episode as Watched",
+                            systemImage: isWatched ? "checkmark.circle.fill" : "checkmark.circle"
+                        )
+                    }
+                }
+                if !isWatched, (blurThumbnail || hideDescription), let onToggleSpoilerReveal {
+                    Button {
+                        onToggleSpoilerReveal()
+                    } label: {
+                        Label(
+                            isSpoilerRevealed ? "Hide Spoiler" : "Reveal Spoiler",
+                            systemImage: isSpoilerRevealed ? "eye.slash" : "eye"
+                        )
+                    }
+                }
+            }
+
+            // Episode Number · Title & Duration floating cleanly below artwork
+            VStack(alignment: .leading, spacing: 3) {
+                Text("S\(episode.seasonNumber), E\(episode.episodeNumber) · \(episode.name)")
+                    .font(.system(size: titleFontSize, weight: .semibold))
+                    .foregroundStyle(isFocused ? Color.white : Color.white.opacity(0.92))
+                    .lineLimit(1)
+
+                Text(primarySubtitleText)
+                    .font(.system(size: descFontSize, weight: .medium))
+                    .foregroundStyle(AuraColorSystem.metadataGray)
+                    .lineLimit(1)
+            }
+            .frame(width: cardSize.width, alignment: .leading)
+            .offset(y: isFocused ? 10 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
+            .allowsHitTesting(false)
         }
-        .buttonStyle(.borderless)
-        .focused($isFocused)
-        .accessibilityIdentifier("episode-card-S\(episode.seasonNumber)-E\(episode.episodeNumber)")
-        .accessibilityLabel("Episode \(episode.episodeNumber): \(episode.name)")
-        .accessibilityValue(primarySubtitleText)
-        .accessibilityHint(episode.overview ?? "Plays episode \(episode.episodeNumber)")
         .onChange(of: restoreFocusTick) { _, _ in
             let token = "S\(episode.seasonNumber)E\(episode.episodeNumber)"
             if restoreFocusToken == token {
                 DispatchQueue.main.async {
                     isFocused = true
-                }
-            }
-        }
-        .contextMenu {
-            if let onPlay {
-                Button {
-                    onPlay()
-                } label: {
-                    Label("Play Episode", systemImage: "play.fill")
-                }
-            }
-            if let onChooseSource {
-                Button {
-                    onChooseSource()
-                } label: {
-                    Label("Choose Stream Source...", systemImage: "list.bullet.rectangle")
-                }
-            }
-            if let onToggleWatched {
-                Button {
-                    onToggleWatched()
-                } label: {
-                    Label(
-                        isWatched ? "Mark Episode as Unwatched" : "Mark Episode as Watched",
-                        systemImage: isWatched ? "checkmark.circle.fill" : "checkmark.circle"
-                    )
-                }
-            }
-            if !isWatched, (blurThumbnail || hideDescription), let onToggleSpoilerReveal {
-                Button {
-                    onToggleSpoilerReveal()
-                } label: {
-                    Label(
-                        isSpoilerRevealed ? "Hide Spoiler" : "Reveal Spoiler",
-                        systemImage: isSpoilerRevealed ? "eye.slash" : "eye"
-                    )
                 }
             }
         }

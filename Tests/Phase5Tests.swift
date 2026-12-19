@@ -3868,6 +3868,14 @@ final class StageBArtworkPipelineTests: XCTestCase {
         let streamPickerHero = AuraArtworkRequest.make(url: heroURL, role: .streamPickerBackdrop, displayScale: 2.0)
         let changeArtworkHero = AuraArtworkRequest.make(url: heroURL, role: .changeArtworkPreview, displayScale: 2.0)
         let homeHero = AuraArtworkRequest.make(url: heroURL, role: .homeBackdrop, displayScale: 2.0)
+        let homeHeroExplicit = AuraArtworkRequest.make(
+            url: heroURL,
+            role: .homeBackdrop,
+            logicalSize: CGSize(width: 1920, height: 1080),
+            displayScale: 2.0
+        )
+        XCTAssertEqual(AuraArtworkRole.homeBackdrop.defaultLogicalSize, CGSize(width: 1920, height: 1080))
+        XCTAssertEqual(homeHero.memoryCacheKey, homeHeroExplicit.memoryCacheKey)
         XCTAssertEqual(visibleHero.memoryCacheKey, streamPickerHero.memoryCacheKey)
         XCTAssertEqual(visibleHero.memoryCacheKey, changeArtworkHero.memoryCacheKey)
         XCTAssertEqual(visibleHero.memoryCacheKey, homeHero.memoryCacheKey)

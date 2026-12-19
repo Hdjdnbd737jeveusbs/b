@@ -30,6 +30,7 @@ struct SpotlightCarouselView: View {
     var scrollProgress: CGFloat = 0
     var zoomNamespace: Namespace.ID? = nil
     var focusedItem: FocusState<String?>.Binding
+    var onMoveDownFromHero: (() -> Void)? = nil
     var onPlayItem: ((TMDBMovie, Bool) -> Void)? = nil
     var onPlayPreview: ((HomeFocusedTrailerPreview, Bool) -> Void)? = nil
 
@@ -69,7 +70,12 @@ struct SpotlightCarouselView: View {
         min(max(scrollProgress, 0), 1)
     }
 
+    private static let stableAmbientHeroZoomID = "zoom_home_ambient_hero"
+
     private var activeHeroZoomID: String {
+        if style == .ambient {
+            return Self.stableAmbientHeroZoomID
+        }
         if let preview = trailerPreview {
             return AuraZoomTransitionID.hero(mediaType: preview.mediaType, tmdbId: preview.tmdbId)
         }
@@ -128,7 +134,8 @@ struct SpotlightCarouselView: View {
                         initialPosterPath: target.posterPath,
                         initialBackdropPath: target.backdropPath,
                         initialYear: target.releaseYear,
-                        initialVoteAverage: target.voteAverage
+                        initialVoteAverage: target.voteAverage,
+                        zoomSourceID: activeHeroZoomID
                     )
                 } else {
                     MovieDetailView(
@@ -139,7 +146,8 @@ struct SpotlightCarouselView: View {
                         initialBackdropPath: target.backdropPath,
                         initialLogoPath: target.logoPath,
                         initialYear: target.releaseYear,
-                        initialVoteAverage: target.voteAverage
+                        initialVoteAverage: target.voteAverage,
+                        zoomSourceID: activeHeroZoomID
                     )
                 }
             }
@@ -201,10 +209,9 @@ struct SpotlightCarouselView: View {
         let normalizedCurrent = currentIndex % count
         let nextIdx = (normalizedCurrent + delta + count) % count
         guard nextIdx != normalizedCurrent else { return }
-        let animation: Animation? = reduceMotion ? nil : .easeInOut(duration: userInitiated ? 0.45 : 0.65)
-        withAnimation(animation) {
-            currentIndex = nextIdx
-        }
+        // Mutate currentIndex without wrapping in withAnimation so SwiftUI never animates
+        // button/container bounds; AuraCachedImage handles smooth opacity crossfade internally.
+        currentIndex = nextIdx
         prefetchUpcomingSlides(from: nextIdx)
         updateHeroAmbientTheme(for: items[nextIdx])
         if userInitiated {
@@ -213,7 +220,13 @@ struct SpotlightCarouselView: View {
     }
 
     private func handleHeroMoveCommand(_ direction: MoveCommandDirection) {
-        guard isHeroFocused, trailerPreview == nil else { return }
+        guard isHeroFocused else { return }
+        if direction == .down {
+            AuraNavigationMemory.shared.noteRealFocusMovement()
+            onMoveDownFromHero?()
+            return
+        }
+        guard trailerPreview == nil else { return }
         guard items.count > 1 else {
             if direction == .left {
                 expandSidebarAction?(.moveLeft)
@@ -262,7 +275,12 @@ struct SpotlightCarouselView: View {
             let path = customBackdrops[item.id] ?? item.backdropPath ?? item.posterPath
             return AuraArtworkURLBuilder.primaryURL(path: path, role: .homeBackdrop)
         }
-        AuraImageCache.shared.prefetch(urls: urls, role: .homeBackdrop, limit: 2)
+        AuraImageCache.shared.prefetch(
+            urls: urls,
+            role: .homeBackdrop,
+            logicalSize: CGSize(width: 1920, height: 1080),
+            limit: 2
+        )
     }
 
     private var currentItem: TMDBMovie {
@@ -658,11 +676,16 @@ struct SpotlightCarouselView: View {
                     }
                 }
             ) { image in
-                image
-                    .resizable()
-                    .scaledToFill()
-                    .scaleEffect(shouldKenBurns ? (kenBurnsExpanded ? 1.05 : 1.0) : 1.0, anchor: .top)
-                    .frame(maxWidth: width ?? .infinity, minHeight: height, maxHeight: height, alignment: .top)
+                // Lock geometry strictly to the full-bleed container via Color.clear.overlay so
+                // intrinsic image size/aspect changes can never shrink the hero or expose black bars.
+                Color.clear
+                    .frame(maxWidth: width ?? .infinity, minHeight: height, maxHeight: height)
+                    .overlay(alignment: .top) {
+                        image
+                            .resizable()
+                            .scaledToFill()
+                            .scaleEffect(shouldKenBurns ? (kenBurnsExpanded ? 1.05 : 1.0) : 1.0, anchor: .top)
+                    }
                     .clipped()
             } placeholder: {
                 backdropPlaceholder(width: width, height: height)

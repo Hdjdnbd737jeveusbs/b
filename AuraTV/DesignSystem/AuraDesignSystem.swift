@@ -189,9 +189,9 @@ enum AuraDesignMetrics {
     /// Shared 4-column catalog grid layout constants (Movies, Series, Collections).
     static let catalogGridColumns: Int = 4
     static let catalogGridSpacing: CGFloat = 32
-    static let catalogRowVerticalSpacing: CGFloat = 30
-    static let catalogHeroHeaderHeight: CGFloat = 760
-    static let catalogGridTopOffset: CGFloat = 472
+    static let catalogRowVerticalSpacing: CGFloat = 34
+    static let catalogHeroHeaderHeight: CGFloat = 780
+    static let catalogGridTopOffset: CGFloat = 532
 
     /// Computes exact 16:9 pixel-aligned card size for a fixed column count inside available content width.
     static func catalogGridCardSize(
@@ -668,20 +668,22 @@ extension View {
         modifier(AuraNativeGlassContainerSurfaceModifier(cornerRadius: cornerRadius))
     }
 
-    /// Applies genuine native Apple TV `.card` parallax lift, specular sheen, and elevation drop shadow
-    /// strictly to a rounded media artwork surface (keeping external captions floating cleanly underneath).
+    /// Applies genuine native Apple TV `.borderless` artwork button styling (zero gray `.card` chrome bezel)
+    /// paired with rounded border shape so `.auraNativeArtworkFocusShape` delivers crisp 3D lift, specular
+    /// sheen, and elevation drop shadow strictly on the artwork surface.
     func auraNativeParallaxCardStyle(cornerRadius: CGFloat = AuraDesignMetrics.cardCornerRadius) -> some View {
         self
-            .buttonStyle(.card)
+            .buttonStyle(.borderless)
             .buttonBorderShape(.roundedRectangle(radius: cornerRadius))
     }
 
-    /// Targets native tvOS `.borderless` depth, specular highlight, and lift strictly at a clipped artwork box
-    /// while leaving labels underneath un-plattered.
+    /// Targets native tvOS `.borderless` depth, specular highlight, and elevation shadow strictly at a
+    /// clipped rounded artwork surface while leaving external captions un-plattered.
     func auraNativeArtworkFocusShape(cornerRadius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return self
             .clipShape(shape)
+            .contentShape(shape)
             .contentShape(.hoverEffect, shape)
             .hoverEffect(.highlight)
     }

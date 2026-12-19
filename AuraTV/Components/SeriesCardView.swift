@@ -85,7 +85,7 @@ struct SeriesCardView: View, Equatable {
                     }
                 }
                 .frame(width: cardWidth, height: cardHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .auraNativeArtworkFocusShape(cornerRadius: 14)
             }
             .auraNativeParallaxCardStyle(cornerRadius: 14)
             .focused($isFocused)

@@ -206,7 +206,6 @@ struct HomeView: View {
                         uniquingKeysWith: { first, _ in first }
                     )
 
-                    let isReduceMotion = reduceMotion
                     let activeZoomNamespace = resolvedZoomNamespace
 
                     ScrollView(.vertical, showsIndicators: false) {
@@ -226,6 +225,13 @@ struct HomeView: View {
                                     scrollProgress: heroScrollProgress,
                                     zoomNamespace: activeZoomNamespace,
                                     focusedItem: $focusedHomeItem,
+                                    onMoveDownFromHero: {
+                                        moveFocusDownFromHero(
+                                            scrollProxy: scrollProxy,
+                                            visibleRows: visibleLayoutRows,
+                                            catalogsByConfigID: catalogsByConfigID
+                                        )
+                                    },
                                     onPlayItem: { movie, forcePicker in
                                         launchPlayback(
                                             HomePlaybackRequest(
@@ -250,7 +256,6 @@ struct HomeView: View {
                                     }
                                 )
                                 .id("home_top_anchor")
-                                .focusSection()
                             } else {
                                 Color.clear
                                     .frame(height: 1)
@@ -298,48 +303,44 @@ struct HomeView: View {
                                 }
                             )
                             .id("home_row_cw")
-                            .scrollTransition(.interactive, axis: .vertical) { content, phase in
-                                content
-                                    .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.80))
-                                    .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
+
+                            // Materialize the first non-empty shelf eagerly when Continue Watching is empty
+                            // so UIFocusSystem always has a real focusable target below the 1080pt hero.
+                            let materializedFirstRowID: String? = viewModel.continueWatching.isEmpty
+                                ? firstPopulatedShelfRow(in: visibleLayoutRows, catalogsByConfigID: catalogsByConfigID)?.id
+                                : nil
+                            if let eagerRowID = materializedFirstRowID,
+                               let eagerRow = visibleLayoutRows.first(where: { $0.id == eagerRowID }) {
+                                homeShelfView(for: eagerRow, catalogsByConfigID: catalogsByConfigID, zoomNamespace: activeZoomNamespace)
+                                    .id("home_row_\(eagerRow.id)")
+                                    .onAppear {
+                                        if let idx = visibleLayoutRows.firstIndex(where: { $0.id == eagerRow.id }) {
+                                            viewModel.prefetchVerticalRowsAhead(
+                                                currentRowIndex: idx,
+                                                visibleRows: visibleLayoutRows,
+                                                catalogsByConfigID: catalogsByConfigID,
+                                                customMovieBackdrops: customMovieBackdrops,
+                                                customSeriesBackdrops: customSeriesBackdrops
+                                            )
+                                        }
+                                    }
                             }
 
                             // Ordered, Renameable, Hideable Built-In & JSON Addon Shelves
                             LazyVStack(alignment: .leading, spacing: AuraDesignMetrics.homeSectionSpacing) {
                                 ForEach(Array(visibleLayoutRows.enumerated()), id: \.element.id) { rowIndex, row in
-                                    Group {
-                                        if row.id == HomeCatalogRowConfig.tvShowsID {
-                                            if !viewModel.trendingSeries.isEmpty {
-                                                tvShowsShelf(title: row.effectiveTitle)
+                                    if row.id != materializedFirstRowID {
+                                        homeShelfView(for: row, catalogsByConfigID: catalogsByConfigID, zoomNamespace: activeZoomNamespace)
+                                            .id("home_row_\(row.id)")
+                                            .onAppear {
+                                                viewModel.prefetchVerticalRowsAhead(
+                                                    currentRowIndex: rowIndex,
+                                                    visibleRows: visibleLayoutRows,
+                                                    catalogsByConfigID: catalogsByConfigID,
+                                                    customMovieBackdrops: customMovieBackdrops,
+                                                    customSeriesBackdrops: customSeriesBackdrops
+                                                )
                                             }
-                                        } else if row.id == HomeCatalogRowConfig.moviesID {
-                                            if !viewModel.trendingMovies.isEmpty {
-                                                moviesShelf(title: row.effectiveTitle)
-                                            }
-                                        } else if let catalog = catalogsByConfigID[row.id] {
-                                            AddonCatalogShelfView(
-                                                catalog: catalog,
-                                                titleOverride: row.effectiveTitle,
-                                                memoryTabKey: "Home",
-                                                zoomNamespace: activeZoomNamespace,
-                                                focusedItem: $focusedHomeItem
-                                            )
-                                        }
-                                    }
-                                    .id("home_row_\(row.id)")
-                                    .scrollTransition(.interactive, axis: .vertical) { content, phase in
-                                        content
-                                            .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.78))
-                                            .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
-                                    }
-                                    .onAppear {
-                                        viewModel.prefetchVerticalRowsAhead(
-                                            currentRowIndex: rowIndex,
-                                            visibleRows: visibleLayoutRows,
-                                            catalogsByConfigID: catalogsByConfigID,
-                                            customMovieBackdrops: customMovieBackdrops,
-                                            customSeriesBackdrops: customSeriesBackdrops
-                                        )
                                     }
                                 }
                             }
@@ -407,7 +408,9 @@ struct HomeView: View {
         .onAppear {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-previewCatalogSeed") {
-                ScreenshotPreviewStoreFactory.seedHomeContinueWatchingIfNeeded(context: modelContext)
+                if !ProcessInfo.processInfo.arguments.contains("-emptyContinueWatching") {
+                    ScreenshotPreviewStoreFactory.seedHomeContinueWatchingIfNeeded(context: modelContext)
+                }
                 viewModel.applyDebugCatalogPreviewIfEmpty(context: modelContext)
             }
             #endif
@@ -540,6 +543,86 @@ struct HomeView: View {
             Button("OK", role: .cancel) { homeStreamError = nil }
         } message: {
             Text(homeStreamError ?? "No streams available.")
+        }
+    }
+
+    @ViewBuilder
+    private func homeShelfView(
+        for row: HomeCatalogRowConfig,
+        catalogsByConfigID: [String: LoadedAddonCatalog],
+        zoomNamespace: Namespace.ID?
+    ) -> some View {
+        if row.id == HomeCatalogRowConfig.tvShowsID {
+            if !viewModel.trendingSeries.isEmpty {
+                tvShowsShelf(title: row.effectiveTitle)
+            }
+        } else if row.id == HomeCatalogRowConfig.moviesID {
+            if !viewModel.trendingMovies.isEmpty {
+                moviesShelf(title: row.effectiveTitle)
+            }
+        } else if let catalog = catalogsByConfigID[row.id] {
+            AddonCatalogShelfView(
+                catalog: catalog,
+                titleOverride: row.effectiveTitle,
+                memoryTabKey: "Home",
+                zoomNamespace: zoomNamespace,
+                focusedItem: $focusedHomeItem
+            )
+        }
+    }
+
+    private func firstPopulatedShelfRow(
+        in visibleRows: [HomeCatalogRowConfig],
+        catalogsByConfigID: [String: LoadedAddonCatalog]
+    ) -> HomeCatalogRowConfig? {
+        for row in visibleRows {
+            if row.id == HomeCatalogRowConfig.tvShowsID, !viewModel.trendingSeries.isEmpty {
+                return row
+            }
+            if row.id == HomeCatalogRowConfig.moviesID, !viewModel.trendingMovies.isEmpty {
+                return row
+            }
+            if let catalog = catalogsByConfigID[row.id], !catalog.items.isEmpty {
+                return row
+            }
+        }
+        return nil
+    }
+
+    private func moveFocusDownFromHero(
+        scrollProxy: ScrollViewProxy,
+        visibleRows: [HomeCatalogRowConfig],
+        catalogsByConfigID: [String: LoadedAddonCatalog]
+    ) {
+        let target: (scrollId: String, focusId: String)? = {
+            if let firstCW = viewModel.continueWatching.first {
+                return ("home_row_cw", "cw_\(firstCW.mediaType)_\(firstCW.tmdbId)")
+            }
+            guard let firstRow = firstPopulatedShelfRow(in: visibleRows, catalogsByConfigID: catalogsByConfigID) else {
+                return nil
+            }
+            if firstRow.id == HomeCatalogRowConfig.tvShowsID, let firstSeries = viewModel.trendingSeries.first {
+                return ("home_row_\(firstRow.id)", "home_series_\(firstSeries.id)")
+            }
+            if firstRow.id == HomeCatalogRowConfig.moviesID, let firstMovie = viewModel.trendingMovies.first {
+                return ("home_row_\(firstRow.id)", "home_movie_\(firstMovie.id)")
+            }
+            if let catalog = catalogsByConfigID[firstRow.id], let firstItem = catalog.items.first {
+                return ("home_row_\(firstRow.id)", "addon_\(catalog.id)_\(firstItem.id)")
+            }
+            return nil
+        }()
+
+        guard let target else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
+            scrollProxy.scrollTo(target.scrollId, anchor: .center)
+        }
+        focusedHomeItem = target.focusId
+        Task { @MainActor in
+            await Task.yield()
+            if focusedHomeItem == "home_hero" || focusedHomeItem == nil {
+                focusedHomeItem = target.focusId
+            }
         }
     }
 
@@ -1413,7 +1496,7 @@ private struct HomeLandscapeCardArtwork: View {
             }
         }
         .frame(width: cardSize.width, height: cardSize.height)
-        .clipShape(RoundedRectangle(cornerRadius: AuraDesignMetrics.cardCornerRadius, style: .continuous))
+        .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
     }
 
     private var cardPlaceholder: some View {
@@ -1592,7 +1675,7 @@ struct AddonCatalogMediaCard: View, Equatable {
                     }
                 }
                 .frame(width: cardSize.width, height: cardSize.height)
-                .clipShape(RoundedRectangle(cornerRadius: AuraDesignMetrics.cardCornerRadius, style: .continuous))
+                .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
             }
             .auraNativeParallaxCardStyle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
             .modifier(

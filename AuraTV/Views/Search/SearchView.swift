@@ -470,6 +470,7 @@ private struct SearchResultCardView: View, Equatable {
     let isFocused: Bool
     let onActivate: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
 
     static func == (lhs: SearchResultCardView, rhs: SearchResultCardView) -> Bool {
@@ -497,8 +498,8 @@ private struct SearchResultCardView: View, Equatable {
     }
 
     var body: some View {
-        Button(action: onActivate) {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            Button(action: onActivate) {
                 let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
                     paths: [result.backdropPath, result.posterPath],
                     role: .catalogCard
@@ -526,39 +527,42 @@ private struct SearchResultCardView: View, Equatable {
                 }
                 .frame(width: cardSize.width, height: cardSize.height)
                 .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(result.displayTitle)
-                        .font(.system(size: titleFontSize, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-
-                    AuraMediaMetadataLineView(
-                        year: yearString,
-                        rating: result.voteAverage,
-                        genre: mediaKindLabel,
-                        fallbackText: mediaKindLabel,
-                        placement: .afterYear,
-                        fontSize: 16,
-                        foregroundColor: AuraColorSystem.metadataGray,
-                        starColor: AuraColorSystem.metadataGray
-                    )
-                }
-                .frame(width: cardSize.width, alignment: .leading)
             }
+            .auraNativeParallaxCardStyle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+            .accessibilityIdentifier("card-search-\(result.mediaType ?? "m")-\(result.id)")
+            .accessibilityLabel("\(result.displayTitle), \(accessibleSubtitle)")
+            .accessibilityHint("Opens details for \(result.displayTitle)")
+            .modifier(MediaPosterContextMenuModifier(
+                tmdbId: result.id,
+                mediaType: result.isMovie ? "movie" : "series",
+                title: result.displayTitle,
+                posterPath: result.posterPath,
+                backdropPath: result.backdropPath,
+                initialWatched: false
+            ))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(result.displayTitle)
+                    .font(.system(size: titleFontSize, weight: .semibold))
+                    .foregroundStyle(isFocused ? Color.white : Color.white.opacity(0.92))
+                    .lineLimit(1)
+
+                AuraMediaMetadataLineView(
+                    year: yearString,
+                    rating: result.voteAverage,
+                    genre: mediaKindLabel,
+                    fallbackText: mediaKindLabel,
+                    placement: .afterYear,
+                    fontSize: 16,
+                    foregroundColor: AuraColorSystem.metadataGray,
+                    starColor: AuraColorSystem.metadataGray
+                )
+            }
+            .frame(width: cardSize.width, alignment: .leading)
+            .offset(y: isFocused ? 12 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
+            .allowsHitTesting(false)
         }
-        .buttonStyle(.borderless)
-        .accessibilityIdentifier("card-search-\(result.mediaType ?? "m")-\(result.id)")
-        .accessibilityLabel("\(result.displayTitle), \(accessibleSubtitle)")
-        .accessibilityHint("Opens details for \(result.displayTitle)")
-        .modifier(MediaPosterContextMenuModifier(
-            tmdbId: result.id,
-            mediaType: result.isMovie ? "movie" : "series",
-            title: result.displayTitle,
-            posterPath: result.posterPath,
-            backdropPath: result.backdropPath,
-            initialWatched: false
-        ))
     }
 
     private var placeholder: some View {

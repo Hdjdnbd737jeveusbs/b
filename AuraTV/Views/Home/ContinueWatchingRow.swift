@@ -243,7 +243,7 @@ private struct ContinueWatchingCard: View, Equatable {
                 }
             }
             .frame(width: cardSize.width, height: cardSize.height)
-            .clipShape(RoundedRectangle(cornerRadius: AuraDesignMetrics.cardCornerRadius, style: .continuous))
+            .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
         }
         .auraNativeParallaxCardStyle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
         .focused(focusedItem, equals: focusId)

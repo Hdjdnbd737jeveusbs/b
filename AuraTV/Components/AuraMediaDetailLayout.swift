@@ -825,6 +825,8 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
     @ViewBuilder var destination: () -> Destination
 
     @Environment(\.auraZoomNamespace) private var envZoomNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var isCardFocused: Bool
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
     @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
 
@@ -846,65 +848,29 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
     }
 
     var body: some View {
-        Group {
-            if isCurrentTitle {
-                Button {} label: {
-                    cardContent
-                }
-            } else {
-                NavigationLink(destination: destination()) {
-                    cardContent
-                }
-            }
-        }
-        .buttonStyle(.borderless)
-        .auraMatchedZoomSource(id: zoomSourceID ?? "", in: zoomSourceID != nil ? envZoomNamespace : nil)
-        .accessibilityIdentifier(accessibilityId ?? "")
-        .accessibilityLabel("\(title), \(accessibleSubtitle)")
-        .accessibilityHint(isCurrentTitle ? "Current title" : "Opens details")
-    }
-
-    private var cardContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ZStack(alignment: .topLeading) {
-                if let url = candidateURLs.first {
-                    AuraCachedImage(
-                        url: url,
-                        role: artworkRole,
-                        targetSize: cardSize,
-                        fallbackURLs: Array(candidateURLs.dropFirst())
-                    ) { image in
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: cardSize.width, height: cardSize.height)
-                            .clipped()
-                    } placeholder: {
-                        AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "film")
-                            .frame(width: cardSize.width, height: cardSize.height)
+        VStack(alignment: .leading, spacing: 12) {
+            Group {
+                if isCurrentTitle {
+                    Button {} label: {
+                        artworkContent
                     }
                 } else {
-                    AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "film")
-                        .frame(width: cardSize.width, height: cardSize.height)
-                }
-
-                if let badgeText, !badgeText.isEmpty {
-                    Text(badgeText)
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Color.black)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.92), in: Capsule())
-                        .padding(10)
+                    NavigationLink(destination: destination()) {
+                        artworkContent
+                    }
                 }
             }
-            .frame(width: cardSize.width, height: cardSize.height)
-            .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+            .auraNativeParallaxCardStyle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+            .focused($isCardFocused)
+            .auraMatchedZoomSource(id: zoomSourceID ?? "", in: zoomSourceID != nil ? envZoomNamespace : nil)
+            .accessibilityIdentifier(accessibilityId ?? "")
+            .accessibilityLabel("\(title), \(accessibleSubtitle)")
+            .accessibilityHint(isCurrentTitle ? "Current title" : "Opens details")
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.system(size: titleFontSize, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(isCardFocused ? Color.white : Color.white.opacity(0.92))
                     .lineLimit(1)
 
                 AuraMediaMetadataLineView(
@@ -919,7 +885,47 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
                 )
             }
             .frame(width: cardSize.width, alignment: .leading)
+            .offset(y: isCardFocused ? 10 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isCardFocused)
+            .allowsHitTesting(false)
         }
+    }
+
+    private var artworkContent: some View {
+        ZStack(alignment: .topLeading) {
+            if let url = candidateURLs.first {
+                AuraCachedImage(
+                    url: url,
+                    role: artworkRole,
+                    targetSize: cardSize,
+                    fallbackURLs: Array(candidateURLs.dropFirst())
+                ) { image in
+                    image
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: cardSize.width, height: cardSize.height)
+                        .clipped()
+                } placeholder: {
+                    AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "film")
+                        .frame(width: cardSize.width, height: cardSize.height)
+                }
+            } else {
+                AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: "film")
+                    .frame(width: cardSize.width, height: cardSize.height)
+            }
+
+            if let badgeText, !badgeText.isEmpty {
+                Text(badgeText)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Color.black)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.white.opacity(0.92), in: Capsule())
+                    .padding(10)
+            }
+        }
+        .frame(width: cardSize.width, height: cardSize.height)
+        .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
     }
 }
 

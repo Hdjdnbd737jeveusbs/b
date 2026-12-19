@@ -156,7 +156,7 @@ private struct AuraCatalogCardVisualBody: View, Equatable {
             }
         }
         .frame(width: cardSize.width, height: cardSize.height)
-        .clipShape(RoundedRectangle(cornerRadius: AuraDesignMetrics.cardCornerRadius, style: .continuous))
+        .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
     }
 
     private var cardPlaceholder: some View {
@@ -411,8 +411,6 @@ struct AuraCatalogLayoutView<
                 // Scroll-driven dynamic cinematic top backdrop melting cleanly into the dark grid canvas
                 heroImageOnlyHeader
 
-                let isReduceMotion = reduceMotion
-
                 ScrollViewReader { scrollProxy in
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 36) {
@@ -432,11 +430,6 @@ struct AuraCatalogLayoutView<
                                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                         cardBuilder(item, index, cardSize, $focusedItemId)
                                             .id(item.id)
-                                            .scrollTransition(.interactive, axis: .vertical) { content, phase in
-                                                content
-                                                    .opacity(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.82))
-                                                    .scaleEffect(isReduceMotion ? 1.0 : (phase.isIdentity ? 1.0 : 0.985))
-                                            }
                                             .onAppear {
                                                 onAppearPrefetch(items, index, cardSize)
                                             }
@@ -502,6 +495,8 @@ struct AuraCatalogLayoutView<
 
     private var heroImageOnlyHeader: some View {
         let heroHeight = AuraDesignMetrics.catalogHeroHeaderHeight
+        let topOverscanInset: CGFloat = 32
+        let artworkHeight = max(heroHeight - topOverscanInset, 400)
         let plan = activeHeroCandidatePlan
         let clampedScroll = min(max(backdropScrollProgress, 0), 1)
         let dynamicBlur: CGFloat = reduceMotion ? 0 : clampedScroll * 20
@@ -527,11 +522,29 @@ struct AuraCatalogLayoutView<
                         }
                     }
                 ) { image in
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(maxWidth: .infinity, minHeight: heroHeight, maxHeight: heroHeight, alignment: .top)
+                    // Keep heads/faces inside TV overscan safe headroom and gently zoom out (~1660pt width)
+                    // with feathered horizontal edges so portraits & wide ensembles sit cleanly above Row 1.
+                    Color.clear
+                        .frame(maxWidth: 1660, minHeight: artworkHeight, maxHeight: artworkHeight)
+                        .overlay(alignment: .top) {
+                            image
+                                .resizable()
+                                .scaledToFill()
+                        }
                         .clipped()
+                        .mask(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0.0),
+                                    .init(color: .white, location: 0.08),
+                                    .init(color: .white, location: 0.92),
+                                    .init(color: .clear, location: 1.0)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .padding(.top, topOverscanInset)
                 } placeholder: {
                     Rectangle().fill(Color.black)
                 }
@@ -556,11 +569,12 @@ struct AuraCatalogLayoutView<
         .overlay(
             LinearGradient(
                 stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: .clear, location: 0.48),
-                    .init(color: localizedScrimTint.opacity(0.40), location: 0.62),
-                    .init(color: Color.black.opacity(0.80), location: 0.76),
-                    .init(color: Color.black.opacity(0.96), location: 0.89),
+                    .init(color: Color.black.opacity(0.65), location: 0.0),
+                    .init(color: .clear, location: 0.09),
+                    .init(color: .clear, location: 0.58),
+                    .init(color: localizedScrimTint.opacity(0.36), location: 0.70),
+                    .init(color: Color.black.opacity(0.82), location: 0.82),
+                    .init(color: Color.black.opacity(0.96), location: 0.92),
                     .init(color: .black, location: 1.0)
                 ],
                 startPoint: .top,
@@ -571,9 +585,9 @@ struct AuraCatalogLayoutView<
             LinearGradient(
                 stops: [
                     .init(color: .white, location: 0.0),
-                    .init(color: .white, location: 0.52),
-                    .init(color: .white.opacity(0.70), location: 0.70),
-                    .init(color: .white.opacity(0.18), location: 0.88),
+                    .init(color: .white, location: 0.60),
+                    .init(color: .white.opacity(0.68), location: 0.76),
+                    .init(color: .white.opacity(0.16), location: 0.90),
                     .init(color: .clear, location: 1.0)
                 ],
                 startPoint: .top,

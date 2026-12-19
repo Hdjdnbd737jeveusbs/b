@@ -185,7 +185,7 @@ enum AuraArtworkRole: String, CaseIterable, Hashable, Sendable {
     var defaultLogicalSize: CGSize {
         switch self {
         case .homeBackdrop:
-            return CGSize(width: 1920, height: 690)
+            return CGSize(width: 1920, height: 1080)
         case .catalogBackdrop:
             return CGSize(width: 1920, height: AuraDesignMetrics.catalogHeroHeaderHeight)
         case .detailBackdrop, .streamPickerBackdrop, .changeArtworkPreview, .playerBackdrop:
