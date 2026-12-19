@@ -312,7 +312,11 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected card-cw-movie-37724 to receive initial focus")
         }
         let initialCardFrame = firstCWCard.frame
-        XCTAssertEqual(initialCardFrame.width, 336, accuracy: 36, "Continue Watching cards must fit ~5 across 1920pt Home shelf with native .card focus lift")
+        XCTAssertTrue(secondCWCard.waitForExistence(timeout: 6), "Expected second Continue Watching card to exist for resting geometry comparison")
+        let unfocusedCWWidth = secondCWCard.frame.width
+        XCTAssertEqual(unfocusedCWWidth, 336, accuracy: 16, "Unfocused Continue Watching cards must fit ~5 across 1920pt Home shelf")
+        XCTAssertEqual(initialCardFrame.width, 336, accuracy: 48, "Focused Continue Watching card must stay within native tvOS .card focus lift (~376pt)")
+        XCTAssertGreaterThan(initialCardFrame.width, unfocusedCWWidth, "Focused Continue Watching card must exhibit native tvOS .card parallax focus enlargement")
 
         let heroElement = app.buttons["home-ambient-hero"]
         if heroElement.exists {
