@@ -146,6 +146,7 @@ struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.auraExpandSidebarAction) private var expandSidebarAction
     @Query private var artworkOverrides: [CustomArtwork]
     @Query(sort: \WatchHistory.lastWatched, order: .reverse) private var recentHistory: [WatchHistory]
 
@@ -191,12 +192,22 @@ struct SettingsView: View {
         return nil
     }
 
+    private var artworkHarmony: AuraArtworkColorHarmony {
+        AuraArtworkColorHarmony.resolve(
+            from: themeCoordinator.focusedGlowColor == .clear ? nil : themeCoordinator.focusedGlowColor,
+            reduceTransparency: reduceTransparency
+        )
+    }
+
     var body: some View {
         NavigationStack(path: $navigationPath) {
             ZStack {
-                Color.black.ignoresSafeArea()
+                AuraColorSystem.charcoalCanvas.ignoresSafeArea()
 
                 twoColumnRootLayout
+                    .auraSidebarRootTriggers {
+                        expandSidebarAction?()
+                    }
             }
             .navigationDestination(for: SettingsRoute.self) { route in
                 destinationView(for: route)
@@ -231,6 +242,7 @@ struct SettingsView: View {
             }
         }
         .onChange(of: navigationPath.count) { oldCount, newCount in
+            AuraNavigationMemory.shared.hasActiveNestedSettings = newCount > 0
             if oldCount > 0 && newCount == 0 {
                 let targetToRestore = lastFocusedRootTarget ?? .category(selectedCategory)
                 Task { @MainActor in
@@ -310,10 +322,11 @@ struct SettingsView: View {
             PhoneQRSetupView(settingsViewModel: viewModel) {
                 viewModel.loadSettings(context: modelContext)
             }
-            .presentationBackground(Color.black)
+            .presentationBackground(AuraColorSystem.charcoalCanvas)
             .preferredColorScheme(.dark)
         }
         .onDisappear {
+            AuraNavigationMemory.shared.hasActiveNestedSettings = false
             viewModel.saveSettings(context: modelContext)
         }
     }
@@ -321,9 +334,9 @@ struct SettingsView: View {
     // MARK: - Two-Column Approved Reference Layout
 
     private var twoColumnRootLayout: some View {
-        HStack(alignment: .top, spacing: 56) {
+        HStack(alignment: .top, spacing: 52) {
             leftCategoryColumn
-                .frame(width: 468, alignment: .topLeading)
+                .frame(width: 520, alignment: .topLeading)
                 .focusSection()
 
             rightContextPanel
@@ -331,21 +344,21 @@ struct SettingsView: View {
                 .focusSection()
         }
         .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
-        .padding(.top, 108)
-        .padding(.bottom, 54)
+        .padding(.top, 104)
+        .padding(.bottom, 50)
         .defaultFocus($focusTarget, .category(selectedCategory))
     }
 
     private var leftCategoryColumn: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 26) {
             Text("Settings")
-                .font(.system(size: 46, weight: .bold))
+                .font(.system(size: 52, weight: .bold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
-                .padding(.leading, 18)
+                .padding(.leading, 20)
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 14) {
                     ForEach(SettingsCategory.allCases) { category in
                         let rowState = AuraSettingsHighlightPolicy.visualState(
                             for: category,
@@ -377,6 +390,7 @@ struct SettingsView: View {
 
     private var rightContextPanel: some View {
         let tiles = summaryTiles(for: selectedCategory)
+        let harmony = artworkHarmony
         let panelShape = RoundedRectangle(cornerRadius: 30, style: .continuous)
         let cardSurface = reduceTransparency
             ? AuraColorSystem.reducedTransparencySurface
@@ -395,18 +409,23 @@ struct SettingsView: View {
                             panelShape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
                         )
                 } else {
-                    panelShape
-                        .fill(cardSurface.opacity(0.92))
-                        .glassEffect(.regular, in: panelShape)
-                        .overlay(
-                            panelShape.strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
-                        )
+                    ZStack {
+                        panelShape
+                            .fill(cardSurface.opacity(0.92))
+                            .glassEffect(.regular, in: panelShape)
+
+                        panelShape
+                            .fill(harmony.deepCanvas.opacity(0.45))
+                    }
+                    .overlay(
+                        panelShape.strokeBorder(harmony.borderTint.opacity(0.18), lineWidth: 1)
+                    )
                 }
             }
             .allowsHitTesting(false)
 
-            // Upper cinematic artwork band fading cleanly into the dark neutral panel surface
-            rightPanelHeaderArtwork(cardSurface: cardSurface)
+            // Upper cinematic artwork band fading cleanly into the harmonized dark panel surface
+            rightPanelHeaderArtwork(cardSurface: cardSurface, harmony: harmony)
                 .frame(height: 336)
                 .clipShape(
                     UnevenRoundedRectangle(
@@ -426,10 +445,10 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(reduceTransparency ? Color(white: 0.20) : Color.black.opacity(0.52))
+                            .fill(reduceTransparency ? Color(white: 0.20) : harmony.cardTint.opacity(0.55))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                                    .strokeBorder(harmony.borderTint.opacity(0.28), lineWidth: 1)
                             )
                         Image(systemName: selectedCategory.iconName)
                             .font(.system(size: 26, weight: .medium))
@@ -459,6 +478,7 @@ struct SettingsView: View {
                         SettingsSummaryTileButton(
                             tile: tile,
                             isFocused: focusTarget == .tile(tile.id),
+                            harmony: harmony,
                             reduceTransparency: reduceTransparency
                         )
                         .focused($focusTarget, equals: .tile(tile.id))
@@ -493,7 +513,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
-    private func rightPanelHeaderArtwork(cardSurface: Color) -> some View {
+    private func rightPanelHeaderArtwork(cardSurface: Color, harmony: AuraArtworkColorHarmony) -> some View {
         GeometryReader { geo in
             ZStack {
                 if let url = contextualBackdropURL, !reduceTransparency {
@@ -517,20 +537,20 @@ struct SettingsView: View {
                     atmosphericFallbackBackdrop
                 }
 
-                // Moody radial vignette + smooth transition into dark panel surface
+                // Moody artwork-harmonized vignette + smooth transition into dark panel surface
                 RadialGradient(
                     colors: [
-                        Color.white.opacity(reduceTransparency ? 0.03 : 0.09),
+                        (reduceTransparency ? Color.white.opacity(0.03) : harmony.ambientWash.opacity(0.28)),
                         Color.clear
                     ],
                     center: .top,
                     startRadius: 20,
-                    endRadius: 340
+                    endRadius: 380
                 )
 
                 LinearGradient(
                     stops: [
-                        .init(color: Color.black.opacity(0.24), location: 0.0),
+                        .init(color: Color.black.opacity(0.20), location: 0.0),
                         .init(color: cardSurface.opacity(0.68), location: 0.56),
                         .init(color: cardSurface, location: 1.0)
                     ],
@@ -1077,7 +1097,7 @@ struct SettingsView: View {
     }
 
     private var settingsBackground: some View {
-        Color.black
+        AuraColorSystem.charcoalCanvas
             .ignoresSafeArea()
     }
 
@@ -1719,14 +1739,14 @@ private struct SettingsCategoryRowButton: View, Equatable {
         let isFocused = visualState == .focused
 
         Button(action: action) {
-            HStack(spacing: 14) {
+            HStack(spacing: 18) {
                 Image(systemName: category.iconName)
-                    .font(.system(size: 20, weight: isFocused ? .semibold : .medium))
+                    .font(.system(size: 25, weight: isFocused ? .semibold : .medium))
                     .foregroundStyle(foregroundColor)
-                    .frame(width: 26)
+                    .frame(width: 34)
 
                 Text(category.rawValue)
-                    .font(.system(size: 21, weight: visualState == .idle ? .medium : .semibold))
+                    .font(.system(size: 25, weight: visualState == .idle ? .medium : .semibold))
                     .foregroundStyle(foregroundColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -1736,12 +1756,12 @@ private struct SettingsCategoryRowButton: View, Equatable {
                 if visualState == .selectedInactive {
                     Circle()
                         .fill(Color.white.opacity(0.76))
-                        .frame(width: 7, height: 7)
+                        .frame(width: 8, height: 8)
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
             .background {
                 if visualState == .selectedInactive && !reduceTransparency {
                     shape
@@ -1754,7 +1774,7 @@ private struct SettingsCategoryRowButton: View, Equatable {
             .overlay(shape.strokeBorder(strokeColor, lineWidth: 1))
             .clipShape(shape)
             .contentShape(shape)
-            .scaleEffect(isFocused && !reduceMotion ? 1.02 : 1.0)
+            .scaleEffect(isFocused && !reduceMotion ? 1.015 : 1.0)
             .shadow(color: isFocused ? Color.black.opacity(0.32) : .clear, radius: 10, y: 4)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isFocused)
         }
@@ -1772,10 +1792,11 @@ private struct SettingsCategoryRowButton: View, Equatable {
 private struct SettingsSummaryTileButton: View {
     let tile: SettingsSummaryTileItem
     let isFocused: Bool
+    let harmony: AuraArtworkColorHarmony
     let reduceTransparency: Bool
 
     private var unfocusedFill: Color {
-        reduceTransparency ? AuraColorSystem.reducedTransparencySurface : Color(white: 0.13).opacity(0.88)
+        reduceTransparency ? AuraColorSystem.reducedTransparencySurface : harmony.cardTint.opacity(0.56)
     }
 
     var body: some View {
@@ -1810,7 +1831,7 @@ private struct SettingsSummaryTileButton: View {
                     tileShape
                         .fill(unfocusedFill)
                         .glassEffect(.regular, in: tileShape)
-                        .overlay(tileShape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+                        .overlay(tileShape.strokeBorder(harmony.borderTint.opacity(0.22), lineWidth: 1))
                 }
             }
             .clipShape(tileShape)
@@ -1839,7 +1860,7 @@ private struct SettingsSubtitleStylePreviewView: View {
         )
 
         ZStack {
-            Color.black.ignoresSafeArea()
+            AuraColorSystem.charcoalCanvas.ignoresSafeArea()
 
             List {
                 Section("Mini LED Live Preview") {
@@ -1942,7 +1963,7 @@ private struct SettingsSubtitleSizePositionView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            AuraColorSystem.charcoalCanvas.ignoresSafeArea()
 
             List {
                 Section("Typography & Placement") {
@@ -2006,7 +2027,7 @@ private struct SettingsCustomFontsView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            AuraColorSystem.charcoalCanvas.ignoresSafeArea()
 
             List {
                 Section {
@@ -2067,7 +2088,7 @@ private struct SettingsLanguagePickerView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            AuraColorSystem.charcoalCanvas.ignoresSafeArea()
 
             List {
                 Section(title) {
@@ -2110,7 +2131,7 @@ private struct SettingsHomeLayoutView: View {
         let rows = layoutStore.rows
 
         ZStack {
-            Color.black.ignoresSafeArea()
+            AuraColorSystem.charcoalCanvas.ignoresSafeArea()
 
             List {
                 Section {
@@ -2224,7 +2245,7 @@ private struct SettingsBackupRestoreView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            AuraColorSystem.charcoalCanvas.ignoresSafeArea()
 
             List {
                 Section("Phone / Web Browser") {

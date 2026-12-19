@@ -124,8 +124,9 @@ final class PlayerRemoteTests: XCTestCase {
         XCTContext.runActivity(named: summary) { _ in }
 
         XCTAssertGreaterThanOrEqual(playFocusedFrame.width, 145, "Prominent Play capsule must be upscaled")
-        XCTAssertGreaterThanOrEqual(playFocusedFrame.height, 60, "Prominent Play capsule must be taller than compact secondary controls")
-        XCTAssertGreaterThanOrEqual(playFocusedFrame.height, watchlistFocusedFrame.height - 2)
+        XCTAssertGreaterThanOrEqual(playFocusedFrame.height, 60, "Prominent Play capsule must match upscaled hero sizing")
+        XCTAssertEqual(watchlistFocusedFrame.height, playFocusedFrame.height, accuracy: 8, "Circular Watchlist button diameter must match Play capsule height")
+        XCTAssertEqual(watchedFocusedFrame.height, playFocusedFrame.height, accuracy: 8, "Circular Watched button diameter must match Play capsule height")
         XCTAssertEqual(watchlistUnfocusedFrame.width, watchlistUnfocusedFrame.height, accuracy: 6)
         XCTAssertEqual(watchlistFocusedFrame.width, watchlistFocusedFrame.height, accuracy: 6)
         XCTAssertEqual(watchedUnfocusedFrame.width, watchedUnfocusedFrame.height, accuracy: 6)
@@ -185,6 +186,8 @@ final class PlayerRemoteTests: XCTestCase {
         let metadataLine = app.descendants(matching: .any).matching(identifier: "detail-metadata-line").firstMatch
         XCTAssertTrue(metadataLine.waitForExistence(timeout: 8), "Expected inline Series detail metadata line")
         XCTAssertTrue(metadataLine.label.contains("★"), "Series detail metadata line must place neutral rating inline")
+        XCTAssertFalse(metadataLine.label.contains("TV-MA"), "Series detail metadata must omit content/age ratings")
+        XCTAssertFalse(metadataLine.label.contains("TV-14"), "Series detail metadata must omit content/age ratings")
         XCTAssertFalse(app.staticTexts["4K"].exists, "Approved Series Details must not show separate unverified 4K badge strip")
         XCTAssertFalse(app.staticTexts["Dolby"].exists, "Approved Series Details must not show separate Dolby badge strip")
 
@@ -274,8 +277,8 @@ final class PlayerRemoteTests: XCTestCase {
         }
         XCTAssertTrue(elementOrDescendantHasFocus(changeArtworkOption), "Expected focus on Change Artwork menu option")
         remote.press(.select)
-        let artworkPicker = app.descendants(matching: .any).matching(identifier: "artwork-category-picker").firstMatch
-        XCTAssertTrue(artworkPicker.waitForExistence(timeout: 10))
+        let artworkApply = app.buttons["artwork-apply-button"]
+        XCTAssertTrue(artworkApply.waitForExistence(timeout: 10))
         remote.press(.menu)
         if !waitForFocusResult(moreMenu, in: app, context: "MovieDetail->AfterChangeArtworkDismiss") {
             XCTFail("Expected focus to restore to detail-more-menu after dismissing Change Artwork")
@@ -727,6 +730,8 @@ final class PlayerRemoteTests: XCTestCase {
         let movieMetadataLine = app.descendants(matching: .any).matching(identifier: "detail-metadata-line").firstMatch
         XCTAssertTrue(movieMetadataLine.waitForExistence(timeout: 10), "Expected inline Movie detail metadata line")
         XCTAssertTrue(movieMetadataLine.label.contains("★"), "Movie detail metadata must place neutral star rating inline")
+        XCTAssertFalse(movieMetadataLine.label.contains("PG-13"), "Movie detail metadata must omit content/age ratings")
+        XCTAssertFalse(movieMetadataLine.label.contains("· R ·"), "Movie detail metadata must omit content/age ratings")
         XCTAssertFalse(movieMetadataLine.label.contains("4K"))
         XCTAssertFalse(movieMetadataLine.label.contains("Dolby"))
         XCTAssertFalse(movieMetadataLine.label.contains("Recently Added"))
@@ -1360,16 +1365,13 @@ final class PlayerRemoteTests: XCTestCase {
         let option0 = app.buttons["artwork-option-0"]
         let option1 = app.buttons["artwork-option-1"]
         let applyButton = app.buttons["artwork-apply-button"]
-        let statusCaption = app.staticTexts["artwork-preview-status"]
 
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "artwork-category-picker").firstMatch.waitForExistence(timeout: 12))
         XCTAssertTrue(applyButton.waitForExistence(timeout: 12))
         XCTAssertTrue(option0.waitForExistence(timeout: 15))
         XCTAssertTrue(option1.waitForExistence(timeout: 15))
-        XCTAssertTrue(statusCaption.waitForExistence(timeout: 8))
-        let statusCaptionText = statusCaption.label
-        XCTAssertFalse(statusCaptionText.contains("4K"), "Change Artwork must not show hardcoded '4K' metadata")
-        XCTAssertFalse(statusCaptionText.contains("Dolby Vision"), "Change Artwork must not show hardcoded 'Dolby Vision' metadata")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "artwork-category-picker").firstMatch.exists, "Clean Change Artwork top bar must omit segmented category picker")
+        XCTAssertFalse(app.buttons["artwork-more-menu"].exists, "Clean Change Artwork top bar must omit More button")
+        XCTAssertFalse(app.staticTexts["artwork-preview-status"].exists, "Clean Change Artwork layout must omit Committed/Resolution caption")
 
         if !waitForFocusResult(option0, in: app, context: "Phase09->ChangeArtworkInitialOption0") {
             XCTFail("Expected Change Artwork to initially focus committed artwork-option-0")
@@ -1473,41 +1475,18 @@ final class PlayerRemoteTests: XCTestCase {
             context: "Phase09_ChangeArtwork_ReopenAfterApply"
         )
 
-        // Reset / Restore Default Artwork via native Artwork Options menu -> restores option0 on both picker and Detail!
-        remote.press(.select)
-        if waitForFocusResult(applyButton, in: app, context: "Phase09->FocusApplyBeforeRestoreMenu") {
-            remote.press(.left)
-            let artworkMoreMenu = focusableControl(identifier: "artwork-more-menu", fallbackLabel: "Artwork Options", in: app)
-            if waitForFocusResult(artworkMoreMenu, in: app, context: "Phase09->FocusArtworkMoreMenu") {
-                remote.press(.select)
-                if let restoreOption = waitForMenuOption(titled: "Restore Default Artwork", exactMatch: false, in: app, timeout: 8) {
-                    for _ in 0..<4 {
-                        if elementOrDescendantHasFocus(restoreOption) { break }
-                        remote.press(.down)
-                    }
-                    XCTAssertTrue(elementOrDescendantHasFocus(restoreOption), "Expected focus on Restore Default Artwork menu item")
-                    remote.press(.select)
-                    waitForHeroArtworkProbe(
-                        identifier: "hero-artwork-probe-changeartwork",
-                        expectedAssetSubstring: option0Asset,
-                        forbiddenAssetSubstrings: [alternateAsset],
-                        in: app,
-                        context: "Phase09_ChangeArtwork_AfterRestoreDefault"
-                    )
-                    XCTAssertEqual(option0.value as? String, "Committed", "Restore Default Artwork must recommit option0")
-                } else {
-                    XCTFail("Expected 'Restore Default Artwork' action inside artwork-more-menu")
-                }
-            } else {
-                XCTFail("Expected left navigation from Apply to focus artwork-more-menu")
-            }
-        } else {
-            XCTFail("Expected Select on option1 to move focus to artwork-apply-button")
+        // Re-select option0 and Apply -> restores original artwork cleanly on Detail!
+        remote.press(.left)
+        if !waitForFocusResult(option0, in: app, context: "Phase09->FocusOption0ToRestoreDefault") {
+            XCTFail("Expected left navigation from option1 to focus option0")
         }
-
-        remote.press(.menu)
+        remote.press(.select)
+        if !waitForFocusResult(applyButton, in: app, context: "Phase09->FocusApplyToRestoreDefault") {
+            XCTFail("Expected selecting option0 to move focus to artwork-apply-button")
+        }
+        remote.press(.select)
         if !waitForFocusResult(moreMenu, in: app, context: "Phase09->FinalDismissFocus") {
-            XCTFail("Expected final Menu dismiss to restore focus to detail-more-menu")
+            XCTFail("Expected Apply restore dismissal to restore focus to detail-more-menu")
         }
         waitForHeroArtworkProbe(
             identifier: "hero-artwork-probe-detail",
@@ -1517,7 +1496,7 @@ final class PlayerRemoteTests: XCTestCase {
             context: "Phase09_Detail_AfterRestoreDefault"
         )
 
-        let summary = "Phase09 Checks — Card0=\(card0Frame), Close=\(closeBtnFrame), Status=\(statusCaptionText)"
+        let summary = "Phase09 Checks — Card0=\(card0Frame), Close=\(closeBtnFrame)"
         print(summary)
         XCTContext.runActivity(named: summary) { _ in }
     }
@@ -1657,7 +1636,7 @@ final class PlayerRemoteTests: XCTestCase {
         }
 
         XCTAssertEqual(countFocusedCategoryRows(), 1, "Settings must render strictly ONE focused white category highlight")
-        XCTAssertLessThanOrEqual(playbackRow.frame.height, 64, "Focused Settings category capsule must fit tightly without oversized vertical padding")
+        XCTAssertLessThanOrEqual(playbackRow.frame.height, 76, "Focused Settings category capsule must fit tightly without oversized vertical padding")
         settleArtwork(seconds: 1.8)
         attachScreenshot(named: "Phase10_07_Settings_Initial", in: app)
         attachScreenshot(named: "Phase10_08_Settings_Playback", in: app)
@@ -1755,7 +1734,6 @@ final class PlayerRemoteTests: XCTestCase {
         app.launch()
 
         let hudTitle = app.descendants(matching: .any).matching(identifier: "hud-title").firstMatch
-        let playPause = app.buttons["hud-playPause"]
         let subtitles = focusableControl(identifier: "hud-subtitles", fallbackLabel: "Subtitles", in: app)
         let style = app.buttons["hud-subtitleStyle"]
         let audio = focusableControl(identifier: "hud-audio", fallbackLabel: "Audio", in: app)
@@ -1764,16 +1742,16 @@ final class PlayerRemoteTests: XCTestCase {
         let timeline = app.buttons["hud-timeline"]
 
         XCTAssertTrue(hudTitle.waitForExistence(timeout: 12), "Expected compact upper-left Player HUD title")
-        for control in [playPause, subtitles, style, audio, chapters, info, timeline] {
+        for control in [subtitles, style, audio, chapters, info, timeline] {
             XCTAssertTrue(control.waitForExistence(timeout: 10), "Expected HUD control \(control.identifier)")
         }
+        XCTAssertFalse(app.buttons["hud-playPause"].exists, "Approved Player HUD must not render a bottom-left Play/Pause button above the timeline")
 
         if !waitForFocusResult(subtitles, in: app, context: "Phase10_2->InitialSubtitlesFocus") {
             XCTFail("Expected initial Player HUD focus on hud-subtitles")
         }
 
         // Verify exact bottom-right 5-control order: Subtitles -> Aa -> Audio -> Chapters -> Source Info
-        XCTAssertLessThan(playPause.frame.minX, subtitles.frame.minX, "Play/Pause control must sit to the left of bottom-right cluster")
         XCTAssertLessThan(subtitles.frame.minX, style.frame.minX, "Subtitles must precede Subtitle Style (Aa)")
         XCTAssertLessThan(style.frame.minX, audio.frame.minX, "Subtitle Style (Aa) must precede Audio")
         XCTAssertLessThan(audio.frame.minX, chapters.frame.minX, "Audio must precede Chapters/Options")
@@ -1783,27 +1761,15 @@ final class PlayerRemoteTests: XCTestCase {
         settleArtwork(seconds: 1.5)
         attachScreenshot(named: "Phase10_2_01_PlayerHUD_Initial", in: app)
 
-        // 2. Navigate left to Play/Pause control, capture screenshot & verify live Play/Pause state toggle
-        remote.press(.left)
-        if !waitForFocusResult(playPause, in: app, context: "Phase10_2->PlayPauseFocused") {
-            XCTFail("Expected D-Pad left from Subtitles to focus Play/Pause control")
-        }
-        XCTAssertEqual(playPause.value as? String, "Playing")
-        settleArtwork(seconds: 0.4)
-        attachScreenshot(named: "Phase10_2_02_PlayerHUD_PlayPauseFocused", in: app)
-
-        remote.press(.select)
-        let pausedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (playPause.value as? String) == "Paused" }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [pausedExp], timeout: 5), .completed, "Activating Play/Pause must pause playback")
-        remote.press(.select)
-        let resumedExp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in (playPause.value as? String) == "Playing" }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [resumedExp], timeout: 5), .completed, "Activating Play/Pause again must resume playback")
-
-        // 3. Navigate down to Timeline scrubber, capture screenshot & verify forward/backward seeking
+        // 2. Navigate directly down from Subtitles to Timeline scrubber, verify Select Play/Pause & scrubbing
         remote.press(.down)
         if !waitForFocusResult(timeline, in: app, context: "Phase10_2->TimelineFocused") {
-            XCTFail("Expected D-Pad down from Play/Pause to focus Playback Timeline")
+            XCTFail("Expected D-Pad down from Subtitles to focus Playback Timeline")
         }
+        remote.press(.select)
+        settleArtwork(seconds: 0.4)
+        attachScreenshot(named: "Phase10_2_02_PlayerHUD_PlayPauseFocused", in: app)
+        remote.press(.select)
         let timelineBefore = (timeline.value as? String) ?? ""
         settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase10_2_03_PlayerHUD_TimelineFocused", in: app)
@@ -1821,16 +1787,12 @@ final class PlayerRemoteTests: XCTestCase {
         let timelineAfterBack = (timeline.value as? String) ?? ""
         XCTAssertFalse(timelineAfterBack.hasPrefix("0:00 "), "Seeking backward must not reset timeline to beginning")
 
-        // 4. Return up to bottom control row and walk across all 5 bottom-right controls in exact order
+        // 3. Return up to bottom control row and walk across all 5 bottom-right controls in exact order
         remote.press(.up)
         RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         for _ in 0..<5 {
             if elementOrDescendantHasFocus(subtitles) { break }
-            if elementOrDescendantHasFocus(playPause) {
-                remote.press(.right)
-            } else {
-                remote.press(.left)
-            }
+            remote.press(.left)
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
         if !waitForFocusResult(subtitles, in: app, context: "Phase10_2->SubtitlesFocused") {

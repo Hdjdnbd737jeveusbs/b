@@ -142,12 +142,17 @@ struct ContentView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @SceneStorage("auratv.selectedTabRaw") private var storedTabRaw: String = AppTab.home.rawValue
     @SceneStorage("auratv.searchQuery") private var storedSearchQuery: String = ""
     @SceneStorage("auratv.moviesCategoryRaw") private var storedMoviesCategoryRaw: String = MovieCategory.popular.rawValue
     @SceneStorage("auratv.seriesCategoryRaw") private var storedSeriesCategoryRaw: String = SeriesCategory.popular.rawValue
 
     @State private var selectedTab: AppTab = ContentView.initialTabFromArguments()
+    @State private var isSidebarExpanded: Bool = false
+    @FocusState private var sidebarFocusedTab: AppTab?
+    @State private var sidebarFocusTask: Task<Void, Never>?
     @State private var libraryRefreshTask: Task<Void, Never>?
     @State private var tabFocusRestoreTask: Task<Void, Never>?
     @State private var launchMode: ScreenshotLaunchMode = ContentView.screenshotLaunchModeFromArguments()
@@ -161,6 +166,7 @@ struct ContentView: View {
     @State private var moviesViewModel = MoviesViewModel()
     @State private var searchViewModel = SearchViewModel()
     @State private var navMemory = AuraNavigationMemory.shared
+    @State private var themeCoordinator = AppThemeCoordinator.shared
     @State private var refreshCoordinator = AuraLibraryRefreshCoordinator.shared
     @State private var catalogPrefs = AuraCatalogPreferences.shared
     @Namespace private var mediaZoomNamespace
@@ -222,60 +228,11 @@ struct ContentView: View {
                     NativeControlLaboratoryRootView()
                 #endif
                 case .standard:
-                    TabView(selection: $selectedTab) {
-                        Tab(AppTab.search.rawValue, systemImage: AppTab.search.iconName, value: AppTab.search, role: .search) {
-                            NavigationStack {
-                                SearchView(viewModel: searchViewModel)
-                                    .auraTabRootNavigationDestinations(tabKey: AppTab.search.rawValue, navMemory: navMemory)
-                            }
-                            .background(Color.black.ignoresSafeArea())
-                        }
-
-                        Tab(AppTab.home.rawValue, systemImage: AppTab.home.iconName, value: AppTab.home) {
-                            NavigationStack {
-                                HomeView(viewModel: homeViewModel, zoomNamespace: mediaZoomNamespace)
-                                    .auraTabRootNavigationDestinations(tabKey: AppTab.home.rawValue, navMemory: navMemory)
-                            }
-                            .background(Color.black.ignoresSafeArea())
-                        }
-
-                        Tab(AppTab.series.rawValue, systemImage: AppTab.series.iconName, value: AppTab.series) {
-                            NavigationStack {
-                                SeriesView(viewModel: seriesViewModel)
-                                    .auraTabRootNavigationDestinations(tabKey: AppTab.series.rawValue, navMemory: navMemory)
-                            }
-                            .background(Color.black.ignoresSafeArea())
-                        }
-
-                        Tab(AppTab.movies.rawValue, systemImage: AppTab.movies.iconName, value: AppTab.movies) {
-                            NavigationStack {
-                                MoviesView(viewModel: moviesViewModel)
-                                    .auraTabRootNavigationDestinations(tabKey: AppTab.movies.rawValue, navMemory: navMemory)
-                            }
-                            .background(Color.black.ignoresSafeArea())
-                        }
-
-                        Tab(AppTab.collections.rawValue, systemImage: AppTab.collections.iconName, value: AppTab.collections) {
-                            NavigationStack {
-                                CollectionsView(
-                                    referenceMovies: moviesViewModel.popularMovies + homeViewModel.trendingMovies,
-                                    referenceSeries: seriesViewModel.popularSeries + homeViewModel.trendingSeries
-                                )
-                                    .auraTabRootNavigationDestinations(tabKey: AppTab.collections.rawValue, navMemory: navMemory)
-                            }
-                            .background(Color.black.ignoresSafeArea())
-                        }
-
-                        Tab(AppTab.settings.rawValue, systemImage: AppTab.settings.iconName, value: AppTab.settings) {
-                            SettingsView()
-                                .background(Color.black.ignoresSafeArea())
-                        }
-                    }
-                    .tabViewStyle(.sidebarAdaptable)
-                    .tint(.white)
-                    .preferredColorScheme(.dark)
-                    .environment(\.auraZoomNamespace, mediaZoomNamespace)
-                    .background(Color.black.ignoresSafeArea())
+                    obsidianSidebarShell
+                        .tint(.white)
+                        .preferredColorScheme(.dark)
+                        .environment(\.auraZoomNamespace, mediaZoomNamespace)
+                        .environment(\.auraExpandSidebarAction, { expandSidebarIfEligible() })
                 }
             }
         }
@@ -355,6 +312,7 @@ struct ContentView: View {
             }
         }
         .onDisappear {
+            sidebarFocusTask?.cancel()
             tabFocusRestoreTask?.cancel()
             libraryRefreshTask?.cancel()
         }
@@ -413,6 +371,189 @@ struct ContentView: View {
             .presentationBackground(Color.black)
             .preferredColorScheme(.dark)
         }
+    }
+
+    // MARK: - Obsidian Glass Floating Sidebar Shell (Reference 02_Sidebar)
+
+    private var activeTabCanvasColor: Color {
+        switch selectedTab {
+        case .search, .settings:
+            return AuraColorSystem.charcoalCanvas
+        case .home, .series, .movies, .collections:
+            return Color.black
+        }
+    }
+
+    private var obsidianSidebarShell: some View {
+        let harmony = AuraArtworkColorHarmony.resolve(
+            from: themeCoordinator.focusedGlowColor == .clear ? nil : themeCoordinator.focusedGlowColor,
+            reduceTransparency: reduceTransparency
+        )
+        let shouldShowCollapsedPill = !isSidebarExpanded && !navMemory.hasActiveDetail && !navMemory.hasActiveNestedSettings
+
+        return ZStack(alignment: .topLeading) {
+            activeTabCanvasColor.ignoresSafeArea()
+
+            activeTabDestinationView
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .disabled(isSidebarExpanded)
+                .allowsHitTesting(!isSidebarExpanded)
+
+            if shouldShowCollapsedPill {
+                AuraCollapsedSidebarIndicatorPill(tab: selectedTab, reduceTransparency: reduceTransparency)
+                    .padding(.leading, 40)
+                    .padding(.top, 38)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
+
+            if isSidebarExpanded {
+                // Subtle darkening veil on left edge so the floating obsidian glass sidebar separates crisply
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.black.opacity(0.56), location: 0.0),
+                        .init(color: Color.black.opacity(0.24), location: 0.28),
+                        .init(color: .clear, location: 0.54)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .transition(.opacity)
+
+                VStack {
+                    Spacer()
+                    AuraObsidianGlassSidebarPanel(
+                        selectedTab: selectedTab,
+                        focusedTab: $sidebarFocusedTab,
+                        harmony: harmony,
+                        reduceMotion: reduceMotion,
+                        reduceTransparency: reduceTransparency,
+                        onActivateTab: { tab in
+                            activateSidebarTab(tab)
+                        }
+                    )
+                    Spacer()
+                }
+                .padding(.leading, 36)
+                .focusSection()
+                .onMoveCommand { direction in
+                    if direction == .right {
+                        collapseSidebar(restoreFocus: true)
+                    }
+                }
+                .onExitCommand {
+                    collapseSidebar(restoreFocus: true)
+                }
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .opacity.combined(with: .move(edge: .leading))
+                )
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    @ViewBuilder
+    private var activeTabDestinationView: some View {
+        switch selectedTab {
+        case .search:
+            NavigationStack {
+                SearchView(viewModel: searchViewModel)
+                    .auraTabRootNavigationDestinations(tabKey: AppTab.search.rawValue, navMemory: navMemory)
+                    .auraSidebarRootTriggers { expandSidebarIfEligible() }
+            }
+            .background(AuraColorSystem.charcoalCanvas.ignoresSafeArea())
+
+        case .home:
+            NavigationStack {
+                HomeView(viewModel: homeViewModel, zoomNamespace: mediaZoomNamespace)
+                    .auraTabRootNavigationDestinations(tabKey: AppTab.home.rawValue, navMemory: navMemory)
+                    .auraSidebarRootTriggers { expandSidebarIfEligible() }
+            }
+            .background(Color.black.ignoresSafeArea())
+
+        case .series:
+            NavigationStack {
+                SeriesView(viewModel: seriesViewModel)
+                    .auraTabRootNavigationDestinations(tabKey: AppTab.series.rawValue, navMemory: navMemory)
+                    .auraSidebarRootTriggers { expandSidebarIfEligible() }
+            }
+            .background(Color.black.ignoresSafeArea())
+
+        case .movies:
+            NavigationStack {
+                MoviesView(viewModel: moviesViewModel)
+                    .auraTabRootNavigationDestinations(tabKey: AppTab.movies.rawValue, navMemory: navMemory)
+                    .auraSidebarRootTriggers { expandSidebarIfEligible() }
+            }
+            .background(Color.black.ignoresSafeArea())
+
+        case .collections:
+            NavigationStack {
+                CollectionsView(
+                    referenceMovies: moviesViewModel.popularMovies + homeViewModel.trendingMovies,
+                    referenceSeries: seriesViewModel.popularSeries + homeViewModel.trendingSeries
+                )
+                .auraTabRootNavigationDestinations(tabKey: AppTab.collections.rawValue, navMemory: navMemory)
+                .auraSidebarRootTriggers { expandSidebarIfEligible() }
+            }
+            .background(Color.black.ignoresSafeArea())
+
+        case .settings:
+            SettingsView()
+                .background(AuraColorSystem.charcoalCanvas.ignoresSafeArea())
+        }
+    }
+
+    private func expandSidebarIfEligible() {
+        guard !isSidebarExpanded, !navMemory.hasActiveDetail, !navMemory.hasActiveNestedSettings else { return }
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0)) {
+            isSidebarExpanded = true
+        }
+        sidebarFocusedTab = selectedTab
+        sidebarFocusTask?.cancel()
+        sidebarFocusTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, isSidebarExpanded else { return }
+            sidebarFocusedTab = selectedTab
+        }
+    }
+
+    private func collapseSidebar(restoreFocus: Bool) {
+        guard isSidebarExpanded else { return }
+        sidebarFocusTask?.cancel()
+        sidebarFocusTask = nil
+        sidebarFocusedTab = nil
+        let tabKey = selectedTab.rawValue
+        if restoreFocus {
+            AuraNavigationMemory.shared.prepareTabReturnFocusGuard(tab: tabKey)
+        }
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0)) {
+            isSidebarExpanded = false
+        }
+        if restoreFocus {
+            tabFocusRestoreTask?.cancel()
+            tabFocusRestoreTask = Task { @MainActor in
+                await Task.yield()
+                guard !Task.isCancelled, !isSidebarExpanded else { return }
+                AuraNavigationMemory.shared.requestRestoreFocus(for: tabKey)
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled, !isSidebarExpanded else { return }
+                AuraNavigationMemory.shared.requestRestoreFocus(for: tabKey)
+            }
+        }
+    }
+
+    private func activateSidebarTab(_ tab: AppTab) {
+        let didChange = selectedTab != tab
+        if didChange {
+            selectedTab = tab
+        }
+        collapseSidebar(restoreFocus: true)
     }
 
     private func triggerLibraryRefresh() {
@@ -962,3 +1103,163 @@ private struct PlayerPreviewHostView: View {
     }
 }
 #endif
+
+// MARK: - Obsidian Glass Floating Sidebar Components (Reference 02_Sidebar)
+
+private struct AuraCollapsedSidebarIndicatorPill: View {
+    let tab: ContentView.AppTab
+    let reduceTransparency: Bool
+
+    var body: some View {
+        let shape = Capsule(style: .continuous)
+        HStack(spacing: 8) {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color.white.opacity(0.62))
+
+            Image(systemName: tab.iconName)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+
+            Text(tab.rawValue)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+        .background {
+            if reduceTransparency {
+                shape.fill(AuraColorSystem.reducedTransparencySurface)
+            } else {
+                shape
+                    .fill(Color(red: 12.0 / 255.0, green: 14.0 / 255.0, blue: 19.0 / 255.0).opacity(0.76))
+                    .background(.ultraThinMaterial, in: shape)
+            }
+        }
+        .overlay(
+            shape.strokeBorder(Color.white.opacity(0.11), lineWidth: 1)
+        )
+        .clipShape(shape)
+    }
+}
+
+private struct AuraObsidianSidebarButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
+private struct AuraObsidianGlassSidebarPanel: View {
+    let selectedTab: ContentView.AppTab
+    var focusedTab: FocusState<ContentView.AppTab?>.Binding
+    let harmony: AuraArtworkColorHarmony
+    let reduceMotion: Bool
+    let reduceTransparency: Bool
+    let onActivateTab: (ContentView.AppTab) -> Void
+
+    var body: some View {
+        let panelShape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(ContentView.AppTab.allCases, id: \.self) { tab in
+                sidebarRow(for: tab)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 18)
+        .frame(width: 306)
+        .background {
+            if reduceTransparency {
+                panelShape
+                    .fill(AuraColorSystem.reducedTransparencySurface)
+                    .overlay(
+                        panelShape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                    )
+            } else {
+                ZStack {
+                    panelShape
+                        .fill(.ultraThinMaterial)
+
+                    panelShape
+                        .fill(Color(red: 7.0 / 255.0, green: 8.0 / 255.0, blue: 12.0 / 255.0).opacity(0.84))
+
+                    // Subtle artwork-harmonized ambient glow bleeding through the lower-right obsidian glass
+                    RadialGradient(
+                        stops: [
+                            .init(color: harmony.sidebarBleed.opacity(0.36), location: 0.0),
+                            .init(color: harmony.sidebarBleed.opacity(0.14), location: 0.45),
+                            .init(color: .clear, location: 0.85)
+                        ],
+                        center: UnitPoint(x: 0.86, y: 0.72),
+                        startRadius: 12,
+                        endRadius: 250
+                    )
+                    .clipShape(panelShape)
+                }
+                .overlay(
+                    panelShape.strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.56), radius: 28, x: 0, y: 12)
+            }
+        }
+        .clipShape(panelShape)
+    }
+
+    private func sidebarRow(for tab: ContentView.AppTab) -> some View {
+        let isFocused = focusedTab.wrappedValue == tab
+        let isSelected = selectedTab == tab
+        let rowShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
+        return Button {
+            onActivateTab(tab)
+        } label: {
+            HStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            isFocused
+                                ? Color.black.opacity(0.08)
+                                : Color.white.opacity(isSelected ? 0.14 : 0.10)
+                        )
+                        .frame(width: 36, height: 36)
+
+                    Image(systemName: tab.iconName)
+                        .font(.system(size: 18, weight: isFocused ? .semibold : .medium))
+                        .foregroundStyle(isFocused ? .black : (isSelected ? .white : Color.white.opacity(0.86)))
+                }
+
+                Text(tab.rawValue)
+                    .font(.system(size: 22, weight: (isFocused || isSelected) ? .semibold : .medium))
+                    .foregroundStyle(isFocused ? .black : (isSelected ? .white : Color.white.opacity(0.82)))
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 14)
+            .frame(width: 282, height: 58, alignment: .leading)
+            .background {
+                if isFocused {
+                    rowShape.fill(Color(white: 0.94))
+                } else if isSelected {
+                    rowShape.fill(Color.white.opacity(0.07))
+                } else {
+                    rowShape.fill(Color.clear)
+                }
+            }
+            .clipShape(rowShape)
+            .contentShape(rowShape)
+            .scaleEffect(isFocused && !reduceMotion ? 1.015 : 1.0)
+            .shadow(color: isFocused ? Color.black.opacity(0.28) : .clear, radius: 10, y: 4)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isFocused)
+        }
+        .buttonStyle(AuraObsidianSidebarButtonStyle())
+        .focusEffectDisabled()
+        .focused(focusedTab, equals: tab)
+        .accessibilityIdentifier(tab.rawValue)
+        .accessibilityLabel(tab.rawValue)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}

@@ -180,21 +180,9 @@ private struct PlayerHUDBottomBar: View {
 
             VStack(spacing: 16) {
                 HStack(alignment: .center) {
-                    PlayerHUDIconButton(
-                        icon: viewModel.isPlaying ? "pause.fill" : "play.fill",
-                        accessibilityLabel: viewModel.isPlaying ? "Pause" : "Play",
-                        accessibilityValue: viewModel.isPlaying ? "Playing" : "Paused",
-                        control: .playPause,
-                        isActive: !viewModel.isPlaying,
-                        isPopoverOpen: false,
-                        focusedControl: focusedControl
-                    ) {
-                        viewModel.togglePlayPause()
-                    }
-
                     Spacer()
 
-                    // Approved exact 5-control right cluster order directly above scrubber:
+                    // Approved exact 5-control right cluster order directly above scrubber (zero left play/pause button):
                     // 1. Subtitles  2. Subtitle Style (Aa)  3. Audio  4. Chapters/Options  5. Source Information (i)
                     HStack(spacing: 18) {
                         subtitlesMenu
@@ -428,6 +416,7 @@ private struct PlayerHUDBottomBar: View {
                 .font(.system(size: 21, weight: .medium))
                 .frame(width: 36, height: 36)
         }
+        .menuStyle(.button)
         .buttonStyle(.plain)
         .buttonBorderShape(.circle)
         .controlSize(.small)
@@ -528,6 +517,7 @@ private struct PlayerHUDBottomBar: View {
                 .font(.system(size: 21, weight: .medium))
                 .frame(width: 36, height: 36)
         }
+        .menuStyle(.button)
         .buttonStyle(.plain)
         .buttonBorderShape(.circle)
         .controlSize(.small)
@@ -619,6 +609,7 @@ private struct PlayerHUDBottomBar: View {
                 .font(.system(size: 21, weight: .medium))
                 .frame(width: 36, height: 36)
         }
+        .menuStyle(.button)
         .buttonStyle(.plain)
         .buttonBorderShape(.circle)
         .controlSize(.small)

@@ -55,7 +55,7 @@ struct SearchView: View {
             )
 
             ZStack {
-                Color.black.ignoresSafeArea()
+                AuraColorSystem.charcoalCanvas.ignoresSafeArea()
 
                 Group {
                     if trimmedQuery.isEmpty {

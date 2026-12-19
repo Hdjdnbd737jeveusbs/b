@@ -277,6 +277,7 @@ struct StreamPickerSheet: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var focusedControl: PickerFocus?
     @State private var themeCoordinator = AppThemeCoordinator.shared
+    @State private var extractedArtworkColor: Color? = nil
     @State private var didApplyInitialFocus = false
     @State private var lastIdentifiedStreams: [AuraIdentifiedStream] = []
 
@@ -297,14 +298,17 @@ struct StreamPickerSheet: View {
         )
     }
 
+    private var artworkHarmony: AuraArtworkColorHarmony {
+        let source = extractedArtworkColor ?? (themeCoordinator.focusedGlowColor == .clear ? nil : themeCoordinator.focusedGlowColor)
+        return AuraArtworkColorHarmony.resolve(from: source, reduceTransparency: reduceTransparency)
+    }
+
     private var localizedScrimTint: Color {
-        guard !reduceTransparency else { return .black }
-        let coordinated = themeCoordinator.focusedGlowColor
-        return coordinated == .clear ? Color(red: 0.06, green: 0.09, blue: 0.14) : coordinated
+        artworkHarmony.ambientWash
     }
 
     private var deepBottomCanvasColor: Color {
-        reduceTransparency ? .black : Color(red: 0.04, green: 0.06, blue: 0.09)
+        artworkHarmony.deepCanvas
     }
 
     private var initialFocusTarget: PickerFocus? {
@@ -354,6 +358,19 @@ struct StreamPickerSheet: View {
         }
         .ignoresSafeArea()
         .defaultFocus($focusedControl, initialFocusTarget)
+        .task(id: heroArtworkURLs.first) {
+            guard let url = AuraArtworkURLBuilder.candidateURLs(
+                paths: [backdropPath, posterPath],
+                role: .catalogCard
+            ).first ?? heroArtworkURLs.first else {
+                return
+            }
+            if let extracted = await AuraImageCache.shared.extractGlowColor(for: url), !Task.isCancelled {
+                withAnimation(AuraAccessibility.effectiveAnimation(AuraMotion.atmosphericTransition, reduceMotion: reduceMotion)) {
+                    extractedArtworkColor = extracted
+                }
+            }
+        }
         .onAppear {
             lastIdentifiedStreams = currentItems
             guard !didApplyInitialFocus, focusedControl == nil else { return }
@@ -451,13 +468,13 @@ struct StreamPickerSheet: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-                // Deep color-matched bottom melt keeping the upper ~60% artwork completely clean & unobstructed
+                // Deep artwork-harmonized bottom melt keeping the upper ~60% artwork completely clean & unobstructed
                 LinearGradient(
                     stops: [
                         .init(color: .clear, location: 0.0),
-                        .init(color: .clear, location: 0.48),
-                        .init(color: scrimTint.opacity(0.42), location: 0.62),
-                        .init(color: baseDark.opacity(0.92), location: 0.74),
+                        .init(color: .clear, location: 0.46),
+                        .init(color: scrimTint.opacity(0.56), location: 0.62),
+                        .init(color: baseDark.opacity(0.92), location: 0.76),
                         .init(color: baseDark, location: 1.0)
                     ],
                     startPoint: .top,
@@ -467,9 +484,9 @@ struct StreamPickerSheet: View {
                 if !reduceTransparency {
                     LinearGradient(
                         stops: [
-                            .init(color: .clear, location: 0.58),
-                            .init(color: scrimTint.opacity(0.24), location: 0.84),
-                            .init(color: scrimTint.opacity(0.32), location: 1.0)
+                            .init(color: .clear, location: 0.50),
+                            .init(color: scrimTint.opacity(0.42), location: 0.78),
+                            .init(color: scrimTint.opacity(0.52), location: 1.0)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
@@ -537,7 +554,7 @@ struct StreamPickerSheet: View {
             .padding(.horizontal, 28)
             .padding(.vertical, 22)
             .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
-            .modifier(StreamShelfStatusSurfaceModifier(reduceTransparency: reduceTransparency))
+            .modifier(StreamShelfStatusSurfaceModifier(harmony: artworkHarmony, reduceTransparency: reduceTransparency))
             .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("stream-picker-error-state")
@@ -562,7 +579,7 @@ struct StreamPickerSheet: View {
                 .padding(.horizontal, 28)
                 .padding(.vertical, 22)
                 .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
-                .modifier(StreamShelfStatusSurfaceModifier(reduceTransparency: reduceTransparency))
+                .modifier(StreamShelfStatusSurfaceModifier(harmony: artworkHarmony, reduceTransparency: reduceTransparency))
                 .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("stream-picker-loading-state")
@@ -594,7 +611,7 @@ struct StreamPickerSheet: View {
                 .padding(.horizontal, 28)
                 .padding(.vertical, 22)
                 .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
-                .modifier(StreamShelfStatusSurfaceModifier(reduceTransparency: reduceTransparency))
+                .modifier(StreamShelfStatusSurfaceModifier(harmony: artworkHarmony, reduceTransparency: reduceTransparency))
                 .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("stream-picker-empty-state")
@@ -610,6 +627,7 @@ struct StreamPickerSheet: View {
                                 isActive: AuraStreamPickerIdentity.matchesSelected(item.stream, selected: selectedStream),
                                 isFocused: focusedControl == .stream(item.stableId),
                                 lines: AuraStreamPresentationHelper.minimalistCardLines(for: item.stream, index: item.index),
+                                harmony: artworkHarmony,
                                 onSelect: { onSelect(item.stream) }
                             )
                             .equatable()
@@ -643,6 +661,7 @@ struct StreamPickerSheet: View {
 // MARK: - Translucent Status Surface Helper
 
 private struct StreamShelfStatusSurfaceModifier: ViewModifier {
+    let harmony: AuraArtworkColorHarmony
     let reduceTransparency: Bool
 
     @ViewBuilder
@@ -654,9 +673,9 @@ private struct StreamShelfStatusSurfaceModifier: ViewModifier {
                 .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
         } else {
             content
-                .background(Color.black.opacity(0.38), in: shape)
+                .background(harmony.cardTint.opacity(0.66), in: shape)
                 .glassEffect(.regular, in: shape)
-                .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+                .overlay(shape.strokeBorder(harmony.borderTint.opacity(0.28), lineWidth: 1))
         }
     }
 }
@@ -669,6 +688,7 @@ private struct StreamPickerCardView: View, Equatable {
     let isActive: Bool
     let isFocused: Bool
     let lines: AuraMinimalistStreamLines
+    let harmony: AuraArtworkColorHarmony
     let onSelect: () -> Void
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -678,7 +698,8 @@ private struct StreamPickerCardView: View, Equatable {
         lhs.stream == rhs.stream &&
         lhs.isActive == rhs.isActive &&
         lhs.isFocused == rhs.isFocused &&
-        lhs.lines == rhs.lines
+        lhs.lines == rhs.lines &&
+        lhs.harmony == rhs.harmony
     }
 
     private var cardAccessibilityLabel: String {
@@ -701,7 +722,7 @@ private struct StreamPickerCardView: View, Equatable {
                 if let detailLine = lines.detailLine {
                     Text(detailLine)
                         .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(isFocused ? Color.black.opacity(0.68) : Color.white.opacity(0.72))
+                        .foregroundStyle(isFocused ? Color.black.opacity(0.68) : Color.white.opacity(0.76))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -714,6 +735,7 @@ private struct StreamPickerCardView: View, Equatable {
                     shape: cardShape,
                     isFocused: isFocused,
                     isActive: isActive,
+                    harmony: harmony,
                     reduceTransparency: reduceTransparency
                 )
             )
@@ -731,6 +753,7 @@ private struct StreamCardSurfaceModifier: ViewModifier {
     let shape: RoundedRectangle
     let isFocused: Bool
     let isActive: Bool
+    let harmony: AuraArtworkColorHarmony
     let reduceTransparency: Bool
 
     @ViewBuilder
@@ -738,6 +761,7 @@ private struct StreamCardSurfaceModifier: ViewModifier {
         if isFocused {
             content
                 .background(Color.white, in: shape)
+                .shadow(color: Color.white.opacity(0.24), radius: 18, y: 2)
         } else if reduceTransparency {
             content
                 .background(AuraColorSystem.reducedTransparencySurface, in: shape)
@@ -746,10 +770,13 @@ private struct StreamCardSurfaceModifier: ViewModifier {
                 )
         } else {
             content
-                .background(Color.black.opacity(0.42), in: shape)
+                .background(harmony.cardTint.opacity(0.68), in: shape)
                 .glassEffect(.regular, in: shape)
                 .overlay(
-                    shape.strokeBorder(Color.white.opacity(isActive ? 0.42 : 0.18), lineWidth: isActive ? 1.5 : 1.0)
+                    shape.strokeBorder(
+                        harmony.borderTint.opacity(isActive ? 0.56 : 0.30),
+                        lineWidth: isActive ? 1.5 : 1.0
+                    )
                 )
         }
     }

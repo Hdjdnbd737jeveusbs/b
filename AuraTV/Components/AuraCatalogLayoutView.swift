@@ -305,10 +305,17 @@ struct AuraCatalogLayoutView<
     @State private var didApplyInitialFocus: Bool = false
     @State private var backdropScrollProgress: CGFloat = 0
 
+    private var artworkHarmony: AuraArtworkColorHarmony {
+        let extracted = themeCoordinator.focusedGlowColor
+        return AuraArtworkColorHarmony.resolve(
+            from: extracted == .clear ? nil : extracted,
+            reduceTransparency: reduceTransparency
+        )
+    }
+
     private var localizedScrimTint: Color {
         guard !reduceTransparency else { return .black }
-        let extracted = themeCoordinator.focusedGlowColor
-        return extracted == .clear ? .black : extracted
+        return artworkHarmony.ambientWash
     }
 
     private static var debugCatalogFocusArgument: String? {
@@ -516,7 +523,10 @@ struct AuraCatalogLayoutView<
                     image
                         .resizable()
                         .aspectRatio(contentMode: .fill)
+                        .frame(width: 1920, height: 1080, alignment: .top)
+                        .offset(y: -145)
                         .frame(maxWidth: .infinity, minHeight: heroHeight, maxHeight: heroHeight, alignment: .top)
+                        .clipped()
                 } placeholder: {
                     Rectangle().fill(Color.black)
                 }
@@ -542,10 +552,10 @@ struct AuraCatalogLayoutView<
             LinearGradient(
                 stops: [
                     .init(color: .clear, location: 0.0),
-                    .init(color: .clear, location: 0.44),
-                    .init(color: localizedScrimTint.opacity(0.32), location: 0.62),
-                    .init(color: Color.black.opacity(0.76), location: 0.78),
-                    .init(color: Color.black.opacity(0.95), location: 0.90),
+                    .init(color: .clear, location: 0.48),
+                    .init(color: localizedScrimTint.opacity(0.40), location: 0.62),
+                    .init(color: Color.black.opacity(0.80), location: 0.76),
+                    .init(color: Color.black.opacity(0.96), location: 0.89),
                     .init(color: .black, location: 1.0)
                 ],
                 startPoint: .top,
@@ -556,9 +566,9 @@ struct AuraCatalogLayoutView<
             LinearGradient(
                 stops: [
                     .init(color: .white, location: 0.0),
-                    .init(color: .white, location: 0.48),
-                    .init(color: .white.opacity(0.68), location: 0.68),
-                    .init(color: .white.opacity(0.18), location: 0.86),
+                    .init(color: .white, location: 0.52),
+                    .init(color: .white.opacity(0.70), location: 0.70),
+                    .init(color: .white.opacity(0.18), location: 0.88),
                     .init(color: .clear, location: 1.0)
                 ],
                 startPoint: .top,

@@ -114,12 +114,11 @@ struct MovieDetailView: View {
     private var resolvedMetadataItems: [String] {
         guard let detail = viewModel.movieDetail else { return [] }
         let year = detail.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
-        let cert = viewModel.certification.flatMap { $0.isEmpty ? nil : $0 }
         let runtime = detail.runtime.flatMap { $0 > 0 ? formatRuntime($0) : nil }
         let rawGenres = detail.genres?.map(\.name) ?? viewModel.addonMeta?.genres ?? []
         let joinedGenres = rawGenres.prefix(2).joined(separator: ", ")
         let genres = joinedGenres.isEmpty ? nil : joinedGenres
-        return [year, cert, runtime, genres].compactMap { $0 }
+        return [year, runtime, genres].compactMap { $0 }
     }
 
     private var resolvedOverview: String? {

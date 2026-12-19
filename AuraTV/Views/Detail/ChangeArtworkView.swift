@@ -422,6 +422,8 @@ struct ChangeArtworkView: View {
 
     @State private var showFromLinkAlert: Bool = false
     @State private var customLinkInput: String = ""
+    @State private var themeCoordinator = AppThemeCoordinator.shared
+    @State private var extractedPreviewColor: Color? = nil
 
     @FocusState private var focusTarget: ArtworkFocus?
 
@@ -453,9 +455,21 @@ struct ChangeArtworkView: View {
 
     enum ArtworkFocus: Hashable {
         case back
-        case more
         case apply
         case asset(String)
+    }
+
+    private var artworkHarmony: AuraArtworkColorHarmony {
+        let source = extractedPreviewColor ?? (themeCoordinator.focusedGlowColor == .clear ? nil : themeCoordinator.focusedGlowColor)
+        return AuraArtworkColorHarmony.resolve(from: source, reduceTransparency: reduceTransparency)
+    }
+
+    private var thumbnailWidthForCurrentTab: CGFloat {
+        switch selectedTab {
+        case .posters, .seasonPosters: return 135
+        case .backdrops: return 380
+        case .logos: return 300
+        }
     }
 
     private var focusedAssetPath: String? {
@@ -504,15 +518,6 @@ struct ChangeArtworkView: View {
 
     private var previewedLogoPath: String? {
         draft.previewedLogoPath ?? committedLogoPath
-    }
-
-    private var focusedAsset: TMDBImageAsset? {
-        guard let focusedAssetPath else { return nil }
-        return currentAssets.first(where: { $0.filePath == focusedAssetPath })
-    }
-
-    private var activeStagedOrFirstPath: String? {
-        focusedAssetPath ?? draft.activePreviewPath(for: selectedTab) ?? currentAssets.first?.filePath
     }
 
     private var hasAnyUncommittedChange: Bool {
@@ -580,6 +585,17 @@ struct ChangeArtworkView: View {
                 )
             }
             await loadArtwork()
+        }
+        .task(id: previewedBackdropPath) {
+            guard let url = AuraArtworkURLBuilder.candidateURLs(
+                paths: [previewedBackdropPath],
+                role: .catalogCard
+            ).first else {
+                return
+            }
+            if let color = await AuraImageCache.shared.extractGlowColor(for: url), !Task.isCancelled {
+                extractedPreviewColor = color
+            }
         }
         .onChange(of: focusTarget) { _, newTarget in
             guard case .asset(let newPath) = newTarget else { return }
@@ -695,22 +711,19 @@ struct ChangeArtworkView: View {
                     .allowsHitTesting(false)
                 }
 
-                // Restrained top & bottom scrims keeping upper/center artwork bright while preserving header & dock contrast
+                // Restrained top & bottom scrims keeping full-bleed artwork bright and unobstructed
                 LinearGradient(
                     stops: [
-                        .init(color: Color.black.opacity(0.50), location: 0.0),
-                        .init(color: .clear, location: 0.22),
+                        .init(color: Color.black.opacity(0.42), location: 0.0),
+                        .init(color: .clear, location: 0.18),
                         .init(color: .clear, location: 0.56),
-                        .init(color: Color.black.opacity(0.72), location: 0.82),
-                        .init(color: Color.black.opacity(0.92), location: 1.0)
+                        .init(color: artworkHarmony.deepCanvas.opacity(0.58), location: 0.78),
+                        .init(color: Color.black.opacity(0.84), location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
                 .allowsHitTesting(false)
-
-                AuraCinematicScrim.detailLeftScrim
-                    .allowsHitTesting(false)
             }
             .frame(width: width, height: height)
         }
@@ -718,10 +731,13 @@ struct ChangeArtworkView: View {
         .allowsHitTesting(false)
     }
 
-    // MARK: - Top Navigation & Upper-Right Apply Action
+    // MARK: - Top Navigation & Upper-Right Apply Action (Reference 09_Change_Artwork)
 
     private var topBarHeader: some View {
-        HStack(alignment: .center, spacing: 20) {
+        let isApplyFocused = focusTarget == .apply
+        let applyShape = Capsule(style: .continuous)
+
+        return HStack(alignment: .center, spacing: 20) {
             Button(action: dismissWithoutCommitting) {
                 HStack(spacing: 8) {
                     Image(systemName: "chevron.left")
@@ -740,211 +756,174 @@ struct ChangeArtworkView: View {
             .accessibilityIdentifier("artwork-back-button")
             .accessibilityLabel("Back without saving")
 
-            artworkCategoryPicker
-
             Spacer()
 
-            AuraNativeGlassActionGroup(spacing: 12) {
-                AuraNativeMoreMenu(accessibilityTitle: "Artwork Options") {
-                    Button {
-                        showFromLinkAlert = true
-                    } label: {
-                        Label("Add from URL...", systemImage: "link")
-                    }
-
-                    Button {
-                        draft.togglePendingRotationEnabled()
-                    } label: {
-                        Label(
-                            draft.pendingRotationEnabled ? "Disable Artwork Rotation" : "Enable Artwork Rotation",
-                            systemImage: "square.stack"
-                        )
-                    }
-
-                    Button(role: .destructive) {
-                        restoreDefaultArtwork()
-                    } label: {
-                        Label("Restore Default Artwork", systemImage: AuraSymbols.rewatch)
-                    }
-                }
-                .focused($focusTarget, equals: .more)
-                .accessibilityIdentifier("artwork-more-menu")
-
-                AuraNativeCapsuleButton(
-                    title: "Apply",
-                    prominent: true,
-                    action: commitPendingAndDismiss
-                )
-                .focused($focusTarget, equals: .apply)
-                .accessibilityIdentifier("artwork-apply-button")
-                .accessibilityLabel("Apply Artwork")
-                .accessibilityValue(hasAnyUncommittedChange ? "Uncommitted Preview" : "Applied")
+            Button(action: commitPendingAndDismiss) {
+                Text("Apply")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 28)
+                    .padding(.vertical, 10)
+                    .background(
+                        applyShape.fill(isApplyFocused ? Color.white : Color(white: 0.92))
+                    )
+                    .clipShape(applyShape)
+                    .contentShape(applyShape)
+                    .scaleEffect(isApplyFocused && !reduceMotion ? 1.06 : 1.0)
+                    .shadow(
+                        color: isApplyFocused ? Color.white.opacity(0.32) : Color.black.opacity(0.34),
+                        radius: isApplyFocused ? 14 : 8,
+                        y: isApplyFocused ? 4 : 3
+                    )
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isApplyFocused)
             }
+            .buttonStyle(AuraApplyCapsuleButtonStyle())
+            .focusEffectDisabled()
+            .focused($focusTarget, equals: .apply)
+            .accessibilityIdentifier("artwork-apply-button")
+            .accessibilityLabel("Apply Artwork")
+            .accessibilityValue(hasAnyUncommittedChange ? "Uncommitted Preview" : "Applied")
         }
         .focusSection()
     }
 
-    private var artworkCategoryPicker: some View {
-        let tabs = ArtworkTab.allCases.filter { mediaType != "movie" || $0 != .seasonPosters }
-        return Picker("Artwork Category", selection: $selectedTab) {
-            ForEach(tabs) { tab in
-                Text(tab.rawValue)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .tag(tab)
-            }
-        }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .frame(minWidth: mediaType == "movie" ? 640 : 920, maxWidth: mediaType == "movie" ? 720 : 1020)
-        .accessibilityIdentifier("artwork-category-picker")
-    }
-
-    // MARK: - Lower-Left Live Logo & Preview/Committed Status
+    // MARK: - Lower-Left Live Logo (Clean — Zero Committed/Resolution Subtitle Text)
 
     private var lowerLeftLogoAndStatus: some View {
         HStack(alignment: .bottom) {
-            VStack(alignment: .leading, spacing: 10) {
-                TitleLogoView(
-                    title: title,
-                    mediaType: mediaType == "series" ? "tv" : "movie",
-                    tmdbId: tmdbId,
-                    preloadedLogoPath: previewedLogoPath,
-                    maxWidth: 500,
-                    maxHeight: 112,
-                    fallbackFontSize: 50,
-                    alignment: .leading
-                )
-                .id(previewedLogoPath ?? defaultLogoPath ?? title)
-
-                Text(statusCaptionText)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.76))
-                    .lineLimit(1)
-                    .accessibilityIdentifier("artwork-preview-status")
-            }
+            TitleLogoView(
+                title: title,
+                mediaType: mediaType == "series" ? "tv" : "movie",
+                tmdbId: tmdbId,
+                preloadedLogoPath: previewedLogoPath,
+                maxWidth: 500,
+                maxHeight: 112,
+                fallbackFontSize: 50,
+                alignment: .leading
+            )
+            .id(previewedLogoPath ?? defaultLogoPath ?? title)
             Spacer()
         }
         .allowsHitTesting(false)
     }
 
-    private var statusCaptionText: String {
-        if saveErrorMessage != nil {
-            return "Save Failed — Press Apply to Retry"
-        }
-        let asset = focusedAsset ?? currentAssets.first(where: { $0.filePath == draft.activePreviewPath(for: selectedTab) })
-        let stateTag: String = {
-            if draft.hasUncommittedRotationChange {
-                return "Rotation Pending — Press Apply to Save"
-            }
-            if let path = asset?.filePath {
-                if path == draft.committedPath(for: selectedTab) {
-                    return "Committed Artwork"
-                }
-                if path == draft.activePreviewPath(for: selectedTab) {
-                    return "Previewing — Press Apply to Save"
-                }
-            }
-            return hasAnyUncommittedChange ? "Previewing — Press Apply to Save" : title
-        }()
-
-        if let w = asset?.width, let h = asset?.height {
-            return "\(stateTag) · \(w) × \(h)"
-        }
-        return stateTag
-    }
-
-    // MARK: - Floating Bottom Liquid Glass Thumbnail Strip Dock
+    // MARK: - Shrink-Wrapped Floating Bottom Liquid Glass Thumbnail Strip Dock
 
     private var bottomFloatingDock: some View {
-        let dockShape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+        let dockShape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        let harmony = artworkHarmony
+        let cardSpacing: CGFloat = 22
+        let horizontalInset: CGFloat = 24
+        let maxDockWidth: CGFloat = 1816
+        let intrinsicDockWidth: CGFloat = {
+            guard !currentAssets.isEmpty else { return 640 }
+            let count = CGFloat(currentAssets.count)
+            let gaps = CGFloat(max(currentAssets.count - 1, 0))
+            return (count * thumbnailWidthForCurrentTab) + (gaps * cardSpacing) + (horizontalInset * 2)
+        }()
+        let resolvedDockWidth = min(intrinsicDockWidth, maxDockWidth)
 
-        return Group {
-            if isLoading {
-                HStack(spacing: 16) {
-                    ProgressView().tint(.white)
-                    Text("Loading \(selectedTab.rawValue)...")
-                        .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.84))
-                }
-                .frame(maxWidth: .infinity, minHeight: 236)
-            } else if let errorMessage, currentAssets.isEmpty {
-                VStack(spacing: 8) {
-                    Text("Unable to Load Artwork")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(.white)
-                    Text(errorMessage)
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(AuraColorSystem.metadataGray)
-                }
-                .frame(maxWidth: .infinity, minHeight: 236)
-            } else if currentAssets.isEmpty {
-                HStack(spacing: 12) {
-                    Image(systemName: "photo.on.rectangle.angled")
-                        .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.45))
-                    Text("No \(selectedTab.rawValue) Available")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.75))
-                }
-                .frame(maxWidth: .infinity, minHeight: 236)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    ScrollViewReader { proxy in
-                        LazyHStack(spacing: 24) {
-                            ForEach(Array(currentAssets.enumerated()), id: \.element.filePath) { idx, asset in
-                                ArtworkThumbnailCardView(
-                                    index: idx,
-                                    asset: asset,
-                                    tab: selectedTab,
-                                    isFocused: focusedAssetPath == asset.filePath,
-                                    isPreviewed: draft.activePreviewPath(for: selectedTab) == asset.filePath,
-                                    isCommitted: draft.committedPath(for: selectedTab) == asset.filePath,
-                                    isMultiEnabled: draft.pendingRotationEnabled,
-                                    isMultiSelected: isAssetMultiSelected(asset.filePath),
-                                    onActivate: {
-                                        if draft.pendingRotationEnabled && selectedTab != .logos {
-                                            toggleMultiArtwork(asset.filePath)
-                                        } else {
-                                            draft.preview(asset.filePath, category: selectedTab)
-                                            focusTarget = .apply
-                                        }
-                                    }
-                                )
-                                .equatable()
-                                .focused($focusTarget, equals: .asset(asset.filePath))
-                                .id(asset.filePath)
+        return HStack(spacing: 0) {
+            Spacer(minLength: 0)
+
+            Group {
+                if isLoading {
+                    HStack(spacing: 16) {
+                        ProgressView().tint(.white)
+                        Text("Loading \(selectedTab.rawValue)...")
+                            .font(.system(size: 19, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.84))
+                    }
+                    .frame(width: 560, height: 236)
+                } else if let errorMessage, currentAssets.isEmpty {
+                    VStack(spacing: 8) {
+                        Text("Unable to Load Artwork")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(.white)
+                        Text(errorMessage)
+                            .font(.system(size: 16, weight: .regular))
+                            .foregroundStyle(AuraColorSystem.metadataGray)
+                    }
+                    .frame(width: 640, height: 236)
+                } else if currentAssets.isEmpty {
+                    HStack(spacing: 12) {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.system(size: 24, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.45))
+                        Text("No \(selectedTab.rawValue) Available")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
+                    .frame(width: 560, height: 236)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        ScrollViewReader { proxy in
+                            LazyHStack(spacing: cardSpacing) {
+                                ForEach(Array(currentAssets.enumerated()), id: \.element.filePath) { idx, asset in
+                                    ArtworkThumbnailCardView(
+                                        index: idx,
+                                        asset: asset,
+                                        tab: selectedTab,
+                                        isFocused: focusedAssetPath == asset.filePath,
+                                        isPreviewed: draft.activePreviewPath(for: selectedTab) == asset.filePath,
+                                        isCommitted: draft.committedPath(for: selectedTab) == asset.filePath,
+                                        isMultiEnabled: draft.pendingRotationEnabled,
+                                        isMultiSelected: isAssetMultiSelected(asset.filePath),
+                                        onActivate: {
+                                            if draft.pendingRotationEnabled && selectedTab != .logos {
+                                                toggleMultiArtwork(asset.filePath)
+                                            } else {
+                                                draft.preview(asset.filePath, category: selectedTab)
+                                                focusTarget = .apply
+                                            }
+                                        },
+                                        onRestoreDefault: restoreDefaultArtwork,
+                                        onAddFromURL: { showFromLinkAlert = true },
+                                        onToggleRotation: { draft.togglePendingRotationEnabled() }
+                                    )
+                                    .equatable()
+                                    .focused($focusTarget, equals: .asset(asset.filePath))
+                                    .id(asset.filePath)
+                                }
                             }
-                        }
-                        .padding(.horizontal, 28)
-                        .padding(.vertical, 22)
-                        .onChange(of: focusTarget) { _, newTarget in
-                            guard case .asset(let newPath) = newTarget else { return }
-                            withAnimation(AuraAccessibility.effectiveAnimation(.easeInOut(duration: 0.18), reduceMotion: reduceMotion)) {
-                                proxy.scrollTo(newPath, anchor: .center)
+                            .padding(.horizontal, horizontalInset)
+                            .padding(.vertical, 22)
+                            .onChange(of: focusTarget) { _, newTarget in
+                                guard case .asset(let newPath) = newTarget else { return }
+                                withAnimation(AuraAccessibility.effectiveAnimation(.easeInOut(duration: 0.18), reduceMotion: reduceMotion)) {
+                                    proxy.scrollTo(newPath, anchor: .center)
+                                }
                             }
                         }
                     }
+                    .scrollClipDisabled()
+                    .frame(width: resolvedDockWidth, height: 258)
+                    .focusSection()
                 }
-                .scrollClipDisabled()
-                .frame(height: 248)
-                .focusSection()
             }
-        }
-        .background {
-            if reduceTransparency {
-                dockShape
-                    .fill(AuraColorSystem.reducedTransparencySurface)
+            .background {
+                if reduceTransparency {
+                    dockShape
+                        .fill(AuraColorSystem.reducedTransparencySurface)
+                        .overlay(
+                            dockShape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                        )
+                } else {
+                    ZStack {
+                        dockShape
+                            .fill(harmony.deepCanvas.opacity(0.76))
+                            .glassEffect(.regular, in: dockShape)
+
+                        dockShape
+                            .fill(harmony.cardTint.opacity(0.26))
+                    }
                     .overlay(
-                        dockShape.strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                        dockShape.strokeBorder(harmony.borderTint.opacity(0.24), lineWidth: 1)
                     )
-            } else {
-                dockShape
-                    .fill(Color.black.opacity(0.46))
-                    .glassEffect(.regular, in: dockShape)
-                    .overlay(
-                        dockShape.strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                    )
+                }
             }
+
+            Spacer(minLength: 0)
         }
     }
 
@@ -1145,7 +1124,17 @@ struct ChangeArtworkView: View {
     }
 }
 
-// MARK: - Thumbnail Card (Low-Res Decode + Focused / Previewed / Committed Distinction)
+// MARK: - Prominent White Apply Button Style
+
+private struct AuraApplyCapsuleButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Thumbnail Card (Clean Full-Bleed Artwork + Focused Outline)
 
 private struct ArtworkThumbnailCardView: View, Equatable {
     let index: Int
@@ -1157,6 +1146,9 @@ private struct ArtworkThumbnailCardView: View, Equatable {
     let isMultiEnabled: Bool
     let isMultiSelected: Bool
     let onActivate: () -> Void
+    let onRestoreDefault: () -> Void
+    let onAddFromURL: () -> Void
+    let onToggleRotation: () -> Void
 
     static func == (lhs: ArtworkThumbnailCardView, rhs: ArtworkThumbnailCardView) -> Bool {
         lhs.index == rhs.index &&
@@ -1174,7 +1166,7 @@ private struct ArtworkThumbnailCardView: View, Equatable {
         case .posters, .seasonPosters:
             return CGSize(width: 135, height: 202)
         case .backdrops:
-            return CGSize(width: 360, height: 202)
+            return CGSize(width: 380, height: 214)
         case .logos:
             return CGSize(width: 300, height: 170)
         }
@@ -1186,16 +1178,6 @@ private struct ArtworkThumbnailCardView: View, Equatable {
         case .posters, .seasonPosters: return .listRowPoster
         case .logos: return .compactTitleLogo
         }
-    }
-
-    private var stateBadgeText: String? {
-        if isCommitted {
-            return "Current"
-        }
-        if isPreviewed && !isFocused {
-            return "Preview"
-        }
-        return nil
     }
 
     var body: some View {
@@ -1232,32 +1214,6 @@ private struct ArtworkThumbnailCardView: View, Equatable {
                 }
                 .background(tab == .logos ? Color.auraSurface : Color.clear)
 
-                if let stateBadgeText {
-                    VStack {
-                        Spacer()
-                        HStack {
-                            HStack(spacing: 4) {
-                                if isCommitted {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 10, weight: .bold))
-                                }
-                                Text(stateBadgeText)
-                                    .font(.system(size: 11, weight: .semibold))
-                            }
-                            .foregroundStyle(isCommitted ? .black : .white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(
-                                isCommitted ? Color.white : Color.black.opacity(0.76),
-                                in: Capsule(style: .continuous)
-                            )
-                            .padding(10)
-
-                            Spacer()
-                        }
-                    }
-                }
-
                 if isMultiEnabled {
                     VStack {
                         HStack {
@@ -1276,14 +1232,36 @@ private struct ArtworkThumbnailCardView: View, Equatable {
             .overlay(
                 cardShape
                     .strokeBorder(
-                        isFocused ? Color.white : (isPreviewed ? Color.white.opacity(0.58) : Color.white.opacity(0.14)),
-                        lineWidth: isFocused ? 3.5 : (isPreviewed ? 2.0 : 1.0)
+                        isFocused ? Color.white : (isPreviewed ? Color.white.opacity(0.45) : Color.white.opacity(0.14)),
+                        lineWidth: isFocused ? 3.5 : (isPreviewed ? 1.5 : 1.0)
                     )
             )
             .contentShape(.hoverEffect, cardShape)
             .hoverEffect(.highlight)
         }
         .buttonStyle(.borderless)
+        .contextMenu {
+            Button(role: .destructive) {
+                onRestoreDefault()
+            } label: {
+                Label("Restore Default Artwork", systemImage: AuraSymbols.rewatch)
+            }
+
+            Button {
+                onAddFromURL()
+            } label: {
+                Label("Add from URL...", systemImage: "link")
+            }
+
+            Button {
+                onToggleRotation()
+            } label: {
+                Label(
+                    isMultiEnabled ? "Disable Artwork Rotation" : "Enable Artwork Rotation",
+                    systemImage: "square.stack"
+                )
+            }
+        }
         .accessibilityIdentifier("artwork-option-\(index)")
         .accessibilityLabel("\(tab.rawValue) option \(index + 1)")
         .accessibilityValue(isCommitted ? "Committed" : (isPreviewed ? "Previewing" : ""))

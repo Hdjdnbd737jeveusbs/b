@@ -11,6 +11,9 @@ enum AuraColorSystem {
     /// Primary 10-foot cinema canvas (`#000000`).
     static let canvas = Color.black
 
+    /// Refined Dark Charcoal canvas (`#0E1016`) for Search and Settings screens.
+    static let charcoalCanvas = Color(red: 14.0 / 255.0, green: 16.0 / 255.0, blue: 22.0 / 255.0)
+
     /// Elevated neutral charcoal container surface (`#141416`, zero chromatic tint).
     static let elevatedSurface = Color(red: 20.0 / 255.0, green: 20.0 / 255.0, blue: 22.0 / 255.0)
 
@@ -186,9 +189,9 @@ enum AuraDesignMetrics {
     /// Shared 4-column catalog grid layout constants (Movies, Series, Collections).
     static let catalogGridColumns: Int = 4
     static let catalogGridSpacing: CGFloat = 32
-    static let catalogRowVerticalSpacing: CGFloat = 32
-    static let catalogHeroHeaderHeight: CGFloat = 740
-    static let catalogGridTopOffset: CGFloat = 442
+    static let catalogRowVerticalSpacing: CGFloat = 26
+    static let catalogHeroHeaderHeight: CGFloat = 760
+    static let catalogGridTopOffset: CGFloat = 472
 
     /// Computes exact 16:9 pixel-aligned card size for a fixed column count inside available content width.
     static func catalogGridCardSize(
@@ -406,6 +409,7 @@ struct AuraNativeCircleButton: View {
     var accessibilityHintText: String? = nil
     var isSelected: Bool = false
     var prominent: Bool = false
+    var prominentHeroSize: Bool = false
     let action: () -> Void
 
     var body: some View {
@@ -423,15 +427,17 @@ struct AuraNativeCircleButton: View {
             }
         }
         .buttonBorderShape(.circle)
+        .controlSize(.small)
         .accessibilityLabel(accessibilityTitle)
         .accessibilityHint(accessibilityHintText ?? "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var iconLabel: some View {
-        Image(systemName: systemImage)
-            .font(AuraTypography.actionLabel)
-            .frame(width: 32, height: 32)
+        let diameter: CGFloat = prominentHeroSize ? 46 : 32
+        return Image(systemName: systemImage)
+            .font(prominentHeroSize ? .system(size: 22, weight: .semibold) : AuraTypography.actionLabel)
+            .frame(width: diameter, height: diameter)
     }
 }
 
@@ -509,15 +515,17 @@ extension AuraNativeMinimalCircleButton where LabelContent == AuraNativeMinimalS
 /// Genuine native circular `Menu` control (`•••` More Options) for detail action bars (approved A2-1).
 struct AuraNativeMoreMenu<MenuContent: View>: View {
     var accessibilityTitle: String = "More Options"
+    var prominentHeroSize: Bool = false
     @ViewBuilder var menuContent: () -> MenuContent
 
     var body: some View {
-        Menu {
+        let diameter: CGFloat = prominentHeroSize ? 46 : 32
+        return Menu {
             menuContent()
         } label: {
             Image(systemName: AuraSymbols.more)
-                .font(AuraTypography.actionLabel)
-                .frame(width: 32, height: 32)
+                .font(prominentHeroSize ? .system(size: 22, weight: .semibold) : AuraTypography.actionLabel)
+                .frame(width: diameter, height: diameter)
         }
         .menuStyle(.button)
         .buttonStyle(.glass)

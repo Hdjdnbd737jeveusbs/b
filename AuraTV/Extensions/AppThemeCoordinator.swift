@@ -1,6 +1,70 @@
 import Foundation
 import SwiftUI
+import UIKit
 import Observation
+
+// MARK: - App-Wide Artwork Color Harmony Palette
+
+/// Cohesive dark-glass color harmony palette derived from the active title's poster/backdrop artwork.
+/// Keeps lower washes, frosted glass cards, borders, and obsidian sidebar bleed tonally unified
+/// with the active film/show rather than collapsing to flat black.
+struct AuraArtworkColorHarmony: Equatable, Sendable {
+    let deepCanvas: Color
+    let ambientWash: Color
+    let cardTint: Color
+    let borderTint: Color
+    let sidebarBleed: Color
+
+    /// Refined deep midnight-slate default used before artwork color extraction finishes or for monochrome titles.
+    static let midnightDefault = AuraArtworkColorHarmony(
+        deepCanvas: Color(hue: 0.60, saturation: 0.30, brightness: 0.09),
+        ambientWash: Color(hue: 0.60, saturation: 0.42, brightness: 0.24),
+        cardTint: Color(hue: 0.60, saturation: 0.34, brightness: 0.22),
+        borderTint: Color(hue: 0.60, saturation: 0.24, brightness: 0.56),
+        sidebarBleed: Color(hue: 0.60, saturation: 0.44, brightness: 0.28)
+    )
+
+    static func resolve(from sourceColor: Color?, reduceTransparency: Bool = false) -> AuraArtworkColorHarmony {
+        guard !reduceTransparency else {
+            return AuraArtworkColorHarmony(
+                deepCanvas: .black,
+                ambientWash: .black,
+                cardTint: AuraColorSystem.reducedTransparencySurface,
+                borderTint: Color.white.opacity(0.28),
+                sidebarBleed: .clear
+            )
+        }
+        guard let sourceColor, sourceColor != .clear else {
+            return .midnightDefault
+        }
+
+        let uiColor = UIColor(sourceColor)
+        var hue: CGFloat = 0
+        var sat: CGFloat = 0
+        var bri: CGFloat = 0
+        var alpha: CGFloat = 0
+        guard uiColor.getHue(&hue, saturation: &sat, brightness: &bri, alpha: &alpha), alpha > 0.05 else {
+            return .midnightDefault
+        }
+
+        // Preserve film hue; for near-achromatic/dark scenes (e.g. tuxedo noir) lift subtly toward deep slate-navy
+        let resolvedHue: Double = sat < 0.06 ? 0.61 : Double(hue)
+        let baseSat = Double(max(sat, 0.26))
+        let deepSat = min(max(baseSat * 0.72, 0.24), 0.56)
+        let washSat = min(max(baseSat * 0.88, 0.32), 0.68)
+        let cardSat = min(max(baseSat * 0.70, 0.28), 0.54)
+        let borderSat = min(cardSat * 0.65, 0.36)
+        let bleedSat = min(max(baseSat * 0.94, 0.36), 0.76)
+
+        return AuraArtworkColorHarmony(
+            deepCanvas: Color(hue: resolvedHue, saturation: deepSat, brightness: 0.10),
+            ambientWash: Color(hue: resolvedHue, saturation: washSat, brightness: 0.26),
+            cardTint: Color(hue: resolvedHue, saturation: cardSat, brightness: 0.24),
+            borderTint: Color(hue: resolvedHue, saturation: borderSat, brightness: 0.64),
+            sidebarBleed: Color(hue: resolvedHue, saturation: bleedSat, brightness: 0.36)
+        )
+    }
+}
 
 // MARK: - Background Theme Styles (Settings > Appearance)
 

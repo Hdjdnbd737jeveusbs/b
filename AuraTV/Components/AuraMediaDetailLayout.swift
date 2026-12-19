@@ -111,13 +111,23 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
         )
     }
 
+    private var artworkHarmony: AuraArtworkColorHarmony {
+        guard backgroundStyle != "OLED Black" else {
+            return AuraArtworkColorHarmony.resolve(from: nil, reduceTransparency: true)
+        }
+        let source: Color? = {
+            if let ambientGlowColor, ambientGlowColor != .clear {
+                return ambientGlowColor
+            }
+            let coordinated = themeCoordinator.focusedGlowColor
+            return coordinated == .clear ? nil : coordinated
+        }()
+        return AuraArtworkColorHarmony.resolve(from: source, reduceTransparency: reduceTransparency)
+    }
+
     private var localizedScrimTint: Color {
         guard !reduceTransparency, backgroundStyle != "OLED Black" else { return .black }
-        if let ambientGlowColor, ambientGlowColor != .clear {
-            return ambientGlowColor
-        }
-        let coordinated = themeCoordinator.focusedGlowColor
-        return coordinated == .clear ? .black : coordinated
+        return artworkHarmony.ambientWash
     }
 
     private var breadcrumbTitle: String {
@@ -558,7 +568,8 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
             AuraNativeCircleButton(
                 systemImage: isInWatchlist ? "bookmark.fill" : AuraSymbols.add,
                 accessibilityTitle: isInWatchlist ? "Remove from Watchlist" : "Add to Watchlist",
-                isSelected: isInWatchlist
+                isSelected: isInWatchlist,
+                prominentHeroSize: true
             ) {
                 onFocusRecorded(.watchlist)
                 onToggleWatchlist()
@@ -569,7 +580,8 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
             AuraNativeCircleButton(
                 systemImage: isWatched ? AuraSymbols.watchedFill : AuraSymbols.checkmark,
                 accessibilityTitle: isWatched ? "Marked as Watched" : "Mark as Watched",
-                isSelected: isWatched
+                isSelected: isWatched,
+                prominentHeroSize: true
             ) {
                 onFocusRecorded(.watched)
                 onToggleWatched()
@@ -577,7 +589,7 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
             .focused(focusedButton, equals: .watched)
             .accessibilityIdentifier("detail-watched-button")
 
-            AuraNativeMoreMenu {
+            AuraNativeMoreMenu(prominentHeroSize: true) {
                 Button {
                     onFocusRecorded(.more)
                     onPlay(true)

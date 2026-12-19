@@ -84,7 +84,10 @@ struct SpotlightCarouselView: View {
     private var localizedScrimTint: Color {
         guard !reduceTransparency else { return .black }
         let extracted = themeCoordinator.focusedGlowColor
-        return extracted == .clear ? .black : extracted
+        return AuraArtworkColorHarmony.resolve(
+            from: extracted == .clear ? nil : extracted,
+            reduceTransparency: reduceTransparency
+        ).ambientWash
     }
 
     private var isHeroFocused: Bool {

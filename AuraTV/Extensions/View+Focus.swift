@@ -35,6 +35,12 @@ final class AuraNavigationMemory {
     var pendingAddonNavigation: StremioMetaPreview?
     var pendingAddonTabKey: String?
 
+    /// Reactive indicator used by the floating sidebar overlay so pushed detail views hide the root pill.
+    var hasActiveDetail: Bool = false
+
+    /// Reactive indicator set by SettingsView whenever a nested settings form is pushed onto its stack.
+    var hasActiveNestedSettings: Bool = false
+
     /// Incremented when returning inside a detail view or switching back cleanly.
     @ObservationIgnored var activeTabKey: String = "Home"
     @ObservationIgnored private var lastFocusedItemByTab: [String: String] = [:]
@@ -147,11 +153,17 @@ final class AuraNavigationMemory {
     func pushDetail(id: UUID, dismiss: @escaping () -> Void) {
         detailDismissStack.removeAll { $0.id == id }
         detailDismissStack.append((id: id, dismiss: dismiss))
+        if !hasActiveDetail {
+            hasActiveDetail = true
+        }
     }
 
     func popDetail(id: UUID) {
         let wasActive = !detailDismissStack.isEmpty
         detailDismissStack.removeAll { $0.id == id }
+        if detailDismissStack.isEmpty && hasActiveDetail {
+            hasActiveDetail = false
+        }
         if wasActive && detailDismissStack.isEmpty {
             let tab = activeTabKey
             let expectedTarget = lastFocusedItemByTab[tab]
@@ -169,5 +181,34 @@ final class AuraNavigationMemory {
                 }
             }
         }
+    }
+}
+
+// MARK: - Obsidian Sidebar Trigger Environment
+
+private struct AuraExpandSidebarActionKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var auraExpandSidebarAction: (() -> Void)? {
+        get { self[AuraExpandSidebarActionKey.self] }
+        set { self[AuraExpandSidebarActionKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Attaches root-level Siri Remote triggers (Left at leading edge or Menu at stack root) to expand the Obsidian Sidebar
+    /// without intercepting NavigationStack pop gestures on pushed detail or nested settings views.
+    func auraSidebarRootTriggers(onExpand: @escaping () -> Void) -> some View {
+        self
+            .onMoveCommand { direction in
+                if direction == .left {
+                    onExpand()
+                }
+            }
+            .onExitCommand {
+                onExpand()
+            }
     }
 }
