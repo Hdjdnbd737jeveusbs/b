@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import GameController
 import Observation
 
 // MARK: - Smart Navigation, Focus & Scroll Memory (Zero Re-render During Scrolling)
@@ -102,7 +103,7 @@ final class AuraNavigationMemory {
         pendingTargetExpiryTaskByTab[tabKey]?.cancel()
         pendingInitialTargetByTab[tabKey] = remembered
         pendingTargetExpiryTaskByTab[tabKey] = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(4.0))
+            try? await Task.sleep(for: .milliseconds(1200))
             guard !Task.isCancelled else { return }
             AuraNavigationMemory.shared.clearPendingFocusTarget(for: tabKey, expectedItemId: remembered)
         }
@@ -241,5 +242,244 @@ extension View {
             .onExitCommand {
                 onExpand(.menu)
             }
+    }
+}
+
+// MARK: - Native UIKit UIFocusGuide Bridge (Deterministic Directional Focus Routing)
+
+/// Lightweight reusable `UIFocusGuide` wrapper enabling deterministic Siri Remote directional
+/// focus routing across SwiftUI layout boundaries (e.g. Sidebar trailing exit & Hero-to-Shelf seam)
+/// without `Task.sleep` hacks or stealing passive focus.
+struct AuraFocusGuideBridge: UIViewRepresentable {
+    let isEnabled: Bool
+    let onFocusRedirect: () -> Void
+
+    @MainActor
+    final class Coordinator {
+        var onFocusRedirect: () -> Void
+        init(onFocusRedirect: @escaping () -> Void) {
+            self.onFocusRedirect = onFocusRedirect
+        }
+    }
+
+    final class RedirectProxyView: UIView {
+        var isGuideEnabled: Bool = true
+        var onFocusEntered: (() -> Void)?
+
+        override var canBecomeFocused: Bool { isGuideEnabled }
+
+        override func didUpdateFocus(
+            in context: UIFocusUpdateContext,
+            with coordinator: UIFocusAnimationCoordinator
+        ) {
+            super.didUpdateFocus(in: context, with: coordinator)
+            if context.nextFocusedView === self && isGuideEnabled {
+                onFocusEntered?()
+            }
+        }
+    }
+
+    final class GuideHostView: UIView {
+        let focusGuide = UIFocusGuide()
+        let proxyView = RedirectProxyView()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            isUserInteractionEnabled = false
+
+            proxyView.backgroundColor = .clear
+            proxyView.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(proxyView)
+            addLayoutGuide(focusGuide)
+
+            NSLayoutConstraint.activate([
+                proxyView.widthAnchor.constraint(equalToConstant: 2),
+                proxyView.heightAnchor.constraint(equalToConstant: 2),
+                proxyView.centerXAnchor.constraint(equalTo: centerXAnchor),
+                proxyView.centerYAnchor.constraint(equalTo: centerYAnchor),
+                focusGuide.leadingAnchor.constraint(equalTo: leadingAnchor),
+                focusGuide.trailingAnchor.constraint(equalTo: trailingAnchor),
+                focusGuide.topAnchor.constraint(equalTo: topAnchor),
+                focusGuide.bottomAnchor.constraint(equalTo: bottomAnchor)
+            ])
+            focusGuide.preferredFocusEnvironments = [proxyView]
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onFocusRedirect: onFocusRedirect)
+    }
+
+    func makeUIView(context: Context) -> GuideHostView {
+        let host = GuideHostView()
+        host.focusGuide.isEnabled = isEnabled
+        host.proxyView.isGuideEnabled = isEnabled
+        host.proxyView.onFocusEntered = { [weak coord = context.coordinator] in
+            coord?.onFocusRedirect()
+        }
+        return host
+    }
+
+    func updateUIView(_ uiView: GuideHostView, context: Context) {
+        context.coordinator.onFocusRedirect = onFocusRedirect
+        uiView.focusGuide.isEnabled = isEnabled
+        uiView.proxyView.isGuideEnabled = isEnabled
+        uiView.focusGuide.preferredFocusEnvironments = isEnabled ? [uiView.proxyView] : []
+    }
+}
+
+// MARK: - Direct Siri Remote Input Bridge (UIPress + GCMicroGamepad)
+
+/// Zero-latency passive `GCMicroGamepad` observer for Apple TV Siri Remote hardware buttons
+/// (Play/Pause and Menu) without conflicting with SwiftUI focus movement or playback engines.
+@MainActor
+final class AuraMicroGamepadRemoteObserver {
+    private var connectToken: NSObjectProtocol?
+    private var disconnectToken: NSObjectProtocol?
+    private var attachedControllers: [ObjectIdentifier: GCController] = [:]
+    private var isActive: Bool = false
+    private var lastPlayPauseTime: CFAbsoluteTime = 0
+    private var onPlayPause: (() -> Void)?
+    private var onMenu: (() -> Void)?
+
+    func configure(
+        isActive: Bool,
+        onPlayPause: (() -> Void)?,
+        onMenu: (() -> Void)?
+    ) {
+        self.isActive = isActive
+        self.onPlayPause = onPlayPause
+        self.onMenu = onMenu
+
+        if isActive {
+            startObservingIfNeeded()
+            for controller in GCController.controllers() {
+                attach(to: controller)
+            }
+        } else {
+            detachAll()
+        }
+    }
+
+    func stop() {
+        isActive = false
+        detachAll()
+        if let connectToken {
+            NotificationCenter.default.removeObserver(connectToken)
+            self.connectToken = nil
+        }
+        if let disconnectToken {
+            NotificationCenter.default.removeObserver(disconnectToken)
+            self.disconnectToken = nil
+        }
+    }
+
+    private func startObservingIfNeeded() {
+        if connectToken == nil {
+            connectToken = NotificationCenter.default.addObserver(
+                forName: .GCControllerDidConnect,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let controller = notification.object as? GCController else { return }
+                MainActor.assumeIsolated {
+                    self?.attach(to: controller)
+                }
+            }
+        }
+        if disconnectToken == nil {
+            disconnectToken = NotificationCenter.default.addObserver(
+                forName: .GCControllerDidDisconnect,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let controller = notification.object as? GCController else { return }
+                MainActor.assumeIsolated {
+                    self?.detach(from: controller)
+                }
+            }
+        }
+    }
+
+    private func attach(to controller: GCController) {
+        guard isActive, let micro = controller.microGamepad else { return }
+        let key = ObjectIdentifier(controller)
+        guard attachedControllers[key] == nil else { return }
+        attachedControllers[key] = controller
+
+        if onPlayPause != nil {
+            micro.buttonX.pressedChangedHandler = { [weak self] _, _, pressed in
+                guard pressed else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.isActive else { return }
+                    let now = CFAbsoluteTimeGetCurrent()
+                    guard now - self.lastPlayPauseTime > 0.22 else { return }
+                    self.lastPlayPauseTime = now
+                    self.onPlayPause?()
+                }
+            }
+        }
+
+        if onMenu != nil {
+            micro.buttonMenu.pressedChangedHandler = { [weak self] _, _, pressed in
+                guard pressed else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.isActive else { return }
+                    self.onMenu?()
+                }
+            }
+        }
+    }
+
+    private func detach(from controller: GCController) {
+        let key = ObjectIdentifier(controller)
+        guard attachedControllers.removeValue(forKey: key) != nil else { return }
+        controller.microGamepad?.buttonX.pressedChangedHandler = nil
+        controller.microGamepad?.buttonMenu.pressedChangedHandler = nil
+    }
+
+    private func detachAll() {
+        for controller in attachedControllers.values {
+            controller.microGamepad?.buttonX.pressedChangedHandler = nil
+            controller.microGamepad?.buttonMenu.pressedChangedHandler = nil
+        }
+        attachedControllers.removeAll()
+    }
+}
+
+private struct AuraDirectSiriRemoteModifier: ViewModifier {
+    let isActive: Bool
+    let onPlayPause: (() -> Void)?
+    let onMenu: (() -> Void)?
+
+    @State private var observer = AuraMicroGamepadRemoteObserver()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                observer.configure(isActive: isActive, onPlayPause: onPlayPause, onMenu: onMenu)
+            }
+            .onChange(of: isActive) { _, active in
+                observer.configure(isActive: active, onPlayPause: onPlayPause, onMenu: onMenu)
+            }
+            .onDisappear {
+                observer.stop()
+            }
+    }
+}
+
+extension View {
+    func auraDirectSiriRemoteBridge(
+        isActive: Bool,
+        onPlayPause: (() -> Void)? = nil,
+        onMenu: (() -> Void)? = nil
+    ) -> some View {
+        modifier(AuraDirectSiriRemoteModifier(isActive: isActive, onPlayPause: onPlayPause, onMenu: onMenu))
     }
 }

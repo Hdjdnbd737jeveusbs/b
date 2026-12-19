@@ -249,9 +249,9 @@ private struct ContinueWatchingCard: View, Equatable {
 
                     if hasNewEpisode {
                         Text("New Episode")
-                            .font(.system(size: 13, weight: .bold))
+                            .font(.system(size: 18, weight: .bold))
                             .foregroundStyle(Color.black)
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, 12)
                             .padding(.vertical, 4)
                             .background(Color.white.opacity(0.95), in: Capsule())
                             .padding(10)

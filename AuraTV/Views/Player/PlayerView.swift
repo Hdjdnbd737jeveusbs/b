@@ -618,9 +618,28 @@ private struct PlayerChromeHostView: View {
                     },
                     onShowHUD: {
                         viewModel.showHUD()
+                    },
+                    onRevealInfoPanel: {
+                        viewModel.showHUD()
+                        viewModel.showInfoPanel = true
+                        viewModel.showSubtitlePicker = false
+                        viewModel.showAudioPicker = false
+                        viewModel.showOptionsMenu = false
+                        viewModel.lastOpenedModalControl = .info
                     }
                 )
                 .ignoresSafeArea()
+                .auraDirectSiriRemoteBridge(
+                    isActive: !viewModel.hasActiveModalOverlay && !viewModel.isHUDVisible && viewModel.playbackError == nil,
+                    onPlayPause: {
+                        if viewModel.timeline.isScrubbing {
+                            viewModel.commitScrubSeek()
+                        } else {
+                            viewModel.togglePlayPause()
+                            viewModel.showHUD()
+                        }
+                    }
+                )
             }
 
             // Apple TV+ Cinematic PiP "Up Next" Screen OR Standalone Floating Action Pills
@@ -2099,6 +2118,7 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
     let onApplyPanScrub: (_ deltaSeconds: Double) -> Void
     let onCommitScrub: () -> Void
     let onShowHUD: () -> Void
+    let onRevealInfoPanel: () -> Void
 
     func makeUIView(context: Context) -> RemoteCatcherUIView {
         let view = RemoteCatcherUIView()
@@ -2108,6 +2128,10 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
         let selectTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSelect))
         selectTap.allowedPressTypes = [NSNumber(value: UIPress.PressType.select.rawValue)]
         view.addGestureRecognizer(selectTap)
+
+        let playPauseTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSelect))
+        playPauseTap.allowedPressTypes = [NSNumber(value: UIPress.PressType.playPause.rawValue)]
+        view.addGestureRecognizer(playPauseTap)
 
         let leftPress = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLeft))
         leftPress.allowedPressTypes = [NSNumber(value: UIPress.PressType.leftArrow.rawValue)]
@@ -2146,7 +2170,7 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
         swipeUp.direction = .up
         view.addGestureRecognizer(swipeUp)
 
-        let swipeDown = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleUpDown))
+        let swipeDown = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSwipeDown))
         swipeDown.direction = .down
         view.addGestureRecognizer(swipeDown)
 
@@ -2162,6 +2186,7 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
         context.coordinator.onApplyPanScrub = onApplyPanScrub
         context.coordinator.onCommitScrub = onCommitScrub
         context.coordinator.onShowHUD = onShowHUD
+        context.coordinator.onRevealInfoPanel = onRevealInfoPanel
     }
 
     func makeCoordinator() -> Coordinator {
@@ -2173,7 +2198,8 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
             onStepScrub: onStepScrub,
             onApplyPanScrub: onApplyPanScrub,
             onCommitScrub: onCommitScrub,
-            onShowHUD: onShowHUD
+            onShowHUD: onShowHUD,
+            onRevealInfoPanel: onRevealInfoPanel
         )
     }
 
@@ -2208,6 +2234,7 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
         var onApplyPanScrub: (_ deltaSeconds: Double) -> Void
         var onCommitScrub: () -> Void
         var onShowHUD: () -> Void
+        var onRevealInfoPanel: () -> Void
         private var lastDirectionTimestamp: CFAbsoluteTime = 0
         private var holdTask: Task<Void, Never>?
         private var lastPanTranslationX: CGFloat = 0
@@ -2220,7 +2247,8 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
             onStepScrub: @escaping (_ direction: Int, _ holdElapsed: TimeInterval, _ tickDelta: TimeInterval) -> Void,
             onApplyPanScrub: @escaping (_ deltaSeconds: Double) -> Void,
             onCommitScrub: @escaping () -> Void,
-            onShowHUD: @escaping () -> Void
+            onShowHUD: @escaping () -> Void,
+            onRevealInfoPanel: @escaping () -> Void
         ) {
             self.totalDuration = totalDuration
             self.onSelectOrPlayPause = onSelectOrPlayPause
@@ -2230,6 +2258,7 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
             self.onApplyPanScrub = onApplyPanScrub
             self.onCommitScrub = onCommitScrub
             self.onShowHUD = onShowHUD
+            self.onRevealInfoPanel = onRevealInfoPanel
         }
 
         func cancelActiveHold() {
@@ -2257,6 +2286,7 @@ private struct PlayerRemoteCatcherView: UIViewRepresentable {
         @objc func handleLeft() { guard consumeDirectionDebounce() else { return }; onSeekBackward() }
         @objc func handleRight() { guard consumeDirectionDebounce() else { return }; onSeekForward() }
         @objc func handleUpDown() { guard consumeDirectionDebounce() else { return }; onShowHUD() }
+        @objc func handleSwipeDown() { guard consumeDirectionDebounce() else { return }; onRevealInfoPanel() }
 
         @objc func handleLeftHold(_ recognizer: UILongPressGestureRecognizer) {
             handleHold(direction: -1, state: recognizer.state)

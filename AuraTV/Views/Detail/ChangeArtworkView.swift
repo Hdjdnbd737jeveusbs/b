@@ -754,10 +754,7 @@ struct ChangeArtworkView: View {
     // MARK: - Top Navigation & Upper-Right Apply Action (Reference 09_Change_Artwork)
 
     private var topBarHeader: some View {
-        let isApplyFocused = focusTarget == .apply
-        let applyShape = Capsule(style: .continuous)
-
-        return HStack(alignment: .center, spacing: 20) {
+        HStack(alignment: .center, spacing: 20) {
             Button(action: dismissWithoutCommitting) {
                 HStack(spacing: 8) {
                     Image(systemName: "chevron.left")
@@ -778,31 +775,21 @@ struct ChangeArtworkView: View {
 
             Spacer()
 
-            Button(action: commitPendingAndDismiss) {
-                Text("Apply")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 10)
-                    .background(
-                        applyShape.fill(isApplyFocused ? Color.white : Color(white: 0.92))
-                    )
-                    .clipShape(applyShape)
-                    .contentShape(applyShape)
-                    .scaleEffect(isApplyFocused && !reduceMotion ? 1.06 : 1.0)
-                    .shadow(
-                        color: isApplyFocused ? Color.white.opacity(0.32) : Color.black.opacity(0.34),
-                        radius: isApplyFocused ? 14 : 8,
-                        y: isApplyFocused ? 4 : 3
-                    )
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isApplyFocused)
+            GlassEffectContainer(spacing: 12) {
+                Button(action: commitPendingAndDismiss) {
+                    Text("Apply")
+                        .font(.system(size: 22, weight: .semibold))
+                        .padding(.horizontal, 26)
+                        .frame(minHeight: 36)
+                }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                .focused($focusTarget, equals: .apply)
+                .accessibilityIdentifier("artwork-apply-button")
+                .accessibilityLabel("Apply Artwork")
+                .accessibilityValue(hasAnyUncommittedChange ? "Uncommitted Preview" : "Applied")
             }
-            .buttonStyle(AuraApplyCapsuleButtonStyle())
-            .focusEffectDisabled()
-            .focused($focusTarget, equals: .apply)
-            .accessibilityIdentifier("artwork-apply-button")
-            .accessibilityLabel("Apply Artwork")
-            .accessibilityValue(hasAnyUncommittedChange ? "Uncommitted Preview" : "Applied")
         }
         .focusSection()
     }
@@ -1141,16 +1128,6 @@ struct ChangeArtworkView: View {
             saveErrorMessage = error.localizedDescription
             showSaveErrorAlert = true
         }
-    }
-}
-
-// MARK: - Prominent White Apply Button Style
-
-private struct AuraApplyCapsuleButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }
 

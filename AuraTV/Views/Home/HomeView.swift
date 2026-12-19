@@ -211,51 +211,64 @@ struct HomeView: View {
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: AuraDesignMetrics.homeSectionSpacing) {
                             if shouldRenderHeroCarousel {
-                                // Hero Spotlight / Ambient Banner (zero top spacing offset so Ambient stays full-bleed)
-                                SpotlightCarouselView(
-                                    items: viewModel.spotlightItems,
-                                    style: heroStyle,
-                                    logos: viewModel.spotlightLogos.merging(customMovieLogos) { _, custom in custom },
-                                    runtimes: viewModel.spotlightRuntimes,
-                                    certifications: viewModel.spotlightCertifications,
-                                    ratings: viewModel.spotlightRatings,
-                                    customBackdrops: customMovieBackdrops,
-                                    showLogos: includeLogos,
-                                    autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
-                                    scrollProgress: heroScrollProgress,
-                                    zoomNamespace: activeZoomNamespace,
-                                    focusedItem: $focusedHomeItem,
-                                    onMoveDownFromHero: {
+                                VStack(spacing: 0) {
+                                    // Hero Spotlight / Ambient Banner (zero top spacing offset so Ambient stays full-bleed)
+                                    SpotlightCarouselView(
+                                        items: viewModel.spotlightItems,
+                                        style: heroStyle,
+                                        logos: viewModel.spotlightLogos.merging(customMovieLogos) { _, custom in custom },
+                                        runtimes: viewModel.spotlightRuntimes,
+                                        certifications: viewModel.spotlightCertifications,
+                                        ratings: viewModel.spotlightRatings,
+                                        customBackdrops: customMovieBackdrops,
+                                        showLogos: includeLogos,
+                                        autoPlayTrailersOnFocus: autoPlayTrailersOnFocus,
+                                        scrollProgress: heroScrollProgress,
+                                        zoomNamespace: activeZoomNamespace,
+                                        focusedItem: $focusedHomeItem,
+                                        onMoveDownFromHero: {
+                                            moveFocusDownFromHero(
+                                                scrollProxy: scrollProxy,
+                                                visibleRows: visibleLayoutRows,
+                                                catalogsByConfigID: catalogsByConfigID
+                                            )
+                                        },
+                                        onPlayItem: { movie, forcePicker in
+                                            launchPlayback(
+                                                HomePlaybackRequest(
+                                                    tmdbId: movie.id,
+                                                    mediaType: "movie",
+                                                    title: movie.title,
+                                                    overview: movie.overview ?? "",
+                                                    posterPath: movie.posterPath,
+                                                    backdropPath: customMovieBackdrops[movie.id] ?? movie.backdropPath,
+                                                    logoPath: includeLogos ? (customMovieLogos[movie.id] ?? viewModel.spotlightLogos[movie.id]) : nil,
+                                                    seasonNumber: nil,
+                                                    episodeNumber: nil,
+                                                    episodeTitle: nil,
+                                                    episodeStillPath: nil,
+                                                    resumeFrom: 0
+                                                ),
+                                                forcePicker: forcePicker
+                                            )
+                                        },
+                                        onPlayPreview: { preview, forcePicker in
+                                            launchPlaybackForPreview(preview, forcePicker: forcePicker)
+                                        }
+                                    )
+                                    .id("home_top_anchor")
+
+                                    // Native UIFocusGuide at the bottom seam of the 1080pt full-bleed hero
+                                    // deterministically routes Down focus directly to the first shelf row with zero extra gap.
+                                    AuraFocusGuideBridge(isEnabled: focusedHomeItem == "home_hero") {
                                         moveFocusDownFromHero(
                                             scrollProxy: scrollProxy,
                                             visibleRows: visibleLayoutRows,
                                             catalogsByConfigID: catalogsByConfigID
                                         )
-                                    },
-                                    onPlayItem: { movie, forcePicker in
-                                        launchPlayback(
-                                            HomePlaybackRequest(
-                                                tmdbId: movie.id,
-                                                mediaType: "movie",
-                                                title: movie.title,
-                                                overview: movie.overview ?? "",
-                                                posterPath: movie.posterPath,
-                                                backdropPath: customMovieBackdrops[movie.id] ?? movie.backdropPath,
-                                                logoPath: includeLogos ? (customMovieLogos[movie.id] ?? viewModel.spotlightLogos[movie.id]) : nil,
-                                                seasonNumber: nil,
-                                                episodeNumber: nil,
-                                                episodeTitle: nil,
-                                                episodeStillPath: nil,
-                                                resumeFrom: 0
-                                            ),
-                                            forcePicker: forcePicker
-                                        )
-                                    },
-                                    onPlayPreview: { preview, forcePicker in
-                                        launchPlaybackForPreview(preview, forcePicker: forcePicker)
                                     }
-                                )
-                                .id("home_top_anchor")
+                                    .frame(maxWidth: .infinity, maxHeight: 2)
+                                }
                             } else {
                                 Color.clear
                                     .frame(height: 1)
@@ -1479,9 +1492,9 @@ private struct HomeLandscapeCardArtwork: View {
                 ZStack(alignment: .topTrailing) {
                     Color.clear
                     Image(systemName: AuraSymbols.checkmark)
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 32, height: 32)
                         .background(Color.black.opacity(0.65), in: Circle())
                         .padding(10)
                 }
@@ -1500,7 +1513,7 @@ private struct HomeLandscapeCardCaption: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 18
 
     private let cardWidth = AuraDesignMetrics.homeShelfCardSize.width
 
@@ -1593,7 +1606,7 @@ struct AddonCatalogMediaCard: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isLocalAddonFocused: Bool
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 18
 
     private var focusId: String { "addon_\(catalogKey)_\(item.id)" }
 

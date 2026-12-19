@@ -55,7 +55,7 @@ struct AuraLandscapeMediaCard<Destination: View, ExtraMenu: View>: View {
     @Environment(\.auraZoomNamespace) private var envZoomNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 18
 
     private var isCardFocused: Bool {
         focusedItem.wrappedValue == model.id
@@ -139,9 +139,9 @@ private struct AuraCatalogCardVisualBody: View, Equatable {
                 ZStack(alignment: .topTrailing) {
                     Color.clear
                     Image(systemName: AuraSymbols.checkmark)
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 32, height: 32)
                         .background(Color.black.opacity(0.65), in: Circle())
                         .padding(10)
                 }

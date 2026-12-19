@@ -1341,3 +1341,36 @@ private struct AuraNativeParallaxUIImageView<Overlay: View>: UIViewRepresentable
         cardSize
     }
 }
+
+// MARK: - Native UIKit UIVisualEffectView System Blur Bridge (60fps tvOS Backdrop Blur)
+
+/// Reusable `UIViewRepresentable` wrapping tvOS `UIVisualEffectView` for hardware-accelerated
+/// 60fps system blur in sidebars, popovers, overlays, and modal sheets with automatic
+/// `accessibilityReduceTransparency` fallback.
+struct AuraNativeBlurView: View {
+    var style: UIBlurEffect.Style = .dark
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        if reduceTransparency {
+            AuraColorSystem.reducedTransparencySurface
+        } else {
+            AuraNativeVisualEffectRepresentable(style: style)
+        }
+    }
+}
+
+private struct AuraNativeVisualEffectRepresentable: UIViewRepresentable {
+    let style: UIBlurEffect.Style
+
+    func makeUIView(context: Context) -> UIVisualEffectView {
+        let view = UIVisualEffectView(effect: UIBlurEffect(style: style))
+        view.isUserInteractionEnabled = false
+        view.clipsToBounds = true
+        return view
+    }
+
+    func updateUIView(_ uiView: UIVisualEffectView, context: Context) {
+        uiView.effect = UIBlurEffect(style: style)
+    }
+}

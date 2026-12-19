@@ -341,7 +341,7 @@ struct PersonDetailView: View {
                 HStack {
                     Spacer()
                     Text(bioExpanded ? "LESS" : "... MORE")
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: 18, weight: .bold))
                         .tracking(0.8)
                         .foregroundStyle(Color.white.opacity(0.82))
                 }
@@ -682,7 +682,7 @@ private struct PersonLandscapeCreditCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isFocused: Bool
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 18
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -728,7 +728,7 @@ private struct PersonLandscapeCreditNavigationCard<Destination: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isFocused: Bool
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 18
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

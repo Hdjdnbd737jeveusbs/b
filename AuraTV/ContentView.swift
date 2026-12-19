@@ -425,19 +425,29 @@ struct ContentView: View {
                 .allowsHitTesting(false)
                 .transition(.opacity)
 
-                VStack {
-                    Spacer()
-                    AuraObsidianGlassSidebarPanel(
-                        selectedTab: selectedTab,
-                        focusedTab: $sidebarFocusedTab,
-                        harmony: harmony,
-                        reduceMotion: reduceMotion,
-                        reduceTransparency: reduceTransparency,
-                        onActivateTab: { tab in
-                            activateSidebarTab(tab)
-                        }
-                    )
-                    Spacer()
+                HStack(alignment: .center, spacing: 0) {
+                    VStack {
+                        Spacer()
+                        AuraObsidianGlassSidebarPanel(
+                            selectedTab: selectedTab,
+                            focusedTab: $sidebarFocusedTab,
+                            harmony: harmony,
+                            reduceMotion: reduceMotion,
+                            reduceTransparency: reduceTransparency,
+                            onActivateTab: { tab in
+                                activateSidebarTab(tab)
+                            }
+                        )
+                        Spacer()
+                    }
+
+                    // Native UIFocusGuide along the sidebar's trailing edge routes D-Pad Right
+                    // deterministically back to the underlying content without brittle fallback hops.
+                    AuraFocusGuideBridge(isEnabled: isSidebarExpanded) {
+                        collapseSidebar(restoreFocus: true)
+                    }
+                    .frame(width: 12)
+                    .frame(maxHeight: .infinity)
                 }
                 .padding(.leading, 36)
                 .focusSection()
@@ -1161,9 +1171,11 @@ private struct AuraCollapsedSidebarIndicatorPill: View {
             if reduceTransparency {
                 shape.fill(AuraColorSystem.reducedTransparencySurface)
             } else {
-                shape
-                    .fill(Color(red: 12.0 / 255.0, green: 14.0 / 255.0, blue: 19.0 / 255.0).opacity(0.76))
-                    .background(.ultraThinMaterial, in: shape)
+                ZStack {
+                    AuraNativeBlurView(style: .dark)
+                    Color(red: 12.0 / 255.0, green: 14.0 / 255.0, blue: 19.0 / 255.0).opacity(0.76)
+                }
+                .clipShape(shape)
             }
         }
         .overlay(
@@ -1209,8 +1221,8 @@ private struct AuraObsidianGlassSidebarPanel: View {
                     )
             } else {
                 ZStack {
-                    panelShape
-                        .fill(.ultraThinMaterial)
+                    AuraNativeBlurView(style: .dark)
+                        .clipShape(panelShape)
 
                     panelShape
                         .fill(Color(red: 7.0 / 255.0, green: 8.0 / 255.0, blue: 12.0 / 255.0).opacity(0.84))

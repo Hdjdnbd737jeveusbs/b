@@ -20,7 +20,7 @@ struct EpisodeCardView: View, Equatable {
     @FocusState private var isFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var descFontSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .caption) private var descFontSize: CGFloat = 18
 
     private let cardSize = AuraDesignMetrics.detailShelfCardSize
 
@@ -117,7 +117,7 @@ struct EpisodeCardView: View, Equatable {
                                         Image(systemName: "eye.slash.fill")
                                             .font(.system(size: 20, weight: .semibold))
                                         Text("Spoiler Shield")
-                                            .font(.system(size: 13, weight: .semibold))
+                                            .font(.system(size: 18, weight: .semibold))
                                     }
                                     .foregroundStyle(.white.opacity(0.9))
                                     .padding(.horizontal, 12)
@@ -130,7 +130,7 @@ struct EpisodeCardView: View, Equatable {
                                 .frame(width: 44, height: 44)
                                 .overlay {
                                     Image(systemName: AuraSymbols.play)
-                                        .font(.system(size: 16, weight: .bold))
+                                        .font(.system(size: 18, weight: .bold))
                                         .foregroundStyle(.white)
                                 }
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -141,7 +141,7 @@ struct EpisodeCardView: View, Equatable {
                                 HStack {
                                     Spacer()
                                     Image(systemName: AuraSymbols.watchedFill)
-                                        .font(.system(size: 16, weight: .bold))
+                                        .font(.system(size: 18, weight: .bold))
                                         .foregroundStyle(.white)
                                         .padding(5)
                                         .background(Color.black.opacity(0.65), in: Circle())

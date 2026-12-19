@@ -391,7 +391,7 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
                 if let rating, rating > 0 {
                     HStack(spacing: 5) {
                         Image(systemName: AuraSymbols.rating)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(AuraColorSystem.metadataGray)
                         Text(String(format: "%.1f", rating))
                             .font(.system(size: 18, weight: .semibold).monospacedDigit())
@@ -490,7 +490,7 @@ struct AuraDetailHeroIdentityBlock: View {
 
                     if let addonMetaSourceName, !addonMetaSourceName.isEmpty {
                         Text(addonMetaSourceName)
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.88))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
@@ -828,7 +828,7 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isCardFocused: Bool
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 18
 
     private var candidateURLs: [URL] {
         AuraArtworkURLBuilder.candidateURLs(
@@ -905,9 +905,9 @@ struct AuraDetailShelfRecommendationCard<Destination: View>: View {
                 ZStack(alignment: .topLeading) {
                     Color.clear
                     Text(badgeText)
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(Color.black)
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 12)
                         .padding(.vertical, 5)
                         .background(Color.white.opacity(0.92), in: Capsule())
                         .padding(10)

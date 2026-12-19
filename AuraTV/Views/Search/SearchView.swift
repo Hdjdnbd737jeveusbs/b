@@ -407,7 +407,7 @@ struct SearchView: View {
                     .foregroundStyle(.white)
 
                 Text("\(items.count)")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(AuraColorSystem.metadataGray)
             }
             .padding(.horizontal, horizontalInset)
@@ -538,7 +538,7 @@ private struct SearchResultCardView: View, Equatable {
                     genre: mediaKindLabel,
                     fallbackText: mediaKindLabel,
                     placement: .afterYear,
-                    fontSize: 16,
+                    fontSize: 18,
                     foregroundColor: AuraColorSystem.metadataGray,
                     starColor: AuraColorSystem.metadataGray
                 )

@@ -21,7 +21,7 @@ struct PosterCardView: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.auraZoomNamespace) private var envZoomNamespace
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 18
 
     private var cardHeight: CGFloat { (posterWidth * 9.0 / 16.0).rounded() }
 
@@ -79,9 +79,9 @@ struct PosterCardView: View, Equatable {
                             VStack {
                                 HStack {
                                     Label("Trailer", systemImage: "play.fill")
-                                        .font(.system(size: 11, weight: .bold))
+                                        .font(.system(size: 18, weight: .bold))
                                         .foregroundStyle(.white)
-                                        .padding(.horizontal, 9)
+                                        .padding(.horizontal, 12)
                                         .padding(.vertical, 5)
                                         .background(Color.black.opacity(0.75), in: Capsule())
                                         .padding(10)
@@ -95,9 +95,9 @@ struct PosterCardView: View, Equatable {
                         // Watched indicator badge (top-right circle checkmark)
                         if isWatched && showWatchedBadge {
                             Image(systemName: "checkmark")
-                                .font(.system(size: 11, weight: .bold))
+                                .font(.system(size: 18, weight: .bold))
                                 .foregroundStyle(.white)
-                                .frame(width: 26, height: 26)
+                                .frame(width: 32, height: 32)
                                 .background(Color.black.opacity(0.65), in: Circle())
                                 .padding(10)
                         }

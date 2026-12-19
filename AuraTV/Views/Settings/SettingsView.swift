@@ -488,15 +488,17 @@ struct SettingsView: View {
                 .scrollClipDisabled()
 
                 HStack {
-                    AuraNativeCapsuleButton(
-                        title: "All \(selectedCategory.rawValue) Settings",
-                        systemImage: "slider.horizontal.3"
-                    ) {
-                        pushRoute(.fullCategory(selectedCategory))
+                    GlassEffectContainer(spacing: 12) {
+                        AuraNativeCapsuleButton(
+                            title: "All \(selectedCategory.rawValue) Settings",
+                            systemImage: "slider.horizontal.3"
+                        ) {
+                            pushRoute(.fullCategory(selectedCategory))
+                        }
+                        .controlSize(.small)
+                        .focused($focusTarget, equals: .openAll(selectedCategory))
+                        .accessibilityIdentifier("settings-open-all-\(selectedCategory.accessibilitySlug)")
                     }
-                    .controlSize(.small)
-                    .focused($focusTarget, equals: .openAll(selectedCategory))
-                    .accessibilityIdentifier("settings-open-all-\(selectedCategory.accessibilitySlug)")
 
                     Spacer()
                 }
@@ -1805,7 +1807,7 @@ private struct SettingsSummaryTileButton: View {
         Button(action: tile.action) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(tile.label)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(isFocused ? Color.black.opacity(0.64) : AuraColorSystem.metadataGray)
                     .lineLimit(1)
                     .truncationMode(.tail)

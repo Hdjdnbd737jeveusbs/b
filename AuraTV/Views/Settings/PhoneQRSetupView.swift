@@ -52,7 +52,7 @@ struct PhoneQRSetupView: View {
                     if let pairingCode = server.pairingCodeDisplay {
                         VStack(spacing: 6) {
                             Text("PAIRING CODE")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 18, weight: .semibold))
                                 .tracking(1.6)
                                 .foregroundStyle(Color.auraSecondaryText)
 
@@ -78,7 +78,7 @@ struct PhoneQRSetupView: View {
                                 .fill(server.isLockedOut ? Color.red : (server.isRunning ? Color.green : Color.orange))
                                 .frame(width: 9, height: 9)
                             Text(server.lastSavedSummary ?? server.statusMessage)
-                                .font(.system(size: 16, weight: .medium))
+                                .font(.system(size: 18, weight: .medium))
                                 .foregroundStyle(server.savedSubmissionsCount > 0 ? Color.green : Color.auraSecondaryText)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.center)
@@ -107,37 +107,39 @@ struct PhoneQRSetupView: View {
                                 .foregroundStyle(.white)
 
                             Text(pending.detail)
-                                .font(.system(size: 17))
+                                .font(.system(size: 18))
                                 .foregroundStyle(.white.opacity(0.8))
 
-                            HStack(spacing: 16) {
-                                Button {
-                                    server.approvePendingAction(id: pending.id)
-                                    focusedControl = .done
-                                } label: {
-                                    Text("Approve Once (60s)")
-                                        .font(AuraTypography.actionLabel)
-                                        .padding(.horizontal, 20)
-                                        .frame(minHeight: 34)
-                                }
-                                .buttonStyle(.glass)
-                                .buttonBorderShape(.capsule)
-                                .controlSize(.small)
-                                .focused($focusedControl, equals: .approve)
+                            GlassEffectContainer(spacing: 16) {
+                                HStack(spacing: 16) {
+                                    Button {
+                                        server.approvePendingAction(id: pending.id)
+                                        focusedControl = .done
+                                    } label: {
+                                        Text("Approve Once (60s)")
+                                            .font(AuraTypography.actionLabel)
+                                            .padding(.horizontal, 20)
+                                            .frame(minHeight: 34)
+                                    }
+                                    .buttonStyle(.glassProminent)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.small)
+                                    .focused($focusedControl, equals: .approve)
 
-                                Button(role: .destructive) {
-                                    server.denyPendingAction()
-                                    focusedControl = .done
-                                } label: {
-                                    Text("Deny")
-                                        .font(AuraTypography.actionLabel)
-                                        .padding(.horizontal, 20)
-                                        .frame(minHeight: 34)
+                                    Button(role: .destructive) {
+                                        server.denyPendingAction()
+                                        focusedControl = .done
+                                    } label: {
+                                        Text("Deny")
+                                            .font(AuraTypography.actionLabel)
+                                            .padding(.horizontal, 20)
+                                            .frame(minHeight: 34)
+                                    }
+                                    .buttonStyle(.glass)
+                                    .buttonBorderShape(.capsule)
+                                    .controlSize(.small)
+                                    .focused($focusedControl, equals: .deny)
                                 }
-                                .buttonStyle(.glass)
-                                .buttonBorderShape(.capsule)
-                                .controlSize(.small)
-                                .focused($focusedControl, equals: .deny)
                             }
                         }
                         .padding(22)
@@ -173,37 +175,39 @@ struct PhoneQRSetupView: View {
 
                     if let err = server.errorMessage {
                         Text(err)
-                            .font(.system(size: 15, weight: .medium))
+                            .font(.system(size: 18, weight: .medium))
                             .foregroundStyle(.orange)
                     }
 
-                    HStack(spacing: 16) {
-                        Button {
-                            server.rotatePairingCode()
-                        } label: {
-                            Text("New Pairing Code")
-                                .font(AuraTypography.actionLabel)
-                                .padding(.horizontal, 22)
-                                .frame(minHeight: 34)
-                        }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
-                        .focused($focusedControl, equals: .newCode)
+                    GlassEffectContainer(spacing: 16) {
+                        HStack(spacing: 16) {
+                            Button {
+                                server.rotatePairingCode()
+                            } label: {
+                                Text("New Pairing Code")
+                                    .font(AuraTypography.actionLabel)
+                                    .padding(.horizontal, 22)
+                                    .frame(minHeight: 34)
+                            }
+                            .buttonStyle(.glass)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
+                            .focused($focusedControl, equals: .newCode)
 
-                        Button {
-                            server.stop()
-                            dismiss()
-                        } label: {
-                            Text("Done")
-                                .font(AuraTypography.actionLabel)
-                                .padding(.horizontal, 24)
-                                .frame(minHeight: 34)
+                            Button {
+                                server.stop()
+                                dismiss()
+                            } label: {
+                                Text("Done")
+                                    .font(AuraTypography.actionLabel)
+                                    .padding(.horizontal, 24)
+                                    .frame(minHeight: 34)
+                            }
+                            .buttonStyle(.glassProminent)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
+                            .focused($focusedControl, equals: .done)
                         }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
-                        .focused($focusedControl, equals: .done)
                     }
                 }
                 .frame(maxWidth: 700, alignment: .leading)
@@ -239,7 +243,7 @@ struct PhoneQRSetupView: View {
                 Image(systemName: isConfigured ? "checkmark.circle.fill" : "circle.dashed")
                     .foregroundStyle(isConfigured ? Color.green : Color.white.opacity(0.45))
                 Text(value)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(isConfigured ? Color.white : Color.white.opacity(0.55))
             }
         }
