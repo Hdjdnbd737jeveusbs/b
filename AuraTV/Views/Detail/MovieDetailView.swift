@@ -327,7 +327,7 @@ struct MovieDetailView: View {
 
     var body: some View {
         detailWithLifecycle
-            .sheet(isPresented: $showStreamPicker, onDismiss: {
+            .fullScreenCover(isPresented: $showStreamPicker, onDismiss: {
                 if pendingPlayerPresentation {
                     pendingPlayerPresentation = false
                     showPlayer = true
@@ -368,7 +368,6 @@ struct MovieDetailView: View {
                         showStreamPicker = false
                     }
                 )
-                .presentationBackground(Color.black)
             }
             .fullScreenCover(isPresented: $showChangeArtwork, onDismiss: {
                 restoreFocusAfterPresentationDismiss(target: .more)
@@ -403,21 +402,6 @@ struct MovieDetailView: View {
                     initialYear: target.releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
                     initialVoteAverage: target.voteAverage
                 )
-            }
-            .overlay {
-                if isLoadingStreams {
-                    ZStack {
-                        Color.black.opacity(0.6).ignoresSafeArea()
-                        VStack(spacing: 16) {
-                            ProgressView()
-                                .scaleEffect(1.5)
-                                .tint(.white)
-                            Text("Finding streams...")
-                                .font(.system(size: 20, weight: .medium))
-                                .foregroundStyle(.white)
-                        }
-                    }
-                }
             }
             .alert("Stream Error", isPresented: .init(
                 get: { streamError != nil },
@@ -809,17 +793,18 @@ struct MovieDetailView: View {
 
         activeStreamFetchTask?.cancel()
         activeStreamFetchTask = Task {
-            isLoadingStreams = !forcePicker
+            let opensPickerImmediately = forcePicker || !playAtOnceEnabled
+            isLoadingStreams = !opensPickerImmediately
             isLoadingMoreStreams = true
             streamError = nil
             streamPickerError = nil
             availableStreams = []
 
-            if forcePicker {
+            if opensPickerImmediately {
                 showStreamPicker = true
             }
 
-            var didOpenOrLaunch = forcePicker
+            var didOpenOrLaunch = opensPickerImmediately
             do {
                 if movieImdbId == nil {
                     let ext = try? await TMDBService.shared.fetchMovieExternalIds(id: tmdbId)
@@ -870,14 +855,14 @@ struct MovieDetailView: View {
                     } else {
                         showStreamPicker = true
                     }
-                } else if forcePicker && streams.isEmpty {
+                } else if opensPickerImmediately && streams.isEmpty {
                     streamPickerError = nil
                 }
             } catch {
                 isLoadingStreams = false
                 isLoadingMoreStreams = false
                 guard !DetailViewModel.isCancellationError(error), !Task.isCancelled else { return }
-                if forcePicker {
+                if opensPickerImmediately || showStreamPicker {
                     streamPickerError = error.localizedDescription
                 } else {
                     streamError = error.localizedDescription

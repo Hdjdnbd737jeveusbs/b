@@ -15,13 +15,13 @@ struct AuraArtworkColorHarmony: Equatable, Sendable {
     let borderTint: Color
     let sidebarBleed: Color
 
-    /// Refined deep midnight-slate default used before artwork color extraction finishes or for monochrome titles.
+    /// Refined deep obsidian-slate default used before artwork color extraction finishes or for monochrome titles.
     static let midnightDefault = AuraArtworkColorHarmony(
-        deepCanvas: Color(hue: 0.60, saturation: 0.30, brightness: 0.09),
-        ambientWash: Color(hue: 0.60, saturation: 0.42, brightness: 0.24),
-        cardTint: Color(hue: 0.60, saturation: 0.34, brightness: 0.22),
-        borderTint: Color(hue: 0.60, saturation: 0.24, brightness: 0.56),
-        sidebarBleed: Color(hue: 0.60, saturation: 0.44, brightness: 0.28)
+        deepCanvas: Color(hue: 0.60, saturation: 0.14, brightness: 0.06),
+        ambientWash: Color(hue: 0.60, saturation: 0.18, brightness: 0.14),
+        cardTint: Color(hue: 0.60, saturation: 0.16, brightness: 0.14),
+        borderTint: Color(hue: 0.60, saturation: 0.12, brightness: 0.42),
+        sidebarBleed: Color(hue: 0.60, saturation: 0.22, brightness: 0.18)
     )
 
     static func resolve(from sourceColor: Color?, reduceTransparency: Bool = false) -> AuraArtworkColorHarmony {
@@ -47,21 +47,22 @@ struct AuraArtworkColorHarmony: Equatable, Sendable {
             return .midnightDefault
         }
 
-        // Preserve film hue; for near-achromatic/dark scenes (e.g. tuxedo noir) lift subtly toward deep slate-navy
-        let resolvedHue: Double = sat < 0.06 ? 0.61 : Double(hue)
-        let baseSat = Double(max(sat, 0.26))
-        let deepSat = min(max(baseSat * 0.72, 0.24), 0.56)
-        let washSat = min(max(baseSat * 0.88, 0.32), 0.68)
-        let cardSat = min(max(baseSat * 0.70, 0.28), 0.54)
-        let borderSat = min(cardSat * 0.65, 0.36)
-        let bleedSat = min(max(baseSat * 0.94, 0.36), 0.76)
+        // Preserve lower-edge hue while keeping neutral/dark edges restrained (no neon blue/magenta boost).
+        let isNearNeutral = sat < 0.10
+        let resolvedHue: Double = sat < 0.05 ? 0.60 : Double(hue)
+        let rawSat = Double(sat)
+        let deepSat = isNearNeutral ? min(rawSat, 0.10) : min(rawSat * 0.62, 0.36)
+        let washSat = isNearNeutral ? min(rawSat, 0.14) : min(rawSat * 0.72, 0.42)
+        let cardSat = isNearNeutral ? min(rawSat, 0.12) : min(rawSat * 0.60, 0.34)
+        let borderSat = isNearNeutral ? min(rawSat, 0.12) : min(rawSat * 0.45, 0.26)
+        let bleedSat = isNearNeutral ? min(rawSat, 0.18) : min(rawSat * 0.78, 0.46)
 
         return AuraArtworkColorHarmony(
-            deepCanvas: Color(hue: resolvedHue, saturation: deepSat, brightness: 0.10),
-            ambientWash: Color(hue: resolvedHue, saturation: washSat, brightness: 0.26),
-            cardTint: Color(hue: resolvedHue, saturation: cardSat, brightness: 0.24),
-            borderTint: Color(hue: resolvedHue, saturation: borderSat, brightness: 0.64),
-            sidebarBleed: Color(hue: resolvedHue, saturation: bleedSat, brightness: 0.36)
+            deepCanvas: Color(hue: resolvedHue, saturation: deepSat, brightness: 0.07),
+            ambientWash: Color(hue: resolvedHue, saturation: washSat, brightness: 0.17),
+            cardTint: Color(hue: resolvedHue, saturation: cardSat, brightness: 0.16),
+            borderTint: Color(hue: resolvedHue, saturation: borderSat, brightness: 0.46),
+            sidebarBleed: Color(hue: resolvedHue, saturation: bleedSat, brightness: 0.22)
         )
     }
 }

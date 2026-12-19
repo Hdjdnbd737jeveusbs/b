@@ -72,7 +72,7 @@ struct ContinueWatchingRow: View {
                         }
                     }
                     .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
-                    .padding(.vertical, 14)
+                    .padding(.vertical, 20)
                 }
                 .scrollClipDisabled()
                 .focusSection()
@@ -243,9 +243,9 @@ private struct ContinueWatchingCard: View, Equatable {
                 }
             }
             .frame(width: cardSize.width, height: cardSize.height)
-            .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+            .clipShape(RoundedRectangle(cornerRadius: AuraDesignMetrics.cardCornerRadius, style: .continuous))
         }
-        .buttonStyle(.borderless)
+        .auraNativeParallaxCardStyle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
         .focused(focusedItem, equals: focusId)
         .auraMatchedZoomSource(
             id: AuraZoomTransitionID.continueWatching(mediaType: item.mediaType, tmdbId: item.tmdbId),

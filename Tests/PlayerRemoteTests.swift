@@ -175,12 +175,12 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertTrue(season1Pill.waitForExistence(timeout: 12), "Expected horizontal Season 1 pill")
         XCTAssertTrue(season2Pill.waitForExistence(timeout: 8), "Expected horizontal Season 2 pill")
         XCTAssertTrue(season3Pill.waitForExistence(timeout: 8), "Expected horizontal Season 3 pill")
-        XCTAssertGreaterThanOrEqual(season1Pill.frame.minY, 1060, "Season selector row must start completely below the fold on initial Series Detail load")
-        XCTAssertGreaterThanOrEqual(s1Episode1.frame.minY, 1100, "Episode cards must start completely below the fold on initial Series Detail load")
-        XCTAssertEqual(season1Pill.frame.minY, season2Pill.frame.minY, accuracy: 6, "Season pills must sit horizontally on the same row")
+        XCTAssertGreaterThanOrEqual(season1Pill.frame.minY, 1080, "Season selector row must start completely below the 1080pt fold on initial Series Detail load without auto-scroll peeking")
+        XCTAssertGreaterThanOrEqual(s1Episode1.frame.minY, 1120, "Episode cards must start completely below the 1080pt fold on initial Series Detail load")
+        XCTAssertEqual(season1Pill.frame.minY, season2Pill.frame.minY, accuracy: 6, "Season labels must sit horizontally on the same row")
         XCTAssertLessThan(season1Pill.frame.maxX, season2Pill.frame.minX)
-        // Compact frosted-gray capsule season tabs with ~22pt spacing.
-        XCTAssertLessThanOrEqual(season1Pill.frame.width, 150, "Season 1 pill must use compact intrinsic width without legacy 164pt bloat")
+        // Compact text-only season tabs (zero pill fill/border) with ~22pt spacing.
+        XCTAssertLessThanOrEqual(season1Pill.frame.width, 150, "Season 1 text tab must use compact intrinsic width without legacy 164pt bloat")
         XCTAssertLessThanOrEqual(season2Pill.frame.minX - season1Pill.frame.maxX, 40, "Inter-season spacing must stay compact (~22pt) without legacy 64pt gap")
 
         let metadataLine = app.descendants(matching: .any).matching(identifier: "detail-metadata-line").firstMatch
@@ -312,7 +312,7 @@ final class PlayerRemoteTests: XCTestCase {
             XCTFail("Expected card-cw-movie-37724 to receive initial focus")
         }
         let initialCardFrame = firstCWCard.frame
-        XCTAssertEqual(initialCardFrame.width, 336, accuracy: 24, "Continue Watching cards must fit ~5 across 1920pt Home shelf")
+        XCTAssertEqual(initialCardFrame.width, 336, accuracy: 36, "Continue Watching cards must fit ~5 across 1920pt Home shelf with native .card focus lift")
 
         let heroElement = app.buttons["home-ambient-hero"]
         if heroElement.exists {
@@ -641,6 +641,23 @@ final class PlayerRemoteTests: XCTestCase {
         settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase72_01_Home_HeroFocused", in: app)
 
+        // Verify Home Hero D-Pad Right switches to next featured slide and Left returns to slide 0 without opening sidebar
+        let initialHeroLabel = heroElement.label
+        remote.press(.right)
+        let heroAdvancedExp = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in heroElement.label != initialHeroLabel },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [heroAdvancedExp], timeout: 6), .completed, "Pressing Right on focused Home Hero must advance to next featured slide")
+        XCTAssertFalse(isSidebarExpanded(in: app), "Switching Home Hero slides must keep sidebar collapsed")
+        remote.press(.left)
+        let heroReturnedExp = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in heroElement.label == initialHeroLabel },
+            object: nil
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [heroReturnedExp], timeout: 6), .completed, "Pressing Left from Home Hero slide 1 must return to slide 0 without opening sidebar")
+        XCTAssertFalse(isSidebarExpanded(in: app), "Stepping back from slide 1 to slide 0 must NOT prematurely open sidebar")
+
         remote.press(.down)
         let focusedCWPredicate = NSPredicate(format: "identifier BEGINSWITH 'card-cw-' AND hasFocus == true")
         let focusedCWCard = app.buttons.matching(focusedCWPredicate).firstMatch
@@ -741,9 +758,13 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Recently Added"].exists, "Movie Details must not display Recently Added label")
 
         let moviePlayFrame = moviePlay.frame
+        let moreLikeThisHeader = app.staticTexts["More Like This"]
+        if moreLikeThisHeader.exists {
+            XCTAssertGreaterThanOrEqual(moreLikeThisHeader.frame.minY, 1080, "More Like This heading must stay completely below the 1080pt fold on initial Movie Detail load")
+        }
         let firstSimilarBeforeScroll = app.buttons["detail-first-similar-card"]
         if firstSimilarBeforeScroll.exists {
-            XCTAssertGreaterThanOrEqual(firstSimilarBeforeScroll.frame.minY, 1060, "More Like This must start completely below the fold on initial Movie Detail load")
+            XCTAssertGreaterThanOrEqual(firstSimilarBeforeScroll.frame.minY, 1080, "More Like This must start completely below the 1080pt fold on initial Movie Detail load")
         }
         settleArtwork(seconds: 2.2)
         attachScreenshot(named: "Phase08_01_MovieDetail_Default", in: app)
@@ -760,13 +781,13 @@ final class PlayerRemoteTests: XCTestCase {
 
         // Phase 08.1: More Like This MUST be the FIRST shelf immediately below the full-viewport Movie hero
         XCTAssertTrue(firstSimilarBeforeScroll.waitForExistence(timeout: 12), "Expected More Like This shelf to load below Movie hero")
-        XCTAssertGreaterThanOrEqual(firstSimilarBeforeScroll.frame.minY, 1060, "More Like This must remain below the fold before scrolling")
+        XCTAssertGreaterThanOrEqual(firstSimilarBeforeScroll.frame.minY, 1080, "More Like This must remain completely below the 1080pt fold before scrolling")
         remote.press(.down)
         let similarFocusedPredicate = NSPredicate(format: "(identifier == 'detail-first-similar-card' OR identifier BEGINSWITH 'card-similar-movie-') AND hasFocus == true")
         let focusedSimilarMovie = app.buttons.matching(similarFocusedPredicate).firstMatch
         XCTAssertTrue(focusedSimilarMovie.waitForExistence(timeout: 12), "Expected first D-Pad down from Movie action bar to focus More Like This")
         let similarFrame = focusedSimilarMovie.frame
-        XCTAssertEqual(similarFrame.width, 336, accuracy: 20)
+        XCTAssertEqual(similarFrame.width, 336, accuracy: 36)
         XCTAssertEqual(similarFrame.width / max(similarFrame.height, 1), 16.0 / 9.0, accuracy: 0.08)
         XCTAssertFalse(focusedSimilarMovie.label.contains("S1,"), "Movie recommendations must not display episode numbers")
         XCTAssertFalse(focusedSimilarMovie.label.contains(", E"), "Movie recommendations must not display episode labels")
@@ -816,7 +837,7 @@ final class PlayerRemoteTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(seriesPlay.frame.minY, 760, "Series hero action bar must anchor bottom-left identically to Movie Detail")
         let defaultSeriesSeason1 = app.buttons["series-season-pill-1"]
         XCTAssertTrue(defaultSeriesSeason1.waitForExistence(timeout: 10))
-        XCTAssertGreaterThanOrEqual(defaultSeriesSeason1.frame.minY, 1060, "Season selector must sit below the fold on initial Series Detail load")
+        XCTAssertGreaterThanOrEqual(defaultSeriesSeason1.frame.minY, 1080, "Season selector must sit completely below the 1080pt fold on initial Series Detail load without peeking")
         XCTAssertTrue(app.buttons["episode-card-S1-E1"].waitForExistence(timeout: 10))
         settleArtwork(seconds: 2.2)
         attachScreenshot(named: "Phase08_06_SeriesDetail_Default", in: app)
@@ -1281,6 +1302,7 @@ final class PlayerRemoteTests: XCTestCase {
         app.launch()
         let loadingState = app.descendants(matching: .any).matching(identifier: "stream-picker-loading-state").firstMatch
         XCTAssertTrue(loadingState.waitForExistence(timeout: 12))
+        XCTAssertGreaterThanOrEqual(loadingState.frame.minY, 800, "Full-screen Stream Picker loading bar must anchor cleanly at the bottom cinema shelf")
         XCTAssertFalse(app.buttons["stream-card-0"].exists)
         settleArtwork(seconds: 1.5)
         attachScreenshot(named: "Phase09_05_StreamPicker_Loading", in: app)
@@ -1771,6 +1793,11 @@ final class PlayerRemoteTests: XCTestCase {
         attachScreenshot(named: "Phase10_2_02_PlayerHUD_PlayPauseFocused", in: app)
         remote.press(.select)
         let timelineBefore = (timeline.value as? String) ?? ""
+        let elapsedLabel = app.staticTexts["hud-elapsed-time"]
+        XCTAssertLessThanOrEqual(timeline.frame.height, 34, "Platter-free focused timeline scrubber must stay compact without solid white box bloom")
+        if elapsedLabel.exists {
+            XCTAssertLessThanOrEqual(timeline.frame.maxY, elapsedLabel.frame.minY + 2, "Focused timeline scrubber must stay cleanly above elapsed/remaining timestamps")
+        }
         settleArtwork(seconds: 0.4)
         attachScreenshot(named: "Phase10_2_03_PlayerHUD_TimelineFocused", in: app)
 

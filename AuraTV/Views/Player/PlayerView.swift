@@ -753,7 +753,7 @@ private struct PlayerChromeHostView: View {
             }
         }
         .animation(.easeInOut(duration: 0.22), value: viewModel.isHUDVisible)
-        .sheet(isPresented: $viewModel.showStreamPicker) {
+        .fullScreenCover(isPresented: $viewModel.showStreamPicker) {
             let episodeBadge = (viewModel.mediaType == "series" && viewModel.seasonNumber != nil && viewModel.episodeNumber != nil)
                 ? "S\(viewModel.seasonNumber!) · E\(viewModel.episodeNumber!)"
                 : nil
@@ -800,7 +800,6 @@ private struct PlayerChromeHostView: View {
                     }
                 }
             )
-            .presentationBackground(Color.black)
             .onAppear {
                 if viewModel.availableStreams.isEmpty && !viewModel.isResolvingStreams {
                     viewModel.refreshStreamsForManualPicker()

@@ -1871,6 +1871,12 @@ private struct InfoPanelPopover: View {
 
 // MARK: - Isolated 4Hz / 60fps-Scrub Timeline Scrubber Subview (Observed ONLY by This Leaf View)
 
+private struct PlayerHUDTimelineButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+
 private struct PlayerTimelineScrubberBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var timeline: TimelineState
@@ -1905,8 +1911,10 @@ private struct PlayerTimelineScrubberBar: View {
             let width = max(geometry.size.width, 1)
             let progress = timeline.displayProgress
             let playheadX = width * progress
-            let thumbWidth: CGFloat = (isFocused || timeline.isScrubbing) ? 5 : 4
-            let trackHeight: CGFloat = (isFocused || timeline.isScrubbing) ? 8 : 6
+            let isActiveTrack = isFocused || timeline.isScrubbing
+            let thumbWidth: CGFloat = isActiveTrack ? 5 : 4
+            let trackHeight: CGFloat = isActiveTrack ? 10 : 6
+            let thumbHeight: CGFloat = isActiveTrack ? 24 : 16
             let tickX = max(0, min(width - thumbWidth, playheadX - (thumbWidth * 0.5)))
 
             let elapsedText = timeline.displayCurrentTimeFormatted
@@ -1930,11 +1938,11 @@ private struct PlayerTimelineScrubberBar: View {
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
                 }
 
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 14) {
                     Button(action: onTogglePlayPause) {
                         ZStack(alignment: .leading) {
                             Capsule()
-                                .fill(Color.white.opacity(isFocused ? 0.36 : 0.28))
+                                .fill(Color.white.opacity(isActiveTrack ? 0.34 : 0.24))
                                 .frame(height: trackHeight)
 
                             if timeline.bufferedProgress > progress {
@@ -1946,19 +1954,29 @@ private struct PlayerTimelineScrubberBar: View {
                             Capsule()
                                 .fill(Color.white)
                                 .frame(width: max(playheadX, progress > 0 ? 4 : 0), height: trackHeight)
+                                .shadow(
+                                    color: isActiveTrack ? Color.white.opacity(0.42) : .clear,
+                                    radius: 8,
+                                    y: 0
+                                )
 
                             if timeline.hasKnownDuration {
-                                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                Capsule(style: .continuous)
                                     .fill(Color.white)
-                                    .frame(width: thumbWidth, height: isFocused || timeline.isScrubbing ? 22 : 18)
+                                    .frame(width: thumbWidth, height: thumbHeight)
+                                    .shadow(
+                                        color: isActiveTrack ? Color.white.opacity(0.55) : Color.black.opacity(0.35),
+                                        radius: isActiveTrack ? 6 : 2,
+                                        y: 0
+                                    )
                                     .offset(x: tickX)
                             }
                         }
-                        .frame(height: 22, alignment: .center)
+                        .frame(height: 24, alignment: .center)
                         .contentShape(Rectangle())
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isFocused)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isActiveTrack)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PlayerHUDTimelineButtonStyle())
                     .focusEffectDisabled()
                     .accessibilityIdentifier("hud-timeline")
                     .accessibilityLabel("Playback Timeline")
@@ -2023,7 +2041,7 @@ private struct PlayerTimelineScrubberBar: View {
                 }
             }
         }
-        .frame(height: 58)
+        .frame(height: 64)
         .onDisappear {
             idleCommitTask?.cancel()
             idleCommitTask = nil

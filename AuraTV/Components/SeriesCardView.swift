@@ -12,6 +12,7 @@ struct SeriesCardView: View, Equatable {
 
     @FocusState private var isFocused: Bool
     @State private var navMemory = AuraNavigationMemory.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.auraZoomNamespace) private var envZoomNamespace
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
     @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
@@ -47,18 +48,18 @@ struct SeriesCardView: View, Equatable {
     }
 
     var body: some View {
-        NavigationLink(
-            destination: SeriesDetailView(
-                tmdbId: series.id,
-                initialTitle: series.name,
-                initialOverview: series.overview,
-                initialPosterPath: series.posterPath,
-                initialBackdropPath: overrideBackdropPath ?? series.backdropPath,
-                initialYear: series.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
-                initialVoteAverage: series.voteAverage
-            )
-        ) {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            NavigationLink(
+                destination: SeriesDetailView(
+                    tmdbId: series.id,
+                    initialTitle: series.name,
+                    initialOverview: series.overview,
+                    initialPosterPath: series.posterPath,
+                    initialBackdropPath: overrideBackdropPath ?? series.backdropPath,
+                    initialYear: series.firstAirDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil },
+                    initialVoteAverage: series.voteAverage
+                )
+            ) {
                 ZStack {
                     let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
                         paths: [overrideBackdropPath, series.backdropPath, series.posterPath],
@@ -84,37 +85,48 @@ struct SeriesCardView: View, Equatable {
                     }
                 }
                 .frame(width: cardWidth, height: cardHeight)
-                .auraNativeArtworkFocusShape(cornerRadius: 14)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(series.name)
-                        .font(.system(size: titleFontSize, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-
-                    AuraMediaMetadataLineView(
-                        year: cardYear,
-                        rating: series.voteAverage,
-                        genre: cardGenre,
-                        fallbackText: "TV Series",
-                        placement: .afterYear,
-                        fontSize: subtitleFontSize,
-                        foregroundColor: AuraColorSystem.metadataGray,
-                        starColor: AuraColorSystem.metadataGray
-                    )
-                }
-                .frame(width: cardWidth, alignment: .leading)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
+            .auraNativeParallaxCardStyle(cornerRadius: 14)
+            .focused($isFocused)
+            .auraMatchedZoomSource(
+                id: AuraZoomTransitionID.seriesCard(tmdbId: series.id),
+                in: zoomNamespace ?? envZoomNamespace
+            )
+            .accessibilityIdentifier("card-series-\(series.id)")
+            .accessibilityLabel("\(series.name), \(subtitleLine)")
+            .accessibilityHint("Opens series details")
+            .modifier(MediaPosterContextMenuModifier(
+                tmdbId: series.id,
+                mediaType: "series",
+                title: series.name,
+                posterPath: series.posterPath,
+                backdropPath: overrideBackdropPath ?? series.backdropPath,
+                initialWatched: false
+            ))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(series.name)
+                    .font(.system(size: titleFontSize, weight: .semibold))
+                    .foregroundStyle(isFocused ? Color.white : Color.white.opacity(0.92))
+                    .lineLimit(1)
+
+                AuraMediaMetadataLineView(
+                    year: cardYear,
+                    rating: series.voteAverage,
+                    genre: cardGenre,
+                    fallbackText: "TV Series",
+                    placement: .afterYear,
+                    fontSize: subtitleFontSize,
+                    foregroundColor: AuraColorSystem.metadataGray,
+                    starColor: AuraColorSystem.metadataGray
+                )
+            }
+            .frame(width: cardWidth, alignment: .leading)
+            .offset(y: isFocused ? 12 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
+            .allowsHitTesting(false)
         }
-        .buttonStyle(.borderless)
-        .focused($isFocused)
-        .auraMatchedZoomSource(
-            id: AuraZoomTransitionID.seriesCard(tmdbId: series.id),
-            in: zoomNamespace ?? envZoomNamespace
-        )
-        .accessibilityIdentifier("card-series-\(series.id)")
-        .accessibilityLabel("\(series.name), \(subtitleLine)")
-        .accessibilityHint("Opens series details")
         .onChange(of: isFocused) { _, focused in
             if focused {
                 if let tabKey = memoryTabKey {
@@ -134,14 +146,6 @@ struct SeriesCardView: View, Equatable {
                 }
             }
         }
-        .modifier(MediaPosterContextMenuModifier(
-            tmdbId: series.id,
-            mediaType: "series",
-            title: series.name,
-            posterPath: series.posterPath,
-            backdropPath: overrideBackdropPath ?? series.backdropPath,
-            initialWatched: false
-        ))
     }
 
     private var backdropPlaceholder: some View {

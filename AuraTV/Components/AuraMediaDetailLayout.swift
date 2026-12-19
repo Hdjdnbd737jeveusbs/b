@@ -7,10 +7,19 @@ private struct AuraDetailHeroRevealStageKey: EnvironmentKey {
     static let defaultValue: Int = 3
 }
 
+private struct AuraDetailArtworkHarmonyKey: EnvironmentKey {
+    static let defaultValue: AuraArtworkColorHarmony = .midnightDefault
+}
+
 extension EnvironmentValues {
     var auraDetailHeroRevealStage: Int {
         get { self[AuraDetailHeroRevealStageKey.self] }
         set { self[AuraDetailHeroRevealStageKey.self] = newValue }
+    }
+
+    var auraDetailArtworkHarmony: AuraArtworkColorHarmony {
+        get { self[AuraDetailArtworkHarmonyKey.self] }
+        set { self[AuraDetailArtworkHarmonyKey.self] = newValue }
     }
 }
 
@@ -138,8 +147,10 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
         GeometryReader { geometry in
             let isPeekingSeriesHero = heroLayoutStyle == .lowerThirdWithPeekingShelf
             let heroMinHeight = isPeekingSeriesHero ? (geometry.size.height * 0.805) : geometry.size.height
-            let heroBottomInset: CGFloat = isPeekingSeriesHero ? 10 : 64
-            let sectionSpacing: CGFloat = isPeekingSeriesHero ? 20 : AuraDesignMetrics.detailSectionSpacing
+            // Keep detail-play-button comfortably above tvOS UIScrollView's bottom focus margin so
+            // initial .defaultFocus never auto-scrolls below-the-fold shelves into view.
+            let heroBottomInset: CGFloat = isPeekingSeriesHero ? 10 : 108
+            let sectionSpacing: CGFloat = isPeekingSeriesHero ? 20 : 44
 
             ZStack(alignment: .topLeading) {
                 Color.black.ignoresSafeArea()
@@ -150,6 +161,7 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
                     VStack(alignment: .leading, spacing: sectionSpacing) {
                         heroContent()
                             .environment(\.auraDetailHeroRevealStage, reduceMotion ? 3 : heroRevealStage)
+                            .environment(\.auraDetailArtworkHarmony, artworkHarmony)
                             .padding(.bottom, heroBottomInset)
                             .frame(
                                 maxWidth: geometry.size.width * 0.62,
@@ -164,6 +176,8 @@ struct AuraMediaDetailShell<HeroContent: View, SectionsContent: View>: View {
                         Spacer().frame(height: 60)
                     }
                 }
+                .contentMargins(.all, 0, for: .scrollContent)
+                .scrollContentBackground(.hidden)
                 .onScrollGeometryChange(for: DetailScrollMetrics.self) { scrollGeo in
                     let offset = max(0, scrollGeo.contentOffset.y + scrollGeo.contentInsets.top)
                     let rawBackdrop = min(max(offset / 420.0, 0.0), 1.0)
@@ -540,6 +554,7 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
     @ViewBuilder var extraMenuContent: () -> ExtraMenuContent
 
     @Environment(\.auraDetailHeroRevealStage) private var revealStage
+    @Environment(\.auraDetailArtworkHarmony) private var artworkHarmony
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var actionsVisible: Bool { reduceMotion || revealStage >= 3 }
@@ -547,6 +562,9 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
     var body: some View {
         let isResuming = (resumeProgress ?? 0) > 0 && (resumeProgress ?? 0) < 0.90
         let buttonTitle = isResuming ? (resumeLabel ?? playAccessibilityLabel) : playAccessibilityLabel
+        // Deep lower-edge poster-harmonized glass tints: Play is slightly more luminous than secondary circles
+        let primaryPlayTint = artworkHarmony.ambientWash
+        let secondaryCircleTint = artworkHarmony.deepCanvas
 
         AuraNativeGlassActionGroup(spacing: AuraDesignMetrics.detailActionSpacing) {
             AuraNativePlayCapsuleButton(
@@ -554,6 +572,7 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
                 progress: isResuming ? resumeProgress : nil,
                 iconOnly: !isResuming,
                 prominentHeroSize: true,
+                glassTint: primaryPlayTint,
                 onLongPress: {
                     onFocusRecorded(.play)
                     onPlay(true)
@@ -569,7 +588,8 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
                 systemImage: isInWatchlist ? "bookmark.fill" : AuraSymbols.add,
                 accessibilityTitle: isInWatchlist ? "Remove from Watchlist" : "Add to Watchlist",
                 isSelected: isInWatchlist,
-                prominentHeroSize: true
+                prominentHeroSize: true,
+                glassTint: secondaryCircleTint
             ) {
                 onFocusRecorded(.watchlist)
                 onToggleWatchlist()
@@ -581,7 +601,8 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
                 systemImage: isWatched ? AuraSymbols.watchedFill : AuraSymbols.checkmark,
                 accessibilityTitle: isWatched ? "Marked as Watched" : "Mark as Watched",
                 isSelected: isWatched,
-                prominentHeroSize: true
+                prominentHeroSize: true,
+                glassTint: secondaryCircleTint
             ) {
                 onFocusRecorded(.watched)
                 onToggleWatched()
@@ -589,7 +610,7 @@ struct AuraDetailActionBar<ExtraMenuContent: View>: View {
             .focused(focusedButton, equals: .watched)
             .accessibilityIdentifier("detail-watched-button")
 
-            AuraNativeMoreMenu(prominentHeroSize: true) {
+            AuraNativeMoreMenu(prominentHeroSize: true, glassTint: secondaryCircleTint) {
                 Button {
                     onFocusRecorded(.more)
                     onPlay(true)
@@ -730,9 +751,8 @@ struct AuraHorizontalSeasonSelector: View {
     }
 }
 
-/// Refined frosted-gray season pill button:
-/// avoids bright solid white focus platters by rendering a medium frosted-gray capsule when focused,
-/// a subtle dark frosted-gray capsule when selected-unfocused, and clean bare text when unselected.
+/// Minimal text-only season selector button style:
+/// renders floating typography directly over the dark backdrop with zero capsule fill, border, or shadow box.
 private struct AuraSeasonPillButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -748,55 +768,32 @@ private struct AuraSeasonTabButton: View {
     var focusedSeasonNumber: FocusState<Int?>.Binding
     let action: () -> Void
 
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .callout) private var labelFontSize: CGFloat = 20
+    @ScaledMetric(relativeTo: .callout) private var labelFontSize: CGFloat = 22
 
     private var isFocused: Bool {
         focusedSeasonNumber.wrappedValue == seasonNumber
     }
 
     var body: some View {
-        let shape = Capsule(style: .continuous)
-
         Button(action: action) {
             Text(title)
                 .font(.system(size: labelFontSize, weight: isFocused ? .bold : (isSelected ? .semibold : .medium)))
                 .foregroundStyle(
-                    isFocused
+                    isFocused || isSelected
                         ? Color.white
-                        : (isSelected ? Color.white.opacity(0.95) : Color.white.opacity(0.72))
+                        : Color.white.opacity(0.55)
                 )
-                .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+                .shadow(
+                    color: isFocused ? Color.white.opacity(0.28) : Color.black.opacity(0.45),
+                    radius: isFocused ? 6 : 2,
+                    y: isFocused ? 0 : 1
+                )
                 .lineLimit(1)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 9)
-                .background {
-                    if isFocused {
-                        ZStack {
-                            if reduceTransparency {
-                                shape.fill(Color(white: 0.34))
-                            } else {
-                                shape.fill(.ultraThinMaterial)
-                                shape.fill(Color(white: 0.36).opacity(0.84))
-                            }
-                            shape.strokeBorder(Color.white.opacity(0.54), lineWidth: 1.5)
-                        }
-                    } else if isSelected {
-                        ZStack {
-                            if reduceTransparency {
-                                shape.fill(AuraColorSystem.reducedTransparencySurface)
-                            } else {
-                                shape.fill(.ultraThinMaterial)
-                                shape.fill(Color(white: 0.18).opacity(0.76))
-                            }
-                            shape.strokeBorder(Color.white.opacity(0.28), lineWidth: 1.2)
-                        }
-                    }
-                }
-                .contentShape(shape)
-                .scaleEffect(isFocused && !reduceMotion ? 1.05 : 1.0)
-                .shadow(color: isFocused ? Color.black.opacity(0.35) : .clear, radius: 8, y: 4)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+                .scaleEffect(isFocused && !reduceMotion ? 1.08 : 1.0)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
         }
         .buttonStyle(AuraSeasonPillButtonStyle())

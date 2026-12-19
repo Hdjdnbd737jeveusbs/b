@@ -47,18 +47,18 @@ struct PosterCardView: View, Equatable {
     }
 
     var body: some View {
-        NavigationLink(
-            destination: MovieDetailView(
-                tmdbId: movie.id,
-                initialTitle: movie.title,
-                initialOverview: movie.overview,
-                initialPosterPath: overridePosterPath ?? movie.posterPath,
-                initialBackdropPath: movie.backdropPath,
-                initialYear: cardYear,
-                initialVoteAverage: movie.voteAverage
-            )
-        ) {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            NavigationLink(
+                destination: MovieDetailView(
+                    tmdbId: movie.id,
+                    initialTitle: movie.title,
+                    initialOverview: movie.overview,
+                    initialPosterPath: overridePosterPath ?? movie.posterPath,
+                    initialBackdropPath: movie.backdropPath,
+                    initialYear: cardYear,
+                    initialVoteAverage: movie.voteAverage
+                )
+            ) {
                 ZStack(alignment: .topTrailing) {
                     let landscapeURLs = AuraArtworkURLBuilder.candidateURLs(
                         paths: [movie.backdropPath, overridePosterPath, movie.posterPath],
@@ -111,37 +111,48 @@ struct PosterCardView: View, Equatable {
                     }
                 }
                 .frame(width: posterWidth, height: cardHeight)
-                .auraNativeArtworkFocusShape(cornerRadius: 14)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(movie.title)
-                        .font(.system(size: titleFontSize, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-
-                    AuraMediaMetadataLineView(
-                        year: cardYear,
-                        rating: movie.voteAverage,
-                        genre: cardGenre,
-                        fallbackText: "Movie",
-                        placement: .afterYear,
-                        fontSize: subtitleFontSize,
-                        foregroundColor: AuraColorSystem.metadataGray,
-                        starColor: AuraColorSystem.metadataGray
-                    )
-                }
-                .frame(width: posterWidth, alignment: .leading)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
+            .auraNativeParallaxCardStyle(cornerRadius: 14)
+            .focused($isFocused)
+            .auraMatchedZoomSource(
+                id: AuraZoomTransitionID.poster(tmdbId: movie.id),
+                in: zoomNamespace ?? envZoomNamespace
+            )
+            .accessibilityIdentifier("card-poster-\(movie.id)")
+            .accessibilityLabel(movie.title)
+            .accessibilityHint("Opens movie details")
+            .modifier(MediaPosterContextMenuModifier(
+                tmdbId: movie.id,
+                mediaType: "movie",
+                title: movie.title,
+                posterPath: overridePosterPath ?? movie.posterPath,
+                backdropPath: movie.backdropPath,
+                initialWatched: isWatched
+            ))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(movie.title)
+                    .font(.system(size: titleFontSize, weight: .semibold))
+                    .foregroundStyle(isFocused ? Color.white : Color.white.opacity(0.92))
+                    .lineLimit(1)
+
+                AuraMediaMetadataLineView(
+                    year: cardYear,
+                    rating: movie.voteAverage,
+                    genre: cardGenre,
+                    fallbackText: "Movie",
+                    placement: .afterYear,
+                    fontSize: subtitleFontSize,
+                    foregroundColor: AuraColorSystem.metadataGray,
+                    starColor: AuraColorSystem.metadataGray
+                )
+            }
+            .frame(width: posterWidth, alignment: .leading)
+            .offset(y: isFocused ? 10 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
+            .allowsHitTesting(false)
         }
-        .buttonStyle(.borderless)
-        .focused($isFocused)
-        .auraMatchedZoomSource(
-            id: AuraZoomTransitionID.poster(tmdbId: movie.id),
-            in: zoomNamespace ?? envZoomNamespace
-        )
-        .accessibilityIdentifier("card-poster-\(movie.id)")
-        .accessibilityLabel(movie.title)
-        .accessibilityHint("Opens movie details")
         .task(id: isFocused) {
             guard isFocused else {
                 isTrailerExpanded = false
@@ -182,14 +193,6 @@ struct PosterCardView: View, Equatable {
                 AppThemeCoordinator.shared.onHomeCardBlurred(mediaType: "movie", tmdbId: movie.id)
             }
         }
-        .modifier(MediaPosterContextMenuModifier(
-            tmdbId: movie.id,
-            mediaType: "movie",
-            title: movie.title,
-            posterPath: overridePosterPath ?? movie.posterPath,
-            backdropPath: movie.backdropPath,
-            initialWatched: isWatched
-        ))
     }
 
     private var posterPlaceholder: some View {

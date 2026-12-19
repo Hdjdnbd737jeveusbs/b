@@ -417,6 +417,41 @@ final class Phase5Tests: XCTestCase {
         let extractedGlow = await AuraImageCache.shared.extractGlowColor(for: swatchURL)
         XCTAssertNotNil(extractedGlow)
 
+        // Verify CIAreaAverage samples strictly the bottom 28% strip and keeps shades dark-harmonized
+        let splitRenderer = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40))
+        let splitData = splitRenderer.pngData { ctx in
+            UIColor(red: 0.95, green: 0.08, blue: 0.08, alpha: 1.0).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 29))
+            UIColor(red: 0.06, green: 0.24, blue: 0.48, alpha: 1.0).setFill()
+            ctx.fill(CGRect(x: 0, y: 29, width: 40, height: 11))
+        }
+        let splitURL = cacheSandbox.appendingPathComponent("glow-bottom-strip.png")
+        try splitData.write(to: splitURL)
+        let splitGlow = await AuraImageCache.shared.extractGlowColor(for: splitURL)
+        XCTAssertNotNil(splitGlow)
+        if let splitGlow {
+            let ui = UIColor(splitGlow)
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            XCTAssertTrue(ui.getRed(&r, green: &g, blue: &b, alpha: &a))
+            XCTAssertGreaterThan(b, r, "Bottom-strip extraction must reflect bottom blue edge rather than top bright red")
+            var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0
+            XCTAssertTrue(ui.getHue(&h, saturation: &s, brightness: &v, alpha: &a))
+            XCTAssertLessThanOrEqual(v, 0.40, "Bottom-strip glow brightness must stay deep/dark-harmonized")
+            XCTAssertLessThanOrEqual(s, 0.48, "Bottom-strip glow saturation must stay restrained")
+        }
+
+        let neutralData = splitRenderer.pngData { ctx in
+            UIColor(red: 0.08, green: 0.08, blue: 0.09, alpha: 1.0).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        }
+        let neutralURL = cacheSandbox.appendingPathComponent("glow-neutral-dark.png")
+        try neutralData.write(to: neutralURL)
+        if let neutralGlow = await AuraImageCache.shared.extractGlowColor(for: neutralURL) {
+            var h: CGFloat = 0, s: CGFloat = 0, v: CGFloat = 0, a: CGFloat = 0
+            XCTAssertTrue(UIColor(neutralGlow).getHue(&h, saturation: &s, brightness: &v, alpha: &a))
+            XCTAssertLessThanOrEqual(s, 0.16, "Near-neutral dark bottom edges must not be artificially over-saturated")
+        }
+
         // 4. PlayerViewModel PiP Up Next Transitions
         let nextEp = TMDBEpisode(
             id: 202, name: "Half Loop", overview: "Next episode synopsis.",

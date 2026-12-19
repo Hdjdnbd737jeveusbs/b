@@ -477,7 +477,7 @@ struct HomeView: View {
                 viewModel.loadWatchedState(context: modelContext)
             }
         }
-        .sheet(isPresented: $showHomeStreamPicker, onDismiss: {
+        .fullScreenCover(isPresented: $showHomeStreamPicker, onDismiss: {
             if !pendingHomePlayerPresentation {
                 homeStreamFetchTask?.cancel()
             } else {
@@ -532,7 +532,6 @@ struct HomeView: View {
                     showHomeStreamPicker = false
                 }
             )
-            .presentationBackground(Color.black)
         }
         .alert("Stream Unavailable", isPresented: .init(
             get: { homeStreamError != nil },
@@ -1168,6 +1167,8 @@ private struct HomeLandscapeMovieCard: View, Equatable {
     var focusedItem: FocusState<String?>.Binding
     var onPlayItem: ((TMDBMovie, Bool) -> Void)? = nil
 
+    @FocusState private var isLocalCardFocused: Bool
+
     private var focusId: String { "home_movie_\(movie.id)" }
 
     static func == (lhs: HomeLandscapeMovieCard, rhs: HomeLandscapeMovieCard) -> Bool {
@@ -1201,56 +1202,63 @@ private struct HomeLandscapeMovieCard: View, Equatable {
     }
 
     var body: some View {
-        NavigationLink(
-            destination: MovieDetailView(
-                tmdbId: movie.id,
-                initialTitle: movie.title,
-                initialOverview: movie.overview,
-                initialPosterPath: movie.posterPath,
-                initialBackdropPath: overrideBackdropPath ?? movie.backdropPath,
-                initialLogoPath: includeLogo ? overrideLogoPath : nil,
-                initialYear: cardYear,
-                initialVoteAverage: movie.voteAverage
+        VStack(alignment: .leading, spacing: 12) {
+            NavigationLink(
+                destination: MovieDetailView(
+                    tmdbId: movie.id,
+                    initialTitle: movie.title,
+                    initialOverview: movie.overview,
+                    initialPosterPath: movie.posterPath,
+                    initialBackdropPath: overrideBackdropPath ?? movie.backdropPath,
+                    initialLogoPath: includeLogo ? overrideLogoPath : nil,
+                    initialYear: cardYear,
+                    initialVoteAverage: movie.voteAverage
+                )
+            ) {
+                HomeLandscapeCardArtwork(
+                    backdropPath: overrideBackdropPath ?? movie.backdropPath ?? movie.posterPath,
+                    fallbackPath: movie.posterPath,
+                    isWatched: isWatched && showWatchedBadge,
+                    placeholderIcon: "film"
+                )
+            }
+            .auraNativeParallaxCardStyle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+            .focused(focusedItem, equals: focusId)
+            .focused($isLocalCardFocused)
+            .auraMatchedZoomSource(
+                id: AuraZoomTransitionID.homeShelf(mediaType: "movie", tmdbId: movie.id),
+                in: zoomNamespace
             )
-        ) {
-            HomeLandscapeCardContent(
+            .accessibilityIdentifier("card-home-movie-\(movie.id)")
+            .accessibilityLabel("\(movie.title), \(subtitleLine)")
+            .accessibilityHint("Opens movie details")
+            .onPlayPauseCommand {
+                onPlayItem?(movie, false)
+            }
+            .modifier(MediaPosterContextMenuModifier(
+                tmdbId: movie.id,
+                mediaType: "movie",
+                title: movie.title,
+                posterPath: movie.posterPath,
+                backdropPath: overrideBackdropPath ?? movie.backdropPath,
+                initialWatched: isWatched
+            ) {
+                Button {
+                    AuraLibraryRefreshCoordinator.shared.requestRefresh()
+                } label: {
+                    Label("Refresh Library", systemImage: "arrow.clockwise")
+                }
+            })
+
+            HomeLandscapeCardCaption(
                 title: movie.title,
                 year: cardYear,
                 rating: movie.voteAverage,
                 genre: cardGenre,
                 fallbackSubtitle: "Movie",
-                backdropPath: overrideBackdropPath ?? movie.backdropPath ?? movie.posterPath,
-                fallbackPath: movie.posterPath,
-                isWatched: isWatched && showWatchedBadge,
-                placeholderIcon: "film"
+                isFocused: isLocalCardFocused
             )
         }
-        .buttonStyle(.borderless)
-        .focused(focusedItem, equals: focusId)
-        .auraMatchedZoomSource(
-            id: AuraZoomTransitionID.homeShelf(mediaType: "movie", tmdbId: movie.id),
-            in: zoomNamespace
-        )
-        .accessibilityIdentifier("card-home-movie-\(movie.id)")
-        .accessibilityLabel("\(movie.title), \(subtitleLine)")
-        .accessibilityHint("Opens movie details")
-        .onPlayPauseCommand {
-            onPlayItem?(movie, false)
-        }
-        .modifier(MediaPosterContextMenuModifier(
-            tmdbId: movie.id,
-            mediaType: "movie",
-            title: movie.title,
-            posterPath: movie.posterPath,
-            backdropPath: overrideBackdropPath ?? movie.backdropPath,
-            initialWatched: isWatched
-        ) {
-            Button {
-                AuraLibraryRefreshCoordinator.shared.requestRefresh()
-            } label: {
-                Label("Refresh Library", systemImage: "arrow.clockwise")
-            }
-        })
     }
 }
 
@@ -1266,6 +1274,8 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
     var zoomNamespace: Namespace.ID? = nil
     var focusedItem: FocusState<String?>.Binding
     var onPlayItem: ((TMDBSeries, Bool) -> Void)? = nil
+
+    @FocusState private var isLocalCardFocused: Bool
 
     private var focusId: String { "home_series_\(series.id)" }
 
@@ -1300,137 +1310,154 @@ private struct HomeLandscapeSeriesCard: View, Equatable {
     }
 
     var body: some View {
-        NavigationLink(
-            destination: SeriesDetailView(
-                tmdbId: series.id,
-                initialTitle: series.name,
-                initialOverview: series.overview,
-                initialPosterPath: series.posterPath,
-                initialBackdropPath: overrideBackdropPath ?? series.backdropPath,
-                initialLogoPath: includeLogo ? overrideLogoPath : nil,
-                initialYear: cardYear,
-                initialVoteAverage: series.voteAverage
+        VStack(alignment: .leading, spacing: 12) {
+            NavigationLink(
+                destination: SeriesDetailView(
+                    tmdbId: series.id,
+                    initialTitle: series.name,
+                    initialOverview: series.overview,
+                    initialPosterPath: series.posterPath,
+                    initialBackdropPath: overrideBackdropPath ?? series.backdropPath,
+                    initialLogoPath: includeLogo ? overrideLogoPath : nil,
+                    initialYear: cardYear,
+                    initialVoteAverage: series.voteAverage
+                )
+            ) {
+                HomeLandscapeCardArtwork(
+                    backdropPath: overrideBackdropPath ?? series.backdropPath ?? series.posterPath,
+                    fallbackPath: series.posterPath,
+                    isWatched: isWatched && showWatchedBadge,
+                    placeholderIcon: "tv"
+                )
+            }
+            .auraNativeParallaxCardStyle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+            .focused(focusedItem, equals: focusId)
+            .focused($isLocalCardFocused)
+            .auraMatchedZoomSource(
+                id: AuraZoomTransitionID.homeShelf(mediaType: "series", tmdbId: series.id),
+                in: zoomNamespace
             )
-        ) {
-            HomeLandscapeCardContent(
+            .accessibilityIdentifier("card-home-series-\(series.id)")
+            .accessibilityLabel("\(series.name), \(subtitleLine)")
+            .accessibilityHint("Opens series details")
+            .onPlayPauseCommand {
+                onPlayItem?(series, false)
+            }
+            .modifier(MediaPosterContextMenuModifier(
+                tmdbId: series.id,
+                mediaType: "series",
+                title: series.name,
+                posterPath: series.posterPath,
+                backdropPath: overrideBackdropPath ?? series.backdropPath,
+                initialWatched: isWatched
+            ) {
+                Button {
+                    AuraLibraryRefreshCoordinator.shared.requestRefresh()
+                } label: {
+                    Label("Refresh Library", systemImage: "arrow.clockwise")
+                }
+            })
+
+            HomeLandscapeCardCaption(
                 title: series.name,
                 year: cardYear,
                 rating: series.voteAverage,
                 genre: cardGenre,
                 fallbackSubtitle: "TV Series",
-                backdropPath: overrideBackdropPath ?? series.backdropPath ?? series.posterPath,
-                fallbackPath: series.posterPath,
-                isWatched: isWatched && showWatchedBadge,
-                placeholderIcon: "tv"
+                isFocused: isLocalCardFocused
             )
         }
-        .buttonStyle(.borderless)
-        .focused(focusedItem, equals: focusId)
-        .auraMatchedZoomSource(
-            id: AuraZoomTransitionID.homeShelf(mediaType: "series", tmdbId: series.id),
-            in: zoomNamespace
-        )
-        .accessibilityIdentifier("card-home-series-\(series.id)")
-        .accessibilityLabel("\(series.name), \(subtitleLine)")
-        .accessibilityHint("Opens series details")
-        .onPlayPauseCommand {
-            onPlayItem?(series, false)
-        }
-        .modifier(MediaPosterContextMenuModifier(
-            tmdbId: series.id,
-            mediaType: "series",
-            title: series.name,
-            posterPath: series.posterPath,
-            backdropPath: overrideBackdropPath ?? series.backdropPath,
-            initialWatched: isWatched
-        ) {
-            Button {
-                AuraLibraryRefreshCoordinator.shared.requestRefresh()
-            } label: {
-                Label("Refresh Library", systemImage: "arrow.clockwise")
-            }
-        })
     }
 }
 
-private struct HomeLandscapeCardContent: View {
-    let title: String
-    let year: String?
-    let rating: Double?
-    let genre: String?
-    let fallbackSubtitle: String
+private struct HomeLandscapeCardArtwork: View {
     let backdropPath: String?
     var fallbackPath: String? = nil
     let isWatched: Bool
     let placeholderIcon: String
 
-    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
-    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
-
     private let cardSize = AuraDesignMetrics.homeShelfCardSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ZStack(alignment: .topTrailing) {
-                let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
-                    paths: [backdropPath, fallbackPath],
-                    role: .shelfCard
-                )
-                if let url = candidateURLs.first {
-                    AuraCachedImage(
-                        url: url,
-                        role: .shelfCard,
-                        targetSize: cardSize,
-                        fallbackURLs: Array(candidateURLs.dropFirst())
-                    ) { image in
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: cardSize.width, height: cardSize.height)
-                            .clipped()
-                    } placeholder: {
-                        cardPlaceholder
-                    }
-                } else {
+        ZStack(alignment: .topTrailing) {
+            let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
+                paths: [backdropPath, fallbackPath],
+                role: .shelfCard
+            )
+            if let url = candidateURLs.first {
+                AuraCachedImage(
+                    url: url,
+                    role: .shelfCard,
+                    targetSize: cardSize,
+                    fallbackURLs: Array(candidateURLs.dropFirst())
+                ) { image in
+                    image
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: cardSize.width, height: cardSize.height)
+                        .clipped()
+                } placeholder: {
                     cardPlaceholder
                 }
-
-                if isWatched {
-                    Image(systemName: AuraSymbols.checkmark)
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 26, height: 26)
-                        .background(Color.black.opacity(0.65), in: Circle())
-                        .padding(10)
-                }
+            } else {
+                cardPlaceholder
             }
-            .frame(width: cardSize.width, height: cardSize.height)
-            .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: titleFontSize, weight: .semibold))
+            if isWatched {
+                Image(systemName: AuraSymbols.checkmark)
+                    .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.white)
-                    .lineLimit(1)
-
-                AuraMediaMetadataLineView(
-                    year: year,
-                    rating: rating,
-                    genre: genre,
-                    fallbackText: fallbackSubtitle,
-                    placement: .afterYear,
-                    fontSize: subtitleFontSize,
-                    foregroundColor: AuraColorSystem.metadataGray,
-                    starColor: AuraColorSystem.metadataGray
-                )
+                    .frame(width: 26, height: 26)
+                    .background(Color.black.opacity(0.65), in: Circle())
+                    .padding(10)
             }
-            .frame(width: cardSize.width, alignment: .leading)
         }
+        .frame(width: cardSize.width, height: cardSize.height)
+        .clipShape(RoundedRectangle(cornerRadius: AuraDesignMetrics.cardCornerRadius, style: .continuous))
     }
 
     private var cardPlaceholder: some View {
         AuraShimmerPlaceholderView(cornerRadius: AuraDesignMetrics.cardCornerRadius, iconName: placeholderIcon)
             .frame(width: cardSize.width, height: cardSize.height)
+    }
+}
+
+private struct HomeLandscapeCardCaption: View {
+    let title: String
+    let year: String?
+    let rating: Double?
+    let genre: String?
+    let fallbackSubtitle: String
+    let isFocused: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
+    @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
+
+    private let cardWidth = AuraDesignMetrics.homeShelfCardSize.width
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: titleFontSize, weight: .semibold))
+                .foregroundStyle(isFocused ? Color.white : Color.white.opacity(0.92))
+                .lineLimit(1)
+
+            AuraMediaMetadataLineView(
+                year: year,
+                rating: rating,
+                genre: genre,
+                fallbackText: fallbackSubtitle,
+                placement: .afterYear,
+                fontSize: subtitleFontSize,
+                foregroundColor: AuraColorSystem.metadataGray,
+                starColor: AuraColorSystem.metadataGray
+            )
+        }
+        .frame(width: cardWidth, alignment: .leading)
+        .offset(y: isFocused ? 10 : 0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isFocused)
+        .allowsHitTesting(false)
     }
 }
 
@@ -1495,6 +1522,8 @@ struct AddonCatalogMediaCard: View, Equatable {
     var zoomNamespace: Namespace.ID? = nil
     var focusedItem: FocusState<String?>.Binding? = nil
     @Environment(\.auraZoomNamespace) private var envZoomNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var isLocalAddonFocused: Bool
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 19
     @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 15
 
@@ -1536,8 +1565,8 @@ struct AddonCatalogMediaCard: View, Equatable {
     }
 
     var body: some View {
-        NavigationLink(destination: CatalogItemDestinationView(item: item)) {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
+            NavigationLink(destination: CatalogItemDestinationView(item: item)) {
                 ZStack {
                     let addonURLs = AuraArtworkURLBuilder.candidateURLs(
                         paths: [item.background, item.poster],
@@ -1563,37 +1592,47 @@ struct AddonCatalogMediaCard: View, Equatable {
                     }
                 }
                 .frame(width: cardSize.width, height: cardSize.height)
-                .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.displayName)
-                        .font(.system(size: titleFontSize, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-
-                    AuraMediaMetadataLineView(
-                        year: cardYear,
-                        rating: cardRating,
-                        genre: cardGenre,
-                        fallbackText: typeLabel,
-                        placement: .afterYear,
-                        fontSize: subtitleFontSize,
-                        foregroundColor: AuraColorSystem.metadataGray,
-                        starColor: AuraColorSystem.metadataGray
-                    )
-                }
-                .frame(width: cardSize.width, alignment: .leading)
+                .clipShape(RoundedRectangle(cornerRadius: AuraDesignMetrics.cardCornerRadius, style: .continuous))
             }
+            .auraNativeParallaxCardStyle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+            .modifier(
+                OptionalAddonFocusModifier(
+                    focusedItem: focusedItem,
+                    focusId: focusId,
+                    memoryTabKey: memoryTabKey
+                )
+            )
+            .focused($isLocalAddonFocused)
+            .auraMatchedZoomSource(
+                id: AuraZoomTransitionID.addon(tabKey: memoryTabKey, catalogKey: catalogKey, itemId: item.id),
+                in: zoomNamespace ?? envZoomNamespace
+            )
+            .accessibilityLabel("\(item.displayName), \(subtitleLine)")
+            .accessibilityHint("Opens details")
+            .modifier(AddonCatalogContextMenuModifier(item: item))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.displayName)
+                    .font(.system(size: titleFontSize, weight: .semibold))
+                    .foregroundStyle(isLocalAddonFocused ? Color.white : Color.white.opacity(0.92))
+                    .lineLimit(1)
+
+                AuraMediaMetadataLineView(
+                    year: cardYear,
+                    rating: cardRating,
+                    genre: cardGenre,
+                    fallbackText: typeLabel,
+                    placement: .afterYear,
+                    fontSize: subtitleFontSize,
+                    foregroundColor: AuraColorSystem.metadataGray,
+                    starColor: AuraColorSystem.metadataGray
+                )
+            }
+            .frame(width: cardSize.width, alignment: .leading)
+            .offset(y: isLocalAddonFocused ? 10 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isLocalAddonFocused)
+            .allowsHitTesting(false)
         }
-        .buttonStyle(.borderless)
-        .modifier(OptionalAddonFocusModifier(focusedItem: focusedItem, focusId: focusId, memoryTabKey: memoryTabKey))
-        .auraMatchedZoomSource(
-            id: AuraZoomTransitionID.addon(tabKey: memoryTabKey, catalogKey: catalogKey, itemId: item.id),
-            in: zoomNamespace ?? envZoomNamespace
-        )
-        .accessibilityLabel("\(item.displayName), \(subtitleLine)")
-        .accessibilityHint("Opens details")
-        .modifier(AddonCatalogContextMenuModifier(item: item))
     }
 
     private var cardPlaceholder: some View {
@@ -1900,7 +1939,7 @@ struct AddonCustomMetaDetailView: View {
                 self.metaSourceName = fetched.addonName
             }
         }
-        .sheet(isPresented: $showStreamPicker, onDismiss: {
+        .fullScreenCover(isPresented: $showStreamPicker, onDismiss: {
             if pendingPlayerPresentation {
                 pendingPlayerPresentation = false
                 showPlayer = true
@@ -1946,7 +1985,6 @@ struct AddonCustomMetaDetailView: View {
                 showStreamPicker = false
             }
         )
-        .presentationBackground(Color.black)
     }
 
     @ViewBuilder
@@ -2025,9 +2063,13 @@ struct AddonCustomMetaDetailView: View {
     private func fetchStreams(forcePicker: Bool) {
         let stremioType = item.type ?? item.normalizedMediaType
         Task {
-            isLoadingStreams = true
+            isLoadingStreams = !forcePicker
             isLoadingMoreStreams = true
             streamError = nil
+            availableStreams = []
+            if forcePicker {
+                showStreamPicker = true
+            }
             do {
                 let streams = try await AIOStreamsService.shared.fetchStreamsProgressive(
                     type: stremioType,

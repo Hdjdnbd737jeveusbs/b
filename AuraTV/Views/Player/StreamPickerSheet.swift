@@ -341,22 +341,28 @@ struct StreamPickerSheet: View {
         let streamIdentitySignature = currentItems.map(\.stableId)
 
         ZStack(alignment: .bottomLeading) {
-            deepBottomCanvasColor.ignoresSafeArea()
+            deepBottomCanvasColor
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
 
             upperBackdropLayer
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             VStack(alignment: .leading, spacing: 0) {
                 topBackButton
                     .padding(.leading, AuraDesignMetrics.screenHorizontalInset)
                     .padding(.top, 50)
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 bottomCinemaShelf(items: currentItems)
                     .padding(.bottom, 54)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
+        .preferredColorScheme(.dark)
         .defaultFocus($focusedControl, initialFocusTarget)
         .task(id: heroArtworkURLs.first) {
             guard let url = AuraArtworkURLBuilder.candidateURLs(
@@ -556,6 +562,7 @@ struct StreamPickerSheet: View {
             .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
             .modifier(StreamShelfStatusSurfaceModifier(harmony: artworkHarmony, reduceTransparency: reduceTransparency))
             .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+            .frame(height: 140, alignment: .center)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("stream-picker-error-state")
         } else if streams.isEmpty {
@@ -581,6 +588,7 @@ struct StreamPickerSheet: View {
                 .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
                 .modifier(StreamShelfStatusSurfaceModifier(harmony: artworkHarmony, reduceTransparency: reduceTransparency))
                 .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+                .frame(height: 140, alignment: .center)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("stream-picker-loading-state")
             } else {
@@ -613,6 +621,7 @@ struct StreamPickerSheet: View {
                 .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
                 .modifier(StreamShelfStatusSurfaceModifier(harmony: artworkHarmony, reduceTransparency: reduceTransparency))
                 .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+                .frame(height: 140, alignment: .center)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("stream-picker-empty-state")
             }

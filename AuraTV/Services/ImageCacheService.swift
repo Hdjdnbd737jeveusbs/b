@@ -3609,10 +3609,20 @@ final class AuraImageCache {
             guard !Task.isCancelled else { return nil }
             let ciInput = CIImage(cgImage: cgImage)
             let extent = ciInput.extent
-            guard extent.width > 0, extent.height > 0,
-                  let filter = CIFilter(name: "CIAreaAverage", parameters: [
+            guard extent.width > 0, extent.height > 0 else {
+                return nil
+            }
+            // Core Image origin is bottom-left: sample strictly the bottom 28% strip so bright upper skies/faces
+            // do not wash out the lower scrim and glass cards with mismatched hues.
+            let bottomStripExtent = CGRect(
+                x: extent.minX,
+                y: extent.minY,
+                width: extent.width,
+                height: max(1.0, extent.height * 0.28)
+            )
+            guard let filter = CIFilter(name: "CIAreaAverage", parameters: [
                       kCIInputImageKey: ciInput,
-                      kCIInputExtentKey: CIVector(cgRect: extent)
+                      kCIInputExtentKey: CIVector(cgRect: bottomStripExtent)
                   ]),
                   let outputImage = filter.outputImage else {
                 return nil
@@ -3638,13 +3648,17 @@ final class AuraImageCache {
             var alpha: CGFloat = 1
             let uiColor = UIColor(red: r, green: g, blue: b, alpha: 1)
             if uiColor.getHue(&hue, saturation: &sat, brightness: &bri, alpha: &alpha) {
-                let boosted = UIColor(
+                // Tone down saturation & brightness into a deep dark-harmonized lower-edge shade;
+                // keep neutral/dark monochrome edges restrained instead of boosting into vivid magenta/blue.
+                let clampedSat: CGFloat = sat < 0.12 ? min(sat, 0.12) : min(sat, 0.44)
+                let clampedBri: CGFloat = min(max(bri, 0.14), 0.36)
+                let harmonized = UIColor(
                     hue: hue,
-                    saturation: max(sat, 0.36),
-                    brightness: min(max(bri, 0.42), 0.78),
+                    saturation: clampedSat,
+                    brightness: clampedBri,
                     alpha: 1.0
                 )
-                boosted.getRed(&r, green: &g, blue: &b, alpha: &alpha)
+                harmonized.getRed(&r, green: &g, blue: &b, alpha: &alpha)
             }
 
             return (Double(r), Double(g), Double(b))

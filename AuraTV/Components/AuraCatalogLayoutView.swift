@@ -53,88 +53,45 @@ struct AuraLandscapeMediaCard<Destination: View, ExtraMenu: View>: View {
     @ViewBuilder let destination: () -> Destination
     @ViewBuilder let extraMenuContent: () -> ExtraMenu
     @Environment(\.auraZoomNamespace) private var envZoomNamespace
-
-    var body: some View {
-        NavigationLink(destination: destination()) {
-            AuraCatalogCardVisualBody(model: model, cardSize: cardSize)
-                .equatable()
-        }
-        .buttonStyle(.borderless)
-        .focused(focusedItem, equals: model.id)
-        .auraMatchedZoomSource(
-            id: AuraZoomTransitionID.catalog(tabKey: model.accessibilityId, mediaType: model.mediaType, tmdbId: model.tmdbId),
-            in: zoomNamespace ?? envZoomNamespace
-        )
-        .accessibilityIdentifier(model.accessibilityId)
-        .accessibilityLabel("\(model.title), \(model.accessibleSubtitle)")
-        .accessibilityHint("Opens \(model.mediaType == "series" ? "series" : "movie") details")
-        .modifier(
-            MediaPosterContextMenuModifier(
-                tmdbId: model.tmdbId,
-                mediaType: model.mediaType,
-                title: model.title,
-                posterPath: model.posterPath,
-                backdropPath: model.backdropPath,
-                initialWatched: model.isWatched,
-                extraMenuContent: extraMenuContent
-            )
-        )
-    }
-}
-
-private struct AuraCatalogCardVisualBody: View, Equatable {
-    let model: AuraCatalogCardModel
-    let cardSize: CGSize
-
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .callout) private var titleFontSize: CGFloat = 20
     @ScaledMetric(relativeTo: .caption) private var subtitleFontSize: CGFloat = 16
 
-    static func == (lhs: AuraCatalogCardVisualBody, rhs: AuraCatalogCardVisualBody) -> Bool {
-        lhs.model == rhs.model && lhs.cardSize == rhs.cardSize
+    private var isCardFocused: Bool {
+        focusedItem.wrappedValue == model.id
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ZStack(alignment: .topTrailing) {
-                let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
-                    paths: model.orderedBackdropCandidatePaths,
-                    role: .catalogCard
-                )
-                if let primaryURL = candidateURLs.first {
-                    AuraCachedImage(
-                        url: primaryURL,
-                        role: .catalogCard,
-                        targetSize: cardSize,
-                        fallbackURLs: Array(candidateURLs.dropFirst())
-                    ) { image in
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: cardSize.width, height: cardSize.height, alignment: .top)
-                            .clipped()
-                    } placeholder: {
-                        cardPlaceholder
-                    }
-                } else {
-                    cardPlaceholder
-                }
-
-                if model.isWatched {
-                    Image(systemName: AuraSymbols.checkmark)
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 26, height: 26)
-                        .background(Color.black.opacity(0.65), in: Circle())
-                        .padding(10)
-                }
+        VStack(alignment: .leading, spacing: 12) {
+            NavigationLink(destination: destination()) {
+                AuraCatalogCardVisualBody(model: model, cardSize: cardSize)
+                    .equatable()
             }
-            .frame(width: cardSize.width, height: cardSize.height)
-            .auraNativeArtworkFocusShape(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+            .auraNativeParallaxCardStyle(cornerRadius: AuraDesignMetrics.cardCornerRadius)
+            .focused(focusedItem, equals: model.id)
+            .auraMatchedZoomSource(
+                id: AuraZoomTransitionID.catalog(tabKey: model.accessibilityId, mediaType: model.mediaType, tmdbId: model.tmdbId),
+                in: zoomNamespace ?? envZoomNamespace
+            )
+            .accessibilityIdentifier(model.accessibilityId)
+            .accessibilityLabel("\(model.title), \(model.accessibleSubtitle)")
+            .accessibilityHint("Opens \(model.mediaType == "series" ? "series" : "movie") details")
+            .modifier(
+                MediaPosterContextMenuModifier(
+                    tmdbId: model.tmdbId,
+                    mediaType: model.mediaType,
+                    title: model.title,
+                    posterPath: model.posterPath,
+                    backdropPath: model.backdropPath,
+                    initialWatched: model.isWatched,
+                    extraMenuContent: extraMenuContent
+                )
+            )
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(model.title)
                     .font(.system(size: titleFontSize, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(isCardFocused ? Color.white : Color.white.opacity(0.92))
                     .lineLimit(1)
 
                 AuraMediaMetadataLineView(
@@ -149,7 +106,57 @@ private struct AuraCatalogCardVisualBody: View, Equatable {
                 )
             }
             .frame(width: cardSize.width, alignment: .leading)
+            .offset(y: isCardFocused ? 12 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isCardFocused)
+            .allowsHitTesting(false)
         }
+    }
+}
+
+private struct AuraCatalogCardVisualBody: View, Equatable {
+    let model: AuraCatalogCardModel
+    let cardSize: CGSize
+
+    static func == (lhs: AuraCatalogCardVisualBody, rhs: AuraCatalogCardVisualBody) -> Bool {
+        lhs.model == rhs.model && lhs.cardSize == rhs.cardSize
+    }
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            let candidateURLs = AuraArtworkURLBuilder.candidateURLs(
+                paths: model.orderedBackdropCandidatePaths,
+                role: .catalogCard
+            )
+            if let primaryURL = candidateURLs.first {
+                AuraCachedImage(
+                    url: primaryURL,
+                    role: .catalogCard,
+                    targetSize: cardSize,
+                    fallbackURLs: Array(candidateURLs.dropFirst())
+                ) { image in
+                    image
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: cardSize.width, height: cardSize.height, alignment: .top)
+                        .clipped()
+                } placeholder: {
+                    cardPlaceholder
+                }
+            } else {
+                cardPlaceholder
+            }
+
+            if model.isWatched {
+                Image(systemName: AuraSymbols.checkmark)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 26, height: 26)
+                    .background(Color.black.opacity(0.65), in: Circle())
+                    .padding(10)
+            }
+        }
+        .frame(width: cardSize.width, height: cardSize.height)
+        .clipShape(RoundedRectangle(cornerRadius: AuraDesignMetrics.cardCornerRadius, style: .continuous))
     }
 
     private var cardPlaceholder: some View {
@@ -523,8 +530,6 @@ struct AuraCatalogLayoutView<
                     image
                         .resizable()
                         .aspectRatio(contentMode: .fill)
-                        .frame(width: 1920, height: 1080, alignment: .top)
-                        .offset(y: -145)
                         .frame(maxWidth: .infinity, minHeight: heroHeight, maxHeight: heroHeight, alignment: .top)
                         .clipped()
                 } placeholder: {

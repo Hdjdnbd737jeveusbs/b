@@ -189,7 +189,7 @@ enum AuraDesignMetrics {
     /// Shared 4-column catalog grid layout constants (Movies, Series, Collections).
     static let catalogGridColumns: Int = 4
     static let catalogGridSpacing: CGFloat = 32
-    static let catalogRowVerticalSpacing: CGFloat = 26
+    static let catalogRowVerticalSpacing: CGFloat = 30
     static let catalogHeroHeaderHeight: CGFloat = 760
     static let catalogGridTopOffset: CGFloat = 472
 
@@ -343,6 +343,7 @@ struct AuraNativePlayCapsuleButton: View {
     var progress: Double? = nil
     var iconOnly: Bool = false
     var prominentHeroSize: Bool = false
+    var glassTint: Color? = nil
     var onLongPress: (() -> Void)? = nil
     let action: () -> Void
 
@@ -350,6 +351,26 @@ struct AuraNativePlayCapsuleButton: View {
     @State private var suppressTapUntil: CFAbsoluteTime = 0
 
     var body: some View {
+        Group {
+            if let glassTint {
+                playButton
+                    .buttonStyle(.glassProminent)
+                    .tint(glassTint)
+            } else {
+                playButton
+                    .buttonStyle(.glass)
+            }
+        }
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
+        .accessibilityLabel(title)
+        .accessibilityHint("Starts playback. Press and hold to choose another stream.")
+        .onPlayPauseCommand {
+            action()
+        }
+    }
+
+    private var playButton: some View {
         Button {
             guard CFAbsoluteTimeGetCurrent() >= suppressTapUntil else { return }
             action()
@@ -363,14 +384,6 @@ struct AuraNativePlayCapsuleButton: View {
                         }
                     }
                 }
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .controlSize(.small)
-        .accessibilityLabel(title)
-        .accessibilityHint("Starts playback. Press and hold to choose another stream.")
-        .onPlayPauseCommand {
-            action()
         }
     }
 
@@ -410,11 +423,18 @@ struct AuraNativeCircleButton: View {
     var isSelected: Bool = false
     var prominent: Bool = false
     var prominentHeroSize: Bool = false
+    var glassTint: Color? = nil
     let action: () -> Void
 
     var body: some View {
         Group {
-            if prominent {
+            if let glassTint {
+                Button(action: action) {
+                    iconLabel
+                }
+                .buttonStyle(.glassProminent)
+                .tint(glassTint)
+            } else if prominent {
                 Button(action: action) {
                     iconLabel
                 }
@@ -516,9 +536,26 @@ extension AuraNativeMinimalCircleButton where LabelContent == AuraNativeMinimalS
 struct AuraNativeMoreMenu<MenuContent: View>: View {
     var accessibilityTitle: String = "More Options"
     var prominentHeroSize: Bool = false
+    var glassTint: Color? = nil
     @ViewBuilder var menuContent: () -> MenuContent
 
     var body: some View {
+        Group {
+            if let glassTint {
+                menuControl
+                    .buttonStyle(.glassProminent)
+                    .tint(glassTint)
+            } else {
+                menuControl
+                    .buttonStyle(.glass)
+            }
+        }
+        .buttonBorderShape(.circle)
+        .controlSize(.small)
+        .accessibilityLabel(accessibilityTitle)
+    }
+
+    private var menuControl: some View {
         let diameter: CGFloat = prominentHeroSize ? 46 : 32
         return Menu {
             menuContent()
@@ -528,10 +565,6 @@ struct AuraNativeMoreMenu<MenuContent: View>: View {
                 .frame(width: diameter, height: diameter)
         }
         .menuStyle(.button)
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .controlSize(.small)
-        .accessibilityLabel(accessibilityTitle)
     }
 }
 
@@ -633,6 +666,14 @@ extension View {
     /// Legacy tinted Liquid Glass container surface retained for protected Stage D player surfaces and Lab baseline.
     func auraNativeGlassContainerSurface(cornerRadius: CGFloat = 16) -> some View {
         modifier(AuraNativeGlassContainerSurfaceModifier(cornerRadius: cornerRadius))
+    }
+
+    /// Applies genuine native Apple TV `.card` parallax lift, specular sheen, and elevation drop shadow
+    /// strictly to a rounded media artwork surface (keeping external captions floating cleanly underneath).
+    func auraNativeParallaxCardStyle(cornerRadius: CGFloat = AuraDesignMetrics.cardCornerRadius) -> some View {
+        self
+            .buttonStyle(.card)
+            .buttonBorderShape(.roundedRectangle(radius: cornerRadius))
     }
 
     /// Targets native tvOS `.borderless` depth, specular highlight, and lift strictly at a clipped artwork box
