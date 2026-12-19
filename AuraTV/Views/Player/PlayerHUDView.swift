@@ -412,14 +412,15 @@ private struct PlayerHUDBottomBar: View {
                 }
             }
         } label: {
-            Image(systemName: "captions.bubble")
-                .font(.system(size: 21, weight: .medium))
-                .frame(width: 36, height: 36)
+            PlayerHUDControlGlyphLabel(
+                icon: "captions.bubble",
+                isFocused: focusedControl.wrappedValue == .subtitles,
+                reduceMotion: reduceMotion
+            )
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
-        .buttonBorderShape(.circle)
-        .controlSize(.small)
+        .buttonStyle(PlayerHUDMinimalButtonStyle())
+        .focusEffectDisabled()
         .accessibilityIdentifier("hud-subtitles")
         .accessibilityLabel("Subtitles")
         .accessibilityValue(hasActiveSubtitles ? "On" : "Off")
@@ -513,14 +514,15 @@ private struct PlayerHUDBottomBar: View {
                 }
             }
         } label: {
-            Image(systemName: "waveform")
-                .font(.system(size: 21, weight: .medium))
-                .frame(width: 36, height: 36)
+            PlayerHUDControlGlyphLabel(
+                icon: "waveform",
+                isFocused: focusedControl.wrappedValue == .audio,
+                reduceMotion: reduceMotion
+            )
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
-        .buttonBorderShape(.circle)
-        .controlSize(.small)
+        .buttonStyle(PlayerHUDMinimalButtonStyle())
+        .focusEffectDisabled()
         .accessibilityIdentifier("hud-audio")
         .accessibilityLabel("Audio")
         .accessibilityValue(viewModel.showAudioPicker ? "Open" : (viewModel.dialogueBoostEnabled ? "Dialogue Boost On" : ""))
@@ -605,14 +607,15 @@ private struct PlayerHUDBottomBar: View {
                 .accessibilityIdentifier("options-live-stats")
             }
         } label: {
-            Image(systemName: "list.bullet.rectangle")
-                .font(.system(size: 21, weight: .medium))
-                .frame(width: 36, height: 36)
+            PlayerHUDControlGlyphLabel(
+                icon: "list.bullet.rectangle",
+                isFocused: focusedControl.wrappedValue == .chapters,
+                reduceMotion: reduceMotion
+            )
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
-        .buttonBorderShape(.circle)
-        .controlSize(.small)
+        .buttonStyle(PlayerHUDMinimalButtonStyle())
+        .focusEffectDisabled()
         .accessibilityIdentifier("hud-chapters")
         .accessibilityLabel("Chapters and Playback Options")
         .accessibilityValue(viewModel.showOptionsMenu ? "Open" : "")
@@ -674,7 +677,53 @@ private struct PlayerHUDBottomBar: View {
     }
 }
 
+private struct PlayerHUDMinimalButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+private struct PlayerHUDControlGlyphLabel: View {
+    var icon: String? = nil
+    var textLabel: String? = nil
+    let isFocused: Bool
+    var isPopoverOpen: Bool = false
+    let reduceMotion: Bool
+
+    var body: some View {
+        ZStack {
+            if isFocused {
+                Circle()
+                    .fill(Color(white: 0.94))
+                    .frame(width: 48, height: 48)
+                    .shadow(color: Color.black.opacity(0.36), radius: 10, y: 4)
+            } else if isPopoverOpen {
+                Circle()
+                    .strokeBorder(Color.white.opacity(0.45), lineWidth: 1.5)
+                    .frame(width: 48, height: 48)
+            }
+
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 21, weight: isFocused ? .semibold : .medium))
+                    .foregroundStyle(isFocused ? Color.black : Color.white.opacity(0.92))
+            } else if let textLabel {
+                Text(textLabel)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(isFocused ? Color.black : Color.white.opacity(0.92))
+            }
+        }
+        .frame(width: 48, height: 48)
+        .contentShape(Circle())
+        .scaleEffect(isFocused && !reduceMotion ? 1.06 : 1.0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isFocused)
+    }
+}
+
 private struct PlayerHUDIconButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var icon: String? = nil
     var textLabel: String? = nil
     let accessibilityLabel: String
@@ -691,27 +740,16 @@ private struct PlayerHUDIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            Group {
-                if let icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 21, weight: .medium))
-                } else if let textLabel {
-                    Text(textLabel)
-                        .font(.system(size: 20, weight: .semibold))
-                }
-            }
-            .frame(width: 36, height: 36)
+            PlayerHUDControlGlyphLabel(
+                icon: icon,
+                textLabel: textLabel,
+                isFocused: isFocused,
+                isPopoverOpen: isPopoverOpen,
+                reduceMotion: reduceMotion
+            )
         }
-        .buttonStyle(.plain)
-        .buttonBorderShape(.circle)
-        .controlSize(.small)
-        .overlay {
-            if isPopoverOpen && !isFocused {
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.45), lineWidth: 1.5)
-                    .allowsHitTesting(false)
-            }
-        }
+        .buttonStyle(PlayerHUDMinimalButtonStyle())
+        .focusEffectDisabled()
         .accessibilityIdentifier("hud-\(control)")
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(accessibilityValue)

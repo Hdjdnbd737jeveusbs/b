@@ -153,6 +153,7 @@ struct ContentView: View {
     @State private var isSidebarExpanded: Bool = false
     @FocusState private var sidebarFocusedTab: AppTab?
     @State private var sidebarFocusTask: Task<Void, Never>?
+    @State private var sidebarEdgeCheckTask: Task<Void, Never>?
     @State private var libraryRefreshTask: Task<Void, Never>?
     @State private var tabFocusRestoreTask: Task<Void, Never>?
     @State private var launchMode: ScreenshotLaunchMode = ContentView.screenshotLaunchModeFromArguments()
@@ -232,7 +233,7 @@ struct ContentView: View {
                         .tint(.white)
                         .preferredColorScheme(.dark)
                         .environment(\.auraZoomNamespace, mediaZoomNamespace)
-                        .environment(\.auraExpandSidebarAction, { expandSidebarIfEligible() })
+                        .environment(\.auraExpandSidebarAction, { trigger in handleSidebarExpandTrigger(trigger) })
                 }
             }
         }
@@ -313,6 +314,7 @@ struct ContentView: View {
         }
         .onDisappear {
             sidebarFocusTask?.cancel()
+            sidebarEdgeCheckTask?.cancel()
             tabFocusRestoreTask?.cancel()
             libraryRefreshTask?.cancel()
         }
@@ -464,7 +466,7 @@ struct ContentView: View {
             NavigationStack {
                 SearchView(viewModel: searchViewModel)
                     .auraTabRootNavigationDestinations(tabKey: AppTab.search.rawValue, navMemory: navMemory)
-                    .auraSidebarRootTriggers { expandSidebarIfEligible() }
+                    .auraSidebarRootTriggers { handleSidebarExpandTrigger($0) }
             }
             .background(AuraColorSystem.charcoalCanvas.ignoresSafeArea())
 
@@ -472,7 +474,7 @@ struct ContentView: View {
             NavigationStack {
                 HomeView(viewModel: homeViewModel, zoomNamespace: mediaZoomNamespace)
                     .auraTabRootNavigationDestinations(tabKey: AppTab.home.rawValue, navMemory: navMemory)
-                    .auraSidebarRootTriggers { expandSidebarIfEligible() }
+                    .auraSidebarRootTriggers { handleSidebarExpandTrigger($0) }
             }
             .background(Color.black.ignoresSafeArea())
 
@@ -480,7 +482,7 @@ struct ContentView: View {
             NavigationStack {
                 SeriesView(viewModel: seriesViewModel)
                     .auraTabRootNavigationDestinations(tabKey: AppTab.series.rawValue, navMemory: navMemory)
-                    .auraSidebarRootTriggers { expandSidebarIfEligible() }
+                    .auraSidebarRootTriggers { handleSidebarExpandTrigger($0) }
             }
             .background(Color.black.ignoresSafeArea())
 
@@ -488,7 +490,7 @@ struct ContentView: View {
             NavigationStack {
                 MoviesView(viewModel: moviesViewModel)
                     .auraTabRootNavigationDestinations(tabKey: AppTab.movies.rawValue, navMemory: navMemory)
-                    .auraSidebarRootTriggers { expandSidebarIfEligible() }
+                    .auraSidebarRootTriggers { handleSidebarExpandTrigger($0) }
             }
             .background(Color.black.ignoresSafeArea())
 
@@ -499,7 +501,7 @@ struct ContentView: View {
                     referenceSeries: seriesViewModel.popularSeries + homeViewModel.trendingSeries
                 )
                 .auraTabRootNavigationDestinations(tabKey: AppTab.collections.rawValue, navMemory: navMemory)
-                .auraSidebarRootTriggers { expandSidebarIfEligible() }
+                .auraSidebarRootTriggers { handleSidebarExpandTrigger($0) }
             }
             .background(Color.black.ignoresSafeArea())
 
@@ -509,8 +511,35 @@ struct ContentView: View {
         }
     }
 
+    private func handleSidebarExpandTrigger(_ trigger: AuraSidebarExpandTrigger) {
+        guard !isSidebarExpanded, !navMemory.hasActiveDetail, !navMemory.hasActiveNestedSettings else { return }
+        switch trigger {
+        case .menu:
+            sidebarEdgeCheckTask?.cancel()
+            expandSidebarIfEligible()
+        case .moveLeft:
+            // Only open sidebar when D-Pad Left occurs at the true leading edge (focus did not move left to another item).
+            let elapsedSinceFocusMove = CFAbsoluteTimeGetCurrent() - AuraNavigationMemory.shared.lastFocusMoveTime
+            guard elapsedSinceFocusMove > 0.14 else { return }
+            let genBefore = AuraNavigationMemory.shared.focusMoveGeneration
+            sidebarEdgeCheckTask?.cancel()
+            sidebarEdgeCheckTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(65))
+                guard !Task.isCancelled,
+                      !isSidebarExpanded,
+                      !navMemory.hasActiveDetail,
+                      !navMemory.hasActiveNestedSettings,
+                      AuraNavigationMemory.shared.focusMoveGeneration == genBefore else {
+                    return
+                }
+                expandSidebarIfEligible()
+            }
+        }
+    }
+
     private func expandSidebarIfEligible() {
         guard !isSidebarExpanded, !navMemory.hasActiveDetail, !navMemory.hasActiveNestedSettings else { return }
+        sidebarEdgeCheckTask?.cancel()
         withAnimation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0)) {
             isSidebarExpanded = true
         }

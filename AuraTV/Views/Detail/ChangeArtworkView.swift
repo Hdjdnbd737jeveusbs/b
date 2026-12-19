@@ -472,6 +472,21 @@ struct ChangeArtworkView: View {
         }
     }
 
+    private var resolvedDockWidthForCurrentTab: CGFloat {
+        let cardSpacing: CGFloat = 22
+        let horizontalInset: CGFloat = 24
+        let maxDockWidth: CGFloat = 1816
+        guard !currentAssets.isEmpty else { return 640 }
+        let count = CGFloat(currentAssets.count)
+        let gaps = CGFloat(max(currentAssets.count - 1, 0))
+        let intrinsic = (count * thumbnailWidthForCurrentTab) + (gaps * cardSpacing) + (horizontalInset * 2)
+        return min(intrinsic, maxDockWidth)
+    }
+
+    private var logoLeadingInset: CGFloat {
+        max(AuraDesignMetrics.screenHorizontalInset, (1920 - resolvedDockWidthForCurrentTab) / 2.0 + 16)
+    }
+
     private var focusedAssetPath: String? {
         if case .asset(let path) = focusTarget {
             return path
@@ -553,7 +568,8 @@ struct ChangeArtworkView: View {
                 Spacer()
 
                 lowerLeftLogoAndStatus
-                    .padding(.horizontal, AuraDesignMetrics.screenHorizontalInset)
+                    .padding(.leading, logoLeadingInset)
+                    .padding(.trailing, AuraDesignMetrics.screenHorizontalInset)
                     .padding(.bottom, 26)
 
                 bottomFloatingDock

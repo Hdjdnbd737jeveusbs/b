@@ -205,8 +205,8 @@ struct SettingsView: View {
                 AuraColorSystem.charcoalCanvas.ignoresSafeArea()
 
                 twoColumnRootLayout
-                    .auraSidebarRootTriggers {
-                        expandSidebarAction?()
+                    .auraSidebarRootTriggers { trigger in
+                        expandSidebarAction?(trigger)
                     }
             }
             .navigationDestination(for: SettingsRoute.self) { route in

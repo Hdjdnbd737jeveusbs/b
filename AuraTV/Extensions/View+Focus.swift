@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Observation
 
 // MARK: - Smart Navigation, Focus & Scroll Memory (Zero Re-render During Scrolling)
@@ -47,8 +48,30 @@ final class AuraNavigationMemory {
     @ObservationIgnored private var lastScrollItemByTab: [String: String] = [:]
     @ObservationIgnored private var detailDismissStack: [(id: UUID, dismiss: () -> Void)] = []
     @ObservationIgnored private var pendingRestoreTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var lastFocusMoveTime: CFAbsoluteTime = 0
+    @ObservationIgnored private(set) var focusMoveGeneration: UInt64 = 0
+    @ObservationIgnored private var focusObserverToken: NSObjectProtocol?
 
-    private init() {}
+    private init() {
+        focusObserverToken = NotificationCenter.default.addObserver(
+            forName: UIFocusSystem.didUpdateNotification,
+            object: nil,
+            queue: .main
+        ) { notification in
+            let context = notification.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey] as? UIFocusUpdateContext
+            let prev = context?.previouslyFocusedItem as AnyObject?
+            let next = context?.nextFocusedItem as AnyObject?
+            guard prev !== next else { return }
+            MainActor.assumeIsolated {
+                AuraNavigationMemory.shared.noteRealFocusMovement()
+            }
+        }
+    }
+
+    func noteRealFocusMovement() {
+        lastFocusMoveTime = CFAbsoluteTimeGetCurrent()
+        focusMoveGeneration &+= 1
+    }
 
     @ObservationIgnored private var pendingInitialTargetByTab: [String: String] = [:]
     @ObservationIgnored private var pendingTargetExpiryTaskByTab: [String: Task<Void, Never>] = [:]
@@ -112,6 +135,9 @@ final class AuraNavigationMemory {
             pendingInitialTargetByTab.removeValue(forKey: tabKey)
             pendingTargetExpiryTaskByTab[tabKey]?.cancel()
             pendingTargetExpiryTaskByTab.removeValue(forKey: tabKey)
+        }
+        if lastFocusedItemByTab[tabKey] != itemId {
+            noteRealFocusMovement()
         }
         lastFocusedItemByTab[tabKey] = itemId
         if let scrollId {
@@ -186,12 +212,17 @@ final class AuraNavigationMemory {
 
 // MARK: - Obsidian Sidebar Trigger Environment
 
+enum AuraSidebarExpandTrigger: Sendable {
+    case moveLeft
+    case menu
+}
+
 private struct AuraExpandSidebarActionKey: EnvironmentKey {
-    static let defaultValue: (() -> Void)? = nil
+    static let defaultValue: ((AuraSidebarExpandTrigger) -> Void)? = nil
 }
 
 extension EnvironmentValues {
-    var auraExpandSidebarAction: (() -> Void)? {
+    var auraExpandSidebarAction: ((AuraSidebarExpandTrigger) -> Void)? {
         get { self[AuraExpandSidebarActionKey.self] }
         set { self[AuraExpandSidebarActionKey.self] = newValue }
     }
@@ -200,15 +231,15 @@ extension EnvironmentValues {
 extension View {
     /// Attaches root-level Siri Remote triggers (Left at leading edge or Menu at stack root) to expand the Obsidian Sidebar
     /// without intercepting NavigationStack pop gestures on pushed detail or nested settings views.
-    func auraSidebarRootTriggers(onExpand: @escaping () -> Void) -> some View {
+    func auraSidebarRootTriggers(onExpand: @escaping (AuraSidebarExpandTrigger) -> Void) -> some View {
         self
             .onMoveCommand { direction in
                 if direction == .left {
-                    onExpand()
+                    onExpand(.moveLeft)
                 }
             }
             .onExitCommand {
-                onExpand()
+                onExpand(.menu)
             }
     }
 }
